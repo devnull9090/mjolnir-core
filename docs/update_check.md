@@ -118,6 +118,11 @@ picks up skips it, since nothing can change under a running game.
      at, so a mod that has been used does not read as damaged. Mods
      installed by a launcher before 0.17.0 have no list and are skipped, as
      is a mod whose `mod.json` names another version than the record.
+   - **Multiplayer requirements.** For a new modded launch with UE4SS on,
+     `hub::multiplayer` checks the map code mods even if a folder was
+     deleted or never installed. It checks the script entry points, Lobby and
+     Level Loader libraries, UE4SS registration and CE runtime cache and
+     profile. A player who kept only Core gets a list of the missing pieces.
 3. When nothing is found, it launches. Otherwise a dialog lists:
    - the updates;
    - the damaged installs (a repair reinstalls the same release);
@@ -125,7 +130,12 @@ picks up skips it, since nothing can change under a running game.
      ticked;
    - any source it could not check.
 
-   The buttons are **Update and launch** (**Update the launcher** when the
+   **Repair and launch** restores missing multiplayer requirements after
+   the regular updates, using the signed set and the Hub. Enabling existing
+   files works offline. No optional maps or developer tools are added. The
+   native launch path checks the requirements again just before starting.
+
+   Otherwise the buttons are **Update and launch** (**Update the launcher** when the
    launcher is behind: see above) and **Cancel**. There is no launching
    out of date: one player on old versions splits the fireteam. When only
    unsupported mods or unreachable sources were found, the button is

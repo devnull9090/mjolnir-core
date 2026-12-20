@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { HUB_SITE } from "../hub/client";
-import { usePreflight } from "../launch/preflight";
+import Dialog from "./Dialog";
+import { Play } from "lucide-react";
+import { useReplayPlayer } from "../launch/ReplayPlayer";
 
-type ReplayBookmark = {
+export type ReplayBookmark = {
   t_ms: number;
   tick: number;
   kind: string;
@@ -12,7 +14,7 @@ type ReplayBookmark = {
   player_index: number;
 };
 
-type HubReplayMeta = {
+export type HubReplayMeta = {
   id: string;
   host_match_id: string;
   film_name: string;
@@ -33,73 +35,74 @@ type HubReplayMeta = {
 type InstalledReplayResult = {
   id: string;
   film_name: string;
+  revision: string;
   film_path: string;
   bookmarks_path: string;
   bytes: number;
   bookmark_count: number;
 };
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
   const sec = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return [h || null, h ? String(m).padStart(2, "0") : m, String(sec % 60).padStart(2, "0")]
+    .filter((n) => n !== null).join(":");
 }
 
-function formatMib(bytes: number): string {
+export function formatMib(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
+export function BookmarkList({ items }: { items: ReplayBookmark[] }) {
+  return (
+    <ol className="mt-2 max-h-40 overflow-y-auto rounded-lg bg-surface-primary p-2 text-xs">
+      {items.map((bookmark, i) => (
+        <li key={i} className="flex items-baseline gap-3 px-2 py-1.5 text-text-primary">
+          <span className="font-mono text-mjolnir-gold">{formatDuration(bookmark.t_ms)}</span>
+          <span className="flex-1 min-w-0 break-words select-text">{bookmark.label}</span>
+          <span className="text-text-secondary text-[11px] tabular-nums">Tick {bookmark.tick}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default function ReplayModal({
-  replayId,
-  onClose,
+  replayId, onClose, onInstalled,
 }: {
-  replayId: string | null;
+  replayId: string;
   onClose: () => void;
+  onInstalled: () => void;
 }) {
-  const preflight = usePreflight();
+  const player = useReplayPlayer();
   const [meta, setMeta] = useState<HubReplayMeta | null>(null);
-  const [loading, setLoading] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installed, setInstalled] = useState<InstalledReplayResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!replayId) {
-      setMeta(null);
-      setInstalled(null);
-      setError(null);
-      return;
-    }
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setInstalled(null);
     invoke<HubReplayMeta>("fetch_hub_replay", { id: replayId })
-      .then((res) => {
-        if (!cancelled) setMeta(res);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(String(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then((res) => { if (!cancelled) setMeta(res); })
+      .catch((e) => { if (!cancelled) setError(String(e)); });
+    return () => { cancelled = true; };
   }, [replayId]);
 
-  if (!replayId) return null;
-
   const installReplay = async (andLaunch: boolean) => {
+    if (!meta || installing) return;
     setInstalling(true);
-    setError(null);
+    setError("");
     try {
-      const res = await invoke<InstalledReplayResult>("install_hub_replay", { id: replayId });
-      setInstalled(res);
+      const result = installed ?? await invoke<InstalledReplayResult>("install_hub_replay", { id: replayId });
+      if (!installed) {
+        setInstalled(result);
+        onInstalled();
+      }
       if (andLaunch) {
-        await preflight.run({ launch: () => invoke("launch_game") });
+        // Close the native modal so the launch checks are accessible.
+        onClose();
+        player.play({ film_name: result.film_name, profile: null, revision: result.revision }, result.film_name);
       }
     } catch (e) {
       setError(String(e));
@@ -109,136 +112,55 @@ export default function ReplayModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="replay-modal-title"
-    >
-      <div className="w-full max-w-xl rounded-2xl border border-border bg-surface-secondary p-6 shadow-2xl">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-xs font-bold uppercase tracking-widest text-mjolnir-gold">
-              MJOLNIR Theater Replay
-            </p>
-            <h2 id="replay-modal-title" className="mt-1 truncate text-xl font-bold text-text-primary">
-              {meta ? meta.film_name : `Replay ${replayId}`}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer"
-          >
-            Close
-          </button>
-        </div>
-
-        {loading && (
-          <p className="mt-4 text-sm text-text-secondary">Loading replay metadata from Hub...</p>
-        )}
-
-        {error && (
-          <p className="mt-4 rounded-lg border border-red-500/40 bg-red-950/30 px-3 py-2 text-sm text-red-200">
-            {error}
-          </p>
-        )}
-
+    <Dialog title="Community recording" busy={installing} onClose={onClose}>
+      <div className="space-y-4 text-[13px] text-text-secondary">
+        {!meta && !error && <p role="status">Loading recording…</p>}
+        {error && <p role="alert" className="text-accent-red">{error}</p>}
         {meta && (
-          <div className="mt-4 space-y-4">
-            <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-surface-primary/60 p-3.5 text-xs sm:grid-cols-4">
-              <div>
-                <p className="text-text-secondary">Download</p>
-                <p className="mt-0.5 font-semibold text-text-primary tabular-nums">
-                  {formatMib(meta.compressed_bytes)}
-                </p>
-              </div>
-              <div>
-                <p className="text-text-secondary">Uncompressed</p>
-                <p className="mt-0.5 font-semibold text-text-primary tabular-nums">
-                  {formatMib(meta.raw_bytes)}
-                </p>
-              </div>
-              <div>
-                <p className="text-text-secondary">Duration</p>
-                <p className="mt-0.5 font-semibold text-text-primary tabular-nums">
-                  {formatDuration(meta.duration_ms)}
-                </p>
-              </div>
-              <div>
-                <p className="text-text-secondary">Highlights</p>
-                <p className="mt-0.5 font-semibold text-text-primary tabular-nums">
-                  {meta.bookmarks.length}
-                </p>
-              </div>
+          <>
+            <div className="rounded-lg border border-border-subtle bg-surface-primary p-3">
+              <p className="font-medium text-text-primary break-all">{meta.film_name}</p>
+              <p className="mt-1">{formatDuration(meta.duration_ms)} · {formatMib(meta.compressed_bytes)} download · {formatMib(meta.raw_bytes)} installed</p>
             </div>
-
             {meta.bookmarks.length > 0 && (
               <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                  Highlight Bookmarks
-                </p>
-                <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-surface-primary/40 p-2 text-xs">
-                  {meta.bookmarks.slice(0, 12).map((b, i) => (
-                    <li key={`${b.tick}-${i}`} className="flex items-center justify-between gap-2 px-1.5 py-0.5">
-                      <span className="truncate text-text-primary">
-                        <span className="mr-2 font-mono text-mjolnir-gold">{formatDuration(b.t_ms)}</span>
-                        {b.label}
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] text-text-secondary">
-                        tick {b.tick}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <h3 className="font-semibold text-text-primary">Bookmarks ({meta.bookmarks.length})</h3>
+                <BookmarkList items={meta.bookmarks} />
               </div>
             )}
-
-            {installed && (
-              <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/25 px-3 py-2 text-xs text-emerald-200">
-                <p className="font-semibold">
-                  Installed {installed.film_name} ({formatMib(installed.bytes)}) to SavedFilms
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void revealItemInDir(installed.film_path)}
-                  className="mt-1 underline hover:text-white cursor-pointer"
-                >
-                  Open in Explorer
+            {installed ? (
+              <div>
+                <p role="status" className="text-accent-green break-all">Installed {installed.film_name} in Theater.</p>
+                <button className="text-link mt-2"
+                  onClick={() => void revealItemInDir(installed.film_path).catch((e) => setError(String(e)))}>
+                  Show in Explorer
                 </button>
               </div>
+            ) : (
+              <p>Install the recording for later or play it in Halo now. Playback needs the matching map and compatible game version and mods.</p>
             )}
-          </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {installed ? (
+                <button className="subtle-button" onClick={onClose} disabled={installing}>Done</button>
+              ) : (
+                <>
+                  <button className="text-link mr-auto" disabled={installing} onClick={() =>
+                    void openUrl(`${HUB_SITE}/api/v1/matches/replays/${encodeURIComponent(replayId)}/download`)
+                      .catch((e) => setError(String(e)))}>
+                    .film.gz ↗
+                  </button>
+                  <button className="subtle-button" disabled={installing} onClick={() => void installReplay(false)}>
+                    Install in Theater
+                  </button>
+                </>
+              )}
+              <button className="gold-button" disabled={installing || player.busy} onClick={() => void installReplay(true)}>
+                <Play size={14} fill="currentColor" /> {installing ? "Preparing…" : installed ? "Play" : "Install & play"}
+              </button>
+            </div>
+          </>
         )}
-
-        <div className="mt-6 flex flex-wrap items-center justify-end gap-2.5">
-          <button
-            type="button"
-            onClick={() =>
-              void openUrl(`${HUB_SITE}/api/v1/matches/replays/${encodeURIComponent(replayId)}/download`)
-            }
-            className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-secondary hover:border-mjolnir-gold/50 hover:text-text-primary cursor-pointer"
-          >
-            Download .film.gz
-          </button>
-          <button
-            type="button"
-            disabled={loading || installing}
-            onClick={() => void installReplay(false)}
-            className="rounded-lg border border-border bg-surface-primary px-3.5 py-2 text-xs font-semibold text-text-primary hover:border-mjolnir-gold/60 disabled:opacity-50 cursor-pointer"
-          >
-            {installing ? "Installing..." : "Install to SavedFilms"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || installing}
-            onClick={() => void installReplay(true)}
-            className="rounded-lg bg-mjolnir-gold px-4 py-2 text-xs font-bold text-surface-primary hover:brightness-110 disabled:opacity-50 cursor-pointer"
-          >
-            {installing ? "Preparing..." : "Install & Launch Game"}
-          </button>
-        </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

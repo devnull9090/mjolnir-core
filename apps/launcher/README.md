@@ -7,30 +7,117 @@ pnpm install
 pnpm tauri dev
 ```
 
-## The three views
+## Finding things
 
-Each answers one question, and none answers two:
+The launcher has one Launch Game button. It lives on the Home artwork and
+moves to the sidebar everywhere else. The sidebar switches to icons in
+narrow windows. Press **Ctrl+K** to jump to a page, installed content,
+a map or a recent Hub release. Use the arrow keys and Enter to select a
+result or Escape to return.
 
-| View | Question | Contains |
+| Area | Views | What to do here |
 | --- | --- | --- |
-| **My Mods** | What is installed? | Content mods (hub) with their load order, and script mods (UE4SS) with their toggles |
-| **Browse Hub** | What exists? | The community catalogue in three tabs (content mods, maps, and the signed code-mod set), with full mod pages |
-| **Updates** | What is out of date? | Every source at once — launcher, core install, content mods, script mods, tools |
+| Play | Home, Multiplayer, Theater | Launch, choose play options, see community releases, join a lobby or manage recordings |
+| Modding | My Mods, Browse Hub, Tools | Change the active profile, load order or script settings, discover community content and install companion apps |
+| Manage | Game settings, Updates, Launcher settings | Edit display and audio, update installed software, choose the launch method and game folder or review crash reports |
 
-That split is deliberate. Installed mods used to appear under both My Mods
-(UE4SS scripts) and the Hub tab (content mods), with neither mentioning the
-other, and "update available" lived in four unrelated corners of the UI.
+The bell opens pending crash, sign-in and update notices. Opening a notice
+does not send a report. **Launcher settings → Support** keeps the crash
+history, and **About** shows the launcher version, installation details
+and font and icon licenses.
 
-Multiplayer, Tools and Settings sit outside that loop. **Multiplayer** lists the
-classic maps and has the one button that installs everything they need: every
-official CE map pack, the CE runtime pack they share, and the code mods that
-put MULTIPLAYER on the main menu (`hub::install_multiplayer`). Running it again
-updates what moved on. The official Halo 2 maps are a separate, optional pack
-with their own button (`hub::install_halo2_maps`). Community maps install one at a time from Browse Hub's
-Maps tab, or in game when a lobby needs one; a `mjolnir://join/<lobby>` link
-opens this view to join. **Tools** installs companion apps such as the tag
-editor. **Settings** holds the game location, the launch method, the UE4SS
-console switch, install verification and the list of recent crashes.
+**My Mods → Content mods** shows load positions in the active profile.
+Lower entries take priority. Search by name, slug, category, map code or
+author, or filter for updates, conflicts and enabled state. Clear filters
+before reordering so you can see all affected neighbors. **Script mods**
+controls UE4SS scripts. **Mod settings** appears when an installed mod
+declares a settings schema in `mod.json`.
+
+**Multiplayer** installs the official CE maps, their shared runtime and
+the code mods that add multiplayer to the main menu. The official Halo 2
+maps have a separate install button. Community maps install individually
+from **Browse Hub → Maps** or in game when a lobby requires them.
+A `mjolnir://join/<lobby>` link opens Multiplayer.
+
+## Game settings
+
+Start Halo once so it creates `GameUserSettings.ini`. The editor reads
+`%LOCALAPPDATA%\Meteorite\Saved\Config\Windows` on Steam and
+`...\Config\WinGDK` on Game Pass, including the Xbox package's
+`LocalCache\Local` location. The edition picker appears when more than
+one location is available. The folder icon reveals the selected file.
+
+- **Display** controls window mode, preset or custom dimensions, frame cap,
+  VSync and dynamic resolution. Borderless mode may use the desktop size.
+- **Graphics** sets an overall quality level or individual scalability groups.
+- **Audio** controls master volume, menu music, menu effects and the screen
+  reader settings available in the file.
+
+Drafts survive navigation in the current launcher session. Close Halo and
+choose **Save changes** to apply them on the next launch. The editor
+updates only supported values already present in the relevant INI sections.
+It preserves unrelated lines, comments, key spelling and line endings.
+It checks the file revision before writing. If the game changed it, reload
+and review the new values before saving.
+
+Each save keeps the preceding file as
+`GameUserSettings.ini.mjolnir-launcher.bak` in the same directory.
+**Restore previous** swaps the entire file with that backup, including
+any unrelated settings saved by the game. Restoring again undoes the swap.
+
+## Theater
+
+**My recordings** shows films from the default and alternate `Saved_*`
+profiles on Steam and Xbox. It reads both `BlamData\autosave\*.film`
+and CU5's `PersistentDownloadDir\SavedFilms\*.filmhce` under each profile,
+plus the legacy `HaloCampaignEvolved\Saved\SavedFilms` folder. Use **Save
+folder** to narrow the list. Select a title to see the path and bookmarks.
+The folder name stays local. Identically named recordings from different
+profiles remain separate.
+Use **For this build** to hide older incompatible recordings. A CU4 film
+cannot be opened by this launcher on CU5. It remains available to inspect.
+
+Choose **Play** to open a compatible recording in Halo. The first time,
+close Halo and choose **Enable & play** to install the bundled MJOLNIRReplay
+script. You can disable it in **My Mods → Script mods**. Use modded play
+with the Lobby, Level Loader and Theater mods and the matching map installed.
+The launcher runs its normal update checks. If Halo is already open, return
+to the main menu alone. Finish sign-in and wait for shaders to compile.
+You can cancel the request until the game starts loading the map.
+
+Playback keeps the active save folder. The helper opens raw films in place.
+For CU5 archives it plays a temporary copy of the inner film and removes
+that copy on return to the menu. The CU5 playback setting applies to the
+replay only. Nothing is published by Play.
+
+**Community** lists public Hub films. Select one to review highlights,
+then choose **Install in Theater** to save it or **Install & play** to
+start playback after installation. Downloads are checked against the Hub's
+SHA-256 and size metadata. A name collision leaves your recording intact
+and uses a separate filename.
+
+To share a recording, sign in and choose **Upload to Hub**. The launcher
+checks and compresses the film locally. Review the public filename, size
+and account. Bookmarks are optional and start unchecked. **Publish
+recording** sends the reviewed film and selected metadata to the Hub.
+Recordings can include player names, account IDs and private match activity.
+Anyone can download a shared film during its retention period of up to 90
+days. The Hub accepts up to six hours, 256 MiB raw and 24 MiB compressed.
+
+**Recording settings** appears when the installed MJOLNIR Theater mod
+provides its schema. Automatic recording, public match auto-attachment and
+bookmark preferences belong to that mod. Changing them is separate from
+manually publishing a film. See [Theater replays](../../docs/theater_replays.md).
+
+## Launch and updates
+
+**Launch Game** checks multiplayer locally on every new modded launch with
+UE4SS active. Choose **Repair and launch** to install missing Core, Level
+Loader, Lobby and HUD scripts from the signed set and restore the shared CE
+runtime in your current profile. Disabled requirements are switched on.
+You can cancel before anything changes. The launcher rechecks the result
+before starting Halo. Individual maps, Forge, Theater and diagnostic tools
+are separate choices. This repair skips protected play and running games.
 
 The update manager (`src/updates/useUpdates.ts`) normalises all five sources
 into one list of items, each carrying how to apply itself. It applies them
@@ -51,10 +138,12 @@ selected Steam. It starts Steam if needed and waits for sign-in. If that
 times out, finish signing in to Steam and try again.
 
 For MJOLNIR lobbies on Steam, keep mods installed and choose **Launch EXE
-directly** in **Settings**. For Firefight and other protected modes, choose
-**Set Aside Mods for Protected Play** on **Home**, then select Steam or Game
-Pass in **Settings**. Both store routes check for mod files before launch.
-To return to MJOLNIR, choose **Restore Mods** and select direct EXE launch.
+directly** in **Launcher settings → Launch**. For Firefight and other
+protected modes, open the play mode below the Home artwork and select
+**Set Aside Mods for Protected Play**. Review the file list there if needed.
+Choose Steam or Game Pass in **Launcher settings → Launch**. Both store
+routes check for mod files before launch. To return to MJOLNIR, open play
+options, choose **Restore Mods** and select direct EXE launch.
 
 ## How the hub side is put together
 
@@ -66,9 +155,10 @@ To return to MJOLNIR, choose **Restore Mods** and select direct EXE launch.
 
 Two rules explain most of the structure:
 
-- **The webview never holds a credential.** Every hub request goes through the `hub_api` command,
-  which attaches the paired API key in Rust. The command refuses any path that could point at
-  another host.
+- **The webview never holds a credential.** The `hub_api` command handles
+  ordinary JSON requests. The replay uploader keeps binary data in Rust,
+  checks the current account against the reviewed one and restricts the
+  upload destination to the configured Hub.
 - **Nothing installs unverified.** Content archives are hashed against the hub's record before
   they land anywhere permanent, every unpacked container's hash is recorded so a later verify can
   detect a cache that changed underneath, and any release signature that is present must verify
@@ -108,6 +198,8 @@ Neither path downloads executable code from a community pack.
 
 | Where | What it does |
 | --- | --- |
+| `src-tauri/src/game_settings.rs` | Edition selection, INI validation, staged writes and restore |
+| `src-tauri/src/replays.rs`, `replays/upload.rs` | Local and public film libraries, manual uploads and `mjolnir://replay/<id>` installs |
 | `src-tauri/src/maps.rs` | Installed map packs, and the one registration container in `Paks` rebuilt from all of them (`blam_pack::maps::rebuild`, the same code as `mjolnir level register`) |
 | `src-tauri/src/forge_packs.rs` | Namespaced Forge catalogs, dependency ranges, and saved-layout fingerprint validation |
 | `src-tauri/src/links.rs` | `mjolnir://mod/<slug>`, `mjolnir://map/<CODE>` and `mjolnir://join/<lobby>` links from the website, and `mjolnir://update` from the game (the scheme is registered in `tauri.conf.json`) |
@@ -124,8 +216,18 @@ Xbox app (`Meteorite/Binaries/WinGDK`, started through `shell:AppsFolder`).
 ## Tests
 
 ```bash
-cd src-tauri && cargo test
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test:ui
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
+
+The UI tests use Edge on Windows. On other systems install Chromium with
+`pnpm exec playwright install chromium`. Playwright serves the isolated
+`tests/fixture.html` entry on loopback with mocked Tauri calls and sample
+data. This entry stays out of the packaged application. The settings and
+replay tests use temporary files and a local test server. They never run
+Halo, edit a player's files or publish a recording.
 
 The regular suite includes an isolated local HTTP fixture for Forge dependency
 downloads; it verifies exact-release selection and refusal to replace a pack

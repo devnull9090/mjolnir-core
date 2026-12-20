@@ -1,6 +1,24 @@
 # Theater and match replays
 
-**Status**: Implemented across `blam-sim` (`crates/blam-sim/src/theater/` including `film.rs`, `stream.rs`, and `runner.rs`), `blam-cli` (`sim replay synth/inspect/pack/play`), `native/theater/mjolnir_theater.dll` (RFC 1952 gzip, reversible `g_game_systems` auto-record/finalization hooks `0x83a648` -> `0x4d7570` & `0x83a650` -> `0x4d9150`, and simulation-thread `c_saved_film_director` vtable hook `0x882028` -> `0x38ded0` calling `0x219b90`), `mods/MJOLNIRTheater` (with `class_lifetime.lua` pinning & live-recording HUD suppression), `mods/MJOLNIRLobby`, UE 5.5 Widget Blueprints (`WBP_MJOLNIRTheater` + Post-Game `ReplayBar` compiled via `build_mjolnir_ui.py`), `hub` (`migrations/0031_match_replays.sql` + `/matches/replays` API + match badges/card), `apps/launcher` (`mjolnir://replay/<id>`, `ReplayModal`, `%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave` scanner, and Tools **Saved Theater Replays**), and CI / signed release workflows. Verified live in Halo Campaign Evolved CU4 on Blood Gulch: `g_game_systems` hooks armed, live match `.temp` finalized cleanly into `.film` on `LeaveGame`, native C11 gzip compressed `377,824` B to `21,813` B, `WBP_MJOLNIRTheater` & `WBP_MJOLNIRPostGame` `ReplayBar` rendered cleanly at 4K with `/Engine/Transient` class pinning, and offline `blam-sim` `--verify-determinism` replayed both the live capture (`5,273` ticks, `10` weapon shots) and 7 multi-player CU4 captures up to `86,859` ticks `[traced, data, live]`; live end-to-end UE5 playback boot (`0x214320`) and multi-client live Hub WinHTTP upload await multi-PC playtest verification `[inferred]`.
+**Status**: Implemented across `blam-sim` (`crates/blam-sim/src/theater/` including `film.rs`, `stream.rs`, and `runner.rs`), `blam-cli` (`sim replay synth/inspect/pack/play`), `native/theater/mjolnir_theater.dll` (RFC 1952 gzip, reversible `g_game_systems` auto-record/finalization hooks `0x83a648` -> `0x4d7570` & `0x83a650` -> `0x4d9150`, and simulation-thread `c_saved_film_director` vtable hook `0x882028` -> `0x38ded0` calling `0x219b90`), `mods/MJOLNIRTheater` (with `class_lifetime.lua` pinning & live-recording HUD suppression), `mods/MJOLNIRLobby`, UE 5.5 Widget Blueprints (`WBP_MJOLNIRTheater` + Post-Game `ReplayBar` compiled via `build_mjolnir_ui.py`), `hub` (`migrations/0031_match_replays.sql` + `/matches/replays` API + match badges/card), `apps/launcher` (`mjolnir://replay/<id>`, `ReplayModal`, `%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave` scanner, and the [Theater library and manual sharing flow](../apps/launcher/README.md#theater)), and CI / signed release workflows. Verified live in Halo Campaign Evolved CU4 on Blood Gulch: `g_game_systems` hooks armed, live match `.temp` finalized cleanly into `.film` on `LeaveGame`, native C11 gzip compressed `377,824` B to `21,813` B, `WBP_MJOLNIRTheater` & `WBP_MJOLNIRPostGame` `ReplayBar` rendered cleanly at 4K with `/Engine/Transient` class pinning, and offline `blam-sim` `--verify-determinism` replayed both the live capture (`5,273` ticks, `10` weapon shots) and 7 multi-player CU4 captures up to `86,859` ticks `[traced, data, live]`; multi-client live Hub WinHTTP upload still awaits multi-PC playtest verification `[inferred]`.
+
+## Playback from the launcher
+
+Launcher 0.30.0 indexes raw `.film` files and CU5 `.filmhce` archives
+across the default and alternate save folders. **Play** keeps the selected
+folder and file revision through launch checks. The opt-in MJOLNIRReplay
+helper waits for a solo main menu, sign-in and shader compilation. It
+temporarily enables CU5 playback for the film and restores the setting on
+return to the menu. The launcher waits for an open film, active playback,
+the expected tick count and an advancing clock. A map load alone does
+not establish playback.
+
+On Steam CU5, a 6 minute 29 second Blood Gulch film from another save
+folder rendered and advanced through the last frame. A repeat run with
+the bundled helper confirmed playback and restoration of the setting on
+return to the menu. Use **For this build** to filter out incompatible
+recordings. [Launcher instructions](../apps/launcher/README.md#theater)
+cover setup, temporary archive extraction and optional sharing.
 
 ## Overview
 
@@ -58,7 +76,7 @@ All commands share the single clean-room codecs and constants in `crates/blam-si
   - `GET /api/v1/matches/replays/{id}` — returns stored replay metadata and highlight bookmarks.
   - `GET /api/v1/matches/replays/{id}/download` — streams the `.film.gz` archive and increments `downloads`.
 - **Match page**: `GET /api/v1/matches/{id}` (`hub/src/lib/api/matches.ts`) attaches `replay`, and `hub/src/app/matches/[id]/page.tsx` renders a **Theater Replay** card with file size, tick rate, bookmark count, **Auto-attached** / **Shared replay** badge, **Download .film**, and **`Open in Theater`** (`mjolnir://replay/<id>`).
-- **Launcher**: `apps/launcher/src-tauri/src/links.rs` parses `mjolnir://replay/<id>` into `Link::Replay { id }` for direct Theater handoff.
+- **Launcher**: `apps/launcher/src-tauri/src/links.rs` parses `mjolnir://replay/<id>` into `Link::Replay { id }` for direct Theater handoff. The Theater view lists local films and public Hub recordings. Its manual sharing dialog prepares the selected film locally, then publishes the reviewed recording on confirmation. Bookmark sharing is opt-in.
 
 ## History
 

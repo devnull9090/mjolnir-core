@@ -13,6 +13,7 @@ mod discord_launch;
 mod eac;
 mod forge_packs;
 mod forge_shaders;
+mod game_settings;
 mod hub;
 mod links;
 mod local_builds;
@@ -949,11 +950,19 @@ pub(crate) fn set_mod_enabled(mods_dir: &Path, name: &str, enabled: bool) -> Res
         lines.push(line_for());
     }
 
-    let mut new_content = lines.join("\n");
+    let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut new_content = lines.join(newline);
     if content.ends_with('\n') || !found {
-        new_content.push('\n');
+        new_content.push_str(newline);
     }
-    fs::write(&mods_txt, new_content).map_err(|e| e.to_string())?;
+    // A failed helper installation or mod toggle must leave the rest of the
+    // player's mod list intact, even when a write runs out of space.
+    if new_content != content {
+        use std::io::Write;
+        let mut staged = tempfile::NamedTempFile::new_in(mods_dir).map_err(|e| e.to_string())?;
+        staged.write_all(new_content.as_bytes()).map_err(|e| e.to_string())?;
+        staged.persist(&mods_txt).map_err(|e| e.to_string())?;
+    }
     Ok(!found)
 }
 
@@ -1260,6 +1269,16 @@ impl LaunchContext {
         !self.status.eac_present || (self.direct() && !self.status.mods_set_aside())
     }
 
+    /// Protected play, a clean game and an explicitly disabled UE4SS must
+    /// never cause a multiplayer install. Only target the active game copy.
+    fn multiplayer_mods(&self) -> Option<PathBuf> {
+        let (root, _) = self.install.as_ref()?;
+        let bin = binaries_dir(root);
+        (self.prepare_mods() && !self.status.mods_set_aside()
+            && check_ue4ss_dll(&bin).1 && bin.join("ue4ss").is_dir())
+            .then(|| mods_dir(root))
+    }
+
     fn command(
         &self,
         ensure_steam: impl FnOnce() -> Result<(), String>,
@@ -1408,11 +1427,20 @@ fn start_game() -> Result<(), String> {
     crash::capture_logs();
 
     if launch.prepare_mods() {
+        // Recheck after the dialog, including launches resumed by the updater.
+        // A failed check or a manual deletion must never silently start Halo.
+        if let Some(mods) = launch.multiplayer_mods() {
+            hub::multiplayer::check(&mods)?;
+        }
         // Put back any hub container deleted from Paks by hand, and rebuild the
         // map registration (a game update replaces the tables it was built
         // from). A failure costs those mods, not the launch, so it is reported
         // and the game starts anyway.
         if let Err(e) = hub::prepare_launch() {
+            if launch.multiplayer_mods().is_some() {
+                hub::multiplayer::verify_runtime_mounts()
+                    .map_err(|why| format!("{why} {e}"))?;
+            }
             eprintln!("hub mods: {e}");
         }
 
@@ -1608,15 +1636,17 @@ struct ResumeAfterUpdate {
     /// The Updates screen's selection, by item key, when `launch` is false.
     #[serde(default)]
     keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replay: Option<replays::playback::Selection>,
 }
 
 #[tauri::command]
-fn resume_after_update_set(launch: bool, keys: Vec<String>) -> Result<(), String> {
+fn resume_after_update_set(launch: bool, keys: Vec<String>, replay: Option<replays::playback::Selection>) -> Result<(), String> {
     let path = resume_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let text = serde_json::to_string(&ResumeAfterUpdate { launch, keys }).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&ResumeAfterUpdate { launch, keys, replay }).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -2119,6 +2149,15 @@ async fn code_mods_status() -> Result<hub::CodeModsStatus, String> {
 }
 
 #[tauri::command]
+async fn repair_multiplayer(app: AppHandle, task: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        transfer::scoped(&app, task, hub::multiplayer::repair)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn code_mods_install(
     app: AppHandle,
     id: String,
@@ -2530,6 +2569,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(links::Pending::default())
+        .manage(replays::upload::Pending::default())
         .setup(|app| {
             // Also on every launch (launch_game), but many players start the
             // game from Steam: opening the launcher is enough to fix their
@@ -2585,6 +2625,9 @@ pub fn run() {
             toggle_mod,
             launch_game,
             get_settings,
+            game_settings::get_game_settings,
+            game_settings::save_game_settings,
+            game_settings::restore_game_settings,
             save_settings,
             set_ue4ss_console,
             set_skip_intro,
@@ -2595,6 +2638,7 @@ pub fn run() {
             check_modpack_update,
             preflight_check,
             preflight_verify,
+            repair_multiplayer,
             resume_after_update_set,
             resume_after_update_take,
             unsupported_mods,
@@ -2623,6 +2667,14 @@ pub fn run() {
             replays::fetch_hub_replay,
             replays::install_hub_replay,
             replays::list_local_replays,
+            replays::playback::check_replay_playback,
+            replays::playback::play_local_replay,
+            replays::playback::replay_playback_status,
+            replays::playback::cancel_replay_playback,
+            replays::local_replay_bookmarks,
+            replays::upload::prepare_replay_upload,
+            replays::upload::upload_local_replay,
+            replays::upload::discard_replay_upload,
             hub_uninstall,
             hub_state,
             hub_local_builds,

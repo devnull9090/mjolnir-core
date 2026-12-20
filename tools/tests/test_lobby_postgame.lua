@@ -159,6 +159,7 @@ local env = setmetatable({
     FText = function(s) return s end,
 }, { __index = _G })
 env._G = env -- the mod reads ModRef through rawget(_G, ...)
+modules.campaign_launch = assert(loadfile("mods/MJOLNIRLobby/Scripts/campaign_launch.lua", "t", env))()
 assert(loadfile("mods/MJOLNIRLobby/Scripts/main.lua", "t", env))()
 local initialize = assert(queued[1], "the deferred initializer")
 queued = {}

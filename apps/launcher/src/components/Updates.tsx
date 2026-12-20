@@ -52,25 +52,21 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
     });
 
   return (
-    <div className="space-y-5 max-w-5xl mx-auto">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold">
-            {loading
-              ? "Checking for updates…"
-              : items.length > 0
-                ? `${items.length} update${items.length === 1 ? "" : "s"} available`
-                : warnings.length > 0
-                  ? // Nothing found is not the same as nothing to find when a
-                    // source could not be reached; saying otherwise is a lie
-                    // a player would only discover in game.
-                    "Could not check every source"
-                  : "Everything is up to date"}
-          </h2>
-          <p className="text-sm text-text-secondary mt-0.5">
-            The launcher, the core install, your mods and your tools — all of it, in one place.
-          </p>
-        </div>
+    <div className="collection-page">
+      <div className="view-top">
+        {/* tools/remote/launcher.ps1 reads this h2 and the Update all button. */}
+        <h2 className="page-title">
+          {loading
+            ? "Checking for updates…"
+            : items.length > 0
+              ? `${items.length} update${items.length === 1 ? "" : "s"} available`
+              : warnings.length > 0
+                ? // Nothing found is not the same as nothing to find when a
+                  // source could not be reached; saying otherwise is a lie
+                  // a player would only discover in game.
+                  "Could not check every source"
+                : "Everything is up to date"}
+        </h2>
         <div className="flex items-center gap-2">
           <ActionButton
             tone="neutral"
@@ -276,4 +272,3 @@ function RowProgress({ moved }: { moved: TaskTransfer | undefined }) {
     </div>
   );
 }
-

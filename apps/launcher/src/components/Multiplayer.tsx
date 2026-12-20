@@ -168,19 +168,13 @@ export default function Multiplayer({
   };
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold">Multiplayer</h2>
-          <p className="text-sm text-text-secondary mt-0.5">
-            The classic Halo: Combat Evolved maps with Slayer, Capture the Flag and more, played
-            with your fireteam. In game: MULTIPLAYER on the main menu.
-          </p>
-        </div>
+    <div className="collection-page">
+      <div className="view-top">
+        <h1 className="page-title">Multiplayer</h1>
         {onBrowseMaps && (
           <button
             onClick={onBrowseMaps}
-            className="text-sm font-semibold text-mjolnir-gold hover:underline cursor-pointer"
+            className="text-link"
           >
             Community maps →
           </button>
@@ -194,6 +188,15 @@ export default function Multiplayer({
           onInstallMultiplayer={ce.install}
           onDismiss={() => onJoinDismiss?.()}
         />
+      )}
+
+      {pulse && !pulse.loading && pulse.lobbies.length === 0 && (
+        <div className="flex items-center gap-3 px-4 py-3 text-[13px] text-text-secondary bg-surface-secondary border border-border-subtle rounded-lg">
+          {pulse.lobbiesUnavailable ? "Couldn’t refresh public lobbies." : "No public lobbies right now."}
+          <button className="ml-auto text-link" onClick={() => void pulse.refresh()} disabled={pulse.refreshing}>
+            <RefreshIcon className={`w-3.5 h-3.5 ${pulse.refreshing ? "animate-spin" : ""}`} /> Refresh
+          </button>
+        </div>
       )}
 
       {pulse && pulse.lobbies.length > 0 && (
@@ -231,6 +234,7 @@ export default function Multiplayer({
         </section>
       )}
 
+      <h2 className="font-semibold text-lg">Halo CE maps</h2>
       <PackPanel
         maps={maps}
         loadError={loadError}
@@ -340,19 +344,11 @@ function PackPanel({
             </p>
           ))}
         </div>
-        <button
-          onClick={() => void run.install()}
-          disabled={busy || maps === null || missing.length === 0}
-          className="px-4 py-2 rounded-lg text-sm font-semibold shrink-0
-            bg-gradient-to-r from-mjolnir-gold to-mjolnir-gold-dim text-surface-primary
-            hover:brightness-110 disabled:opacity-50 cursor-pointer transition-all"
-        >
-          {running
-            ? "Installing…"
-            : maps && missing.length < maps.length && missing.length > 0
-              ? updateLabel
-              : installLabel}
-        </button>
+        {(running || missing.length > 0) && (
+          <button onClick={() => void run.install()} disabled={busy || !maps} className="gold-button shrink-0">
+            {running ? "Installing…" : maps && missing.length < maps.length ? updateLabel : installLabel}
+          </button>
+        )}
       </div>
     </div>
   );

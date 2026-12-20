@@ -17,6 +17,7 @@ import {
   timeAgo,
 } from "@mjolnir/hub-kit";
 import { useState } from "react";
+import { Search } from "lucide-react";
 
 import { conflictsFor, type Library } from "../../hub/library";
 import { LocalBuildsPanel } from "./LocalBuildsPanel";
@@ -24,66 +25,77 @@ import { LocalBuildsPanel } from "./LocalBuildsPanel";
 export function InstalledPanel({
   library,
   onSelect,
-  onGoToUpdates,
 }: {
   library: Library;
   onSelect: (slug: string) => void;
-  /** Bulk updating lives in the update manager; this is how rows get there. */
-  onGoToUpdates?: () => void;
 }) {
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("all");
   const { state, updates, verified, busy } = library;
   const profile = state?.profiles.find((p) => p.name === state.active);
   const entries = profile?.entries ?? [];
+  const term = search.trim().toLowerCase();
+  const filtered = Boolean(term) || filter !== "all";
+  // Keep the real load position on each result. Moving a filtered row
+  // across invisible neighbours would change precedence unexpectedly.
+  const rows = entries.map((entry, index) => ({
+    entry, index,
+    inst: state?.installed.find((m) => m.slug === entry.slug),
+    update: updates.find((u) => u.slug === entry.slug),
+    rowConflicts: entry.enabled ? conflictsFor(entry.slug, state, library.conflicts) : [],
+  })).filter(({ entry, inst, update, rowConflicts }) => {
+    if (filter === "enabled" && !entry.enabled) return false;
+    if (filter === "disabled" && entry.enabled) return false;
+    if (filter === "updates" && !update) return false;
+    if (filter === "conflicts" && !rowConflicts.length) return false;
+    return [entry.slug, inst?.name, inst?.author, inst?.category, inst?.map_code]
+      .join(" ").toLowerCase().includes(term);
+  });
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-bold">Content mods</h3>
-          <p className="text-sm text-text-secondary mt-0.5">
-            Game data from the hub. Later entries win when two mods edit the same thing.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <ActionButton
-            tone="neutral"
-            size="sm"
-            onClick={() => void library.checkUpdates()}
-            disabled={!!busy}
-            title="Ask the hub what is newer"
-          >
-            <RefreshIcon className="w-3.5 h-3.5" />
-            Re-check
-          </ActionButton>
-          <ProfileBar library={library} />
-        </div>
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <label className="search-input flex-1 min-w-40">
+          <Search size={15} aria-hidden />
+          <input type="search" aria-label="Search content mods" placeholder="Search mods, maps or authors"
+            value={search} onChange={(e) => setSearch(e.target.value)} />
+        </label>
+        <select className="field" aria-label="Filter content mods" value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="all">All mods</option>
+          <option value="enabled">Enabled</option>
+          <option value="disabled">Disabled</option>
+          <option value="updates">Has updates</option>
+          <option value="conflicts">Conflicts</option>
+        </select>
+        <ProfileBar library={library} />
+        <button className="icon-button" onClick={() => void library.checkUpdates()} disabled={!!busy}
+          aria-label="Check for mod updates" title="Check for mod updates"><RefreshIcon className="w-4 h-4" /></button>
       </div>
-
-      {updates.length > 0 && onGoToUpdates && (
-        <button
-          onClick={onGoToUpdates}
-          className="w-full text-left text-sm rounded-lg border border-mjolnir-gold/30 bg-mjolnir-gold/5 px-4 py-2.5 text-mjolnir-gold hover:bg-mjolnir-gold/10 cursor-pointer"
-        >
-          {updates.length} content mod{updates.length === 1 ? " has" : "s have"} a newer version —
-          open the update manager to pick what to update →
-        </button>
+      {entries.length > 0 && (
+        <div className="text-xs text-text-secondary flex items-center justify-between gap-2">
+          {filtered ? (
+            <>
+              <span>{rows.length} of {entries.length} shown. Clear filters to change load order.</span>
+              <button className="text-link" onClick={() => { setSearch(""); setFilter("all"); }}>Clear filters</button>
+            </>
+          ) : (
+            <span>Load order · Mods lower in the list take priority when files overlap.</span>
+          )}
+        </div>
       )}
 
       {library.error && <ErrorNote>{library.error}</ErrorNote>}
 
       {entries.length === 0 ? (
         <p className="text-sm text-text-secondary border border-dashed border-border-subtle rounded-xl p-6 text-center">
-          No content mods in this profile yet — find some on the Browse Hub tab.
+          Find content mods for this profile in Browse Hub.
         </p>
+      ) : rows.length === 0 ? (
+        <p className="empty">No mods match these filters.</p>
       ) : (
         <div className="space-y-1.5">
-          {entries.map((entry, i) => {
-            const inst = state?.installed.find((m) => m.slug === entry.slug);
-            const update = updates.find((u) => u.slug === entry.slug);
+          {rows.map(({ entry, index: i, inst, update, rowConflicts }) => {
             const check = verified[entry.slug];
-            const rowConflicts = entry.enabled
-              ? conflictsFor(entry.slug, state, library.conflicts)
-              : [];
             return (
               <div
                 key={entry.slug}
@@ -100,7 +112,7 @@ export function InstalledPanel({
                   className="flex-1 min-w-56 text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold truncate">{inst?.name ?? entry.slug}</span>
+                    <span className="font-semibold text-sm truncate">{inst?.name ?? entry.slug}</span>
                     <Badge>v{inst?.version ?? "?"}</Badge>
                     {update && (
                       <Badge tone="gold" title={update.changelog ?? undefined}>
@@ -175,7 +187,7 @@ export function InstalledPanel({
                   )}
                   <button
                     aria-label={`Move ${entry.slug} up`}
-                    disabled={i === 0 || !!busy}
+                    disabled={filtered || i === 0 || !!busy}
                     onClick={() =>
                       void library.run(entry.slug, "hub_set_order", {
                         slug: entry.slug,
@@ -188,7 +200,7 @@ export function InstalledPanel({
                   </button>
                   <button
                     aria-label={`Move ${entry.slug} down`}
-                    disabled={i === entries.length - 1 || !!busy}
+                    disabled={filtered || i === entries.length - 1 || !!busy}
                     onClick={() =>
                       void library.run(entry.slug, "hub_set_order", {
                         slug: entry.slug,
@@ -275,7 +287,7 @@ function ProfileBar({ library }: { library: Library }) {
         <button
           onClick={() => setCreating(true)}
           className="px-2 py-1.5 text-sm rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary cursor-pointer"
-          title="New profile (copies the current one)"
+          aria-label="New profile" title="New profile (copies the current one)"
         >
           +
         </button>
@@ -285,7 +297,7 @@ function ProfileBar({ library }: { library: Library }) {
           onClick={() => void run("profile", "hub_profile_delete", { name: state.active })}
           disabled={!!busy}
           className="px-2 py-1.5 text-sm rounded-lg border border-border-subtle text-text-secondary hover:text-accent-red cursor-pointer"
-          title="Delete this profile"
+          aria-label="Delete this profile" title="Delete this profile"
         >
           ×
         </button>
