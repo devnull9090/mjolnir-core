@@ -211,6 +211,8 @@ a name, and what happened.
   Normative Pro for names, Oxanium (the menus' face) for numbers and
   captions.
 
+See the [two-player medal and feed check](firefight_hud.md#two-player-medal-and-feed-check) for the expected placements on the host and guest screens, including simultaneous AI kills.
+
 ### Animation
 
 The widget has a pool of seven rows at one anchor. `Scripts/feed.lua` gives
