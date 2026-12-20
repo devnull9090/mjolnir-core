@@ -3068,7 +3068,7 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
     emitter_motion), as ce_sounds.py's own emitters do."""
     with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
         manifest = json.load(_fh)
-    if staging:
+    if staging and manifest.get("source") in ("halo1_classic", "halo1_mcc"):
         from ce_sounds import emitter_motion
         for e in manifest.get("emitters") or []:
             if not e.get("motion"):
