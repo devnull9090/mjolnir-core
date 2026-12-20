@@ -1,9 +1,11 @@
 "use client";
 
 import { Activity, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Database, Gauge, Layers, LoaderCircle } from "lucide-react";
+import { Database, Gauge, Layers, ListFilter, LoaderCircle } from "lucide-react";
 import { csvPath, datasets, readTable, tables, type Dataset, type Row } from "@/lib/firefight";
+import { publicMatchId } from "@/lib/firefight-events";
 import { DataBrowser } from "./DataBrowser";
+import { MatchReview } from "./MatchReview";
 import { ProgressCalculator } from "./ProgressCalculator";
 import { WavePlanner } from "./WavePlanner";
 import { buttonClass, panel } from "./Fields";
@@ -69,16 +71,22 @@ export function FirefightExplorer() {
   const dataset = datasets.find((key) => key === tab);
   const nav = useRef<HTMLElement>(null);
   const [lastPlan, setLastPlan] = useState("#planner");
+  const [lastReview, setLastReview] = useState("#review");
   useEffect(() => {
     const remember = (event: HashChangeEvent) => {
-      if (new URL(event.newURL).hash.startsWith("#planner")) return;
+      const next = new URL(event.newURL).hash;
       const previous = new URL(event.oldURL).hash;
-      if (previous === "#planner" || previous.startsWith("#planner?")) setLastPlan(previous);
+      if (!next.startsWith("#planner") && (previous === "#planner" || previous.startsWith("#planner?"))) setLastPlan(previous);
+      if (!next.startsWith("#review") && previous.startsWith("#review?")) setLastReview(previous);
+      if (next === "#review") setLastReview("#review");
     };
     window.addEventListener("hashchange", remember);
     return () => window.removeEventListener("hashchange", remember);
   }, []);
-  const planning = !dataset && tab !== "progress";
+  const planning = !dataset && tab !== "progress" && tab !== "review";
+  const reviewHref = tab === "review" ? hash! : lastReview;
+  const publicId = hash && window.location.protocol !== "file:"
+    ? publicMatchId(new URLSearchParams(reviewHref.split("?")[1]).get("match")) : null;
   const view = planning ? "planner" : dataset ? hash : tab;
   useEffect(() => {
     const el = nav.current;
@@ -88,10 +96,11 @@ export function FirefightExplorer() {
     { href: planning ? hash || "#planner" : lastPlan, label: "Wave planner", icon: Layers, active: planning },
     { href: "#progress", label: "Progress", icon: Gauge, active: tab === "progress" },
     { href: "#incidents", label: "Data browser", icon: Database, active: !!dataset },
+    { href: reviewHref, label: "Match review", icon: ListFilter, active: tab === "review" },
   ];
   return (
     <div className="min-w-0">
-      <nav ref={nav} aria-label="Firefight tools" className="mb-5 grid scroll-mt-28 grid-cols-3 border-b border-border">
+      <nav ref={nav} aria-label="Firefight tools" className="mb-5 grid scroll-mt-28 grid-cols-2 border-b border-border sm:grid-cols-4">
         {links.map(({ href, label, icon: Icon, active }) => (
           <a key={href} href={href} aria-current={active ? "page" : undefined}
             className={`flex flex-col items-center justify-center gap-1 border-b-2 py-3 text-center text-xs font-semibold sm:flex-row sm:gap-2 sm:text-sm ${
@@ -103,6 +112,9 @@ export function FirefightExplorer() {
       </nav>
       <Activity mode={tab === "progress" ? "visible" : "hidden"}>
         <ProgressCalculator />
+      </Activity>
+      <Activity mode={tab === "review" ? "visible" : "hidden"}>
+        <MatchReview key={publicId} publicId={publicId} />
       </Activity>
       {hash === null ? <p className="py-12 text-sm text-text-muted" role="status">Loading tools…</p> : dataset ? (
         <TableData key={dataset} first={dataset}>

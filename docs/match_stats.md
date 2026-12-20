@@ -7,6 +7,11 @@ players involved stood. The hub shows the history at `/matches`, one match at
 account's on its profile (`/users/<id>`). Matchmaking and ranking will build
 on the same records later; for now the job is to collect everything.
 
+To investigate kills with a missing victim seat, [review the recorded events](firefight_match_review.md).
+The recorder stores both unknown indices and named bot seats above 15 as `-1`.
+The optional [personal AI feed](firefight_feed.md) checks local bodies before the
+record loses that distinction. Its manually saved diagnostics stay on the local machine.
+
 ## The pieces
 
 ```text
