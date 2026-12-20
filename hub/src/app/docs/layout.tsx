@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Binary, BookOpen, Braces, Database, FlaskConical, Package, Terminal } from "lucide-react";
+import { Binary, BookOpen, Braces, Crosshair, Database, FlaskConical, Package, Terminal } from "lucide-react";
 import { docHref, getDocSections, getGuides } from "@/lib/docs";
 import { getTagGroups } from "@/lib/tags";
 import { getConsoleFamilies } from "@/lib/console";
@@ -20,6 +20,12 @@ export const metadata: Metadata = {
  * carries the sentence a result shows.
  */
 const referenceLinks = [
+  {
+    href: "/docs/firefight",
+    label: "Firefight planner",
+    icon: Crosshair,
+    description: "Explore CU5 waves, AI tasks, squad cells, incidents, medals and HUD keys. Calculate wave progress.",
+  },
   {
     href: "/docs/api",
     label: "API reference",
