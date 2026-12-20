@@ -23,6 +23,8 @@ use blam_tag::blockedit::{self, Op};
 use blam_tag::{Scalar, TagFile};
 use std::collections::BTreeMap;
 
+mod encounters;
+
 /// 1 Blam world unit in Unreal centimeters.
 const WU_CM: f64 = 304.8;
 
@@ -111,6 +113,12 @@ pub struct ExportArgs {
 pub struct ValidateArgs {
     /// The .level.json file.
     pub file: PathBuf,
+    /// Check AI starts, labelled holds, wave kinds, tiers and squad budgets.
+    #[arg(long)]
+    pub encounters: bool,
+    /// Also compare the authored AI plan to the bake's <CODE>.bots.json.
+    #[arg(long, value_name = "FILE")]
+    pub baked_bots: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1254,6 +1262,8 @@ type ResolvedKind = (String, Option<usize>, Vec<usize>, Option<String>);
 /// `bots.objectives`, with its boundary.
 #[derive(Debug, Clone)]
 pub struct BotObjective {
+    /// The selected label, before spawn order and any duplicate suffix.
+    label: String,
     /// The task's and area's name, `<label>_<spawn order>`.
     pub name: String,
     /// Where it stands, relative to the canvas origin, Unreal cm.
@@ -1291,7 +1301,7 @@ fn bot_objectives(objects: &[ObjectPlacement], labels: &[String]) -> Result<Vec<
             name = format!("{label}_{order}_{k}");
             k += 1;
         }
-        out.push(BotObjective { name, pos: o.pos, radius, up, down });
+        out.push(BotObjective { label: label.to_owned(), name, pos: o.pos, radius, up, down });
     }
     Ok(out)
 }
@@ -1314,6 +1324,13 @@ const BOT_HOLD_INSET: f32 = 1.0;
 /// Scripts/bots.lua) whatever the map baked, so a map with fewer areas
 /// repeats them and one with more shares them out.
 const BOT_AREA_TASKS: usize = 16;
+
+/// Grid cells with no firing positions are dropped before enforcing this limit.
+const BOT_MAX_AREAS: usize = 32;
+
+fn bot_grid_side(areas: usize) -> usize {
+    (areas.clamp(1, BOT_MAX_AREAS) as f32).sqrt().ceil() as usize
+}
 
 /// The areas task `area_<task>` covers, of `areas` (at least one): every
 /// area whose index is `task` modulo the task count or, on a map with fewer
@@ -1870,7 +1887,10 @@ fn validate_level(level: &LevelFile) -> Result<Vec<String>> {
 
 fn validate_cmd(a: ValidateArgs) -> Result<()> {
     let level = load_level(&a.file)?;
-    let notes = validate_level(&level)?;
+    let mut notes = validate_level(&level)?;
+    if a.encounters || a.baked_bots.is_some() {
+        notes.extend(encounters::inspect(&level, a.baked_bots.as_deref())?);
+    }
     println!(
         "{}: level '{}' on {} — ok",
         a.file.display(),
@@ -3928,7 +3948,7 @@ impl Baker {
         // Narrow ground falls between the grid's points (Night Lockout's
         // walkways had 12 at 2.5 wu): a finer grid, down to 1 wu, while the
         // areas would have fewer than eight positions each.
-        let want = bots.areas.clamp(1, 32) * BOT_POSITIONS_PER_AREA;
+        let want = bots.areas.clamp(1, BOT_MAX_AREAS) * BOT_POSITIONS_PER_AREA;
         while fps.len() < want && spacing > BOT_SPACING_MIN {
             let finer_spacing = (spacing / 1.25).max(BOT_SPACING_MIN);
             let finer = grid(finer_spacing);
@@ -3948,7 +3968,7 @@ impl Baker {
             x1 = x1.max(f.point[0]);
             y1 = y1.max(f.point[1]);
         }
-        let side = (bots.areas.clamp(1, 32) as f32).sqrt().ceil() as usize;
+        let side = bot_grid_side(bots.areas);
         let cell = |f: &pathfinding::FiringPosition| {
             let cx = (((f.point[0] - x0) / (x1 - x0 + 1e-3)) * side as f32) as usize;
             let cy = (((f.point[1] - y0) / (y1 - y0 + 1e-3)) * side as f32) as usize;
@@ -3974,7 +3994,7 @@ impl Baker {
         // The roaming tasks and bots.json know the grid's areas, which come
         // first; the held places follow.
         let grid_areas = areas.len();
-        if grid_areas + held.len() > 32 {
+        if grid_areas + held.len() > BOT_MAX_AREAS {
             bail!(
                 "bots: {grid_areas} area(s) of grid and {} place(s) to hold; a zone's tasks name at most 32 areas: lower bots.areas",
                 held.len()

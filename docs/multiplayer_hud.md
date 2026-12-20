@@ -51,6 +51,7 @@ again for the next match.
 |---|---|---|
 | `/help` | everyone | the list, here |
 | `/players` | everyone | who is in the match |
+| `/pve` | everyone | [Personal AI summary](firefight_feed.md). Add `grouped`, `all` or `off` to change the feed. Use `check` to diagnose missing rows or `save` to [review a local snapshot](firefight_match_review.md). |
 | `/bench` | everyone | time this map with and without its foliage (about a minute, camera held) and send it to the hub for the MJOLNIR team ([performance.md](performance.md)); needs the launcher signed in; runs on the player's own machine |
 | `/sounds` (`/mixer`) | everyone | open the sound mixer over the match: a slider for each of the map's sounds, kept for that map on the player's own PC ([sound_mixer.md](sound_mixer.md)); runs on the player's own machine |
 | `/suicide` (`/respawn`) | everyone | kill your player, to respawn when stuck |
@@ -137,6 +138,10 @@ for its first 15 seconds.
 
 ## The kill feed
 
+The optional [personal AI feed](firefight_feed.md) uses these rows for unseated
+encounter AI. Player kills, named bots and match scores keep their usual paths.
+See [Firefight HUD events](firefight_hud.md) for the stock CU5 display rules.
+
 Every line is a row: a coloured bar at its left edge, then the killer, the
 weapon, what made the kill special, and the victim. Event lines have a glyph,
 a name, and what happened.
@@ -176,8 +181,8 @@ a name, and what happened.
   the local player is gold and everyone else near white. A line that names
   the local player has a gold rim and flashes warmer as it arrives. A team
   kill says BETRAYAL.
-- **Medals:** every multiplayer medal the game raises (100 of them, listed
-  in [re/medals.md](re/medals.md)). MJOLNIRLobby's DLL decides which
+- **Medals** use the 100-entry multiplayer catalogue documented
+  in [re/medals.md](re/medals.md). MJOLNIRLobby's DLL decides which
   incidents are medals, what each is called, which one hides another (a
   sniper headshot hides the plain headshot the game sends with it) and the
   order one kill's medals come in (`native/lobby/medals_core.h`);
@@ -185,21 +190,28 @@ a name, and what happened.
   once a drain, after the kill lines that earned them. Multi-kills, sprees,
   weapon sprees, objective medals and `first_blood` are feed lines for
   everyone. For a rapid multikill the feed and callout show the highest
-  tier per player. A higher tier in the first 350 ms upgrades that row
-  and its callout in place, including when two network messages carry
+  tier per player. A higher tier in the first 350 ms upgrades both text
+  and image in place, including when two network messages carry
   the awards for one shot. A separate spree stays visible, and every
   tier still reaches the report on both PCs. Headshots, melee kills,
   revenge and the other "how" medals come
   up only in the middle of the earner's own screen, so the feed is not one
-  line per kill again. The local player's own come up with their glyph, the
-  best three of one burst. On a fireteam client they come from the host: the
+  line per kill again. The local player sees up to three callouts per
+  burst. On a fireteam client they come from the host. The
   host relays each settled medal after its drain's kill lines (see
   [On fireteam clients](#on-fireteam-clients)), and MJOLNIRLevelLoader's
   sound relay carries the ones that have a sound. Without the DLL's medal
-  exports (an older MJOLNIRLobby) there are no medals, and the log says why.
+  exports (an older MJOLNIRLobby) player medals are unavailable and the log says why.
+- **Medal art** comes from CU5's installed textures for both the small
+  feed icon and the large image above the title. The text retains its
+  category colour. The [lookup and fallback rules](firefight_hud.md#medals-on-mjolnir-overlays)
+  cover 97 existing awards and 12 more incident names. A missing image
+  falls back to the previous glyph, then to text alone.
 - **Text** uses the game's own fonts, set from Lua over the cooked Roboto:
   Normative Pro for names, Oxanium (the menus' face) for numbers and
   captions.
+
+See the [two-player medal and feed check](firefight_hud.md#two-player-medal-and-feed-check) for the expected placements on the host and guest screens, including simultaneous AI kills.
 
 ### Animation
 
@@ -226,6 +238,13 @@ headshot, a melee, a splatter, a stuck grenade, joins, a kick, medals with
 their callouts, the score bars moving, and a respawn countdown. Nothing it
 shows is counted, and the real scores come back after 14 seconds
 (`Scripts/demo.lua`).
+
+For one award, run **`mjolnir_medal_demo`** in the game console during
+a MJOLNIR match. The default is Overkill. Add an incident name such as
+`sniper_headshot_kill`, `hero` or `survival_100_in_a_row` to preview
+that award with its usual visibility. The [Firefight browser](/docs/firefight#incidents?q=multikill_x2)
+provides commands for each Firefight medal. This preview uses only the
+display code. It never creates an incident, tally or relay message.
 
 ## Where the data comes from
 
@@ -264,8 +283,8 @@ Notes on that sequence:
 
 - `Kill` is capitalised, unlike every other incident name.
 - Every incident in it carries both players, the modifier and the damage
-  type. The medal and commendation incidents (`*_kill`, `*_comm`,
-  `first_blood`, the lead changes) are there for a medal display later.
+  type. A named medal can drive a callout. A commendation such as
+  `headshot_comm` is a separate incident and adds no second medal.
 - A grenade that killed both players raised `suicide` + `death` for the
   thrower and `Kill` + `grenade_kill` + `grenades_comm` + `death` for the
   other player.
@@ -298,7 +317,9 @@ carrying kills, deaths, scores, spawns, roster changes and settled medals.
 CU5 announces its own multikills and sprees. The HUD still sends earned
 medals to other players. The host resolves the bot seats for a whole batch
 before processing a death, so a medal following its kill can still identify
-the bot. A kill against an unseated AI stays ineligible for those medals.
+the bot. A kill against an unseated AI stays ineligible for player
+medal credit. The optional [personal AI awards](firefight_feed.md#see-medals-with-the-text)
+use the same display without sending another message.
 An AI respawn clears the guest's DEAD marker through the same spawn event.
 The host also sends the end of the round, including when a bot reaches the
 score limit and the simulation never signals an end. A message carries 16 at most;
@@ -506,8 +527,9 @@ lua tools/tests/test_oddball_grip.lua
   half.
 - The scoreboard's own fonts (only the feed, callouts, score bars and chat
   use the game's).
-- Medals still use the feed's glyphs. CU5 includes native medal textures.
-  Their mapping to the custom feed needs verification.
+- On the [CU5 Chill Out host](firefight_hud.md#check-for-duplicate-medals),
+  earned Sniper Headshot and Double Kill showed the correct art without
+  an extra stock medal. Repeat on a guest and with stock scoring enabled.
 - Objective medals for killing a carrier (`flagcarrier_kill` and the like)
   need MJOLNIR's variants to raise them (re/medals.md, "Gaps").
 

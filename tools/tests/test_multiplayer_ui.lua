@@ -87,7 +87,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         if mode:match("^w") or not files[path] then files[path] = "" end
         return { write = function(_, ...)
             for _, v in ipairs({ ... }) do files[path] = files[path] .. tostring(v) end
-        end, close = function() end }
+            return true
+        end, close = function() return true end }
     end
     local widgets, names, teams = {}, ui.names or { "Alpha", "Bravo", "Charlie" }, {}
     local classPins = {}
@@ -116,6 +117,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             SetWidthOverride = function(self, v) self.width = v end,
             SetHeightOverride = function(self, v) self.height = v end,
             SetBrushFromTexture = function(self, tex) self.brush = tex end,
+            SetBrushFromSoftTexture = function(self, path, match)
+                assert(ui.stream and not match)
+                ui.stream[#ui.stream + 1] = { image = self, path = path }
+            end,
             -- The weapon's brush: the game's icon material, made dynamic.
             SetBrushFromMaterial = function(self, m)
                 self.brush = m
@@ -157,7 +162,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
     local pc = { IsValid = function() return true end, GetWorld = function() return world end,
         IsInputKeyDown = function() return held end,
         ServerExecRPC = function(_, msg) asked[#asked + 1] = msg end,
-        PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = 1 },
+        PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.localSeat or 1 },
             GetPlayerName = function() return { ToString = function() return "Bravo" end } end } }
     local env, bots
     -- The chat's key binds (Scripts/chat.lua), by key name.
@@ -190,6 +195,13 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         dofile = function(path)
             local module = assert(loadfile((path:gsub("\\", "/")), "t", env))()
             if path:match("bots%.lua$") then bots = module end
+            if path:match("ModSettings%.lua$") and ui.pve then
+                module.load = function(id, defaults)
+                    eq(id, "MJOLNIRHud")
+                    eq(defaults.pve_feed, "off")
+                    return module.merge(defaults, { values = { pve_feed = ui.pve } })
+                end
+            end
             if path:match("variant%.lua$") and ui.minutes then module.timeLimit = function() return ui.minutes end end
             return module
         end,
@@ -198,6 +210,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         io = { open = function(path, mode)
             mode = mode or "r"
             local own = path:match("MJOLNIRHud[\\/]([%w_]+%.%w+)$")
+            if own == "pve_check.json" then
+                if ui.readonly then return nil end
+                return memfile(path, mode)
+            end
             if own and (own:match("^match_") or own:match("^claim_") or own:match("^chat_")) then
                 return memfile(path, mode)
             end
@@ -250,6 +266,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            if path == "/Script/BlamSynchronization.BlamObjectSynchronizationComponent" then return { sync = true } end
             if path:find("Default__BP_Cradle_MainNumber_TextStyle_C", 1, true) then
                 if not ui.ink then return nil end
                 return { IsValid = function() return true end, Color = ui.ink }
@@ -267,6 +284,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             if path:find("GameplayStatics") then return { GetPlayerController = function() return pc end } end
             -- The feed's pictures: our glyphs, the game's silhouettes and
             -- icon material, its fonts.
+            if ui.noUnitIcons and path:find("/UnitTypes/", 1, true) then return nil end
+            if ui.noMedals and path:find("/Hud/Medals/", 1, true) then return nil end
+            if ui.noGlyphs and path:find("/MJOLNIR/UI/Icons/", 1, true) then return nil end
             if path:find("^/Game/MJOLNIR/UI/Icons/") or path:find("^/Game/UI/Hud/") or path:find("^/Game/Fonts/") then
                 return { IsValid = function() return true end, path = path,
                     Blueprint_GetSizeX = function() return 312 end, Blueprint_GetSizeY = function() return 112 end }
@@ -280,6 +300,11 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             end
             if path:find("KismetSystemLibrary") then
                 return { MakeSoftClassPath = function(_, p) return p end,
+                    MakeSoftObjectPath = function(_, p) return p end,
+                    Conv_SoftObjPathToSoftObjRef = function(_, p) return p end,
+                    LoadAsset_Blocking = function(_, p)
+                        if p:find("/Hud/Medals/", 1, true) then ui.blockedMedal = true end
+                    end,
                     Conv_SoftClassPathToSoftClassRef = function(_, p) return p end,
                     LoadClassAsset_Blocking = function(_, p)
                         loads[#loads + 1] = p
@@ -318,7 +343,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             DamageReportingInfo = { Modifier = damage.modifier,
                 Type = { TagName = { ToString = function() return damage.damage or "Blam.DamageReporting.Type.Invalid" end } } },
             -- A seated bot has a biped but no player index.
-            CauseObjectActor = cause and cause >= 0 and biped(cause) or nil,
+            CauseObjectActor = damage.attacker or (cause and cause >= 0 and biped(cause) or nil),
             EffectObjectActor = damage.victim or (effect and effect >= 0 and biped(effect) or nil) } end })
     end
     local function incident(name, cause, effect, value, damage)
@@ -648,6 +673,12 @@ local function feedRow(h, lead, tail)
     return nil
 end
 local function feedHas(h, lead, tail) return feedRow(h, lead, tail) ~= nil end
+local function medalImage(image, asset)
+    local name = "T_Medals_" .. asset
+    eq(image.brush.path, "/Game/UI/Hud/Medals/Textures/" .. name .. "." .. name)
+    eq(image.tint.R, 1); eq(image.tint.G, 1); eq(image.tint.B, 1); eq(image.tint.A, 1)
+    eq(image.scale.X, 1)
+end
 do
     -- The two mods can be installed independently. The same name must
     -- have the same spelling in both, including a mix of alphabets.
@@ -745,6 +776,9 @@ kills.burst({ { "multikill_x2", 1, 0, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "
 local medalRow, killRow = feedRow(kills, "Bravo", "Double Kill"), feedRow(kills, "Bravo", "Alpha")
 assert(medalRow and killRow, "the medal and the kill")
 eq(f.Callout.visibility, 3); eq(f.CalloutTitle.text, "DOUBLE KILL")
+medalImage(f.CalloutIcon, "Kills_DoubleKill")
+medalImage(f["FeedGlyph" .. medalRow], "Kills_DoubleKill")
+eq(f.CalloutIconBox.visibility, 3); eq(f["FeedGlyph" .. medalRow .. "Box"].visibility, 3)
 kills.poll()
 eq(f["FeedEdge" .. medalRow].translation.Y, 0); eq(f["FeedEdge" .. killRow].translation.Y, -48)
 for _ = 1, 2 do kills.poll() end
@@ -1138,6 +1172,7 @@ for _ = 1, 3 do medalHost.poll() end
 medalHost.burst({ { "headshot_kill", 1, 2, 0 }, { "sniper_headshot_kill", 1, 2, 0 }, { "revenge_kill", 1, 2, 0 },
     { "Kill", 1, 2, 0, { modifier = 1, damage = DT .. "SniperRifle" } } })
 eq(medalHost.feed.Callout.visibility, 3); eq(medalHost.feed.CalloutTitle.text, "SNIPER HEADSHOT")
+medalImage(medalHost.feed.CalloutIcon, "Style_SniperKill")
 eq(feedRow(medalHost, "Bravo", "Sniper Headshot"), nil)
 assert(feedRow(medalHost, "Bravo", "Charlie"), "the kill line")
 local medalWire = medalHost.remote.sent[#medalHost.remote.sent]
@@ -1148,6 +1183,27 @@ assert(not medalWire:find("[|;]headshot_kill,"), "the hidden headshot stays home
 local medalJoiner = runHUD("slayer", true)
 hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,0,0,0,")
 assert(feedRow(medalJoiner, "Charlie", "Double Kill"), "the relayed Double Kill")
+medalImage(medalJoiner.feed["FeedGlyph" .. feedRow(medalJoiner, "Charlie", "Double Kill")], "Kills_DoubleKill")
+assert(medalJoiner.feed.Callout.visibility ~= 3, "another player's medal stays in the feed")
+
+-- Missing stock art keeps the old tinted symbol. A missing symbol as
+-- well closes both image slots without losing text or the award.
+for _, noGlyphs in ipairs({ false, true }) do
+    local h = runHUD("slayer", nil, nil, nil, nil, { noMedals = true, noGlyphs = noGlyphs })
+    h.incident("multikill_x2", 1, 0, 0)
+    local slot = "FeedGlyph" .. assert(feedRow(h, "Bravo", "Double Kill"))
+    eq(h.feed.CalloutTitle.text, "DOUBLE KILL")
+    eq(h.feed.CalloutIconBox.visibility, noGlyphs and 1 or 3)
+    eq(h.feed[slot .. "Box"].visibility, noGlyphs and 1 or 3)
+    if not noGlyphs then
+        for _, image in ipairs({ h.feed[slot], h.feed.CalloutIcon }) do
+            assert(image.brush.path:find("T_MJHud_Medal", 1, true))
+            eq(image.tint.G, h.feed.CalloutTitle.tint.SpecifiedColor.G)
+        end
+    end
+    h.incident("round_over", -1, -1, 0)
+    assert(h.written():find("multikill_x2=1", 1, true))
+end
 
 -- One rocket earns several tiers. The DLL returns the best one first.
 -- Keep the other player's line and the spree, and credit every earned tier.
@@ -1180,15 +1236,22 @@ do
     split.burst({ { "multikill_x2", 1, 0, 0 }, { "multikill_x3", 1, 2, 0 }, { "5_in_a_row", 1, 0, 0 } })
     eq(split.feed.CalloutTitle.text, "TRIPLE KILL")
     local row = assert(feedRow(split, "Bravo", "Triple Kill"))
+    medalImage(split.feed.CalloutIcon, "Kills_TripleKill")
+    medalImage(split.feed["FeedGlyph" .. row], "Kills_TripleKill")
     split.raise("multikill_x4", 1, 0, 0)
     split.poll(0.10)
     eq(feedRow(split, "Bravo", "Overkill"), row, "upgrade the existing medal line")
     assert(not feedRow(split, "Bravo", "Triple Kill"))
     eq(split.feed.CalloutTitle.text, "OVERKILL")
+    split.raise("multikill_x2", 1, 2, 0)
+    split.poll(0.1)
+    medalImage(split.feed.CalloutIcon, "Kills_Overkill")
+    medalImage(split.feed["FeedGlyph" .. row], "Kills_Overkill")
     split.poll(1.6)
     eq(split.feed.CalloutTitle.text, "KILLING SPREE")
+    medalImage(split.feed.CalloutIcon, "Spree_KillingSpree")
     split.incident("round_over", -1, -1, 0)
-    for rank = 2, 4 do assert(split.written():find("multikill_x" .. rank .. "=1")) end
+    for rank = 2, 4 do assert(split.written():find("multikill_x" .. rank .. (rank == 2 and "=2" or "=1"))) end
 end
 
 -- The last rocket landed just before the poll. No 50 ms wait remains
@@ -1353,6 +1416,142 @@ eq(Icons.forKill(DT .. "WarthogDriver", 3).glyph, "Splatter"); eq(Icons.forKill(
 eq(Icons.forKill(DT .. "MagnumPistol", 2).glyph, "Assassination")
 eq(Icons.forKill(DT .. "Invalid", nil).glyph, "Skull")
 print("Multiplayer UI: the feed's model and icon choices")
+
+-- Check the installed texture paths against both independent inventories.
+-- The columns up to the texture contain only identifiers and flag names.
+do
+    local textures, keys, ff = {}, {}, {}
+    local catalogue = FakeMedals.catalogue()
+    for line in io.lines("hub/public/firefight/cu5/hud-lookup.csv") do
+        local key, asset = line:match("^medal,([%w_]+),[^,]*,([%w_]+)")
+        if key then textures[key] = asset end
+    end
+    for line in io.lines("docs/re/medals.md") do
+        local name, key = line:match("| `([%w_]+)` | `([%w_]+)`")
+        if catalogue[name] then keys[name] = key end
+    end
+    for line in io.lines("hub/public/firefight/cu5/incidents.csv") do
+        local name, key, asset = line:match("^[^,]+,%d+,([%w_]+),%d+,[^,]*,[^,]*,[^,]*,([%w_]+),([%w_]+),")
+        if name then
+            eq(keys[name] or key, key, name)
+            eq(textures[key], asset, name)
+            keys[name], ff[name] = key, true
+        end
+    end
+    for name in pairs(catalogue) do assert(keys[name], "missing medal key: " .. name) end
+    local m = runHUD("slayer")
+    local icons, fallbacks, firefight, paths = 0, 0, 0, {}
+    for name, key in pairs(keys) do
+        local path, asset = Icons.medalPath(name), textures[key]
+        m.hooks.mjolnir_medal_demo(nil, { name })
+        m.poll(0.1)
+        eq(m.feed.Callout.visibility, 3, name)
+        if catalogue[name] then eq(m.feed.CalloutTitle.text, string.upper(catalogue[name].title)) end
+        if not asset or asset == "T_Medals_Undefined" then
+            assert(name == "vip_kill" or name == "inf_last_man" or name == "infection_survive")
+            eq(path, nil, name)
+            assert(m.feed.CalloutIcon.brush.path:find("T_MJHud_" .. catalogue[name].glyph, 1, true))
+            fallbacks = fallbacks + 1
+        else
+            eq(path, "/Game/UI/Hud/Medals/Textures/" .. asset, name)
+            medalImage(m.feed.CalloutIcon, asset:sub(10))
+            if ff[name] then firefight = firefight + 1 end
+            if not paths[path] then paths[path] = true end
+            icons = icons + 1
+        end
+        m.poll(2.6)
+    end
+    local unique = 0
+    for _ in pairs(paths) do unique = unique + 1 end
+    eq(icons, 109); eq(unique, 100); eq(fallbacks, 3); eq(firefight, 77)
+    eq(Icons.medalPath("/Game/Unrelated"), nil)
+    m.hooks.mjolnir_medal_demo(nil, { "/Game/Unrelated" })
+    m.poll(0.1)
+    assert(m.feed.Callout.visibility ~= 3)
+    m.hooks.mjolnir_medal_demo()
+    m.poll(0.1)
+    medalImage(m.feed.CalloutIcon, "Kills_Overkill")
+    assert(feedHas(m, "You", "Overkill"))
+    m.incident("round_over", -1, -1)
+    assert(not m.written():find("multikill_x", 1, true), "preview does not count")
+    for _, msg in ipairs(m.remote.sent) do assert(not msg:find("multikill_x", 1, true)) end
+    print("Multiplayer UI: 112 medal previews including all 77 Firefight mappings and three fallbacks")
+end
+
+-- A reclaimed object must be loaded again. When the stock brush fails,
+-- reuse the original tint and symbol, then clear the tint on the next medal.
+do
+    local m = runHUD("slayer")
+    m.hooks.mjolnir_feed_demo()
+    m.poll(1.1)
+    local image = m.feed.CalloutIcon
+    medalImage(image, "Kills_DoubleKill")
+    local first = image.brush
+    local small = m.feed["FeedGlyph" .. assert(feedRow(m, "Bravo", "Double Kill"))]
+    eq(first, small.brush, "one cached texture for both sizes")
+    first.IsValid = function() return false end
+    m.poll(15)
+    m.poll(3)
+    m.hooks.mjolnir_medal_demo(nil, { "multikill_x2" })
+    m.poll(0.1)
+    medalImage(image, "Kills_DoubleKill")
+    assert(first ~= image.brush)
+    local setter = image.SetBrushFromTexture
+    image.SetBrushFromTexture = function(self, tex)
+        if tex.path:find("T_Medals_", 1, true) then error("brush unavailable") end
+        setter(self, tex)
+    end
+    m.poll(3)
+    m.hooks.mjolnir_medal_demo(nil, { "5_in_a_row" })
+    m.poll(0.1)
+    eq(m.feed.CalloutTitle.text, "KILLING SPREE")
+    assert(image.brush.path:find("T_MJHud_Spree", 1, true))
+    eq(image.tint.G, m.feed.CalloutTitle.tint.SpecifiedColor.G)
+    m.poll(3)
+    image.SetBrushFromTexture = setter
+    m.hooks.mjolnir_medal_demo(nil, { "hero" })
+    m.poll(0.1)
+    medalImage(image, "Style_Hero")
+end
+
+-- Cold medal requests can finish out of order as the same title and
+-- feed row move from Double to Triple. Never flash a stale badge.
+do
+    local ui = { noMedals = true, stream = {} }
+    local m = runHUD("slayer", nil, nil, nil, nil, ui)
+    m.raise("multikill_x2", 1, 0, 0)
+    m.poll(0.1)
+    local row = "FeedGlyph" .. assert(feedRow(m, "Bravo", "Double Kill"))
+    local f = m.feed
+    eq(#ui.stream, 2)
+    eq(f.CalloutIconBox.visibility, 1); eq(f[row .. "Box"].visibility, 1)
+    m.raise("multikill_x3", 1, 0, 0)
+    m.poll(0.1)
+    eq(f.CalloutTitle.text, "TRIPLE KILL")
+    eq(#ui.stream, 4)
+    local function finish(i, name)
+        local request = ui.stream[i]
+        assert(request.path:find("T_Medals_Kills_" .. name, 1, true))
+        local texture = { path = request.path, IsValid = function() return true end,
+            GetFullName = function() return "Texture2D " .. request.path end }
+        request.image.Brush.ResourceObject, request.image.brush = texture, texture
+    end
+    finish(1, "DoubleKill"); finish(2, "DoubleKill")
+    m.poll(0.1)
+    eq(f.CalloutIconBox.visibility, 1); eq(f[row .. "Box"].visibility, 1)
+    finish(3, "TripleKill"); finish(4, "TripleKill")
+    m.poll(0.1)
+    eq(f.CalloutIconBox.visibility, 3); eq(f[row .. "Box"].visibility, 3)
+    medalImage(f.CalloutIcon, "Kills_TripleKill"); medalImage(f[row], "Kills_TripleKill")
+    m.poll(4)
+    m.hooks.mjolnir_medal_demo(nil, { "hero" })
+    m.poll(0.1)
+    eq(f.CalloutIconBox.visibility, 1)
+    m.poll(0.7)
+    eq(f.CalloutTitle.text, "HERO"); eq(f.CalloutIconBox.visibility, 3)
+    assert(f.CalloutIcon.brush.path:find("T_MJHud_", 1, true))
+    assert(not ui.blockedMedal, "a cold medal must not block the game thread")
+end
 
 -- A fireteam client shows the same standings and writes its own results,
 -- but only the host travels.
@@ -1762,7 +1961,7 @@ local function labels(list)
     for _, i in ipairs(list) do out[#out + 1] = i.label end
     return table.concat(out, ",")
 end
-eq(labels(Commands.suggest("/", false)), "/help,/players,/bench,/sounds,/suicide")
+eq(labels(Commands.suggest("/", false)), "/help,/players,/pve [grouped|all|check|save|off],/bench,/sounds,/suicide")
 eq(labels(Commands.suggest("/k", true)), "/kick <player>")
 eq(Commands.suggest("/k", true)[1].complete, "/kick ")
 eq(labels(Commands.suggest("/k", false)), "") -- host commands are not offered to clients
@@ -1825,8 +2024,8 @@ eq(pub.public, true); eq(pub.answer, "")
 eq(runAs({ here = true, index = 0 }, "/private").public, false)
 eq(runAs({ here = false, index = 2 }, "/public").answer, "/public is for the host.")
 eq(runAs({ here = false, index = 2 }, "/public").public, nil)
-eq(labels(Commands.suggest("/p", true)), "/players,/public,/private")
-eq(labels(Commands.suggest("/p", false)), "/players")
+eq(labels(Commands.suggest("/p", true)), "/players,/pve [grouped|all|check|save|off],/public,/private")
+eq(labels(Commands.suggest("/p", false)), "/players,/pve [grouped|all|check|save|off]")
 -- /bench runs where it is typed, for anyone, host or not.
 local benched = runAs({ here = false, index = 2 }, "/bench")
 assert(benched.benched); eq(benched.answer, "Benching.")
@@ -1891,6 +2090,447 @@ cmdClient.binds.RETURN()
 eq(cmdClient.asked[#cmdClient.asked], "MJOLNIR|cmd|/suicide") -- not sent: host only
 cmdClient.poll()
 eq(cw2.ChatText9.text, "/kick is for the host.")
+
+-- Keep the in-game diagnostic window aligned with the saved-report reader.
+do
+    local pve = dofile("mods/MJOLNIRHud/Scripts/pve.lua")
+    pve.init(dofile("mods/MJOLNIRHud/Scripts/hudicons.lua"))
+    local function event(name)
+        return { name = name, at = 123.456, cause = 0, effect = -1, damage = DT .. "AssaultRifle" }
+    end
+    local function burst(skip)
+        local rows = { event("kill") }
+        for _ = 1, skip or 0 do rows[#rows + 1] = event("multikill_x2") end
+        for _, name in ipairs({ "kill_grunt", "kill_infantry_comm", "kill_enemy_infantry" }) do
+            rows[#rows + 1] = event(name)
+        end
+        return rows
+    end
+    local rows = burst(7)
+    rows[11].at = rows[1].at + 0.01
+    eq(pve.signal(rows, 1), "grunt")
+    rows[11].at = rows[1].at + 0.011
+    eq(pve.signal(rows, 1), nil)
+    eq(pve.signal(burst(8), 1), nil)
+    for _, boundary in ipairs({ "kill", "death", "kill_betrayal", "suicide", "player_spawn", "game_over", "round_over" }) do
+        rows = burst(1)
+        rows[2].name = boundary
+        eq(pve.signal(rows, 1), nil, boundary)
+    end
+    for field, value in pairs({ cause = 1, effect = 1, at = 123, modifier = 1, relayed = true, damage = DT .. "Melee" }) do
+        rows = burst()
+        rows[2][field] = value
+        eq(pve.signal(rows, 1), nil, field)
+    end
+    rows = burst()
+    rows[5] = event("kill_elite")
+    eq(pve.signal(rows, 1), nil, "conflicting marker")
+    rows[5].relayed = true
+    eq(pve.signal(rows, 1), "grunt")
+    for _, r in ipairs(rows) do r.damage = DT .. "Invalid" end
+    eq(pve.signal(rows, 1), nil)
+end
+
+-- Personal AI observations go through the actual hook, seat resolution,
+-- relay, grace period, rows and chat. No game or installed mod required.
+do
+    local function ai(family, address, datum, controlled)
+        local unit = { IsValid = function() return true end,
+            IsControlledByAnyPlayer = function() return controlled == true end }
+        local sync = { IsValid = function() return true end, BlamObjectIndex = datum }
+        return { IsValid = function() return true end, GetAddress = function() return address end,
+            GetClass = function() return { GetFName = function() return { ToString = function()
+                return "BP_" .. family .. "BipedActor_C"
+            end } end } end, GetComponentByClass = function(_, cls) return cls.sync and sync or unit end }
+    end
+    local function command(h, arg, first)
+        if first then agreeFirst(h, h.binds.T) else h.wait(0.3); h.binds.T(); h.wait(0.3) end
+        local w = chatWidget(h)
+        w.ChatInput.text = "/pve" .. arg
+        h.binds.RETURN()
+        h.poll(0.1)
+        return w.ChatText9.text
+    end
+    local function shot(victim, modifier)
+        return { victim = victim, damage = DT .. "SniperRifle", modifier = modifier or 1 }
+    end
+
+    -- Each replay records a separate match. Verify its real ID before
+    -- comparing the rest of the results and the entire relay byte for byte.
+    local function finishReplay(h)
+        local id = h.file("^match_current%.txt$")
+        assert(id and #id == 32 and id:match("^%x+$"), "expected a recorded match")
+        h.incident("round_over", -1, -1)
+        local result, count = h.written():gsub("^(match\t[^\n]*\t)" .. id .. "\n", "%1<match id>\n", 1)
+        eq(count, 1, "results include the current match ID")
+        return result, table.concat(h.remote.sent, "\n")
+    end
+
+    -- A personal medal never changes the host's settled medals or fan-out.
+    -- In recordings a headshot precedes Kill and the sniper award follows.
+    local function medals(mode)
+        local m = runHUD("slayer", false, nil, nil, nil, { pve = mode })
+        for _ = 1, 4 do m.poll() end
+        m.burst({
+            { "headshot_kill", 1, -1, 0, shot() },
+            { "headshot_comm", 1, -1, 0, shot() },
+            { "Kill", 1, -1, 0, shot(ai("Elite", 400)) },
+            { "multikill_x2", 1, -1, 0, shot() },
+            { "sniper_headshot_kill", 1, -1, 0, shot() },
+            { "sniper_headshot_kill", 1, -1, 0, shot() },
+            { "Kill", 1, -1, 0, shot(ai("Elite", 401)) },
+            { "multikill_x3", 1, -1, 0, shot() },
+            { "survival_10_in_a_row", 1, -1, 0, shot() },
+            { "10_in_a_row", 1, -1, 0, shot() },
+        })
+        assert(not feedHas(m, "You", "Double Kill"))
+        assert(not feedHas(m, "You", "Killing Frenzy"))
+        if mode == "off" then
+            assert(not feedHas(m, "You") and m.feed.Callout.visibility ~= 3)
+        else
+            assert(feedHas(m, "You", mode == "grouped" and "Elite x2" or "Elite"))
+            local row = assert(feedRow(m, "You", "Triple Kill"))
+            eq(m.feed.CalloutTitle.text, "TRIPLE KILL")
+            medalImage(m.feed.CalloutIcon, "Kills_TripleKill")
+            medalImage(m.feed["FeedGlyph" .. row], "Kills_TripleKill")
+            assert(feedHas(m, "You", "Killing Spree"))
+        end
+        m.poll(1.6)
+        if mode ~= "off" then
+            eq(m.feed.CalloutTitle.text, "KILLING SPREE")
+            medalImage(m.feed.CalloutIcon, "Spree_KillingSpree")
+        end
+        m.poll(1.6)
+        if mode ~= "off" then
+            eq(m.feed.CalloutTitle.text, "SNIPER HEADSHOT")
+            medalImage(m.feed.CalloutIcon, "Style_SniperKill")
+        end
+        m.poll(3)
+        assert(m.feed.Callout.visibility ~= 3, "no duplicate or plain headshot")
+        local result, relay = finishReplay(m)
+        assert(not result:find("multikill_x", 1, true))
+        assert(not result:find("sniper_headshot_kill", 1, true))
+        return result, relay
+    end
+    do
+        local baseline, messages = medals("off")
+        for _, mode in ipairs({ "all", "grouped" }) do
+            local result, relay = medals(mode)
+            eq(result, baseline, "personal medals leave the results alone")
+            eq(relay, messages, "personal medals stay on this machine")
+        end
+    end
+
+    do
+        local m = runHUD("slayer", false, nil, nil, nil, { pve = "all" })
+        for _ = 1, 4 do m.poll() end
+        m.burst({ { "Kill", 1, -1, 0, shot(ai("Grunt", 405)) },
+            { "multikill_x2", 1, -1, 0, shot() }, { "multikill_x4", 1, 2, 0, shot() } })
+        assert(feedHas(m, "You", "Double Kill") and feedHas(m, "Bravo", "Overkill"))
+        m.raise("Kill", 1, -1, 0, shot(ai("Grunt", 406)))
+        m.raise("multikill_x3", 1, -1, 0, shot())
+        m.poll(0.1)
+        assert(not feedHas(m, "You", "Double Kill"))
+        assert(feedHas(m, "You", "Triple Kill") and feedHas(m, "Bravo", "Overkill"))
+        m.poll(1.5)
+        eq(m.feed.CalloutTitle.text, "TRIPLE KILL")
+        medalImage(m.feed.CalloutIcon, "Kills_TripleKill")
+        m.incident("round_over", -1, -1)
+        assert(m.written():find("medals\tmultikill_x4=1\n", 1, true))
+    end
+
+    do
+        local m = runHUD("slayer", false, nil, nil, nil, { pve = "grouped" })
+        for _ = 1, 4 do m.poll() end
+        local function confirmNone()
+            m.poll(0.1)
+            assert(m.feed.Callout.visibility ~= 3, "unconfirmed award")
+        end
+        m.raise("headshot_kill", 1, -1, 0, shot())
+        m.raise("Kill", 1, -1, 0, shot())
+        m.raise("multikill_x2", 1, -1, 0, shot())
+        confirmNone()
+        local body = ai("Hunter", 410)
+        m.raise("Kill", 1, -1, 0, shot(body))
+        m.raise("multikill_x2", 0, -1, 0, shot()) -- wrong earner
+        m.raise("sniper_headshot_kill", 1, -1, 0, shot(nil, 0)) -- wrong modifier
+        m.raise("multikill_x2", 1, -1, 0, { damage = DT .. "Shotgun", modifier = 1 })
+        m.wait(0.011)
+        m.raise("sniper_headshot_kill", 1, -1, 0, shot()) -- missed the window
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(body)) -- same life
+        m.raise("sniper_headshot_kill", 1, -1, 0, shot())
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 411)))
+        m.raise("Kill", 1, -1, 0, shot(ai("Grunt", 412, 800, true)))
+        m.raise("multikill_x3", 1, -1, 0, shot())
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 413)))
+        m.raise("player_spawn", 1, -1, 0)
+        m.raise("multikill_x4", 1, -1, 0, shot())
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 414)))
+        for _ = 1, 10 do m.raise("hint", 1, -1, 0) end
+        m.raise("multikill_x5", 1, -1, 0, shot())
+        confirmNone()
+        -- One address recycled for two distinct object generations.
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 416, 900)))
+        m.raise("headshot_kill", 1, -1, 0, shot(ai("Elite", 416, 901)))
+        confirmNone()
+        -- Two references to the same simulation life.
+        m.burst({ { "melee_kill", 1, -1, 0, shot(ai("Elite", 417, 902), 2) },
+            { "assassination_kill", 1, -1, 0, shot(ai("Elite", 418, 902), 2) },
+            { "Kill", 1, -1, 0, shot(ai("Elite", 419, 902), 2) } })
+        eq(m.feed.CalloutTitle.text, "BEAT DOWN")
+        m.poll(1.6)
+        eq(m.feed.CalloutTitle.text, "BEAT DOWN")
+        m.poll(1.1)
+        assert(m.feed.Callout.visibility ~= 3)
+        m.burst({ { "Kill", 1, -1, 0, shot(ai("Elite", 415)) }, { "sniper_5x", 1, -1, 0, shot() },
+            { "beamrifle_5x", 1, -1, 0, shot() } })
+        assert(not feedHas(m, "You", "Sniper Spree"))
+        eq(m.feed.CalloutTitle.text, "BEAM RIFLE SPREE")
+        medalImage(m.feed.CalloutIcon, "Style_BeamRifle")
+        m.poll(3)
+        m.incident("hero", 0, -1, 0)
+        assert(m.feed.Callout.visibility ~= 3)
+        m.incident("hero", 1, -1, 0)
+        eq(m.feed.CalloutTitle.text, "HERO")
+        medalImage(m.feed.CalloutIcon, "Style_Hero")
+    end
+    print("Multiplayer UI: local AI medals, boundaries, suppression and independent multikills")
+
+    local h = runHUD("slayer")
+    for _ = 1, 4 do h.poll() end
+    local grunt = ai("Grunt", 10, 30)
+    h.incident("Kill", 1, -1, 0, shot(grunt))
+    assert(not feedHas(h, "You"), "off by default")
+    assert(command(h, " grouped", true):find("0 kills", 1, true))
+    local beforeCount = #h.remote.sent
+    -- A remote command cannot turn the host's feature off or read its summary.
+    say(h, h.remote, "MJOLNIR|cmd|/pve off")
+    say(h, h.remote, "MJOLNIR|cmd|/pve")
+    say(h, h.remote, "MJOLNIR|cmd|/pve check")
+    say(h, h.remote, "MJOLNIR|cmd|/pve save")
+    h.poll(0.1)
+    eq(#h.remote.sent, beforeCount)
+    eq(h.file("pve_check%.json"), nil)
+    h.raise("Kill", 1, -1, 0, shot(grunt))
+    h.raise("Kill", 1, -1, 0, shot(grunt)) -- same life
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 10))) -- same life, datum no longer available
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 10, 31))) -- reused address
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 11))) -- no datum
+    grunt.GetClass = function() error("actor accessed after capture") end
+    h.poll(0.1)
+    local f = assert(feedRow(h, "You", "Grunt x3"), "grouped all distinct victims")
+    assert(h.feed["FeedTailAvatar" .. f].brush.path:find("T_UnitType_Grunt1", 1, true))
+    eq(h.feed["FeedMod" .. f .. "Box"].visibility, 3)
+    eq(h.feed["FeedWeapon" .. f .. "Box"].visibility, 3)
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 14), 0)) -- modifier differs
+    h.raise("Kill", 1, -1, 0, shot(ai("Elite", 15, 45, true))) -- human
+    h.raise("Kill", 1, -1, 0, shot(ai("Unknown", 55)))
+    h.raise("Kill", 1, -1, 0, shot({ IsValid = function() return false end }))
+    h.raise("Kill", 0, -1, 0, shot(ai("Elite", 15))) -- somebody else
+    h.raise("Kill", 1, -1, 0, shot(nil))
+    h.raise("Kill", 1, -1, 0, shot(grunt)) -- failed actor read
+    h.poll(0.1)
+    assert(feedHas(h, "You", "Grunt") and not feedHas(h, "You", "Elite"))
+    eq(command(h, ""), "Most frequent  Grunt x4  /  Sniper Rifle x4")
+    assert(chatWidget(h).ChatText8.text:find("4 kills  /  3 headshots", 1, true))
+    command(h, " check")
+    local check = chatWidget(h)
+    assert(check.ChatText5.text:find("4 kills counted", 1, true), check.ChatText5.text)
+    assert(check.ChatText6.text:find("11 kills", 1, true), check.ChatText6.text)
+    assert(check.ChatText7.text:find("2 missing body   1 unknown type   1 player   1 read errors", 1, true), check.ChatText7.text)
+    assert(check.ChatText8.text:find("3 object IDs   3 address only   /   2 repeat kills", 1, true), check.ChatText8.text)
+    for _, msg in ipairs(h.remote.sent) do
+        assert(not msg:find("Grunt", 1, true) and not msg:find("/pve", 1, true), "personal data left the host")
+    end
+    h.incident("death", -1, 1, 0, { attacker = ai("Elite", 20), damage = DT .. "PlasmaRifle" })
+    assert(feedHas(h, "Elite", "You") and not feedHas(h, "Bravo", "died"))
+    eq(command(h, ""), "Last death to AI  Elite with Plasma Rifle")
+    h.incident("round_over", -1, -1)
+    local record = h.written()
+    assert(record:find("\nplayer\tBravo\t0\t0\t1\t", 1, true), record)
+    assert(not record:find("Grunt", 1, true) and not record:find("Elite", 1, true), record)
+    for i = 0, 2 do
+        if h.board["Name" .. i].text == "Bravo" then
+            eq(h.board["Kills" .. i].text, "0")
+            eq(h.board["Deaths" .. i].text, "1")
+        end
+    end
+
+    local g = runHUD("slayer", true)
+    for _ = 1, 4 do g.poll() end
+    command(g, " all", true)
+    for _, request in ipairs(g.asked) do assert(not request:find("/pve", 1, true)) end
+    hear(g, "MJOLNIR|feed|kill,1,-1,0,1,SniperRifle;death,-1,1,0,0,Needler")
+    assert(not feedHas(g, "You"), "a relay alone has no actor")
+    g.raise("Kill", 1, -1, 0, shot(ai("Jackal", 52)))
+    g.raise("Kill", 1, -1, 0, shot(ai("Jackal", 53)))
+    g.raise("death", -1, 1, 0, { attacker = ai("Hunter", 54), damage = DT .. "Needler" })
+    g.poll(0.1)
+    assert(feedHas(g, "You", "Jackal") and not feedHas(g, "You", "Jackal x2"))
+    g.poll(0.5)
+    assert(feedHas(g, "Hunter", "You") and not feedHas(g, "Bravo", "died"), "relay-first death")
+    local requests = #g.asked
+    assert(command(g, " save"):find("Saved local", 1, true))
+    eq(#g.asked, requests, "guest snapshot stays on this machine")
+    local guestJson = assert(g.file("pve_check%.json"))
+    local guestCheck = assert(dofile("mods/MJOLNIRHud/Scripts/ModSettings.lua").parseJson(guestJson))
+    eq(guestCheck.deaths, 1)
+    eq(guestCheck.role, "guest")
+    command(g, " off")
+    assert(command(g, " save"):find("feed off", 1, true))
+    eq(g.file("pve_check%.json"), guestJson)
+    assert(command(g, ""):find("feed off", 1, true))
+    assert(command(g, " all"):find("0 kills", 1, true))
+    for _ = 1, 65 do g.raise("unknown", -1, -1) end
+    g.poll(0.1)
+    assert(command(g, ""):find("Missed 1", 1, true))
+    hear(g, "MJOLNIR|bots|100=Ezra (bot)")
+    g.incident("Kill", 1, -1, 0, shot(ai("Brute", 67)))
+    assert(not feedHas(g, "You", "Brute"), "guest with named bots cannot resolve a -1 copy")
+    assert(command(g, ""):find("Paused.", 1, true))
+
+    local joining = runHUD("slayer", true, nil, nil, nil, { localSeat = 0, pve = "grouped" })
+    for _ = 1, 4 do joining.poll() end
+    joining.incident("Kill", 0, -1, 0, shot(ai("Grunt", 68)))
+    assert(not feedHas(joining, "You", "Grunt"))
+    assert(command(joining, "", true):find("Waiting for your player seat", 1, true))
+
+    -- The text survives a missing texture in either direction. A datum
+    -- becoming available on a repeat should not add an extra victim.
+    local plain = runHUD("slayer", false, nil, nil, nil, { noUnitIcons = true, pve = "grouped" })
+    for _ = 1, 4 do plain.poll() end
+    plain.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 72)))
+    plain.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 72, 300)))
+    plain.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 72, 301)))
+    plain.raise("death", -1, 1, 0, { attacker = ai("Hunter", 73) })
+    plain.poll(0.6)
+    local outgoing = assert(feedRow(plain, "You", "Flood Elite x2"))
+    local incoming = assert(feedRow(plain, "Hunter", "You"))
+    eq(plain.feed["FeedTailAvatar" .. outgoing .. "Box"].visibility, 1)
+    eq(plain.feed["FeedLeadAvatar" .. incoming .. "Box"].visibility, 1)
+
+    -- Distinct actors can point to one simulation object. Signed and
+    -- unsigned spellings agree. The same slot with a new salt is a new life.
+    local signals = runHUD("slayer", false, nil, nil, nil, { pve = "grouped" })
+    for _ = 1, 4 do signals.poll() end
+    signals.raise("Kill", 1, -1, 0, shot(ai("Grunt", 80, -2147483646)))
+    signals.raise("Kill", 1, -1, 0, shot(ai("Grunt", 81, 0x80000002)))
+    signals.raise("Kill", 1, -1, 0, shot(ai("Grunt", 81, 0x80010002)))
+    for _, name in ipairs({ "kill_grunt", "kill_infantry_comm", "kill_enemy_infantry" }) do
+        signals.raise(name, 1, -1, 0, shot(nil))
+    end
+    -- A valid chain without a body is diagnostic only.
+    for _, name in ipairs({ "Kill", "kill_elite", "kill_enemy_leader", "kill_leader_comm" }) do
+        signals.raise(name, 1, -1, 0, shot(nil))
+    end
+    signals.poll(0.05)
+    assert(feedHas(signals, "You", "Grunt x2"))
+    assert(not feedHas(signals, "You", "Elite"))
+    local hints = command(signals, " check", true)
+    assert(hints:find("1 Grunt   1 Elite   0 specialist   /   1 without", 1, true), hints)
+    assert(chatWidget(signals).ChatText8.text:find("1 repeat kills", 1, true))
+    -- Synthetic pairing only. The snapshot keeps the actor and the sequence
+    -- independent. The hub test reads the same exact file as its input.
+    signals.raise("Kill", 1, -1, 0, shot(ai("Hunter", 82, 32), 0))
+    signals.raise("kill_enemy_specialist", 1, -1, 0, shot(nil, 0))
+    signals.raise("kill_specialist_comm", 1, -1, 0, shot(nil, 0))
+    signals.raise("Kill", 1, -1, 0, shot(ai("Elite", 83, 33)))
+    for _, name in ipairs({ "kill_elite", "kill_enemy_leader", "kill_leader_comm" }) do
+        signals.raise(name, 1, -1, 0, shot(nil))
+    end
+    signals.poll(0.05)
+    eq(signals.file("pve_check%.json"), nil)
+    assert(command(signals, " save"):find("Saved local", 1, true))
+    local snapshot = assert(signals.file("pve_check%.json"))
+    eq(snapshot, (bytes("hub/src/app/docs/firefight/check-example.json"):gsub("\r\n", "\n")), "HUD to hub contract")
+    eq(signals.file("match_outbox%.txt"), nil)
+    command(signals, " off")
+    assert(command(signals, " check"):find("feed off", 1, true))
+    command(signals, " all")
+    assert(command(signals, " check"):find("0 Grunt   0 Elite", 1, true))
+    assert(command(signals, " save"):find("Saved local", 1, true))
+    assert(signals.file("pve_check%.json"):find('"families":[]', 1, true), "replaced with cleared totals")
+    local readonly = runHUD("slayer", false, nil, nil, nil, { pve = "all", readonly = true })
+    for _ = 1, 4 do readonly.poll() end
+    readonly.incident("Kill", 1, -1, 0, shot(ai("Elite", 44)))
+    assert(command(readonly, " save", true):find("Could not save", 1, true))
+    assert(command(readonly, ""):find("Elite x1", 1, true))
+
+    -- Compare the normal results and messages for identical matches with
+    -- and without observation, including a registered bot with the same body.
+    local function replay(mode)
+        local game = runHUD("slayer", false, nil, nil, nil, { pve = mode })
+        for _ = 1, 4 do game.poll() end
+        local named, alive = ai("Grunt", 102), true
+        game.bots.active = function() return true end
+        game.bots.seatOf = function(actor) if alive and actor == named then return game.bots.BASE end end
+        game.bots.died = function() alive = false end
+        game.burst({
+            { "Kill", 1, -1, 0, shot(named) },
+            { "Kill", 1, -1, 0, shot(ai("Grunt", 103)) },
+            { "Kill", 1, 2, 0, shot(nil) },
+            { "death", 1, 2, 0 },
+        })
+        eq(alive, false)
+        eq(feedHas(game, "You", "Grunt"), mode == "grouped")
+        assert(not feedHas(game, "You", "Grunt x2"))
+        game.raise("death", -1, 1, 0, { attacker = ai("Elite", 104) })
+        game.raise("Kill", 0, 1, 0, shot(nil))
+        game.poll(0.6)
+        assert(feedHas(game, "Alpha", "Bravo") and not feedHas(game, "Elite", "You"))
+        command(game, " check", true) -- advance both simulations by the same amount
+        if mode == "grouped" then
+            assert(chatWidget(game).ChatText6.text:find("1 bot events excluded", 1, true))
+        end
+        local result, relay = finishReplay(game)
+        assert(result:find("\nplayer\tBravo\t2\t2\t1\t", 1, true), result)
+        return result, relay
+    end
+    local off, offMessages = replay("off")
+    local on, onMessages = replay("grouped")
+    eq(on, off, "standings identical")
+    eq(onMessages, offMessages, "relay identical")
+    print("Multiplayer UI: local AI rows, death attribution, grouping, privacy and separate scoring")
+end
+
+-- An ordered chain can corroborate one kill. A marker, an adjacent victim
+-- or a display relay cannot stand in for that chain. The lookahead is bounded.
+do
+    local inspect = dofile("mods/MJOLNIRHud/Scripts/pve.lua")
+    inspect.init(Icons)
+    local function event(name, patch)
+        local e = { name = name, at = 1, cause = 3, effect = -1, damage = DT .. "FragGrenade", modifier = 0 }
+        for k,v in pairs(patch or {}) do e[k] = v end
+        return e
+    end
+    local function scan(patch, filler)
+        local stream = { event("kill") }
+        for _ = 1, filler or 0 do stream[#stream+1] = event("grenades_comm") end
+        stream[#stream+1] = event("kill_enemy_specialist", patch)
+        stream[#stream+1] = event("kill_specialist_comm", { at = 1.010 })
+        return inspect.signal(stream, 1)
+    end
+    eq(scan({}, 8), "specialist")
+    eq(scan({}, 9), nil)
+    for _,bad in ipairs({{cause=1}, {effect=0}, {at=1.011}, {at=0.99}, {modifier=1}, {damage=DT.."Needler"}, {relayed=true}}) do
+        eq(scan(bad), nil)
+    end
+    for _, name in ipairs({ "kill", "kill_betrayal", "player_spawn", "suicide", "death", "round_over", "game_over" }) do
+        eq(inspect.signal({event("kill"),event(name),event("kill_enemy_specialist"),event("kill_specialist_comm")},1),nil)
+    end
+    local stream = {event("kill"), event("kill_elite"), event("kill_enemy_leader"), event("kill_leader_comm"),
+        event("kill"), event("kill_grunt"), event("kill_infantry_comm"), event("kill_enemy_infantry")}
+    eq(inspect.signal(stream,1),"elite")
+    eq(inspect.signal(stream,5),"grunt")
+    stream[9] = event("kill_elite")
+    eq(inspect.signal(stream,5),nil,"conflicting markers")
+    stream[1].cause = -1
+    eq(inspect.signal(stream,1),nil,"no player cause")
+end
 print("Multiplayer UI: slash commands in a match, on the host and a client")
 
 -- The widget classes load in the main menu, once a session, one a poll, after

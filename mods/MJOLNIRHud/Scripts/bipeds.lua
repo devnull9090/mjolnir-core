@@ -37,6 +37,31 @@ Bipeds.CLASSES = {
 --- class is never unloaded.
 Bipeds.ANCESTOR = "/Script/BlamSynchronization.BlamObjectActor"
 
+local unitComponent
+function Bipeds.unitOf(actor)
+    unitComponent = unitComponent or StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent")
+    return actor:GetComponentByClass(unitComponent)
+end
+
+-- The same simulation handle the objective HUD uses (flagmark.lua).
+-- Keep both halves. A slot alone can name a later life, and the player
+-- controlling an unseated unit cannot supply its object handle.
+local syncClass
+local function readObjectIndex(actor)
+    syncClass = syncClass or StaticFindObject("/Script/BlamSynchronization.BlamObjectSynchronizationComponent")
+    if not syncClass then return nil end
+    local sync = actor:GetComponentByClass(syncClass)
+    if sync and sync:IsValid() then return sync.BlamObjectIndex end
+end
+
+function Bipeds.objectIndex(actor)
+    local ok, n = pcall(readObjectIndex, actor)
+    if ok and type(n) == "number" and n >= -2147483648 and n < 4294967295 and n ~= -1 and n % 1 == 0 then
+        return n % 4294967296
+    end
+    return nil
+end
+
 local wanted = {}
 for _, name in ipairs(Bipeds.CLASSES) do wanted[name] = true end
 

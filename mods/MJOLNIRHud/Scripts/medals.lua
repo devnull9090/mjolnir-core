@@ -8,14 +8,32 @@
 -- or a callout for the earner only. A sniper headshot's plain headshot and
 -- the like are already gone, and one kill's medals come best first.
 --
--- Without the DLL's exports (an older MJOLNIRLobby) there are no medals, and
--- the log says why once.
+-- Personal AI presentation is separate. It can reuse the DLL's labels
+-- but never submits an AI as a player, or changes the settled awards.
 
 local Medals = {}
 
 Medals.HIDDEN, Medals.CALLOUT, Medals.FEED = 0, 1, 2
 -- A medal waits this long (s) for one that hides it, arriving a moment after.
 Medals.HOLD = 0.05
+
+-- mjolnir_medal_info returns the native class and rank after visibility.
+local MULTIKILL, SPREE, SPECIAL, ROLE_SPREE, FINESSE, CIRCUMSTANCE = 0, 1, 3, 4, 5, 6
+
+-- CU5 names outside the multiplayer catalogue. These are display labels
+-- only. The incident itself must arrive, even for the numbered sprees.
+local extra = {}
+local titles = { "Killing Spree", "Killing Frenzy", "Running Riot", "Rampage",
+    "Untouchable", "Invincible", "Inconceivable", "Unfrigginbelievable" }
+for rank, n in ipairs({ 10, 20, 30, 40, 50, 100, 500, 1000 }) do
+    extra["survival_" .. n .. "_in_a_row"] = { title = titles[rank], glyph = "Spree", colour = "spree",
+        show = Medals.FEED, class = SPREE, rank = rank }
+end
+for name, title in pairs({ rocket_5x = "Rocket Spree", fuelrod_5x = "Fuel Rod Spree",
+    beamrifle_5x = "Beam Rifle Spree" }) do
+    extra[name] = { title = title, glyph = "Spree", colour = "spree", show = Medals.FEED, class = ROLE_SPREE, rank = 1 }
+end
+extra.hero = { title = "Hero", glyph = "Medal", colour = "medal", show = Medals.FEED, class = SPECIAL, rank = 1 }
 
 --- The awards in `packed` (medals_pack's lines), as
 --- { name, cause, effect, title, glyph, colour, show }.
@@ -62,15 +80,16 @@ function Medals.new(dll, loadlib, log)
         return true
     end
 
-    --- { title, glyph, colour, show } for medal incident `name`; nil for
+    --- { title, glyph, colour, show, class, rank } for medal incident `name`; nil for
     --- anything else. Asked once per name.
     function self.info(name)
         if type(name) ~= "string" then return nil end
         local cached = known[name]
         if cached ~= nil then return cached or nil end
         if not load() then return nil end
-        local ok, title, glyph, colour, show = pcall(fns.mjolnir_medal_info, name)
-        local info = ok and title and { title = title, glyph = glyph, colour = colour, show = show } or false
+        local ok, title, glyph, colour, show, class, rank = pcall(fns.mjolnir_medal_info, name)
+        local info = ok and title and { title = title, glyph = glyph, colour = colour, show = show,
+            class = class, rank = rank } or false
         known[name] = info
         return info or nil
     end
@@ -78,6 +97,19 @@ function Medals.new(dll, loadlib, log)
     --- Whether incident `name` is a medal.
     function self.known(name)
         return self.info(name) ~= nil
+    end
+
+    -- Called only for local incidents the DLL declined. Restrict the
+    -- multiplayer catalogue to kill styles, sprees and multikills.
+    function self.personalInfo(name)
+        if extra[name] then return extra[name] end
+        local info = self.info(name)
+        if not info or info.show == Medals.HIDDEN or not info.class or not info.rank then return end
+        if info.class == MULTIKILL or info.class == SPREE or info.class == FINESSE or info.class == CIRCUMSTANCE
+            or name == "first_blood" or name == "headshot_kill" or name == "supercombine_kill"
+            or name == "avenger" then return info end
+        if info.class == ROLE_SPREE and not name:match("^assist_") and not name:match("^infection_")
+            and not name:match("^zombie_") then return info end
     end
 
     --- Hands incident `inc` ({ name, cause, effect, at }) over; true when it

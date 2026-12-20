@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "name": "encounter_check",
+  "title": "Two hold areas",
+  "description": "Offline level validation example. Replace the illustrative coordinates with navigable ground on your own canvas before baking.",
+  "canvas": {
+    "scenario": "B40",
+    "origin": [100, 200, 10]
+  },
+  "multiplayer": true,
+  "variant": "slayer",
+  "blam": {
+    "single_bsp": 8,
+    "player_starts": [
+      {
+        "pos": [-2400, -1200, 0]
+      },
+      {
+        "pos": [2400, 1200, 0]
+      }
+    ],
+    "objects": [
+      {
+        "tag": "objects\\multi\\ctf\\flag_stand",
+        "group": "scenery",
+        "pos": [-2400, 0, 0],
+        "set": {
+          "multiplayer data.megalo label": "koth_hill",
+          "multiplayer data.spawn order": "0",
+          "multiplayer data.boundary shape": "cylinder",
+          "multiplayer data.boundary width or radius": "4",
+          "multiplayer data.boundary positive height": "1.5",
+          "multiplayer data.boundary negative height": "0.5"
+        }
+      },
+      {
+        "tag": "objects\\multi\\ctf\\flag_stand",
+        "group": "scenery",
+        "pos": [2400, 0, 0],
+        "set": {
+          "multiplayer data.megalo label": "koth_hill",
+          "multiplayer data.spawn order": "1",
+          "multiplayer data.boundary shape": "sphere",
+          "multiplayer data.boundary width or radius": "4"
+        }
+      }
+    ],
+    "bots": {
+      "squad": "insertion_cov_elites",
+      "count": 4,
+      "areas": 16,
+      "objectives": [
+        "koth_hill"
+      ],
+      "types": [
+        {
+          "name": "elite",
+          "character": "elite\\ai\\elite",
+          "weapon": "plasma_rifle"
+        },
+        {
+          "name": "grunt",
+          "character": "grunt\\ai\\grunt",
+          "weapon": "plasma_pistol"
+        },
+        {
+          "name": "jackal",
+          "character": "jackal\\ai\\jackal",
+          "weapon": "needler",
+          "wave_only": true
+        }
+      ],
+      "waves": {
+        "squads": 3,
+        "kinds": [
+          "grunt",
+          "jackal",
+          "elite"
+        ],
+        "distance": 6
+      }
+    }
+  },
+  "decor": []
+}

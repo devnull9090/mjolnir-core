@@ -99,6 +99,7 @@ native/include/obj/
 
 # Match history files the HUD and Lobby write at runtime (docs/match_stats.md).
 mods/MJOLNIRHud/match_*.json
+mods/MJOLNIRHud/pve_check.json
 mods/MJOLNIRHud/claim_*.json
 mods/MJOLNIRHud/match_outbox.txt
 mods/MJOLNIRHud/match_current.txt

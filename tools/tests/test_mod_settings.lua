@@ -27,6 +27,12 @@ end
 local coreCopy = readAll("mods/MJOLNIRCore/Scripts/ModSettings.lua")
 local hudCopy = readAll("mods/MJOLNIRHudColor/Scripts/ModSettings.lua")
 eq(hudCopy, coreCopy, "MJOLNIRHudColor/Scripts/ModSettings.lua matches MJOLNIRCore canonical copy")
+eq(readAll("mods/MJOLNIRHud/Scripts/ModSettings.lua"), coreCopy, "MJOLNIRHud shares the canonical settings reader")
+local feed = assert(ModSettings.parseJson(readAll("mods/MJOLNIRHud/mod.json"))).settings[1]
+eq(feed.key, "pve_feed")
+eq(feed.type, "select")
+eq(feed.default, "off")
+eq(feed.options[1].value .. "," .. feed.options[2].value .. "," .. feed.options[3].value, "off,grouped,all")
 
 -- 2. Path resolution for both Steam Win64 and Xbox WinGDK.
 eq(

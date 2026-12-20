@@ -10,6 +10,11 @@ findings in [re/ai_in_multiplayer.md](re/ai_in_multiplayer.md) and pairs with
 [Megalo and custom game engine](engine_megalo.md) and
 [AI pathfinding](engine_ai_pathfinding.md).
 
+**Version note.** The engine research below predates CU5. For the shipped
+maps and changed wave schema see [Firefight in CU5](cu5_firefight.md).
+The [AI director](firefight_ai.md) and [HUD events](firefight_hud.md)
+cover revision 1174353.
+
 | | |
 |---|---|
 | Subsystem | `c_survival_game_engine` (`0x9b1f78`, vtable `0x845388`, 112 slots), `c_game_engine_survival_variant` (`0x9d0` B, `0x2c2f710`), Survival runtime globals (`[TLS+0x38]+0x1bc`, `0x19c` B), active skulls (`0x14f7428`), `fire team` array (`TLS+0x138`), and AI placement/allegiance/team gates (`0xfd810`, `0x1c3790`, `0x5f87bf`) |
