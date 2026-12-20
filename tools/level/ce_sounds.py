@@ -333,7 +333,7 @@ def extract_events(sounds_path, out):
     print(f"{len(sounds)} sound(s), {len(events)} event(s) -> {os.path.join(out, 'sounds.json')}, events.json")
 
 
-def marker_motion(staging, entry, marker):
+def marker_motion(staging, entry, marker, instance=None):
     """How a machine's marker moves with the device position animation: the
     node it hangs on as merge_ce_scene.py draws it (device_motion: the
     node's pivot, offsets and scales at the first and last frames, the gear's
@@ -349,9 +349,14 @@ def marker_motion(staging, entry, marker):
         g, _ = load_gltf(os.path.join(staging, entry["model"]))
     except OSError:
         return None
-    want = "marker_" + marker
-    at = next((i for i, n in enumerate(g["nodes"])
-               if n.get("name") == want or str(n.get("name", "")).startswith(want + "_")), None)
+    want = "marker_" + marker.casefold()
+    names = {str(n.get("name", "")).casefold(): i for i, n in enumerate(g["nodes"])}
+    # A repeated marker can have a different parent on each instance.
+    # Only a numeric suffix denotes an instance ("lamp_top" isn't "lamp").
+    at = names.get(f"{want}_{instance}") if instance is not None else names.get(want)
+    if at is None and instance is None:
+        at = next((i for name, i in names.items()
+                   if name.startswith(want + "_") and name[len(want) + 1:].isdigit()), None)
     parent = {c: i for i, n in enumerate(g["nodes"]) for c in n.get("children", [])}
     if at is None or at not in parent:
         return None
@@ -364,6 +369,34 @@ def marker_motion(staging, entry, marker):
         return [round(v[0] / WU_TO_M, 4), round(-v[2] / WU_TO_M, 4), round(v[1] / WU_TO_M, 4)]
     return {"pivot": ce(m["pivot"]), "t0": ce(m["t0"]), "t1": ce(m["t1"]), "s0": round(m["s0"], 5),
             "s1": round(m["s1"], 5), "period": m["period"], "position": m["position"]}
+
+
+def emitter_motion(staging, entries, emitter):
+    """Match a native emitter to a placed machine and marker instance.
+
+    Compare the markers' world positions. A long arm can put a marker
+    nearer another machine's origin than its own. Older placements without
+    sound offsets fall back to their origins.
+    """
+    asset, marker = emitter.get("attached_to"), emitter.get("marker")
+    pos = emitter.get("pos")
+    if not asset or not marker or not pos:
+        return None
+    candidates = []
+    for entry in entries:
+        if entry.get("kind") != "machine" or entry.get("asset") != asset or not entry.get("pos"):
+            continue
+        offsets = [s["offset"] for s in entry.get("sounds") or [] if s.get("offset")
+                   and (s.get("marker") or "").casefold() == marker.casefold()
+                   and s.get("sound") == emitter.get("sound")]
+        r = object_rotation(*(entry.get("rot") or [0, 0, 0]))
+        for k, offset in enumerate(offsets or [[0, 0, 0]]):
+            at = [entry["pos"][i] + sum(row[j] * offset[j] for j in range(3)) for i, row in enumerate(r)]
+            candidates.append((math.dist(at, pos), entry, k if len(offsets) > 1 else None))
+    if not candidates:
+        return None
+    _, entry, instance = min(candidates, key=lambda c: c[0])
+    return marker_motion(staging, entry, marker, instance)
 
 
 def object_rotation(yaw, pitch, roll):

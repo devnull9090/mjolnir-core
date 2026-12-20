@@ -3058,13 +3058,23 @@ def _resolve_sound_stem(sounds_dir, file):
     return None
 
 
-def ambient_sounds(sounds_dir, root, to_ue):
+def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
     """The level's ambient sound, for MJOLNIRLevelLoader: the BSP's background
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
     positions, falling off over CE's distance bounds), as the SoundWaves
-    unreal/MJOLNIRMaterials/Scripts/build_ce_sounds.py imports."""
+    unreal/MJOLNIRMaterials/Scripts/build_ce_sounds.py imports. With the
+    staging and its placement entries, an emitter the native stager wrote
+    on a machine's marker moves with the machine's part (ce_sounds.py
+    emitter_motion), as ce_sounds.py's own emitters do."""
     with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
         manifest = json.load(_fh)
+    if staging and manifest.get("source") in ("halo1_classic", "halo1_mcc"):
+        from ce_sounds import emitter_motion
+        for e in manifest.get("emitters") or []:
+            if not e.get("motion"):
+                m = emitter_motion(staging, entries, e)
+                if m:
+                    e["motion"] = m
 
     def wave(file):
         stem = _resolve_sound_stem(sounds_dir, file)
@@ -5354,7 +5364,8 @@ def main():
         level["ai_encounters"] = ai_encounters
     if a.sounds:
         sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
-        level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue)
+        level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue, a.staging,
+                                                       placement.get("entries") or [])
         machine_sounds(decor, a.sounds, sound_root)
     if gear_actors:
         add_gears(level, decor, gear_actors)

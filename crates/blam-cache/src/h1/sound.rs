@@ -941,13 +941,20 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     let marker = a.slice(0x10, 32).map(cstr).unwrap_or_default();
                     let path = lp.tag_path.clone();
                     loops.entry(path.clone()).or_insert(lp);
-                    emitters.push(EmitterSpec {
-                        pos,
-                        rot,
-                        sound: path,
-                        attached_to: oe.name.clone(),
-                        marker,
-                    });
+                    // At each instance of its marker on the object's model,
+                    // as the placement's `sounds` offsets have it (Infinity's
+                    // beam loop sits on the beam flare, 6.5 wu up the beam);
+                    // at the object's origin when the model has no such marker.
+                    let model = obj.tagref(0x28).map(|md| md.datum);
+                    for (offset, _) in crate::h1::stage::attachment_transforms(map, model, &marker) {
+                        emitters.push(EmitterSpec {
+                            pos: crate::h1::cinematic::halo_offset_to_world(pos, rot, offset),
+                            rot,
+                            sound: path.clone(),
+                            attached_to: oe.name.clone(),
+                            marker: marker.clone(),
+                        });
+                    }
                 }
             }
         };
