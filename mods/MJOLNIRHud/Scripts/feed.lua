@@ -28,6 +28,11 @@ Feed.EXIT = 0.5
 Feed.FAST_EXIT = 0.18  -- the oldest, pushed out by a seventh line
 Feed.MOVE = 0.24
 Feed.FLASH = 0.8
+-- A player's death waits for a kill or suicide to explain it. A fireteam
+-- guest may hear the death locally a round trip before the host's kill.
+-- With a host ~200 ms away that passed 0.4 s and drew both lines (#486).
+Feed.DEATH_GRACE = 0.4
+Feed.DEATH_GRACE_CLIENT = 1.5
 local SLIDE_IN, SLIDE_OUT = 44, 28
 
 local WEAPON_HEIGHT = 28
