@@ -37,6 +37,12 @@ Bipeds.CLASSES = {
 --- class is never unloaded.
 Bipeds.ANCESTOR = "/Script/BlamSynchronization.BlamObjectActor"
 
+local unitComponent
+function Bipeds.unitOf(actor)
+    unitComponent = unitComponent or StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent")
+    return actor:GetComponentByClass(unitComponent)
+end
+
 local wanted = {}
 for _, name in ipairs(Bipeds.CLASSES) do wanted[name] = true end
 

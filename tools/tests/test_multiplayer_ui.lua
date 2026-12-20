@@ -157,7 +157,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
     local pc = { IsValid = function() return true end, GetWorld = function() return world end,
         IsInputKeyDown = function() return held end,
         ServerExecRPC = function(_, msg) asked[#asked + 1] = msg end,
-        PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = 1 },
+        PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.localSeat or 1 },
             GetPlayerName = function() return { ToString = function() return "Bravo" end } end } }
     local env, bots
     -- The chat's key binds (Scripts/chat.lua), by key name.
@@ -190,6 +190,13 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         dofile = function(path)
             local module = assert(loadfile((path:gsub("\\", "/")), "t", env))()
             if path:match("bots%.lua$") then bots = module end
+            if path:match("ModSettings%.lua$") and ui.pve then
+                module.load = function(id, defaults)
+                    eq(id, "MJOLNIRHud")
+                    eq(defaults.pve_feed, "off")
+                    return module.merge(defaults, { values = { pve_feed = ui.pve } })
+                end
+            end
             if path:match("variant%.lua$") and ui.minutes then module.timeLimit = function() return ui.minutes end end
             return module
         end,
@@ -267,6 +274,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             if path:find("GameplayStatics") then return { GetPlayerController = function() return pc end } end
             -- The feed's pictures: our glyphs, the game's silhouettes and
             -- icon material, its fonts.
+            if ui.noUnitIcons and path:find("/UnitTypes/", 1, true) then return nil end
             if path:find("^/Game/MJOLNIR/UI/Icons/") or path:find("^/Game/UI/Hud/") or path:find("^/Game/Fonts/") then
                 return { IsValid = function() return true end, path = path,
                     Blueprint_GetSizeX = function() return 312 end, Blueprint_GetSizeY = function() return 112 end }
@@ -318,7 +326,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             DamageReportingInfo = { Modifier = damage.modifier,
                 Type = { TagName = { ToString = function() return damage.damage or "Blam.DamageReporting.Type.Invalid" end } } },
             -- A seated bot has a biped but no player index.
-            CauseObjectActor = cause and cause >= 0 and biped(cause) or nil,
+            CauseObjectActor = damage.attacker or (cause and cause >= 0 and biped(cause) or nil),
             EffectObjectActor = damage.victim or (effect and effect >= 0 and biped(effect) or nil) } end })
     end
     local function incident(name, cause, effect, value, damage)
@@ -1762,7 +1770,7 @@ local function labels(list)
     for _, i in ipairs(list) do out[#out + 1] = i.label end
     return table.concat(out, ",")
 end
-eq(labels(Commands.suggest("/", false)), "/help,/players,/bench,/sounds,/suicide")
+eq(labels(Commands.suggest("/", false)), "/help,/players,/pve [grouped|all|off],/bench,/sounds,/suicide")
 eq(labels(Commands.suggest("/k", true)), "/kick <player>")
 eq(Commands.suggest("/k", true)[1].complete, "/kick ")
 eq(labels(Commands.suggest("/k", false)), "") -- host commands are not offered to clients
@@ -1825,8 +1833,8 @@ eq(pub.public, true); eq(pub.answer, "")
 eq(runAs({ here = true, index = 0 }, "/private").public, false)
 eq(runAs({ here = false, index = 2 }, "/public").answer, "/public is for the host.")
 eq(runAs({ here = false, index = 2 }, "/public").public, nil)
-eq(labels(Commands.suggest("/p", true)), "/players,/public,/private")
-eq(labels(Commands.suggest("/p", false)), "/players")
+eq(labels(Commands.suggest("/p", true)), "/players,/pve [grouped|all|off],/public,/private")
+eq(labels(Commands.suggest("/p", false)), "/players,/pve [grouped|all|off]")
 -- /bench runs where it is typed, for anyone, host or not.
 local benched = runAs({ here = false, index = 2 }, "/bench")
 assert(benched.benched); eq(benched.answer, "Benching.")
@@ -1891,6 +1899,158 @@ cmdClient.binds.RETURN()
 eq(cmdClient.asked[#cmdClient.asked], "MJOLNIR|cmd|/suicide") -- not sent: host only
 cmdClient.poll()
 eq(cw2.ChatText9.text, "/kick is for the host.")
+
+-- Personal AI observations go through the actual hook, seat resolution,
+-- relay, grace period, rows and chat. No game or installed mod required.
+do
+    local function ai(family, address, datum, controlled)
+        local unit = { IsValid = function() return true end,
+            IsControlledByAnyPlayer = function() return controlled == true end,
+            GetObjectDatumIndex = function() return datum end }
+        return { IsValid = function() return true end, GetAddress = function() return address end,
+            GetClass = function() return { GetFName = function() return { ToString = function()
+                return "BP_" .. family .. "BipedActor_C"
+            end } end } end, GetComponentByClass = function() return unit end }
+    end
+    local function command(h, arg, first)
+        if first then agreeFirst(h, h.binds.T) else h.wait(0.3); h.binds.T(); h.wait(0.3) end
+        local w = chatWidget(h)
+        w.ChatInput.text = "/pve" .. arg
+        h.binds.RETURN()
+        h.poll(0.1)
+        return w.ChatText9.text
+    end
+    local function shot(victim, modifier)
+        return { victim = victim, damage = DT .. "SniperRifle", modifier = modifier or 1 }
+    end
+    local h = runHUD("slayer")
+    for _ = 1, 4 do h.poll() end
+    local grunt = ai("Grunt", 10, 30)
+    h.incident("Kill", 1, -1, 0, shot(grunt))
+    assert(not feedHas(h, "You"), "off by default")
+    assert(command(h, " grouped", true):find("0 kills", 1, true))
+    local beforeCount = #h.remote.sent
+    -- A remote command cannot turn the host's feature off or read its summary.
+    say(h, h.remote, "MJOLNIR|cmd|/pve off")
+    say(h, h.remote, "MJOLNIR|cmd|/pve")
+    h.poll(0.1)
+    eq(#h.remote.sent, beforeCount)
+    h.raise("Kill", 1, -1, 0, shot(grunt))
+    h.raise("Kill", 1, -1, 0, shot(grunt)) -- same life
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 10))) -- same life, datum no longer available
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 10, 31))) -- reused address
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 11))) -- no datum
+    grunt.GetClass = function() error("actor accessed after capture") end
+    h.poll(0.1)
+    local f = assert(feedRow(h, "You", "Grunt x3"), "grouped all distinct victims")
+    assert(h.feed["FeedTailAvatar" .. f].brush.path:find("T_UnitType_Grunt1", 1, true))
+    eq(h.feed["FeedMod" .. f .. "Box"].visibility, 3)
+    eq(h.feed["FeedWeapon" .. f .. "Box"].visibility, 3)
+    h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 14), 0)) -- modifier differs
+    h.raise("Kill", 1, -1, 0, shot(ai("Elite", 15, 45, true))) -- human
+    h.raise("Kill", 1, -1, 0, shot(ai("Unknown", 55)))
+    h.raise("Kill", 1, -1, 0, shot({ IsValid = function() return false end }))
+    h.raise("Kill", 0, -1, 0, shot(ai("Elite", 15))) -- somebody else
+    h.raise("Kill", 1, -1, 0, shot(nil))
+    h.raise("Kill", 1, -1, 0, shot(grunt)) -- failed actor read
+    h.poll(0.1)
+    assert(feedHas(h, "You", "Grunt") and not feedHas(h, "You", "Elite"))
+    eq(command(h, ""), "Most frequent  Grunt x4  /  Sniper Rifle x4")
+    assert(chatWidget(h).ChatText8.text:find("4 kills  /  3 headshots", 1, true))
+    for _, msg in ipairs(h.remote.sent) do
+        assert(not msg:find("Grunt", 1, true) and not msg:find("/pve", 1, true), "personal data left the host")
+    end
+    h.incident("death", -1, 1, 0, { attacker = ai("Elite", 20), damage = DT .. "PlasmaRifle" })
+    assert(feedHas(h, "Elite", "You") and not feedHas(h, "Bravo", "died"))
+    eq(command(h, ""), "Last death to AI  Elite with Plasma Rifle")
+    h.incident("round_over", -1, -1)
+    local record = h.written()
+    assert(record:find("\nplayer\tBravo\t0\t0\t1\t", 1, true), record)
+    assert(not record:find("Grunt", 1, true) and not record:find("Elite", 1, true), record)
+    for i = 0, 2 do
+        if h.board["Name" .. i].text == "Bravo" then
+            eq(h.board["Kills" .. i].text, "0")
+            eq(h.board["Deaths" .. i].text, "1")
+        end
+    end
+
+    local g = runHUD("slayer", true)
+    for _ = 1, 4 do g.poll() end
+    command(g, " all", true)
+    for _, request in ipairs(g.asked) do assert(not request:find("/pve", 1, true)) end
+    hear(g, "MJOLNIR|feed|kill,1,-1,0,1,SniperRifle;death,-1,1,0,0,Needler")
+    assert(not feedHas(g, "You"), "a relay alone has no actor")
+    g.raise("Kill", 1, -1, 0, shot(ai("Jackal", 52)))
+    g.raise("Kill", 1, -1, 0, shot(ai("Jackal", 53)))
+    g.raise("death", -1, 1, 0, { attacker = ai("Hunter", 54), damage = DT .. "Needler" })
+    g.poll(0.1)
+    assert(feedHas(g, "You", "Jackal") and not feedHas(g, "You", "Jackal x2"))
+    g.poll(0.5)
+    assert(feedHas(g, "Hunter", "You") and not feedHas(g, "Bravo", "died"), "relay-first death")
+    command(g, " off")
+    assert(command(g, ""):find("feed off", 1, true))
+    assert(command(g, " all"):find("0 kills", 1, true))
+    for _ = 1, 65 do g.raise("unknown", -1, -1) end
+    g.poll(0.1)
+    assert(command(g, ""):find("Missed 1", 1, true))
+    hear(g, "MJOLNIR|bots|100=Ezra (bot)")
+    g.incident("Kill", 1, -1, 0, shot(ai("Brute", 67)))
+    assert(not feedHas(g, "You", "Brute"), "guest with named bots cannot resolve a -1 copy")
+    assert(command(g, ""):find("Paused.", 1, true))
+
+    local joining = runHUD("slayer", true, nil, nil, nil, { localSeat = 0, pve = "grouped" })
+    for _ = 1, 4 do joining.poll() end
+    joining.incident("Kill", 0, -1, 0, shot(ai("Grunt", 68)))
+    assert(not feedHas(joining, "You", "Grunt"))
+    assert(command(joining, "", true):find("Waiting for your player seat", 1, true))
+
+    -- The text survives a missing texture in either direction. A datum
+    -- becoming available on a repeat should not add an extra victim.
+    local plain = runHUD("slayer", false, nil, nil, nil, { noUnitIcons = true, pve = "grouped" })
+    for _ = 1, 4 do plain.poll() end
+    plain.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 72)))
+    plain.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 72, 300)))
+    plain.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 72, 301)))
+    plain.raise("death", -1, 1, 0, { attacker = ai("Hunter", 73) })
+    plain.poll(0.6)
+    local outgoing = assert(feedRow(plain, "You", "Flood Elite x2"))
+    local incoming = assert(feedRow(plain, "Hunter", "You"))
+    eq(plain.feed["FeedTailAvatar" .. outgoing .. "Box"].visibility, 1)
+    eq(plain.feed["FeedLeadAvatar" .. incoming .. "Box"].visibility, 1)
+
+    -- Compare the normal results and messages for identical matches with
+    -- and without observation, including a registered bot with the same body.
+    local function replay(mode)
+        local game = runHUD("slayer", false, nil, nil, nil, { pve = mode })
+        for _ = 1, 4 do game.poll() end
+        local named, alive = ai("Grunt", 102), true
+        game.bots.active = function() return true end
+        game.bots.seatOf = function(actor) if alive and actor == named then return game.bots.BASE end end
+        game.bots.died = function() alive = false end
+        game.burst({
+            { "Kill", 1, -1, 0, shot(named) },
+            { "Kill", 1, -1, 0, shot(ai("Grunt", 103)) },
+            { "Kill", 1, 2, 0, shot(nil) },
+            { "death", 1, 2, 0 },
+        })
+        eq(alive, false)
+        eq(feedHas(game, "You", "Grunt"), mode == "grouped")
+        assert(not feedHas(game, "You", "Grunt x2"))
+        game.raise("death", -1, 1, 0, { attacker = ai("Elite", 104) })
+        game.raise("Kill", 0, 1, 0, shot(nil))
+        game.poll(0.6)
+        assert(feedHas(game, "Alpha", "Bravo") and not feedHas(game, "Elite", "You"))
+        game.incident("round_over", -1, -1)
+        local result = game.written()
+        assert(result:find("\nplayer\tBravo\t2\t2\t1\t", 1, true), result)
+        return result, table.concat(game.remote.sent, "\n")
+    end
+    local off, offMessages = replay("off")
+    local on, onMessages = replay("grouped")
+    eq(on, off, "standings identical")
+    eq(onMessages, offMessages, "relay identical")
+    print("Multiplayer UI: local AI rows, death attribution, grouping, privacy and separate scoring")
+end
 print("Multiplayer UI: slash commands in a match, on the host and a client")
 
 -- The widget classes load in the main menu, once a session, one a poll, after

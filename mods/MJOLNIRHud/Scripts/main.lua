@@ -41,6 +41,8 @@ local MatchLog = dofile(MOD_DIR .. "\\Scripts\\matchlog.lua")
 local HubNames = dofile(MOD_DIR .. "\\Scripts\\hubnames.lua")
 local PlayerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
 local Rows = dofile(MOD_DIR .. "\\Scripts\\feed.lua")
+local Pve = dofile(MOD_DIR .. "\\Scripts\\pve.lua")
+local Settings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
 local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
 local Icons = dofile(MOD_DIR .. "\\Scripts\\hudicons.lua")
 local Relay = dofile(MOD_DIR .. "\\Scripts\\relay.lua")
@@ -126,15 +128,6 @@ local ScoreStrip = {
         Right = { R = 1, G = 0.80, B = 0.35, A = 1 },
     },
 }
---- A death is printed on its own ("X died.") only when no kill or suicide
---- line names its victim within this long: the incidents of one death arrive
---- together, in no promised order.
-local DEATH_GRACE = 0.4
---- On a fireteam client the death can come from its own handler while the
---- kill line comes from the host's relay a round trip later: from a host
---- ~200 ms away that passed 0.4 s, and one death drew "X died" and then the
---- kill line (#486).
-local DEATH_GRACE_CLIENT = 1.5
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -173,6 +166,7 @@ local FEED = {
     spree = { R = 1.0, G = 0.56, B = 0.24, A = 1 },
     blood = { R = 0.95, G = 0.26, B = 0.24, A = 1 },
 }
+Pve.init(Icons, FEED, YOU)
 
 --------------------------------------------------------------------------------
 -- Helpers
@@ -503,13 +497,11 @@ end
 
 --- The player controlling a biped actor, or nil (MJOLNIRLevelLoader's
 --- kill_floor.lua asks the same way).
-local unitComponent
 local function controllerOf(actor)
     local index
     pcall(function()
         if not actor:IsValid() then return end
-        unitComponent = unitComponent or StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent")
-        local unit = actor:GetComponentByClass(unitComponent)
+        local unit = Bipeds.unitOf(actor)
         if not (unit and unit:IsValid() and unit:IsControlledByAnyPlayer()) then return end
         local datum = unit:GetControllingPlayerDatumIndex()
         if type(datum) == "number" and datum ~= -1 then index = math.floor(datum % 65536) end
@@ -866,7 +858,7 @@ HANDLERS.death = function(inc)
     stats(victim).deaths = stats(victim).deaths + 1
     -- Dead on the scoreboard until the next spawn (#249).
     stats(victim).dead = true
-    Match.deaths[#Match.deaths + 1] = { victim = victim, at = inc.at, damage = inc.damage }
+    Match.deaths[#Match.deaths + 1] = { victim = victim, cause = inc.cause, at = inc.at, damage = inc.damage }
     if victim == LOCAL_PLAYER then
         Match.dead = true
         Match.respawnTicks = 0
@@ -1148,7 +1140,10 @@ local function hookIncidents()
     nextIncidentTry = now() + 1
     incidentHooked = pcall(function()
         RegisterHook(INCIDENT_EVENT, function(_, incident)
-            if #Queue >= 64 then return end
+            if #Queue >= 64 then
+                if Match and Match.pve then Match.pve.dropped = Match.pve.dropped + 1 end
+                return
+            end
             pcall(function()
                 local i = incident:get()
                 local entry = {
@@ -1163,6 +1158,9 @@ local function hookIncidents()
                 pcall(function() entry.biped = i.CauseObjectActor end)
                 pcall(function() entry.victimBiped = i.EffectObjectActor end)
                 pcall(function() entry.damage = i.DamageReportingInfo.Type.TagName:ToString() end)
+                if Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
+                    pcall(Pve.capture, Match.pve, entry, LOCAL_PLAYER, Bipeds.unitOf)
+                end
                 if MatchLog.recording() then
                     pcall(function() entry.causePos = actorPosition(i.CauseObjectActor) end)
                     pcall(function() entry.effectPos = actorPosition(i.EffectObjectActor) end)
@@ -1232,6 +1230,7 @@ local function drain()
     Queue = {}
     local outgoing = {}
     local held = {}
+    local grace = Match and Match.host and Rows.DEATH_GRACE or Rows.DEATH_GRACE_CLIENT
     -- CU5 can raise Kill before multikill_xN and a spree for the same
     -- victim. Resolve the batch while its bipeds still have seats, before
     -- botIncident retires the first one. Unseated AI stay at -1 (#491).
@@ -1245,6 +1244,9 @@ local function drain()
         end
     end
     for _, inc in ipairs(queued) do
+        -- Keep local observation data out of the relay, match log and medals.
+        local observed = inc.pve
+        inc.pve = nil
         -- A client's first bot line waits (3 s at most) for the bots' names.
         local unnamed = Match and not Match.host and not Match.leaving and not Match.botsHeard and inc.relayed
             and (Bots.isBot(inc.cause) or Bots.isBot(inc.effect)) and now() - (inc.at or 0) < 3
@@ -1314,6 +1316,10 @@ local function drain()
             local ok, err = pcall(botIncident, inc)
             if not ok then Log("bots: " .. tostring(err)) end
         end
+        if observed and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
+            local ok, row = pcall(Pve.observe, Match, observed, inc, LOCAL_PLAYER, grace)
+            if ok and row then feedPush(row) elseif not ok then Log("AI feed: " .. tostring(row)) end
+        end
         ::continue::
     end
     for _, inc in ipairs(held) do Queue[#Queue + 1] = inc end
@@ -1338,7 +1344,6 @@ local function drain()
     -- Deaths no kill or suicide line explained: a fall, the guardians.
     local t = now()
     local keep = {}
-    local grace = Match.host and DEATH_GRACE or DEATH_GRACE_CLIENT
     for _, d in ipairs(Match.deaths) do
         local p = stats(d.victim)
         local explained = p.lastLine and p.lastLine >= d.at - grace
@@ -1353,7 +1358,12 @@ local function drain()
                 elseif kind == "Teleporter" then
                     glyph, words = "Telefrag", "was telefragged"
                 end
-                eventLine(d.victim, glyph, FEED.words, words)
+                if d.pve and d.victim == LOCAL_PLAYER and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
+                    and d.pve.token == Match.pve.token then
+                    feedPush(Pve.death(Match.pve, d.pve))
+                else
+                    eventLine(d.victim, glyph, FEED.words, words)
+                end
             else
                 keep[#keep + 1] = d
             end
@@ -2134,6 +2144,7 @@ local function startMatch(running, world)
         mode = modeFor(running.variant),
         players = {},
         feed = Rows.new(),
+        pve = Pve.new(Settings.load("MJOLNIRHud", { pve_feed = "off" }).pve_feed),
         anim = Anim.new(),
         recent = {},
         deaths = {},
@@ -2983,6 +2994,7 @@ Chat.init({
     hidden = function() return HudHidden end,
     bench = Bench.chat,
     setBots = setBots,
+    pve = function(arg) return Pve.command(Match, arg, LOCAL_PLAYER, presencePlayerKnown) end,
     botCount = function() return Bots.count() end,
 })
 logSafely("init", MatchLog.init, {

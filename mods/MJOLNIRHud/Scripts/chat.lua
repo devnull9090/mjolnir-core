@@ -517,7 +517,7 @@ local function systemLine(text)
 end
 
 --- What the commands may do, on this machine.
-local function commandCx(isHost)
+local function commandCx(isHost, remote)
     return {
         isHost = isHost,
         players = ctx.players,
@@ -528,6 +528,8 @@ local function commandCx(isHost)
         blam = function(line) Commands.queueBlam(line) end,
         setBots = ctx.setBots,
         botCount = ctx.botCount,
+        -- A local summary must never be changed or read by an RPC.
+        pve = not remote and ctx.pve or nil,
         -- The result comes back a minute later, as system lines.
         bench = function() return ctx.bench(function(said) for _, l in ipairs(said) do systemLine(l) end end) end,
         -- The Level Loader opens it once the box has closed.
@@ -551,7 +553,7 @@ local function hostCommand(sender, text, pc)
             who.index = seat.index
         end
     end
-    local ok, answer = pcall(Commands.run, commandCx(who.here), who, text)
+    local ok, answer = pcall(Commands.run, commandCx(who.here, pc ~= nil), who, text)
     if not ok then
         ctx.log("chat command: " .. tostring(answer))
         answer = { "That command failed." }
