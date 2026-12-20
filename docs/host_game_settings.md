@@ -157,6 +157,7 @@ Megalo script or user options; **data** = new tag data in the runtime pack;
 | Starting equipment | data + patch: the map's kit is baked into the scenario's starting profile and the loader sets the weapon and grenade traits at match start (ce_map_conversion.md, "Starting equipment") | built and verified 2026-11-28: STARTING EQUIPMENT, CUSTOM (the map's, the default) or GENERIC (CE's assault rifle, pistol and grenades on a CE map) |
 | Starting weapons | patch: `trait.primary_weapon` and `trait.secondary_weapon` on the settings line, written only for a named weapon or NONE; the loader writes them after the map's kit | built and verified 2026-11-28 (MJOLNIRLobby 0.36.0): PRIMARY WEAPON and SECONDARY WEAPON, MAP DEFAULT (the default), NONE or one of 16 weapons |
 | FF shields-only / explosives-only, Race | none without major work | |
+| Sprint (not a CE setting: CE has none) | tag: the globals tag's intrinsic equipment, taken out for the match by MJOLNIRLobby's DLL ("Sprint", below) | built and verified 2026-12-19 on Blood Gulch, host only: SPRINT, ON (the default) or OFF |
 
 ## Design
 
@@ -215,6 +216,53 @@ rules.
 
 A changed variant applies at the next match: test C0 ran straight after C1
 from the post-game vote with the new file.
+
+### Sprint
+
+Players asked for a way to play without sprint. SPRINT (PLAYERS page, ON by
+default) is the one setting that is not a variant field, because sprint is
+not a rule of the game type: it is an equipment tag
+(`objects\equipment\sprint\sprint_intrinsic`, an `eqip` whose `sprint`
+block has an element) that the globals tag gives every player. Each player
+representation there names an *intrinsic primary equipment* and an
+*intrinsic secondary equipment* (sprint and the flashlight on the Spartan's;
+the other representations name none), and a biped is handed both as it
+spawns. The key is bound to the slot, not to sprint (`IntrinsicPrimaryEquipment`,
+Left Shift).
+
+What was measured on Blood Gulch, in Unreal units a second over a straight
+run, with the sprint key held from 0.3 s in:
+
+| Match | Run | Sprint key held | A carried active camouflage |
+|---|---|---|---|
+| as shipped | 735 | 985 | works |
+| variant trait `ability_usage` = 1 (disabled) | 738 | 740 | does nothing |
+| variant trait `ability` = 255 (none) | 735 | 988 | not tried |
+| the Spartan's intrinsic primary reference taken out, from the next spawn | 738 | 738 | works |
+
+So the variant has no field that fits. "Ability usage" stops every piece of
+usable equipment, powerups included, and "ability: none" does not reach an
+intrinsic slot. Taking the reference out does exactly what was asked: the
+player spawns with no sprint equipment at all, so there is no speed, no
+sprint animation and nothing on the key, and everything else works.
+
+How it travels: SPRINT OFF adds `sprint=0` to the settings line (ON adds
+nothing, so a line from before the setting means ON). On every machine the
+loader keeps the key out of the variant's fields and, as it stages the
+match, calls MJOLNIRLobby's DLL: `mjolnir_sprint_off` for `sprint=0`,
+`mjolnir_sprint_on` for anything else, so one match's choice never outlives
+it. On the simulation thread the DLL then finds the loaded globals tag and,
+in a Megalo game, sets the handle of every intrinsic reference whose
+equipment has a sprint block to none (found by that block, not by a path or
+a slot), from the first tick the tag is there, which is before anyone
+spawns. It puts back only what it took out; a level load builds the tag
+afresh in any case. A player already alive keeps the sprint they spawned
+with, so the setting is a rule of the match, not a switch during it.
+
+Not yet checked: a joiner on a second PC (each machine clears its own tags
+from the same settings line, but which machine's tag decides a joiner's
+biped is not measured), a Halo 2 or Halo 3 map, and Theater, which stages
+no settings and so plays a sprint-off match back with sprint available.
 
 ### The round clock
 

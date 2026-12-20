@@ -3490,6 +3490,9 @@ static void teams_tick(void);
 static volatile LONG elite_capsule_armed;
 static unsigned char *elite_capsule_at;
 static void elite_capsule_tick(void);
+static volatile LONG sprint_off_wanted;
+static int sprint_cleared_count, sprint_nothing_to_clear;
+static void sprint_tick(void);
 static volatile LONG end_game_request;
 static void end_game_tick(void);
 static volatile DWORD sim_thread_id;
@@ -3550,6 +3553,20 @@ static void __fastcall hook_main_tick(void) {
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             elite_capsule_at = NULL;
             fireteam_log("bots: the elite capsule faulted (%08lx)", GetExceptionCode());
+        }
+    }
+    /* Every tick until this level's references are out (a player spawns
+       with what the tag names at that moment), then twice a second; twice a
+       second too on a build whose globals tag names no sprint. */
+    static unsigned sprint_ticks;
+    if ((sprint_off_wanted || sprint_cleared_count) &&
+        ((!sprint_cleared_count && !sprint_nothing_to_clear) || ++sprint_ticks % 30 == 0)) {
+        __try {
+            sprint_tick();
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            sprint_cleared_count = 0;
+            InterlockedExchange(&sprint_off_wanted, 0);
+            fireteam_log("sprint: faulted (%08lx); sprint stays as the game ships it", GetExceptionCode());
         }
     }
     if (InterlockedExchange(&end_game_request, 0)) {
@@ -6018,7 +6035,7 @@ static unsigned char *module_global(int scan, const char *what) {
     int hits;
     unsigned char *at = scan_get(scan, &hits);
     if (!at) {
-        fireteam_log("bots: the %s matched %d times; elites keep their height", what, hits);
+        fireteam_log("tags: the %s matched %d times; no tag of the running game is changed", what, hits);
         return NULL;
     }
     /* `op [rip+d]`, seven bytes, d at +3. */
@@ -6087,6 +6104,143 @@ static unsigned char *elite_standing_pill(unsigned char **root_out, unsigned *ta
         return pill;
     }
     return NULL;
+}
+
+/* The host's SPRINT setting (docs/host_game_settings.md, "Sprint").
+
+   Sprint is not a variant field. It is an equipment tag (one whose `sprint`
+   block has an element) that the globals tag hands every player: each
+   player representation names an intrinsic primary and secondary equipment,
+   and a biped is given those two as it spawns. A representation with no
+   reference there spawns with none, which is how the game's own other
+   representations are. So SPRINT OFF takes the reference out of the loaded
+   globals tag for the match, on every machine (MJOLNIRLevelLoader calls
+   mjolnir_sprint_off or mjolnir_sprint_on as each stages its variant from
+   the same settings line), and a player then has no sprint to start: no
+   speed, no animation, nothing on the key. The variant's "ability usage"
+   trait was the first thing tried, and it stops sprint, but with it every
+   carried overshield and active camouflage.
+
+   Which reference is sprint is read from the tags: either slot of any
+   representation whose equipment has a sprint block, by no path or name.
+   A resident reference keeps its group at +0 and holds the tag's handle
+   (salt << 16 | slot) at +12, -1 for none. Nothing is written unless the
+   globals root, the block and the equipment all read as expected, and only
+   a handle this code took out is put back. The tag is found afresh on each
+   pass, as the elite's is: a level load builds it again. */
+#define GLOBALS_PLAYER_REPRESENTATIONS 184
+#define PLAYER_REPRESENTATION_SIZE 128
+#define PLAYER_REPRESENTATION_INTRINSIC 56
+#define EQUIPMENT_SPRINT_BLOCK 884
+#define SPRINT_SLOTS 16
+static unsigned char *sprint_globals_root;
+static unsigned sprint_globals_tag;
+static struct {
+    unsigned *handle;
+    unsigned was;
+} sprint_cleared[SPRINT_SLOTS];
+
+static unsigned char *tag_entries(int *high) {
+    unsigned char *table = tag_table ? *tag_table : NULL;
+    if (!table || *(unsigned *)(table + 0x20) != 0x30 || *(unsigned *)(table + 0x28) != 0x64407440) return NULL;
+    int maximum = *(int *)(table + 0x2c);
+    *high = *(int *)(table + 0x44);
+    unsigned char *entries = *(unsigned char **)(table + 0x50);
+    if (maximum > 0x10000 || *high < 0 || *high > maximum || !entries || !*(unsigned char **)(table + 0x58)) return NULL;
+    return entries;
+}
+
+/* Whether `handle` names a loaded equipment tag with a sprint block. */
+static int tag_is_sprint_equipment(unsigned char *entries, int high, unsigned handle) {
+    int slot = (int)(handle & 0xFFFF);
+    if (handle == 0xFFFFFFFFu || slot >= high) return 0;
+    unsigned char *e = entries + (size_t)slot * 0x30;
+    /* 'eqip', as the elite's 'bipd' reads. */
+    if (*(unsigned short *)e != handle >> 16 || *(unsigned *)(e + 4) != 0x65716970u) return 0;
+    unsigned char *root = *(unsigned *)(e + 0x18) == 1 ? tag_address(*(unsigned *)(e + 0x1c)) : NULL;
+    return root && *(unsigned *)(root + EQUIPMENT_SPRINT_BLOCK) == 1;
+}
+
+static void sprint_tick(void) {
+    unsigned char *g = sim_game_globals();
+    int off = sprint_off_wanted && g && g[1] && g[0x10] == 3, high = 0;
+    if (!off && !sprint_cleared_count) return;
+    unsigned char *entries = tag_entries(&high), *used = entries ? *(unsigned char **)(*tag_table + 0x58) : NULL;
+    unsigned char *root = NULL;
+    unsigned tag = 0;
+    for (int i = 0; entries && i < high; i++) {
+        unsigned char *e = entries + (size_t)i * 0x30;
+        if (!(used[i >> 3] >> (i & 7) & 1) || *(unsigned *)(e + 4) != 0x6D617467u) continue; /* 'matg' */
+        root = *(unsigned *)(e + 0x18) == 1 ? tag_address(*(unsigned *)(e + 0x1c)) : NULL;
+        tag = (unsigned)*(unsigned short *)e << 16 | (unsigned)i;
+        break;
+    }
+    /* What was taken out went with its level; the load names sprint again. */
+    if (sprint_cleared_count && (root != sprint_globals_root || tag != sprint_globals_tag)) sprint_cleared_count = 0;
+    if (!root) return;
+    if (!off) {
+        for (int i = 0; i < sprint_cleared_count; i++)
+            if (*sprint_cleared[i].handle == 0xFFFFFFFFu) *sprint_cleared[i].handle = sprint_cleared[i].was;
+        if (sprint_cleared_count) fireteam_log("sprint: back in the globals tag (%d reference(s))", sprint_cleared_count);
+        sprint_cleared_count = 0;
+        return;
+    }
+    if (sprint_cleared_count) return;
+    unsigned *block = (unsigned *)(root + GLOBALS_PLAYER_REPRESENTATIONS);
+    unsigned char *reps = block[0] >= 1 && block[0] <= 8 ? tag_address(block[1]) : NULL;
+    if (!reps) return;
+    for (unsigned r = 0; r < block[0]; r++) {
+        for (int slot = 0; slot < 2; slot++) {
+            unsigned *ref = (unsigned *)(reps + (size_t)r * PLAYER_REPRESENTATION_SIZE + PLAYER_REPRESENTATION_INTRINSIC + slot * 16);
+            if (ref[0] != 0x65716970u || !tag_is_sprint_equipment(entries, high, ref[3])) continue;
+            if (sprint_cleared_count == SPRINT_SLOTS) break;
+            sprint_cleared[sprint_cleared_count].handle = &ref[3];
+            sprint_cleared[sprint_cleared_count++].was = ref[3];
+            ref[3] = 0xFFFFFFFFu;
+        }
+    }
+    if (sprint_cleared_count) {
+        sprint_globals_root = root;
+        sprint_globals_tag = tag;
+        fireteam_log("sprint: off for this match (%d intrinsic equipment reference(s) out of the globals tag)",
+                     sprint_cleared_count);
+    } else if (!sprint_nothing_to_clear) {
+        sprint_nothing_to_clear = 1;
+        fireteam_log("sprint: the globals tag names no sprint equipment (%u player representation(s)); nothing to turn off",
+                     block[0]);
+    }
+}
+
+static int sprint_arm(void) {
+    unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
+    if (!sim) return 0;
+    if (!tag_table) tag_table = (unsigned char **)module_global(SCAN_TAG_TABLE_STORE, "tag table's store");
+    if (!tag_segments) tag_segments = (unsigned long long *)module_global(SCAN_SEGMENT_DECODE, "segment decode");
+    return tag_table && tag_segments && install_main_tick(sim);
+}
+
+/* MJOLNIRLevelLoader, as it stages a match whose settings say `sprint=0`. */
+__declspec(dllexport) int mjolnir_sprint_off(void *L) {
+    (void)L;
+    if (!dir[0]) find_dir();
+    if (!sprint_arm()) {
+        fireteam_log("sprint: the host turned sprint off, but this build's tags cannot be reached; sprint stays");
+        return 0;
+    }
+    sprint_nothing_to_clear = 0;
+    if (!InterlockedExchange(&sprint_off_wanted, 1)) fireteam_log("sprint: the host's settings turn it off");
+    return 0;
+}
+
+/* And for every other match: what was taken out goes back at the next tick
+   (a level load has usually replaced it already). */
+__declspec(dllexport) int mjolnir_sprint_on(void *L) {
+    (void)L;
+    if (InterlockedExchange(&sprint_off_wanted, 0)) {
+        if (!dir[0]) find_dir();
+        fireteam_log("sprint: the host's settings leave it on");
+    }
+    return 0;
 }
 
 /* On the simulation thread, every 30 ticks once armed: in a Megalo game the
