@@ -114,8 +114,9 @@ def main():
     cu5 = sim_pe.FILE_HEADER.TimeDateStamp in (0x6b0f0a65, 0x6b21bb78, 0x6b21bd9a)
     stride = 0x500 if cu5 else 0x4b0
     team_index_off = 0x4f4 if cu5 else 0x4a4
-    options_off, options_stride, options_team = (0x2d0, 0xc8, 0xc0) if cu5 else (0x2e0, 0xb0, 0xa8)
-    machines_off = 0x25c if cu5 else 0x26c
+    # g is the game globals pointer. The game options begin at g + 0x10.
+    options_off, machines_off = 0x2e0, 0x26c
+    options_stride, options_team = (0xc8, 0xc0) if cu5 else (0xb0, 0xa8)
 
     result = {"players": []}
     snapshot = k.CreateToolhelp32Snapshot(4, 0)

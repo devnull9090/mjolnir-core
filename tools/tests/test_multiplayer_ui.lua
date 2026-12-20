@@ -89,7 +89,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             for _, v in ipairs({ ... }) do files[path] = files[path] .. tostring(v) end
         end, close = function() end }
     end
-    local widgets, names, teams = {}, { "Alpha", "Bravo", "Charlie" }, {}
+    local widgets, names, teams = {}, ui.names or { "Alpha", "Bravo", "Charlie" }, {}
     local classPins = {}
     local transient = { IsValid = function() return true end,
         GetFullName = function() return "Package /Engine/Transient" end }
@@ -145,7 +145,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         AuthorityGameMode = { IsValid = function() return not client end },
         GameState = { PlayerArray = { ForEach = function(_, fn)
             for i, name in ipairs(names) do
-                local ps = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = i - 1 },
+                local ps = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.indices and ui.indices[i] or i - 1 },
+                    GetAddress = function() return 1000 + i end,
                     GetPlayerName = function() return { ToString = function() return name end } end,
                     GetPawn = function() return nil end }
                 fn(i, { get = function() return ps end })
@@ -523,6 +524,69 @@ eq(ffa.feed.ScoreLeftValue.text, "1"); eq(ffa.feed.ScoreRightValue.text, "1")
 ffa.incident("Kill", 1, 2, 0) -- local player takes the lead
 eq(ffa.feed.ScoreLeftValue.text, "2"); eq(ffa.feed.ScoreRightValue.text, "2")
 eq(ffa.feed.ScoreTarget.text, "25")
+
+-- Guests can rejoin in reverse order. The simulation announces the seats
+-- while one PlayerState still has an invalid index or shares another's.
+do
+    local ui = { names = { "Alpha", "Bravo", "Charlie" }, indices = { 0, 1, 2 } }
+    local ids = "Alpha\t0000-a\tA Hub\t0\nCharlie\t0000-c\tC Hub\t0\n"
+    local h = runHUD("slayer", false, nil, "lobby-swap", ids, ui)
+    h.burst({ { "player_quit", 0, -1, 0 }, { "player_quit", 2, -1, 0 } })
+    ui.indices = { 2, 1, -1 }
+    h.burst({ { "player_rejoined", 0, -1, 0 }, { "player_rejoined", 2, -1, 0 } })
+    eq(h.board.Name0.text, "Player 1", "no previous name on an unresolved seat")
+    eq(h.board.Avatar0.visibility, 2, "no previous avatar")
+    eq(h.board.Name2.text, "A Hub", "the old player now has a new seat")
+    ui.indices[3] = 2
+    h.poll()
+    eq(h.board.Name0.text, "Player 1", "a duplicate index cannot settle another seat")
+    eq(h.board.Name2.text, "A Hub", "a second claimant cannot overwrite a settled seat")
+    ui.indices[3] = 255
+    h.poll()
+    eq(h.board.PlayerCount.text, "3 PLAYERS", "an invalid seat cannot manufacture a row")
+    ui.indices[3] = 0
+    h.poll()
+    eq(h.board.Name0.text, "C Hub", "new identity arrives")
+    assert(h.board.Avatar0.brush.file:find("av_0000%-c%.png$"), "the replacement's avatar")
+    h.incident("round_over", -1, -1, 0)
+    local record = assert(h.file("^match_%x+%.json$"))
+    assert(record:find('"index":0,"name":"Charlie"', 1, true), record)
+    assert(record:find('"index":2,"name":"Alpha"', 1, true), record)
+end
+
+do
+    local ui = { names = { "Alpha", "Bravo", "Charlie" } }
+    local h = runHUD("slayer", false, nil, nil, nil, ui)
+    h.incident("Kill", 2, 0, 0)
+    h.incident("player_quit", 2, -1, 0)
+    ui.names[3] = ""
+    h.incident("player_spawn", 2, -1, 0) -- before the join notice
+    eq(h.board.Name0.text, "Player 3", "the spawn also invalidates the old name")
+    ui.names[3] = "Charlie"
+    h.incident("player_rejoined", 2, -1, 0)
+    eq(h.board.Name0.text, "Charlie")
+    eq(h.board.Score0.text, "1", "a delayed same-player return keeps its score")
+    h.incident("player_quit", 2, -1, 0)
+    ui.names[3] = "Alpha"
+    h.incident("player_spawn", 2, -1, 0)
+    eq(h.board.Score0.text, "0", "a different player starts clean")
+    eq(h.board.PlayerCount.text, "3 PLAYERS", "names do not identify unique seats")
+end
+
+do
+    -- A returning state can still report its old seat for one poll. When
+    -- it moves, its first seat has no new PlayerState to replace its name.
+    local ui = { indices = { 0, 1, 2 } }
+    local h = runHUD("slayer", false, nil, nil, nil, ui)
+    h.burst({ { "player_quit", 0, -1, 0 }, { "player_quit", 2, -1, 0 } })
+    ui.indices[3] = -1
+    h.burst({ { "player_rejoined", 0, -1, 0 }, { "player_rejoined", 2, -1, 0 } })
+    ui.indices[1] = 2
+    h.poll()
+    eq(h.board.Name0.text, "Player 1", "a moved PlayerState vacates its previous index")
+    eq(h.board.Name2.text, "Alpha", "the new index owns that state")
+end
+
 -- The respawn countdown clears even when the final tick and the spawn never
 -- reach a fireteam client.
 ffa.incident("death", -1, 1, 0)

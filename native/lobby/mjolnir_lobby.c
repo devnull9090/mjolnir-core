@@ -33,6 +33,7 @@
 #include <tlhelp32.h>
 #include <io.h>
 #include <fcntl.h>
+#include "jip_core.h"
 
 typedef void *(__fastcall *fname_ctor_t)(void *self, const wchar_t *name, int find_type, void *unused);
 typedef void *(__fastcall *fweak_ctor_t)(void *self, const void *object);
@@ -172,9 +173,6 @@ static size_t sim_session_mv_data_off(void) { return is_cu5_sim() ? 0x30223u : 0
 static size_t sim_session_param_list_off(void) { return is_cu5_sim() ? 0x4450u : 0x40f0u; }
 static size_t sim_param_list_entries_off(void) { return is_cu5_sim() ? 0x56380u : 0x57238u; }
 static int sim_param_count(void) { return is_cu5_sim() ? 0x22 : 0x25; }
-static size_t sim_g_mach_mask_off(void) { return is_cu5_sim() ? 0x25cu : 0x26cu; }
-static size_t sim_g_mach_ids_off(void) { return is_cu5_sim() ? 0x260u : 0x270u; }
-static size_t sim_g_players_off(void) { return is_cu5_sim() ? 0x2d0u : 0x2e0u; }
 static size_t sim_g_end_flag_off(void) { return is_cu5_sim() ? 0x1e544u : 0x1ebccu; }
 static size_t sim_g_end_init_off(void) { return is_cu5_sim() ? 0x1e538u : 0x1ebc0u; }
 static size_t sim_player_stride(void) { return is_cu5_sim() ? 0x500u : 0x4b0u; }
@@ -3649,7 +3647,7 @@ static void __fastcall hook_main_tick(void) {
         int no_variant = type == 3 && !((session[mv_flag] & 1) && session[mv_val]);
         if (no_variant) *(int *)(session + mode_val) = 2;
         char queued = build_game_from_session(session);
-        if (no_variant) *(int *)(session + 0x4338) = 3;
+        if (no_variant) *(int *)(session + mode_val) = type;
         if (lowered) *(int *)(session + 0x1408) = stage;
         fireteam_log("game: game change %s%s%s", queued ? "queued" : "refused", lowered ? " (stage lowered for the call)" : "",
                      no_variant ? " (mode 2 for the call: no map variant)" : "");
@@ -4548,8 +4546,6 @@ static void hook_end_check_once(unsigned char *sim) {
     fireteam_log("game: end-of-match test %s (%d matches)", end_check_trampoline ? "hooked" : "not found", hits);
 }
 
-#include "jip_core.h"
-
 /* Join in progress, host side: put a joiner's players into the running game.
    A Blam game's machines and players come from its options at game start
    (sim 0x20f530: machine mask G+0x26c, 6-byte machine ids G+0x270 per peer,
@@ -5305,11 +5301,8 @@ static void teams_balance_once(void) {
    mask and ids, the local-machine fields cleared, then the entries. */
 static void publish_players(unsigned char *session, unsigned char *g) {
     size_t hdr = sim_session_players_hdr_off(), list = sim_session_players_list_off();
-    size_t gp = sim_g_players_off(), ms = sim_member_stride();
     size_t param_off = sim_session_players_param_off();
-    memcpy(session + hdr, g + sim_g_mach_mask_off(), 0x6a);
-    memset(session + hdr + 0x6a, 0, 0x74 - 0x6a);
-    memcpy(session + list, g + gp, 16 * ms);
+    jip_copy_players(session + hdr, session + list, g, sim_member_stride());
     session[sim_session_players_present_off()] = 1;
     session[sim_session_players_flag_off()] |= 1;
     *(unsigned long long *)(session + sim_session_players_dirty_off()) = 0;
@@ -5330,6 +5323,7 @@ static void publish_players(unsigned char *session, unsigned char *g) {
 static void list_teams_tick(void) {
     static unsigned ticks;
     if (++ticks % 30) return;
+    if (life_cycle && life_cycle[0] != 3) return;
     unsigned char *g = sim_game_globals();
     if (!g || !g[1] || g[0x10] != 3 || !sim_sessions || !*sim_sessions) return;
     unsigned char *session = NULL;
@@ -5404,8 +5398,11 @@ static void seat_reset_score(int p) {
 }
 
 static void seats_tick(void) {
+    /* The session can already describe the next round while the previous
+       game's options still exist. Never publish a handoff during travel. */
+    if (!life_cycle || life_cycle[0] != 3) return;
     unsigned char *g = sim_game_globals();
-    if (!g || !g[1] || !sim_sessions) return;
+    if (!g || !g[1] || g[0x10] != 3 || !sim_sessions || !*sim_sessions) return;
     unsigned long long instance = *(unsigned long long *)(g + 0x18);
     if (instance != seat_instance) {
         seat_instance = instance;
@@ -5445,6 +5442,13 @@ static void seats_tick(void) {
         if ((members & (1u << p)) && *(int *)(member + 0x1c) != -1) {
             unsigned long long member_id = *(unsigned long long *)(member + 4);
             if (member_id && member_id != id) {
+                /* Membership alone is not a handoff. Wait until the game
+                   has actually attached this seat to the incoming peer. */
+                int peer = *(int *)(member + 0xc);
+                unsigned char *players = sim_tls_slot(0x30);
+                unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+                unsigned char *record = data ? data + (size_t)p * sim_player_stride() : NULL;
+                if (!jip_seat_attached(*(unsigned *)(session + 0x5c), peer, record)) continue;
                 /* A different player was handed this seat's record. */
                 unsigned char team = entry[mt];
                 memcpy(entry + 0x12, member + 4, 8);

@@ -30,7 +30,61 @@ static int keeps_live(unsigned live_mask, const unsigned char *ids, unsigned nex
     return 1;
 }
 
+/* Model the seat handoffs logged just after travel on 2026-12-19. Reading
+ * options-relative offsets from the globals pointer takes the previous
+ * profile's tail for the presence byte and padding for the player ID. */
+static void test_published_roster(size_t stride, int count, unsigned false_handoffs) {
+    unsigned char globals[0x2e0 + 16 * 0xc8] = {0};
+    unsigned char header[0x74], players[16 * 0xc8 + 1];
+    unsigned char *options = globals + 0x10;
+    unsigned mask = (1u << count) - 1u;
+    memcpy(options + 0x25c, &mask, sizeof mask);
+    memset(options + 0x25c + 0x6a, 0xff, 10);
+    for (int seat = 0; seat < count; seat++) {
+        unsigned char *entry = options + 0x2d0 + seat * stride;
+        unsigned char *machine = options + 0x260 + seat * JIP_ID_BYTES;
+        set_id(options + 0x260, seat, 100u + seat, 1);
+        entry[0] = 1;
+        memcpy(entry + 0xc, machine, JIP_ID_BYTES);
+        memset(entry + 0x12, 0x40 + seat, 8);
+        if (false_handoffs & (1u << (seat + 1))) entry[stride - 0x10] = 1;
+    }
+    for (int seat = 0; seat < count; seat++) {
+        const unsigned char *entry = globals + sim_g_players_off() + seat * stride;
+        CHECK(entry[0] == 1);
+        CHECK(entry[0x12] == 0x40 + seat);
+        CHECK(memcmp(entry + 0xc, globals + sim_g_mach_ids_off() + seat * JIP_ID_BYTES, JIP_ID_BYTES) == 0);
+    }
+    memset(players, 0xcc, sizeof players);
+    memset(header, 0xcc, sizeof header);
+    jip_copy_players(header, players, globals, stride);
+    CHECK(memcmp(header, &mask, sizeof mask) == 0);
+    CHECK(memcmp(header + 4, options + 0x260, JIP_IDS_BYTES) == 0);
+    CHECK(memcmp(globals + sim_g_mach_ids_off(), header + 4, JIP_IDS_BYTES) == 0);
+    for (size_t i = 0x6a; i < sizeof header; i++) CHECK(header[i] == 0);
+    CHECK(memcmp(players, options + 0x2d0, 16 * stride) == 0);
+    CHECK(players[16 * stride] == 0xcc);
+    CHECK(players[(count - 1) * stride + 0x12] == 0x40 + count - 1);
+    CHECK(players[count * stride] == 0);
+}
+
 int main(void) {
+    test_published_roster(0xb0, 3, 0);  /* CU4 */
+    test_published_roster(0xc8, 3, 1u << 2); /* Chill Out: seat 2 */
+    test_published_roster(0xc8, 5, (1u << 3) | (1u << 4)); /* Hang 'Em High: seats 3 and 4 */
+    unsigned char record[0x1c] = {0};
+    CHECK(!jip_seat_attached(7, 0, NULL));
+    CHECK(!jip_seat_attached(7, 0, record));
+    record[0] = 1;
+    record[0x1a] = record[0x1b] = 0xff;
+    CHECK(!jip_seat_attached(7, 2, record));
+    record[0x1a] = 2;
+    record[0x1b] = 0;
+    CHECK(!jip_seat_attached(7, -1, record));
+    CHECK(!jip_seat_attached(7, JIP_PEERS, record));
+    CHECK(!jip_seat_attached(7, 1, record));
+    CHECK(!jip_seat_attached(3, 2, record));
+    CHECK(jip_seat_attached(7, 2, record));
     unsigned char live[JIP_IDS_BYTES], next[JIP_IDS_BYTES], fresh[JIP_ID_BYTES];
     const unsigned host = 0x7346f6cb, joiner = 0x1f398e0c;
 
