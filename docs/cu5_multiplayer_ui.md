@@ -6,6 +6,9 @@ describe CU5's Firefight, scoring, medals and reporting. The checks below
 cover shipped data, Blueprint control flow, MJOLNIR's Lua tests and
 private matches with two PCs.
 
+For Firefight, see [kill incidents, medals and the death recap](firefight_hud.md)
+and the [personal AI feed for MJOLNIR matches](firefight_feed.md).
+
 ## Where the running score fits
 
 | Reference | What to take from it |

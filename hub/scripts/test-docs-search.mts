@@ -45,6 +45,11 @@ const expectations: Array<[string, string, number]> = [
   ["crash report", "crash-reports", 3],
   ["discord rich presence", "discord-presence", 1],
   ["kill feed", "multiplayer-hud", 3],
+  ["personal AI feed", "firefight-feed", 3],
+  ["Firefight AI", "firefight-ai", 3],
+  ["Firefight death recap", "firefight-hud", 3],
+  ["CU5 Firefight", "cu5-firefight", 3],
+  ["check AI encounters", "firefight-encounters", 3],
   ["container numbers load order", "chunk-numbering", 3],
   // An identifier, whole and by its parts.
   ["mjolnir_auto", "game-automation", 5],

@@ -6,6 +6,7 @@ import {
   BookOpen,
   Boxes,
   Braces,
+  Crosshair,
   Database,
   FlaskConical,
   Hammer,
@@ -34,6 +35,7 @@ export const metadata: Metadata = {
 const sectionIcons: Record<string, typeof BookOpen> = {
   guides: BookOpen,
   multiplayer: Swords,
+  firefight: Crosshair,
   forge: Hammer,
   maps: MapIcon,
   internals: Binary,
@@ -43,6 +45,12 @@ const sectionIcons: Record<string, typeof BookOpen> = {
 // Counts come from the generated data, never typed in: a number written here
 // by hand was true for the build it was written against and no later one.
 const references = [
+  {
+    href: "/docs/firefight",
+    title: "Firefight planner",
+    description: "Check squad composition, calculate wave progress and look up AI tasks, incidents and HUD keys in CU5.",
+    icon: Crosshair,
+  },
   {
     href: "/docs/tags",
     title: "Tag definitions",

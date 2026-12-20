@@ -51,6 +51,7 @@ again for the next match.
 |---|---|---|
 | `/help` | everyone | the list, here |
 | `/players` | everyone | who is in the match |
+| `/pve` | everyone | [personal AI summary](firefight_feed.md). Add `grouped`, `all` or `off` to change it locally for this match. |
 | `/bench` | everyone | time this map with and without its foliage (about a minute, camera held) and send it to the hub for the MJOLNIR team ([performance.md](performance.md)); needs the launcher signed in; runs on the player's own machine |
 | `/sounds` (`/mixer`) | everyone | open the sound mixer over the match: a slider for each of the map's sounds, kept for that map on the player's own PC ([sound_mixer.md](sound_mixer.md)); runs on the player's own machine |
 | `/suicide` (`/respawn`) | everyone | kill your player, to respawn when stuck |
@@ -136,6 +137,10 @@ for its first 15 seconds.
   (`GET /moderation/match-chat/{host_match_id}`).
 
 ## The kill feed
+
+The optional [personal AI feed](firefight_feed.md) uses these rows for unseated
+encounter AI. Player kills, named bots and match scores keep their usual paths.
+See [Firefight HUD events](firefight_hud.md) for the stock CU5 display rules.
 
 Every line is a row: a coloured bar at its left edge, then the killer, the
 weapon, what made the kill special, and the victim. Event lines have a glyph,
