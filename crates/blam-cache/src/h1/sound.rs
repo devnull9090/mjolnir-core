@@ -945,15 +945,8 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     // as the placement's `sounds` offsets have it (Infinity's
                     // beam loop sits on the beam flare, 6.5 wu up the beam);
                     // at the object's origin when the model has no such marker.
-                    let offsets: Vec<[f32; 3]> = obj
-                        .tagref(0x28)
-                        .map(|md| crate::h1::stage::h1_marker_local_transforms(map, md.datum, &marker))
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|(offset, _)| offset)
-                        .collect();
-                    let offsets = if offsets.is_empty() { vec![[0.0; 3]] } else { offsets };
-                    for offset in offsets {
+                    let model = obj.tagref(0x28).map(|md| md.datum);
+                    for (offset, _) in crate::h1::stage::attachment_transforms(map, model, &marker) {
                         emitters.push(EmitterSpec {
                             pos: crate::h1::cinematic::halo_offset_to_world(pos, rot, offset),
                             rot,
