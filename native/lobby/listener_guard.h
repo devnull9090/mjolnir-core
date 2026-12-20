@@ -49,7 +49,7 @@ static SRWLOCK lg_lock = SRWLOCK_INIT;
 static lg_table lg_records;
 static volatile LONG lg_dropped, lg_quiet, lg_logged, lg_adds, lg_removes, lg_passes, lg_passes5, lg_selftest_armed;
 /* The last pass's tracker: the set's own count of listeners, and the guard's. */
-static volatile LONG lg_last_live = -1, lg_last_known = -1, lg_gaps_logged;
+static volatile LONG lg_last_live = -1, lg_last_known = -1, lg_gaps_logged, lg_dead_logged;
 
 static int lg_read(uint64_t element, uint64_t *vtable) {
     __try {
@@ -72,11 +72,20 @@ static void __fastcall lg_hook_add(unsigned long long tracker, unsigned long lon
     USHORT got = RtlCaptureStackBackTrace(1, LG_CALLERS, frames, NULL);
     uint32_t caller[LG_CALLERS] = {0};
     for (int k = 0; k < got && k < LG_CALLERS; k++) caller[k] = (uint32_t)lg_exe_offset((uint64_t)frames[k]);
+    /* Every listener's vtable is in the exe. One added with anything else
+       there was destroyed before the add, so its record can never be told
+       from a live one by a change: it is marked, and the next pass takes it
+       out. */
     uint64_t vtable = 0;
-    if (!lg_read(element, &vtable)) return;
+    int alive = lg_read(element, &vtable) && in_image((const void *)vtable);
     AcquireSRWLockExclusive(&lg_lock);
-    lg_added(&lg_records, tracker, element, vtable, caller);
+    lg_added(&lg_records, tracker, element, alive ? vtable : 0, caller);
+    if (!alive) lg_mark_dead(&lg_records, tracker, element);
     ReleaseSRWLockExclusive(&lg_lock);
+    if (!alive && InterlockedIncrement(&lg_dead_logged) <= 8)
+        fireteam_log("listeners: tracker %llx was given listener %llx already destroyed (it holds %llx, no vtable of "
+                     "the game's), from exe+%x <- exe+%x <- exe+%x; the next pass takes it out",
+                     tracker, element, (unsigned long long)vtable, caller[0], caller[1], caller[2]);
 }
 
 static unsigned char __fastcall lg_hook_remove(unsigned long long tracker, unsigned long long element) {
@@ -142,7 +151,9 @@ static void lg_selftest(unsigned long long tracker) {
     unsigned long long *fake = (unsigned long long *)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE,
                                                                   PAGE_READWRITE);
     if (!fake) return;
-    fake[0] = (unsigned long long)(fake + 64); /* a vtable address the pass never gets to use */
+    /* Added alive, with a vtable of the game's (the tracker's own) that the
+       pass never gets to use, then destroyed. */
+    fake[0] = *(unsigned long long *)tracker;
     lg_hook_add(tracker, (unsigned long long)fake);
     fake[0] = 0;
     lg_selftest_fake = (unsigned long long)fake;

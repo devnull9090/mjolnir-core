@@ -105,6 +105,7 @@ static int scan_ready(int id);
 static int scans_ready_all(void);
 static unsigned char *scan_get(int id, int *hits);
 static void lg_travel_note(void); /* listener_guard.h */
+static void audio_block_forget(void);
 
 static unsigned pe_timestamp_of(const unsigned char *base) {
     if (!base) return 0;
@@ -2686,6 +2687,7 @@ static void __fastcall hook_pre_client_travel(void *pc, struct fstring *url, int
     fstring_text(url, text, sizeof text);
     fireteam_log("travel: PreClientTravel \"%s\" type %d seamless %u", text, travel_type, seamless);
     lg_travel_note();
+    audio_block_forget();
     real_pre_client_travel(pc, url, travel_type, seamless);
 }
 
@@ -7672,7 +7674,9 @@ static const unsigned char EXE_OBJECT_PLAY[] = {0x40, 0x55, 0x53, 0x56, 0x41, 0x
 /* The block the sim's object play is given (`world` below): the audio layer's
    handle for the Blam game, which the game's start path binds to the current
    world (FUN_147544b80, from a world listener in the synchronization module)
-   and a joiner's never does. Kept for mjolnir_audio_bind. */
+   and a joiner's never does. Kept for mjolnir_audio_bind. The block is the
+   match's and is freed with it, and nothing says so here, so it is forgotten
+   at every travel and at the bind's first look at each world. */
 static volatile long long audio_play_block;
 
 /* The last block seen bound (+0x30 set) and the UWorld its listener held then
@@ -7684,13 +7688,26 @@ static volatile long long audio_play_block;
    2026-11-01: access violation in the interface's destructor). */
 static volatile long long audio_bound_block, audio_bound_world;
 
+/* At each travel: the blocks kept belong to the world being left. One kept
+   past here was bound to the next world once it was freed (a joiner in the
+   fireteam from the start, whose next map asked for no object sound in its
+   first ten seconds: the freed block read as never bound, the bind added its
+   listener to the new world's tracker, and the tracker's update pass called
+   it; hub crash report 2026-12-19, exe+7e1187a on Steam CU5, and most likely
+   what crashed #262's joiners on CU4 too). */
+static void audio_block_forget(void) {
+    audio_play_block = 0;
+    audio_bound_block = 0;
+    audio_bound_world = 0;
+}
+
 static unsigned long long __fastcall hook_exe_object_play(unsigned *request, long long world) {
     if (world) {
         audio_play_block = world;
         __try {
             if (*(long long *)(world + 0x30)) {
                 audio_bound_block = world;
-                audio_bound_world = *(long long *)(world - 0x20 + 0x78);
+                audio_bound_world = *(long long *)(world - 0x20 + (is_cu5_exe() ? 0x80 : 0x78));
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
@@ -7877,6 +7894,18 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
            game's start path binds; the registry route gives the UObject. */
         long long registry = *(long long *)(exe + rva_reg);
         long long impl = ((audio_world_t)(exe + rva_world))(registry, (long long)world);
+        /* The first look at a world (Lua's comes ten seconds into it, when
+           the world before is gone) forgets whatever was captured until
+           then: only a block the sim asks a sound on from here on is this
+           world's for certain. A freed one from the match before reads like
+           one never bound. */
+        static long long asked_world;
+        if ((long long)world != asked_world) {
+            asked_world = (long long)world;
+            audio_block_forget();
+            out_printf(reply, "error first look at world %llx; waiting for its next object sound\n", (long long)world);
+            return;
+        }
         long long block = audio_play_block;
         out_printf(reply, "registry impl %llx (subsystem+0x30 = %llx) play block %llx\n", impl,
                 (long long)subsystem + 0x30, block);
@@ -7901,9 +7930,12 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
             out_printf(reply, "already bound\n");
             return;
         }
-        if (block == audio_bound_block && (long long)world == audio_bound_world) {
-            out_printf(reply, "refused: the game bound this block for this world and has unbound it (the match is "
-                           "ending); binding it again would leave it registered once it is freed\n");
+        /* Whatever world it was bound for: a block the game bound itself is
+           never a joiner's unbound one. */
+        if (block == audio_bound_block) {
+            out_printf(reply, "refused: the game bound this block (for world %llx) and has unbound it (the match is "
+                           "ending); binding it again would leave it registered once it is freed\n",
+                       (long long)audio_bound_world);
             return;
         }
         static long long forced_block, forced_world;

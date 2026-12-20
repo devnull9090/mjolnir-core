@@ -12,7 +12,12 @@
    The hooks record every add with the listener's vtable at that moment and
    who added it, forget it on a successful remove, and before each pass find
    the listeners whose vtable is no longer the one recorded: destroyed while
-   still in the set. Those are taken out of the set before the pass. */
+   still in the set. Those are taken out of the set before the pass.
+
+   A listener can also be added after it was destroyed (the joiner audio bind
+   did that with a freed block, hub crash report 2026-12-19): what it holds at
+   the add is not a vtable and never changes, so the caller marks such a
+   record dead and it is stale from the start. */
 #ifndef LISTENER_GUARD_CORE_H
 #define LISTENER_GUARD_CORE_H
 #include <stdint.h>
@@ -24,6 +29,7 @@
 typedef struct {
     uint64_t tracker, element, vtable;
     uint32_t caller[LG_CALLERS]; /* exe offsets of the code that added it, 0 when unknown */
+    uint32_t dead;               /* added already destroyed: nothing of the game's was at its vtable */
 } lg_entry;
 
 typedef struct {
@@ -62,6 +68,13 @@ static void lg_added(lg_table *t, uint64_t tracker, uint64_t element, uint64_t v
     e->element = element;
     e->vtable = vtable;
     for (int c = 0; c < LG_CALLERS; c++) e->caller[c] = caller ? caller[c] : 0;
+    e->dead = 0;
+}
+
+/* The listener just added was already destroyed. */
+static void lg_mark_dead(lg_table *t, uint64_t tracker, uint64_t element) {
+    int k = lg_find(t, tracker, element);
+    if (k >= 0) t->e[k].dead = 1;
 }
 
 /* A remove the tracker confirmed. */
@@ -73,15 +86,15 @@ static void lg_removed(lg_table *t, uint64_t tracker, uint64_t element) {
 /* Reads a listener's vtable now; 0 when its memory cannot be read. */
 typedef int (*lg_read_vtable)(uint64_t element, uint64_t *vtable);
 
-/* The records of `tracker` whose listener is gone: its vtable unreadable or
-   no longer the one it was added with. Their indexes go to `out` (at most
+/* The records of `tracker` whose listener is gone: added dead, or its vtable
+   unreadable or no longer the one it was added with. Their indexes go to `out` (at most
    `max`), highest first so they can be dropped in order. */
 static int lg_stale(const lg_table *t, uint64_t tracker, lg_read_vtable read, int *out, int max) {
     int found = 0;
     for (int k = t->n - 1; k >= 0 && found < max; k--) {
         if (t->e[k].tracker != tracker) continue;
         uint64_t now = 0;
-        if (!read(t->e[k].element, &now) || now != t->e[k].vtable) out[found++] = k;
+        if (t->e[k].dead || !read(t->e[k].element, &now) || now != t->e[k].vtable) out[found++] = k;
     }
     return found;
 }
