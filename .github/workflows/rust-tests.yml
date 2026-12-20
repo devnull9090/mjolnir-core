@@ -151,3 +151,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --lib mod_settings
         working-directory: apps/launcher/src-tauri
+      - name: Test multiplayer repair, Theater and game settings
+        run: |
+          cargo test --locked --lib hub::multiplayer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --lib replays::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --lib game_settings::
+        working-directory: apps/launcher/src-tauri
