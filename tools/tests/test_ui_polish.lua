@@ -292,6 +292,10 @@ check(other.Rule0Label.clip == nil, "another screen's blocks are left alone")
 -- legends. The other names already have ellipses but inherit the panel's
 -- clip rectangle, so they can draw over adjacent cards or columns.
 local results = fakeWidget()
+results.PagesSize = fakeWidget()
+results.PagesSize.height = 560
+function results.PagesSize:ClearHeightOverride() self.height = nil end
+function results.PagesSize:SetMinDesiredHeight(height) self.minHeight = height end
 results.Winner = fakeWidget(46)
 results.Summary = fakeWidget(24)
 function results.Winner:SetAutoWrapText(on) self.wrap = on end
@@ -308,6 +312,8 @@ for i = 0, 3 do
     results["LegendSize" .. i], results["Legend" .. i] = box, label
 end
 q.adopt(results, "/Game/MJOLNIR/UI/WBP_MJOLNIRPostGame.WBP_MJOLNIRPostGame_C")
+check(results.PagesSize.height == nil and results.PagesSize.minHeight == 608,
+    "wrapped medal captions can grow the frame below the bests")
 check(results.Winner.clip == Polish.CLIP_TO_BOUNDS and results.Winner.wrap == false and results.Winner.overflow == 3,
     "winner stays on one line with a middle ellipsis to keep WINS")
 check(results.Summary.clip == nil, "summary still wraps")
