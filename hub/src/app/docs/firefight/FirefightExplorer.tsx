@@ -119,8 +119,9 @@ export function FirefightExplorer() {
         <MatchReview key={publicId} publicId={publicId} />
       </Activity>
       {hash === null ? <p className="py-12 text-sm text-text-muted" role="status">Loading tools…</p> : dataset ? (
-        <TableData key={dataset} first={dataset}>
-          {(rows) => <DataBrowser key={hash} dataset={dataset} rows={rows} params={new URLSearchParams(params)} />}
+        <TableData key={dataset} first={dataset} second={dataset === "hud-lookup" ? "incidents" : undefined}>
+          {(rows, related) => <DataBrowser key={hash} dataset={dataset} rows={rows}
+            incidents={dataset === "incidents" ? rows : related} params={new URLSearchParams(params)} />}
         </TableData>
       ) : tab === "tasks" ? (
         <TableData key="tasks" first="ai-tasks">

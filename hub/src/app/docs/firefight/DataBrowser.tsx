@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { ArrowRight, ChevronDown, Download, Search, X } from "lucide-react";
-import { characterNames, csvPath, datasets, mapNames, relatedRows, searchRows, tables, taskHash, type Dataset, type Row } from "@/lib/firefight";
+import { ArrowRight, Check, ChevronDown, Copy, Download, Search, X } from "lucide-react";
+import { characterNames, csvPath, datasets, mapNames, medalPreviews, relatedRows, searchRows, tables, taskHash, type Dataset, type Row } from "@/lib/firefight";
 import { buttonClass, caption, inputClass, panel, pretty, Select } from "./Fields";
 
 type View = {
@@ -91,7 +91,34 @@ function Related({ dataset, row }: { dataset: Dataset; row: Row }) {
   );
 }
 
-function RecordDetails({ dataset, row }: { dataset: Dataset; row: Row }) {
+function MedalPreview({ command }: { command: string }) {
+  const [result, setResult] = useState<"idle" | "copied" | "manual">("idle");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setResult("copied");
+    } catch {
+      setResult("manual");
+    }
+  }
+  return (
+    <div className="mb-4 rounded-lg border border-border-bright bg-surface p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={caption}>Preview in a MJOLNIR match</span>
+        <button type="button" className={buttonClass} onClick={copy} aria-live="polite">
+          {result === "copied" ? <><Check size={14} aria-hidden /> Copied</> : <><Copy size={14} aria-hidden /> Copy command</>}
+        </button>
+      </div>
+      <code className="mt-2 block select-all break-all text-sm text-gold">{command}</code>
+      {result === "manual" && <p className="mt-2 text-xs" role="status">Select the command and copy it manually.</p>}
+      <p className="mt-2 text-xs leading-5 text-text-muted">
+        Use the game console with MJOLNIRHud 0.33.0 or later. The preview is local and leaves scores unchanged.
+      </p>
+    </div>
+  );
+}
+
+function RecordDetails({ dataset, row, preview }: { dataset: Dataset; row: Row; preview?: string }) {
   const view = views[dataset];
   return (
     <details className="group min-w-0 px-4 open:bg-surface-raised">
@@ -110,12 +137,15 @@ function RecordDetails({ dataset, row }: { dataset: Dataset; row: Row }) {
           </div>
         ))}
       </dl>
+      {preview && <MedalPreview command={preview} />}
       <Related dataset={dataset} row={row} />
     </details>
   );
 }
 
-export function DataBrowser({ dataset, rows, params }: { dataset: Dataset; rows: Row[]; params: URLSearchParams }) {
+export function DataBrowser({ dataset, rows, incidents, params }: {
+  dataset: Dataset; rows: Row[]; incidents: Row[]; params: URLSearchParams;
+}) {
   const [query, setQuery] = useState(params.get("q") ?? "");
   const field = params.get("field");
   const value = params.get("value");
@@ -127,6 +157,7 @@ export function DataBrowser({ dataset, rows, params }: { dataset: Dataset; rows:
   const matches = searchRows(filter ? subset.filter((r) => r[view.filter] === filter) : subset, query);
   const start = page * pageSize;
   const shown = matches.slice(start, start + pageSize);
+  const previews = medalPreviews(incidents);
 
   return (
     <section>
@@ -171,7 +202,8 @@ export function DataBrowser({ dataset, rows, params }: { dataset: Dataset; rows:
         </div>
       ) : (
         <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
-          {shown.map((row) => <RecordDetails key={rows.indexOf(row)} dataset={dataset} row={row} />)}
+          {shown.map((row) => <RecordDetails key={rows.indexOf(row)} dataset={dataset} row={row}
+            preview={previews.get(row.kind === "medal" ? row.row_key : row.medal)} />)}
         </div>
       )}
       {matches.length > pageSize && (

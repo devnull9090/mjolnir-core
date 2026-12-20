@@ -87,9 +87,9 @@ are four seconds in multiplayer and three in survival and campaign.
 
 | Area | CU5 behavior found in the local build | Decision for MJOLNIR lobbies |
 | --- | --- | --- |
-| Medal popups | `BPC_MeteoriteIncidentHandlerComponent.HandleMedal` checks the local earner and looks up `DT_Medals`. In `WBP_HUD_Main`, `ApplySurvivalHudVisibility` gates medal display on the scoring HUD or a visible survival HUD. `PostMedalMessage` checks that flag. | Keep recording, deduplicating and relaying medals. If both machines show duplicates, skip only the local popup in `MedalBook.announce` for the affected mode. Its other work feeds the report. |
+| Medal popups | `BPC_MeteoriteIncidentHandlerComponent.HandleMedal` checks the local earner and looks up `DT_Medals`. In `WBP_HUD_Main`, `ApplySurvivalHudVisibility` gates medal display on the scoring HUD or a visible survival HUD. `PostMedalMessage` checks that flag. | The HUD reuses settled incidents. Player credit and relay stay in `MedalBook.settle`. Check for duplicate stock popups separately with the scoring HUD visible. |
 | Death feed and scoreboard | `HandleHudDeathMessage` uses the survival death path. `BP_MeteoritePlayerController.IsScoreboardEnabled` checks `GameInfo.bScoringEnabled`. | Retain player names, team scoring, event feed and Tab board. Verify in a custom match with scoring on and off where available. |
-| Medal art | CU5 has a data table and textures. Asset and definition counts differ. | A future change can use the game's installed icon references after mapping and testing fallbacks. Keep MJOLNIR glyphs for missing entries and custom results. |
+| Medal art | The stock entry uses a plain image brush. Multiple definitions can share a texture. | MJOLNIRHud 0.33.0 uses [installed art and fallbacks](firefight_hud.md#medals-on-mjolnir-overlays) for live titles and feed rows. Run `mjolnir_medal_demo` in a MJOLNIR match to inspect the result. |
 | Announcer | Nine of the 25 incident names in the 29-entry catalog match stock tags. Six produce overlapping voices in a custom game. | CU5 handles the six voices. MJOLNIR still plays the other 23 entries covering 19 incidents. |
 | Postgame | The frontend can automatically open a native summary before the lobby poll. | Intercept that automatic return for a completed MJOLNIR match. Preserve our standings, timeline, player reports, vote and rotation. |
 
