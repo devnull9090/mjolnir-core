@@ -1,5 +1,6 @@
--- Personal observations in MJOLNIR matches. No seats, points, medals, files
--- or messages to the host. The only inputs are local Kill and death incidents.
+-- Personal observations in MJOLNIR matches. No seats, points, medals or
+-- messages to the host. Only local Kill and death incidents can score
+-- observations. Adjacent enemy events contribute diagnostics only.
 -- See docs/firefight_feed.md for the evidence and the limitations.
 local Pve = {}
 
@@ -23,16 +24,18 @@ UNITS.H5Elite, UNITS.H5Jackal, UNITS.BruteChieftain = UNITS.Elite, UNITS.Jackal,
 
 local UNIT_DIR = "/Game/UI/Hud/DeathRecap/Textures/UnitTypes/T_UnitType_"
 local GROUP_SECONDS, REPEAT_SECONDS, HISTORY = 0.8, 0.5, 64
-local icons, colors, you
+local icons, colors, you, directory
 
-function Pve.init(catalogue, palette, localColor)
-    icons, colors, you = catalogue, palette, localColor
+function Pve.init(catalogue, palette, localColor, modDir)
+    icons, colors, you, directory = catalogue, palette, localColor, modDir
 end
 
 function Pve.new(mode)
     if mode ~= "grouped" and mode ~= "all" then return nil end
     return { mode = mode, kills = 0, headshots = 0, deaths = 0, dropped = 0,
-        units = {}, weapons = {}, recent = {}, cursor = 1, token = {} }
+        check = { kill = 0, death = 0, bot = 0, absent = 0, unknown = 0, controlled = 0, unreadable = 0,
+            handles = 0, addresses = 0, duplicates = 0, grunt = 0, elite = 0, specialist = 0, withoutBody = 0 },
+        units = {}, hints = {}, weapons = {}, recent = {}, cursor = 1, token = {} }
 end
 
 -- A joining guest can briefly read the host's seat. Guests with named
@@ -52,32 +55,39 @@ end
 
 -- Capture plain values during the hook. No actor survives in the snapshot.
 -- Bot seats are resolved later, for the whole batch, before observe().
-function Pve.capture(state, inc, seat, unitOf)
+function Pve.capture(state, inc, seat, bipeds)
     local actor
     if inc.name == "kill" and inc.cause == seat and inc.effect == -1 then
         actor = inc.victimBiped
     elseif inc.name == "death" and inc.cause == -1 and inc.effect == seat then
         actor = inc.biped
+    else
+        return
     end
-    if not (actor and actor:IsValid()) then return end
+    -- The hook protects this call. If a reflected read fails, this reason
+    -- survives and the ordinary incident still goes through every listener.
+    local hit = { token = state.token, miss = "unreadable" }
+    inc.pve = hit
+    if not (actor and actor:IsValid()) then hit.miss = "absent"; return end
     local family = actor:GetClass():GetFName():ToString():match("^BP_(%w+)BipedActor_C$")
     local unit = UNITS[family]
-    if not unit then return end
-    local component = unitOf(actor)
-    if not (component and component:IsValid() and component:IsControlledByAnyPlayer() == false) then return end
-    -- Prefer a full object datum (including its generation) where exposed.
-    -- A pooled actor address is useful only for a very short duplicate window.
+    if not unit then hit.miss = "unknown"; return end
+    local component = bipeds.unitOf(actor)
+    if not (component and component:IsValid()) then return end
+    local player = component:IsControlledByAnyPlayer()
+    if player == true then hit.miss = "controlled"; return end
+    if player ~= false then return end
     local address = actor:GetAddress()
     if type(address) ~= "number" or address == 0 then return end
-    local ok, datum = pcall(function() return component:GetObjectDatumIndex() end)
-    if not ok or type(datum) ~= "number" or datum == -1 or datum == 0xffffffff then datum = nil end
-    inc.pve = { unit = unit, address = address, datum = datum, token = state.token }
+    hit.unit, hit.address, hit.datum = unit, address, bipeds.objectIndex(actor)
+    hit.miss = nil
 end
 
 local function repeated(state, hit, at)
     for _, prior in ipairs(state.recent) do
-        if at >= prior.at and at - prior.at <= REPEAT_SECONDS and prior.address == hit.address
-            and (not prior.datum or not hit.datum or prior.datum == hit.datum) then
+        local both = prior.datum and hit.datum
+        if at >= prior.at and at - prior.at <= REPEAT_SECONDS
+            and ((both and prior.datum == hit.datum) or (not both and prior.address == hit.address)) then
             -- The component can lose its datum between two reports. Keep the
             -- best identity in case a different life arrives at this address.
             prior.datum = prior.datum or hit.datum
@@ -87,6 +97,39 @@ local function repeated(state, hit, at)
     state.recent[state.cursor] = { address = hit.address, datum = hit.datum, at = at }
     state.cursor = state.cursor % HISTORY + 1
     return false
+end
+
+-- Observed in the public Pelican Warfare and CTF recordings described in
+-- docs/firefight_match_review.md. Do not infer an actor, a life or points from these
+-- hints. Multiple victims can share one millisecond, weapon and modifier.
+local chains = {
+    kill_grunt = { kind = "grunt", "kill_grunt", "kill_infantry_comm", "kill_enemy_infantry" },
+    kill_elite = { kind = "elite", "kill_elite", "kill_enemy_leader", "kill_leader_comm" },
+    kill_enemy_specialist = { kind = "specialist", "kill_enemy_specialist", "kill_specialist_comm" },
+}
+local boundary = { kill = true, death = true, suicide = true, kill_betrayal = true,
+    player_spawn = true, game_over = true, round_over = true }
+
+-- Diagnostic window only. No timers, cross-batch guesses or second queue.
+-- The hub's incident review applies the same limits to a saved report.
+function Pve.signal(batch, i)
+    local kill = batch[i]
+    if kill.relayed or kill.name ~= "kill" or kill.effect ~= -1 or type(kill.cause) ~= "number"
+        or kill.cause < 0 or kill.cause > 15 or not icons.damageType(kill.damage) then return end
+    local chain, step = nil, 0
+    for j = i + 1, math.min(i + 10, #batch) do
+        local m = batch[j]
+        -- Allow one microsecond of floating point slack when subtracting seconds.
+        if type(m.at) ~= "number" or type(m.name) ~= "string" or m.at < kill.at
+            or m.at - kill.at > 0.010001 or boundary[m.name] then break end
+        if not m.relayed and m.cause == kill.cause and m.effect == -1 and m.damage == kill.damage
+            and (m.modifier or 0) == (kill.modifier or 0) and m.name:sub(1, 5) == "kill_" then
+            chain = chain or chains[m.name]
+            step = step + 1
+            if not chain or chain[step] ~= m.name then return end
+        end
+    end
+    if chain and step == #chain then return chain.kind end
 end
 
 local function row(hit, incoming)
@@ -105,9 +148,20 @@ end
 -- A relayed death can arrive first. Attach the local explanation to the
 -- existing pending death, even if the tally already took the relay. Give
 -- player kills, suicides and seated bots their usual time to explain it.
-function Pve.observe(match, hit, inc, seat, grace)
+function Pve.observe(match, hit, inc, seat, grace, batch, index)
     local state = match.pve
     if not state or not hit or hit.token ~= state.token or inc.relayed then return end
+    local check = state.check
+    if (inc.name == "kill" and inc.cause ~= seat) or (inc.name == "death" and inc.effect ~= seat) then return end
+    if inc.cause ~= -1 and inc.effect ~= -1 then check.bot = check.bot + 1; return end
+    check[inc.name] = check[inc.name] + 1
+    local kind = inc.name == "kill" and Pve.signal(batch, index)
+    if kind then
+        check[kind] = check[kind] + 1
+        if hit.miss then check.withoutBody = check.withoutBody + 1 end
+    end
+    if hit.miss then check[hit.miss] = check[hit.miss] + 1; return end
+    if hit.datum then check.handles = check.handles + 1 else check.addresses = check.addresses + 1 end
     hit.damage, hit.modifier = inc.damage, inc.modifier
     hit.label = icons.label(icons.damageType(inc.damage))
     if inc.name == "death" and inc.effect == seat and inc.cause == -1 then
@@ -120,10 +174,16 @@ function Pve.observe(match, hit, inc, seat, grace)
         end
         return
     end
-    if inc.name ~= "kill" or inc.cause ~= seat or inc.effect ~= -1 or repeated(state, hit, inc.at) then return end
+    if inc.name ~= "kill" or inc.cause ~= seat or inc.effect ~= -1 then return end
+    if repeated(state, hit, inc.at) then check.duplicates = check.duplicates + 1; return end
     local name, weapon = hit.unit[1], hit.label or "Unknown"
     state.kills = state.kills + 1
     state.units[name] = (state.units[name] or 0) + 1
+    if kind then
+        local counts = state.hints[name] or {}
+        counts[kind] = (counts[kind] or 0) + 1
+        state.hints[name] = counts
+    end
     state.weapons[weapon] = (state.weapons[weapon] or 0) + 1
     if hit.modifier == 1 then state.headshots = state.headshots + 1 end
 
@@ -146,6 +206,41 @@ function Pve.observe(match, hit, inc, seat, grace)
             count = 1, at = inc.at, token = state.token }
     end
     return entry
+end
+
+local function diagnostics(s, host)
+    local d = s.check
+    return {
+        string.format("Local AI check (%s)   %d kills counted   %d deaths", host and "host" or "guest", s.kills, s.deaths),
+        string.format("Unseated events   %d kills   %d deaths   /   %d bot events excluded", d.kill, d.death, d.bot),
+        string.format("Skipped   %d missing body   %d unknown type   %d player   %d read errors", d.absent, d.unknown, d.controlled, d.unreadable),
+        string.format("Body reads   %d object IDs   %d address only   /   %d repeat kills", d.handles, d.addresses, d.duplicates),
+        string.format("Hints   %d Grunt   %d Elite   %d specialist   /   %d without a verified body", d.grunt, d.elite, d.specialist, d.withoutBody),
+    }
+end
+
+-- Construct a new document from a fixed list of counters and the names in
+-- UNITS. Never serialize the observer itself (it holds object identities).
+-- This file is local, outside the match and claim outboxes. No auto-save.
+local function save(s, host)
+    local fields, families = {}, {}
+    for _, key in ipairs({ "kill", "death", "bot", "absent", "unknown", "controlled", "unreadable",
+        "handles", "addresses", "duplicates", "grunt", "elite", "specialist", "withoutBody" }) do
+        fields[#fields + 1] = string.format('"%s":%d', key, s.check[key])
+    end
+    for name, kills in pairs(s.units) do
+        local h = s.hints[name] or {}
+        families[#families + 1] = string.format('{"unit":"%s","kills":%d,"grunt":%d,"elite":%d,"specialist":%d}',
+            name, kills, h.grunt or 0, h.elite or 0, h.specialist or 0)
+    end
+    table.sort(families)
+    local data = string.format('{"format":"mjolnir-pve-check-v1","role":"%s","kills":%d,"headshots":%d,"deaths":%d,"dropped":%d,\n"check":{%s},\n"families":[%s]}\n',
+        host and "host" or "guest", s.kills, s.headshots, s.deaths, s.dropped,
+        table.concat(fields, ","), table.concat(families, ",\n"))
+    local file = io.open(directory .. "\\pve_check.json", "wb")
+    if not file then return false end
+    local written = file:write(data)
+    return file:close() and written
 end
 
 function Pve.death(state, hit)
@@ -171,15 +266,25 @@ function Pve.command(match, arg, seat, known)
     if arg == "grouped" or arg == "all" then
         match.pve = match.pve or Pve.new(arg)
         match.pve.mode = arg
-    elseif arg ~= "" then
-        return { "Use /pve, /pve grouped, /pve all or /pve off." }
+    elseif arg ~= "" and arg ~= "check" and arg ~= "save" then
+        return { "Use /pve, /pve check, /pve save, /pve grouped, /pve all or /pve off." }
     end
     local s = match.pve
     if not s then return { "Personal AI feed off. Try /pve grouped or /pve all for this match." } end
-    local lines = { string.format("AI observed (%s)  %d kills  /  %d headshots  /  %d deaths",
-        s.mode, s.kills, s.headshots, s.deaths) }
-    if s.kills > 0 then lines[#lines + 1] = "Most frequent  " .. most(s.units) .. "  /  " .. most(s.weapons) end
-    if s.last then lines[#lines + 1] = "Last death to AI  " .. s.last end
+    if arg == "save" then
+        local ok, written = pcall(save, s, match.host)
+        if not ok or not written then return { "Could not save pve_check.json. Your counts are still available." } end
+        return { "Saved local totals to MJOLNIRHud\\pve_check.json. Open it in Match review." }
+    end
+    local lines
+    if arg == "check" then
+        lines = diagnostics(s, match.host)
+    else
+        lines = { string.format("AI observed (%s)  %d kills  /  %d headshots  /  %d deaths",
+            s.mode, s.kills, s.headshots, s.deaths) }
+        if s.kills > 0 then lines[#lines + 1] = "Most frequent  " .. most(s.units) .. "  /  " .. most(s.weapons) end
+        if s.last then lines[#lines + 1] = "Last death to AI  " .. s.last end
+    end
     if s.dropped > 0 then lines[#lines + 1] = "HUD queue full. Missed " .. s.dropped .. " incidents of all kinds." end
     if not match.over and not match.leaving then lines[#lines + 1] = paused(match, seat, known) end
     return lines

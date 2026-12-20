@@ -87,7 +87,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         if mode:match("^w") or not files[path] then files[path] = "" end
         return { write = function(_, ...)
             for _, v in ipairs({ ... }) do files[path] = files[path] .. tostring(v) end
-        end, close = function() end }
+            return true
+        end, close = function() return true end }
     end
     local widgets, names, teams = {}, ui.names or { "Alpha", "Bravo", "Charlie" }, {}
     local classPins = {}
@@ -205,6 +206,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         io = { open = function(path, mode)
             mode = mode or "r"
             local own = path:match("MJOLNIRHud[\\/]([%w_]+%.%w+)$")
+            if own == "pve_check.json" then
+                if ui.readonly then return nil end
+                return memfile(path, mode)
+            end
             if own and (own:match("^match_") or own:match("^claim_") or own:match("^chat_")) then
                 return memfile(path, mode)
             end
@@ -257,6 +262,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            if path == "/Script/BlamSynchronization.BlamObjectSynchronizationComponent" then return { sync = true } end
             if path:find("Default__BP_Cradle_MainNumber_TextStyle_C", 1, true) then
                 if not ui.ink then return nil end
                 return { IsValid = function() return true end, Color = ui.ink }
@@ -1770,7 +1776,7 @@ local function labels(list)
     for _, i in ipairs(list) do out[#out + 1] = i.label end
     return table.concat(out, ",")
 end
-eq(labels(Commands.suggest("/", false)), "/help,/players,/pve [grouped|all|off],/bench,/sounds,/suicide")
+eq(labels(Commands.suggest("/", false)), "/help,/players,/pve [grouped|all|check|save|off],/bench,/sounds,/suicide")
 eq(labels(Commands.suggest("/k", true)), "/kick <player>")
 eq(Commands.suggest("/k", true)[1].complete, "/kick ")
 eq(labels(Commands.suggest("/k", false)), "") -- host commands are not offered to clients
@@ -1833,8 +1839,8 @@ eq(pub.public, true); eq(pub.answer, "")
 eq(runAs({ here = true, index = 0 }, "/private").public, false)
 eq(runAs({ here = false, index = 2 }, "/public").answer, "/public is for the host.")
 eq(runAs({ here = false, index = 2 }, "/public").public, nil)
-eq(labels(Commands.suggest("/p", true)), "/players,/pve [grouped|all|off],/public,/private")
-eq(labels(Commands.suggest("/p", false)), "/players,/pve [grouped|all|off]")
+eq(labels(Commands.suggest("/p", true)), "/players,/pve [grouped|all|check|save|off],/public,/private")
+eq(labels(Commands.suggest("/p", false)), "/players,/pve [grouped|all|check|save|off]")
 -- /bench runs where it is typed, for anyone, host or not.
 local benched = runAs({ here = false, index = 2 }, "/bench")
 assert(benched.benched); eq(benched.answer, "Benching.")
@@ -1900,17 +1906,57 @@ eq(cmdClient.asked[#cmdClient.asked], "MJOLNIR|cmd|/suicide") -- not sent: host 
 cmdClient.poll()
 eq(cw2.ChatText9.text, "/kick is for the host.")
 
+-- Keep the in-game diagnostic window aligned with the saved-report reader.
+do
+    local pve = dofile("mods/MJOLNIRHud/Scripts/pve.lua")
+    pve.init(dofile("mods/MJOLNIRHud/Scripts/hudicons.lua"))
+    local function event(name)
+        return { name = name, at = 123.456, cause = 0, effect = -1, damage = DT .. "AssaultRifle" }
+    end
+    local function burst(skip)
+        local rows = { event("kill") }
+        for _ = 1, skip or 0 do rows[#rows + 1] = event("multikill_x2") end
+        for _, name in ipairs({ "kill_grunt", "kill_infantry_comm", "kill_enemy_infantry" }) do
+            rows[#rows + 1] = event(name)
+        end
+        return rows
+    end
+    local rows = burst(7)
+    rows[11].at = rows[1].at + 0.01
+    eq(pve.signal(rows, 1), "grunt")
+    rows[11].at = rows[1].at + 0.011
+    eq(pve.signal(rows, 1), nil)
+    eq(pve.signal(burst(8), 1), nil)
+    for _, boundary in ipairs({ "kill", "death", "kill_betrayal", "suicide", "player_spawn", "game_over", "round_over" }) do
+        rows = burst(1)
+        rows[2].name = boundary
+        eq(pve.signal(rows, 1), nil, boundary)
+    end
+    for field, value in pairs({ cause = 1, effect = 1, at = 123, modifier = 1, relayed = true, damage = DT .. "Melee" }) do
+        rows = burst()
+        rows[2][field] = value
+        eq(pve.signal(rows, 1), nil, field)
+    end
+    rows = burst()
+    rows[5] = event("kill_elite")
+    eq(pve.signal(rows, 1), nil, "conflicting marker")
+    rows[5].relayed = true
+    eq(pve.signal(rows, 1), "grunt")
+    for _, r in ipairs(rows) do r.damage = DT .. "Invalid" end
+    eq(pve.signal(rows, 1), nil)
+end
+
 -- Personal AI observations go through the actual hook, seat resolution,
 -- relay, grace period, rows and chat. No game or installed mod required.
 do
     local function ai(family, address, datum, controlled)
         local unit = { IsValid = function() return true end,
-            IsControlledByAnyPlayer = function() return controlled == true end,
-            GetObjectDatumIndex = function() return datum end }
+            IsControlledByAnyPlayer = function() return controlled == true end }
+        local sync = { IsValid = function() return true end, BlamObjectIndex = datum }
         return { IsValid = function() return true end, GetAddress = function() return address end,
             GetClass = function() return { GetFName = function() return { ToString = function()
                 return "BP_" .. family .. "BipedActor_C"
-            end } end } end, GetComponentByClass = function() return unit end }
+            end } end } end, GetComponentByClass = function(_, cls) return cls.sync and sync or unit end }
     end
     local function command(h, arg, first)
         if first then agreeFirst(h, h.binds.T) else h.wait(0.3); h.binds.T(); h.wait(0.3) end
@@ -1933,8 +1979,11 @@ do
     -- A remote command cannot turn the host's feature off or read its summary.
     say(h, h.remote, "MJOLNIR|cmd|/pve off")
     say(h, h.remote, "MJOLNIR|cmd|/pve")
+    say(h, h.remote, "MJOLNIR|cmd|/pve check")
+    say(h, h.remote, "MJOLNIR|cmd|/pve save")
     h.poll(0.1)
     eq(#h.remote.sent, beforeCount)
+    eq(h.file("pve_check%.json"), nil)
     h.raise("Kill", 1, -1, 0, shot(grunt))
     h.raise("Kill", 1, -1, 0, shot(grunt)) -- same life
     h.raise("Kill", 1, -1, 0, shot(ai("Grunt", 10))) -- same life, datum no longer available
@@ -1957,6 +2006,12 @@ do
     assert(feedHas(h, "You", "Grunt") and not feedHas(h, "You", "Elite"))
     eq(command(h, ""), "Most frequent  Grunt x4  /  Sniper Rifle x4")
     assert(chatWidget(h).ChatText8.text:find("4 kills  /  3 headshots", 1, true))
+    command(h, " check")
+    local check = chatWidget(h)
+    assert(check.ChatText5.text:find("4 kills counted", 1, true), check.ChatText5.text)
+    assert(check.ChatText6.text:find("11 kills", 1, true), check.ChatText6.text)
+    assert(check.ChatText7.text:find("2 missing body   1 unknown type   1 player   1 read errors", 1, true), check.ChatText7.text)
+    assert(check.ChatText8.text:find("3 object IDs   3 address only   /   2 repeat kills", 1, true), check.ChatText8.text)
     for _, msg in ipairs(h.remote.sent) do
         assert(not msg:find("Grunt", 1, true) and not msg:find("/pve", 1, true), "personal data left the host")
     end
@@ -1987,7 +2042,16 @@ do
     assert(feedHas(g, "You", "Jackal") and not feedHas(g, "You", "Jackal x2"))
     g.poll(0.5)
     assert(feedHas(g, "Hunter", "You") and not feedHas(g, "Bravo", "died"), "relay-first death")
+    local requests = #g.asked
+    assert(command(g, " save"):find("Saved local", 1, true))
+    eq(#g.asked, requests, "guest snapshot stays on this machine")
+    local guestJson = assert(g.file("pve_check%.json"))
+    local guestCheck = assert(dofile("mods/MJOLNIRHud/Scripts/ModSettings.lua").parseJson(guestJson))
+    eq(guestCheck.deaths, 1)
+    eq(guestCheck.role, "guest")
     command(g, " off")
+    assert(command(g, " save"):find("feed off", 1, true))
+    eq(g.file("pve_check%.json"), guestJson)
     assert(command(g, ""):find("feed off", 1, true))
     assert(command(g, " all"):find("0 kills", 1, true))
     for _ = 1, 65 do g.raise("unknown", -1, -1) end
@@ -2018,6 +2082,53 @@ do
     eq(plain.feed["FeedTailAvatar" .. outgoing .. "Box"].visibility, 1)
     eq(plain.feed["FeedLeadAvatar" .. incoming .. "Box"].visibility, 1)
 
+    -- Distinct actors can point to one simulation object. Signed and
+    -- unsigned spellings agree. The same slot with a new salt is a new life.
+    local signals = runHUD("slayer", false, nil, nil, nil, { pve = "grouped" })
+    for _ = 1, 4 do signals.poll() end
+    signals.raise("Kill", 1, -1, 0, shot(ai("Grunt", 80, -2147483646)))
+    signals.raise("Kill", 1, -1, 0, shot(ai("Grunt", 81, 0x80000002)))
+    signals.raise("Kill", 1, -1, 0, shot(ai("Grunt", 81, 0x80010002)))
+    for _, name in ipairs({ "kill_grunt", "kill_infantry_comm", "kill_enemy_infantry" }) do
+        signals.raise(name, 1, -1, 0, shot(nil))
+    end
+    -- A valid chain without a body is diagnostic only.
+    for _, name in ipairs({ "Kill", "kill_elite", "kill_enemy_leader", "kill_leader_comm" }) do
+        signals.raise(name, 1, -1, 0, shot(nil))
+    end
+    signals.poll(0.05)
+    assert(feedHas(signals, "You", "Grunt x2"))
+    assert(not feedHas(signals, "You", "Elite"))
+    local hints = command(signals, " check", true)
+    assert(hints:find("1 Grunt   1 Elite   0 specialist   /   1 without", 1, true), hints)
+    assert(chatWidget(signals).ChatText8.text:find("1 repeat kills", 1, true))
+    -- Synthetic pairing only. The snapshot keeps the actor and the sequence
+    -- independent. The hub test reads the same exact file as its input.
+    signals.raise("Kill", 1, -1, 0, shot(ai("Hunter", 82, 32), 0))
+    signals.raise("kill_enemy_specialist", 1, -1, 0, shot(nil, 0))
+    signals.raise("kill_specialist_comm", 1, -1, 0, shot(nil, 0))
+    signals.raise("Kill", 1, -1, 0, shot(ai("Elite", 83, 33)))
+    for _, name in ipairs({ "kill_elite", "kill_enemy_leader", "kill_leader_comm" }) do
+        signals.raise(name, 1, -1, 0, shot(nil))
+    end
+    signals.poll(0.05)
+    eq(signals.file("pve_check%.json"), nil)
+    assert(command(signals, " save"):find("Saved local", 1, true))
+    local snapshot = assert(signals.file("pve_check%.json"))
+    eq(snapshot, (bytes("hub/src/app/docs/firefight/check-example.json"):gsub("\r\n", "\n")), "HUD to hub contract")
+    eq(signals.file("match_outbox%.txt"), nil)
+    command(signals, " off")
+    assert(command(signals, " check"):find("feed off", 1, true))
+    command(signals, " all")
+    assert(command(signals, " check"):find("0 Grunt   0 Elite", 1, true))
+    assert(command(signals, " save"):find("Saved local", 1, true))
+    assert(signals.file("pve_check%.json"):find('"families":[]', 1, true), "replaced with cleared totals")
+    local readonly = runHUD("slayer", false, nil, nil, nil, { pve = "all", readonly = true })
+    for _ = 1, 4 do readonly.poll() end
+    readonly.incident("Kill", 1, -1, 0, shot(ai("Elite", 44)))
+    assert(command(readonly, " save", true):find("Could not save", 1, true))
+    assert(command(readonly, ""):find("Elite x1", 1, true))
+
     -- Compare the normal results and messages for identical matches with
     -- and without observation, including a registered bot with the same body.
     local function replay(mode)
@@ -2040,6 +2151,10 @@ do
         game.raise("Kill", 0, 1, 0, shot(nil))
         game.poll(0.6)
         assert(feedHas(game, "Alpha", "Bravo") and not feedHas(game, "Elite", "You"))
+        command(game, " check", true) -- advance both simulations by the same amount
+        if mode == "grouped" then
+            assert(chatWidget(game).ChatText6.text:find("1 bot events excluded", 1, true))
+        end
         game.incident("round_over", -1, -1)
         local result = game.written()
         assert(result:find("\nplayer\tBravo\t2\t2\t1\t", 1, true), result)
@@ -2050,6 +2165,41 @@ do
     eq(on, off, "standings identical")
     eq(onMessages, offMessages, "relay identical")
     print("Multiplayer UI: local AI rows, death attribution, grouping, privacy and separate scoring")
+end
+
+-- An ordered chain can corroborate one kill. A marker, an adjacent victim
+-- or a display relay cannot stand in for that chain. The lookahead is bounded.
+do
+    local inspect = dofile("mods/MJOLNIRHud/Scripts/pve.lua")
+    inspect.init(Icons)
+    local function event(name, patch)
+        local e = { name = name, at = 1, cause = 3, effect = -1, damage = DT .. "FragGrenade", modifier = 0 }
+        for k,v in pairs(patch or {}) do e[k] = v end
+        return e
+    end
+    local function scan(patch, filler)
+        local stream = { event("kill") }
+        for _ = 1, filler or 0 do stream[#stream+1] = event("grenades_comm") end
+        stream[#stream+1] = event("kill_enemy_specialist", patch)
+        stream[#stream+1] = event("kill_specialist_comm", { at = 1.010 })
+        return inspect.signal(stream, 1)
+    end
+    eq(scan({}, 8), "specialist")
+    eq(scan({}, 9), nil)
+    for _,bad in ipairs({{cause=1}, {effect=0}, {at=1.011}, {at=0.99}, {modifier=1}, {damage=DT.."Needler"}, {relayed=true}}) do
+        eq(scan(bad), nil)
+    end
+    for _, name in ipairs({ "kill", "kill_betrayal", "player_spawn", "suicide", "death", "round_over", "game_over" }) do
+        eq(inspect.signal({event("kill"),event(name),event("kill_enemy_specialist"),event("kill_specialist_comm")},1),nil)
+    end
+    local stream = {event("kill"), event("kill_elite"), event("kill_enemy_leader"), event("kill_leader_comm"),
+        event("kill"), event("kill_grunt"), event("kill_infantry_comm"), event("kill_enemy_infantry")}
+    eq(inspect.signal(stream,1),"elite")
+    eq(inspect.signal(stream,5),"grunt")
+    stream[9] = event("kill_elite")
+    eq(inspect.signal(stream,5),nil,"conflicting markers")
+    stream[1].cause = -1
+    eq(inspect.signal(stream,1),nil,"no player cause")
 end
 print("Multiplayer UI: slash commands in a match, on the host and a client")
 
