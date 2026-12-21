@@ -24,6 +24,7 @@ import { HTTPException } from "hono/http-exception";
 
 import type { ApiEnv } from "./bindings";
 import { privateStream, privateText, privacyMessage } from "../asset-privacy";
+import { cleanScreenshot } from "../image-privacy";
 import { getTool } from "../tools";
 import { authenticate, rateLimit, requireScoped } from "./auth";
 import {
@@ -289,6 +290,16 @@ async function submitMedia(
   }
   if (type.kind === "screenshot" && file.size > MAX_IMAGE_BYTES) {
     return c.json({ error: "too_large" }, 413);
+  }
+  if (type.kind === "screenshot") {
+    const clean = await cleanScreenshot(file, type.ext);
+    if (!clean) {
+      return c.json({
+        error: "private_metadata",
+        message: "Export an upright sRGB screenshot without metadata or embedded profiles and try again.",
+      }, 400);
+    }
+    file = clean;
   }
   if (privateText(alt) || await privateStream(file.stream(), "media." + type.ext, MAX_VIDEO_BYTES)) {
     return c.json({ error: "private_metadata", message: privacyMessage }, 400);
@@ -725,6 +736,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       },
       responses: {
         200: { description: "Recorded.", content: { "application/json": { schema: z.object({ ok: z.boolean() }) } } },
+        400: { description: "Remove private information from the review.", content: { "application/json": { schema: ErrorSchema } } },
         401: { description: "Not signed in.", content: { "application/json": { schema: ErrorSchema } } },
         404: { description: "No such mod.", content: { "application/json": { schema: ErrorSchema } } },
       },
@@ -733,6 +745,9 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       const { user } = await requireScoped(c, "ratings:write", "ratings", 60);
       const { slug } = c.req.valid("param");
       const { score, review_md } = c.req.valid("json");
+      if (review_md && privateText(review_md)) {
+        return c.json({ error: "private_metadata", message: "Remove personal or local details from your review." }, 400);
+      }
       const mod = await modBySlug(c, slug);
 
       await c.env.DB.prepare(
@@ -876,7 +891,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       },
       responses: {
         201: { description: "Posted.", content: { "application/json": { schema: z.object({ id: z.string() }) } } },
-        400: { description: "Bad parent.", content: { "application/json": { schema: ErrorSchema } } },
+        400: { description: "Invalid parent or private information in the comment.", content: { "application/json": { schema: ErrorSchema } } },
         401: { description: "Not signed in.", content: { "application/json": { schema: ErrorSchema } } },
         404: { description: "No such mod.", content: { "application/json": { schema: ErrorSchema } } },
       },
@@ -885,6 +900,9 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       const { user } = await requireScoped(c, "comments:write", "comments", 60);
       const { slug } = c.req.valid("param");
       const { body_md, parent_id } = c.req.valid("json");
+      if (privateText(body_md)) {
+        return c.json({ error: "private_metadata", message: "Remove personal or local details from your comment." }, 400);
+      }
       const mod = await modBySlug(c, slug);
 
       if (parent_id) {

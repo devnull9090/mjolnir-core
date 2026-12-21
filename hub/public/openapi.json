@@ -8701,6 +8701,16 @@
               }
             }
           },
+          "400": {
+            "description": "Remove private information from the review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in.",
             "content": {
@@ -8848,7 +8858,7 @@
             }
           },
           "400": {
-            "description": "Bad parent.",
+            "description": "Invalid parent or private information in the comment.",
             "content": {
               "application/json": {
                 "schema": {

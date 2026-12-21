@@ -65,7 +65,7 @@ export class PrivacyScan {
       // Either byte order, including unaligned FStrings. Keep the run
       // separate so unrelated narrow strings are never joined across NULs.
       for (const run of text.matchAll(/(?:[\x20-\x7e]\x00){4,}[\x20-\x7e]?/g)) {
-        const wide = privateText(run[0].replaceAll("\0", ""), this.media);
+        const wide = privateText(run[0].replace(/\0/g, ""), this.media);
         if (wide) return wide;
       }
     }

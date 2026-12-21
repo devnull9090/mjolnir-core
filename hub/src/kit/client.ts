@@ -10,6 +10,8 @@
  * Everything above the transport (paths, query building, error shapes) is
  * written once, here.
  */
+import { privateText } from "../lib/asset-privacy";
+import { prepareMedia } from "../lib/image-privacy";
 import type {
   AdminUserList,
   CrashReport,
@@ -389,17 +391,26 @@ export class HubClient {
    * transport must support Blob bodies.
    * `onProgress` reports bytes sent, 0→1, where the transport can measure it.
    */
-  uploadMedia(
+  async uploadMedia(
     owner: MediaOwner,
     file: Blob,
     altText: string,
     onProgress?: (fraction: number) => void,
   ): Promise<Media> {
+    // A caption goes in the URL. Catch private data before it can reach
+    // request logs as well as checking it on the server.
+    if (privateText(altText)) {
+      throw new HubError(400, "private_metadata", "Remove personal or local details from the caption.");
+    }
+    const prepared = await prepareMedia(file);
+    if (!prepared) {
+      throw new HubError(400, "private_metadata", "Export an upright sRGB screenshot under 8 MiB without metadata.");
+    }
     return this.call({
       method: "POST",
       path: `${galleryPath(owner)}/media`,
       query: { alt_text: altText },
-      body: file,
+      body: prepared,
       onProgress,
     });
   }
@@ -428,7 +439,10 @@ export class HubClient {
     return this.call({ method: "GET", path: `/mods/${encodeURIComponent(slug)}/ratings` });
   }
 
-  putRating(slug: string, score: number, reviewMd?: string): Promise<{ ok: boolean }> {
+  async putRating(slug: string, score: number, reviewMd?: string): Promise<{ ok: boolean }> {
+    if (reviewMd && privateText(reviewMd)) {
+      throw new HubError(400, "private_metadata", "Remove personal or local details from your review.");
+    }
     return this.call({
       method: "PUT",
       path: `/mods/${encodeURIComponent(slug)}/ratings/me`,
@@ -444,7 +458,10 @@ export class HubClient {
     return r.comments;
   }
 
-  postComment(slug: string, bodyMd: string, parentId?: string): Promise<{ id: string }> {
+  async postComment(slug: string, bodyMd: string, parentId?: string): Promise<{ id: string }> {
+    if (privateText(bodyMd)) {
+      throw new HubError(400, "private_metadata", "Remove personal or local details from your comment.");
+    }
     return this.call({
       method: "POST",
       path: `/mods/${encodeURIComponent(slug)}/comments`,

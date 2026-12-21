@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import { app } from "../src/lib/api/app";
 import { createHubClient, HubError } from "../src/kit/client";
+import { cleanScreenshot, prepareMedia } from "../src/lib/image-privacy";
 import { hub } from "./hub-harness.mjs";
 
 const { sqlite, env, account, call, raw, settle } = hub();
@@ -64,9 +65,13 @@ function sample(magic: number[], size = 64): Uint8Array {
   return b;
 }
 
-const PNG = sample([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const JPEG = sample([0xff, 0xd8, 0xff, 0xe0]);
-const WEBP = sample([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+const PNG = Uint8Array.from(Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64",
+));
+const JPEG = Uint8Array.of(255, 216, 255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 48, 255, 217);
+const WEBP = Uint8Array.from(Buffer.from(
+  "5249464610000000574542505650384c040000002f000000", "hex",
+));
 const MP4 = sample([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
 const WEBM = sample([0x1a, 0x45, 0xdf, 0xa3]);
 
@@ -224,6 +229,10 @@ test("HubClient.uploadMedia sends raw application/octet-stream and HubError.need
   });
 
   const file = new File([PNG as Uint8Array<ArrayBuffer>], "image_hud_color.png", { type: "image/png" });
+  await assert.rejects(client.uploadMedia({ type: "mod", slug: "hud-color" }, file, "user@example.org"), HubError);
+  await assert.rejects(client.postComment("hud-color", "user@example.org"), HubError);
+  await assert.rejects(client.putRating("hud-color", 4, "user@example.org"), HubError);
+  assert.equal(seenUrl, "");
   const uploaded = await client.uploadMedia({ type: "mod", slug: "hud-color" }, file, "Client upload test");
   assert.equal(seenContentType, "application/octet-stream");
   assert.match(seenUrl, /^\/api\/v1\/mods\/hud-color\/media\?alt_text=Client\+upload\+test$/);
@@ -248,4 +257,52 @@ test("block embedded media metadata and private captions before storage for any 
     }
   }
   assert.equal(objects.size, before);
+});
+
+test("remove metadata locally and on the server without changing coded image bytes", async () => {
+  const tag = new TextEncoder().encode("Author\0sample-profile");
+  const png = Uint8Array.of(...PNG.slice(0, 33), 0, 0, 0, tag.length, 116, 69, 88, 116,
+    ...tag, 0, 0, 0, 0, ...PNG.slice(33));
+  const jpeg = Uint8Array.of(255, 216, 255, 254, 0, tag.length + 2, ...tag, ...JPEG.slice(2));
+  const webp = Uint8Array.of(...WEBP, 88, 77, 80, 32, tag.length, 0, 0, 0, ...tag, ...Array(tag.length % 2).fill(0));
+  new DataView(webp.buffer).setUint32(4, webp.length - 8, true);
+  for (const [original, expected] of [[png, PNG], [jpeg, JPEG], [webp, WEBP]]) {
+    const clean = await prepareMedia(new Blob([original]));
+    assert.ok(clean);
+    assert.deepEqual(new Uint8Array(await clean.arrayBuffer()), expected);
+    const res = await raw("POST", "/mods/hud-color/media?alt_text=Gameplay", modKey, original, "application/octet-stream");
+    assert.equal(res.status, 201);
+    const { id } = await res.json() as { id: string };
+    const saved = await raw("GET", "/media/" + id, null);
+    assert.deepEqual(new Uint8Array(await saved.arrayBuffer()), expected);
+  }
+});
+
+test("reject a rotation that would be lost, a bad size or trailing bytes", async () => {
+  const tiff = [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+  const camera = () => new Blob([Uint8Array.of(255, 216, 255, 225, 0, tiff.length + 8, 69, 120, 105, 102,
+    0, 0, ...tiff, ...JPEG.slice(2))]);
+  assert.equal(await cleanScreenshot(camera(), "jpg"), null);
+  tiff[18] = 1;
+  assert.deepEqual(new Uint8Array(await (await cleanScreenshot(camera(), "jpg"))!.arrayBuffer()), JPEG);
+  for (const bytes of [PNG, JPEG, WEBP]) {
+    assert.equal(await prepareMedia(new Blob([bytes, "trailing"])), null);
+    assert.equal(await prepareMedia(new Blob([bytes.slice(0, -1)])), null);
+  }
+});
+
+test("do not publish local details in comments or ratings", async () => {
+  const key = await account("reviewer", "user");
+  sqlite.prepare("UPDATE api_keys SET scopes = 'ratings:write comments:write' WHERE user_id = 'reviewer'").run();
+  for (const value of ["user@example.org", ["C:", "Users", "sample", "home"].join("\\")]) {
+    const comment = await call("POST", "/mods/hud-color/comments", key, { body_md: value });
+    const rating = await call("PUT", "/mods/hud-color/ratings/me", key, { score: 4, review_md: value });
+    for (const res of [comment, rating]) {
+      assert.equal(res.status, 400);
+      assert.equal(res.body.error, "private_metadata");
+      assert.equal(JSON.stringify(res.body).includes(value), false);
+    }
+  }
+  assert.equal((await call("POST", "/mods/hud-color/comments", key, { body_md: "Great map." })).status, 201);
+  assert.equal((await call("PUT", "/mods/hud-color/ratings/me", key, { score: 4, review_md: "Looks good." })).status, 200);
 });
