@@ -137,7 +137,8 @@ create the package the first time and it cannot authenticate as you.
 
    ```powershell
    winget install wingetcreate
-   wingetcreate new https://github.com/devnull9090/mjolnir-core/releases/download/cli-v0.1.0/mjolnir-0.1.0-windows-x64.zip
+   $version = "0.16.1"  # Use the published version you are submitting
+   wingetcreate new "https://github.com/devnull9090/mjolnir-core/releases/download/cli-v$version/mjolnir-$version-windows-x64.zip"
    ```
 
    Use the identifier `MJOLNIRCore.CLI` and the moniker `mjolnir`. It is a zip,

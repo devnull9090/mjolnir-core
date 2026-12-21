@@ -153,7 +153,7 @@
       ],
       "path": "/changelog/mods/0.78.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.78.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.78.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.78.0.md"
     },
     {
       "product": "mods",
@@ -196,7 +196,7 @@
       ],
       "path": "/changelog/mods/0.77.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.77.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.77.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.77.0.md"
     },
     {
       "product": "mods",
@@ -218,7 +218,7 @@
       ],
       "path": "/changelog/mods/0.76.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.76.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.76.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.76.0.md"
     },
     {
       "product": "tag-editor",
@@ -274,7 +274,7 @@
       ],
       "path": "/changelog/cli/0.16.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.16.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.16.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.16.0.md"
     },
     {
       "product": "mods",
@@ -311,7 +311,7 @@
       ],
       "path": "/changelog/mods/0.75.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.75.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.75.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.75.0.md"
     },
     {
       "product": "mods",
@@ -341,7 +341,7 @@
       ],
       "path": "/changelog/mods/0.74.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.74.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.74.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.74.0.md"
     },
     {
       "product": "launcher",
@@ -377,7 +377,7 @@
       ],
       "path": "/changelog/launcher/0.30.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.30.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.30.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.30.0.md"
     },
     {
       "product": "launcher",
@@ -405,7 +405,7 @@
       ],
       "path": "/changelog/launcher/0.29.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.4.md"
     },
     {
       "product": "launcher",
@@ -427,7 +427,7 @@
       ],
       "path": "/changelog/launcher/0.29.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.3.md"
     },
     {
       "product": "mods",
@@ -455,7 +455,7 @@
       ],
       "path": "/changelog/mods/0.73.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.73.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.73.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.73.0.md"
     },
     {
       "product": "mods",
@@ -477,7 +477,7 @@
       ],
       "path": "/changelog/mods/0.72.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.4.md"
     },
     {
       "product": "mods",
@@ -500,7 +500,7 @@
       ],
       "path": "/changelog/mods/0.72.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.3.md"
     },
     {
       "product": "mods",
@@ -522,7 +522,7 @@
       ],
       "path": "/changelog/mods/0.72.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.2.md"
     },
     {
       "product": "mods",
@@ -550,7 +550,7 @@
       ],
       "path": "/changelog/mods/0.72.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.1.md"
     },
     {
       "product": "mods",
@@ -578,7 +578,7 @@
       ],
       "path": "/changelog/mods/0.72.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.0.md"
     },
     {
       "product": "mods",
@@ -607,7 +607,7 @@
       ],
       "path": "/changelog/mods/0.71.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.71.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.1.md"
     },
     {
       "product": "mods",
@@ -639,7 +639,7 @@
       ],
       "path": "/changelog/mods/0.71.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.71.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.0.md"
     },
     {
       "product": "launcher",
@@ -668,7 +668,7 @@
       ],
       "path": "/changelog/launcher/0.29.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.2.md"
     },
     {
       "product": "mods",
@@ -697,7 +697,7 @@
       ],
       "path": "/changelog/mods/0.70.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.70.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.70.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.70.0.md"
     },
     {
       "product": "mods",
@@ -728,7 +728,7 @@
       ],
       "path": "/changelog/mods/0.69.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.69.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.69.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.69.1.md"
     },
     {
       "product": "launcher",
@@ -750,7 +750,7 @@
       ],
       "path": "/changelog/launcher/0.29.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.1.md"
     },
     {
       "product": "launcher",
@@ -785,7 +785,7 @@
       ],
       "path": "/changelog/launcher/0.29.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.0.md"
     },
     {
       "product": "mods",
@@ -819,7 +819,7 @@
       ],
       "path": "/changelog/mods/0.69.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.69.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.69.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.69.0.md"
     },
     {
       "product": "launcher",
@@ -840,7 +840,7 @@
       ],
       "path": "/changelog/launcher/0.28.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.28.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.28.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.28.1.md"
     },
     {
       "product": "mods",
@@ -868,7 +868,7 @@
       ],
       "path": "/changelog/mods/0.68.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.68.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.68.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.68.1.md"
     },
     {
       "product": "cli",
@@ -889,7 +889,7 @@
       ],
       "path": "/changelog/cli/0.15.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.15.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.15.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.15.0.md"
     },
     {
       "product": "cli",
@@ -925,7 +925,7 @@
       ],
       "path": "/changelog/cli/0.14.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.14.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.14.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.14.0.md"
     },
     {
       "product": "launcher",
@@ -947,7 +947,7 @@
       ],
       "path": "/changelog/launcher/0.28.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.28.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.28.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.28.0.md"
     },
     {
       "product": "mods",
@@ -969,7 +969,7 @@
       ],
       "path": "/changelog/mods/0.68.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.68.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.68.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.68.0.md"
     },
     {
       "product": "mods",
@@ -998,7 +998,7 @@
       ],
       "path": "/changelog/mods/0.67.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.67.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.67.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.67.0.md"
     },
     {
       "product": "tag-editor",
@@ -1031,7 +1031,7 @@
       ],
       "path": "/changelog/tag-editor/0.26.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.26.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.26.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.26.0.md"
     },
     {
       "product": "mods",
@@ -1060,7 +1060,7 @@
       ],
       "path": "/changelog/mods/0.66.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.66.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.66.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.66.0.md"
     },
     {
       "product": "mods",
@@ -1082,7 +1082,7 @@
       ],
       "path": "/changelog/mods/0.65.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.65.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.1.md"
     },
     {
       "product": "mods",
@@ -1103,7 +1103,7 @@
       ],
       "path": "/changelog/mods/0.65.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.65.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.0.md"
     },
     {
       "product": "mods",
@@ -1125,7 +1125,7 @@
       ],
       "path": "/changelog/mods/0.64.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.1.md"
     },
     {
       "product": "mods",
@@ -1146,7 +1146,7 @@
       ],
       "path": "/changelog/mods/0.64.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.0.md"
     },
     {
       "product": "launcher",
@@ -1169,7 +1169,7 @@
       ],
       "path": "/changelog/launcher/0.27.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.27.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.27.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.27.1.md"
     },
     {
       "product": "mods",
@@ -1201,7 +1201,7 @@
       ],
       "path": "/changelog/mods/0.63.5",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.5.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.5"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.5.md"
     },
     {
       "product": "mods",
@@ -1222,7 +1222,7 @@
       ],
       "path": "/changelog/mods/0.63.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.4.md"
     },
     {
       "product": "mods",
@@ -1243,7 +1243,7 @@
       ],
       "path": "/changelog/mods/0.63.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.3.md"
     },
     {
       "product": "launcher",
@@ -1266,7 +1266,7 @@
       ],
       "path": "/changelog/launcher/0.27.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.27.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.27.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.27.0.md"
     },
     {
       "product": "launcher",
@@ -1287,7 +1287,7 @@
       ],
       "path": "/changelog/launcher/0.26.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.26.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.26.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.26.0.md"
     },
     {
       "product": "mods",
@@ -1315,7 +1315,7 @@
       ],
       "path": "/changelog/mods/0.63.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.2.md"
     },
     {
       "product": "mods",
@@ -1337,7 +1337,7 @@
       ],
       "path": "/changelog/mods/0.63.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.1.md"
     },
     {
       "product": "mods",
@@ -1360,7 +1360,7 @@
       ],
       "path": "/changelog/mods/0.63.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.0.md"
     },
     {
       "product": "mods",
@@ -1382,7 +1382,7 @@
       ],
       "path": "/changelog/mods/0.62.5",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.5.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.5"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.5.md"
     },
     {
       "product": "mods",
@@ -1404,7 +1404,7 @@
       ],
       "path": "/changelog/mods/0.62.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.4.md"
     },
     {
       "product": "launcher",
@@ -1425,7 +1425,7 @@
       ],
       "path": "/changelog/launcher/0.25.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.3.md"
     },
     {
       "product": "launcher",
@@ -1446,7 +1446,7 @@
       ],
       "path": "/changelog/launcher/0.25.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.2.md"
     },
     {
       "product": "mods",
@@ -1467,7 +1467,7 @@
       ],
       "path": "/changelog/mods/0.62.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.3.md"
     },
     {
       "product": "mods",
@@ -1488,7 +1488,7 @@
       ],
       "path": "/changelog/mods/0.62.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.2.md"
     },
     {
       "product": "mods",
@@ -1509,7 +1509,7 @@
       ],
       "path": "/changelog/mods/0.62.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.1.md"
     },
     {
       "product": "mods",
@@ -1547,7 +1547,7 @@
       ],
       "path": "/changelog/mods/0.62.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.0.md"
     },
     {
       "product": "mods",
@@ -1575,7 +1575,7 @@
       ],
       "path": "/changelog/mods/0.61.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.61.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.1.md"
     },
     {
       "product": "mods",
@@ -1602,7 +1602,7 @@
       ],
       "path": "/changelog/mods/0.61.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.61.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.0.md"
     },
     {
       "product": "mods",
@@ -1625,7 +1625,7 @@
       ],
       "path": "/changelog/mods/0.60.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.60.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.60.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.60.0.md"
     },
     {
       "product": "launcher",
@@ -1646,7 +1646,7 @@
       ],
       "path": "/changelog/launcher/0.25.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.1.md"
     },
     {
       "product": "launcher",
@@ -1675,7 +1675,7 @@
       ],
       "path": "/changelog/launcher/0.25.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.0.md"
     },
     {
       "product": "mods",
@@ -1696,7 +1696,7 @@
       ],
       "path": "/changelog/mods/0.59.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.59.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.3.md"
     },
     {
       "product": "mods",
@@ -1717,7 +1717,7 @@
       ],
       "path": "/changelog/mods/0.59.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.59.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.2.md"
     },
     {
       "product": "mods",
@@ -1738,7 +1738,7 @@
       ],
       "path": "/changelog/mods/0.59.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.59.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.1.md"
     },
     {
       "product": "mods",
@@ -1765,7 +1765,7 @@
       ],
       "path": "/changelog/mods/0.59.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.59.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.59.0.md"
     },
     {
       "product": "launcher",
@@ -1792,7 +1792,7 @@
       ],
       "path": "/changelog/launcher/0.24.5",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.5.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.24.5"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.5.md"
     },
     {
       "product": "mods",
@@ -1820,7 +1820,7 @@
       ],
       "path": "/changelog/mods/0.58.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.58.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.58.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.58.0.md"
     },
     {
       "product": "mods",
@@ -1841,7 +1841,7 @@
       ],
       "path": "/changelog/mods/0.57.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.57.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.57.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.57.1.md"
     },
     {
       "product": "mods",
@@ -1892,7 +1892,7 @@
       ],
       "path": "/changelog/mods/0.57.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.57.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.57.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.57.0.md"
     },
     {
       "product": "mods",
@@ -1921,7 +1921,7 @@
       ],
       "path": "/changelog/mods/0.56.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.56.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.56.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.56.0.md"
     },
     {
       "product": "cli",
@@ -1942,7 +1942,7 @@
       ],
       "path": "/changelog/cli/0.13.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.13.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.13.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.13.0.md"
     },
     {
       "product": "launcher",
@@ -1963,7 +1963,7 @@
       ],
       "path": "/changelog/launcher/0.24.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.24.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.4.md"
     },
     {
       "product": "launcher",
@@ -1984,7 +1984,7 @@
       ],
       "path": "/changelog/launcher/0.24.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.24.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.3.md"
     },
     {
       "product": "launcher",
@@ -2007,7 +2007,7 @@
       ],
       "path": "/changelog/launcher/0.24.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.24.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.2.md"
     },
     {
       "product": "launcher",
@@ -2028,7 +2028,7 @@
       ],
       "path": "/changelog/launcher/0.24.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.24.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.1.md"
     },
     {
       "product": "mods",
@@ -2061,7 +2061,7 @@
       ],
       "path": "/changelog/mods/0.55.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.55.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.55.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.55.0.md"
     },
     {
       "product": "mods",
@@ -2082,7 +2082,7 @@
       ],
       "path": "/changelog/mods/0.54.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.54.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.54.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.54.1.md"
     },
     {
       "product": "mods",
@@ -2114,7 +2114,7 @@
       ],
       "path": "/changelog/mods/0.54.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.54.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.54.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.54.0.md"
     },
     {
       "product": "mods",
@@ -2135,7 +2135,7 @@
       ],
       "path": "/changelog/mods/0.53.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.53.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.53.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.53.1.md"
     },
     {
       "product": "mods",
@@ -2175,7 +2175,7 @@
       ],
       "path": "/changelog/mods/0.53.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.53.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.53.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.53.0.md"
     },
     {
       "product": "mods",
@@ -2196,7 +2196,7 @@
       ],
       "path": "/changelog/mods/0.52.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.52.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.52.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.52.1.md"
     },
     {
       "product": "mods",
@@ -2228,7 +2228,7 @@
       ],
       "path": "/changelog/mods/0.52.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.52.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.52.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.52.0.md"
     },
     {
       "product": "launcher",
@@ -2257,7 +2257,7 @@
       ],
       "path": "/changelog/launcher/0.24.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.24.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.24.0.md"
     },
     {
       "product": "cli",
@@ -2286,7 +2286,7 @@
       ],
       "path": "/changelog/cli/0.12.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.12.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.12.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.12.0.md"
     },
     {
       "product": "mods",
@@ -2325,7 +2325,7 @@
       ],
       "path": "/changelog/mods/0.51.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.51.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.51.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.51.0.md"
     },
     {
       "product": "mods",
@@ -2347,7 +2347,7 @@
       ],
       "path": "/changelog/mods/0.50.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.50.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.50.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.50.0.md"
     },
     {
       "product": "mods",
@@ -2384,7 +2384,7 @@
       ],
       "path": "/changelog/mods/0.49.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.49.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.49.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.49.0.md"
     },
     {
       "product": "cli",
@@ -2419,7 +2419,7 @@
       ],
       "path": "/changelog/cli/0.11.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.11.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.11.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.11.0.md"
     },
     {
       "product": "mods",
@@ -2448,7 +2448,7 @@
       ],
       "path": "/changelog/mods/0.48.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.48.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.48.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.48.0.md"
     },
     {
       "product": "mods",
@@ -2488,7 +2488,7 @@
       ],
       "path": "/changelog/mods/0.47.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.47.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.47.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.47.0.md"
     },
     {
       "product": "mods",
@@ -2510,7 +2510,7 @@
       ],
       "path": "/changelog/mods/0.46.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.46.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.4.md"
     },
     {
       "product": "mods",
@@ -2533,7 +2533,7 @@
       ],
       "path": "/changelog/mods/0.46.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.46.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.3.md"
     },
     {
       "product": "mods",
@@ -2558,7 +2558,7 @@
       ],
       "path": "/changelog/mods/0.46.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.46.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.2.md"
     },
     {
       "product": "mods",
@@ -2586,7 +2586,7 @@
       ],
       "path": "/changelog/mods/0.46.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.46.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.1.md"
     },
     {
       "product": "cli",
@@ -2613,7 +2613,7 @@
       ],
       "path": "/changelog/cli/0.10.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.10.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.10.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.10.0.md"
     },
     {
       "product": "cli",
@@ -2649,7 +2649,7 @@
       ],
       "path": "/changelog/cli/0.9.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.9.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.9.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.9.0.md"
     },
     {
       "product": "launcher",
@@ -2677,7 +2677,7 @@
       ],
       "path": "/changelog/launcher/0.23.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.23.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.23.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.23.0.md"
     },
     {
       "product": "launcher",
@@ -2712,7 +2712,7 @@
       ],
       "path": "/changelog/launcher/0.22.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.22.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.22.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.22.0.md"
     },
     {
       "product": "mods",
@@ -2740,7 +2740,7 @@
       ],
       "path": "/changelog/mods/0.46.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.46.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.46.0.md"
     },
     {
       "product": "mods",
@@ -2788,7 +2788,7 @@
       ],
       "path": "/changelog/mods/0.45.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.45.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.45.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.45.0.md"
     },
     {
       "product": "cli",
@@ -2811,7 +2811,7 @@
       ],
       "path": "/changelog/cli/0.8.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.8.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.8.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.8.0.md"
     },
     {
       "product": "mods",
@@ -2846,7 +2846,7 @@
       ],
       "path": "/changelog/mods/0.44.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.44.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.44.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.44.0.md"
     },
     {
       "product": "cli",
@@ -2875,7 +2875,7 @@
       ],
       "path": "/changelog/cli/0.7.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.7.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.7.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.7.0.md"
     },
     {
       "product": "mods",
@@ -2898,7 +2898,7 @@
       ],
       "path": "/changelog/mods/0.43.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.43.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.43.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.43.1.md"
     },
     {
       "product": "tag-editor",
@@ -2920,7 +2920,7 @@
       ],
       "path": "/changelog/tag-editor/0.25.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.25.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.25.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.25.0.md"
     },
     {
       "product": "launcher",
@@ -2950,7 +2950,7 @@
       ],
       "path": "/changelog/launcher/0.21.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.21.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.21.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.21.0.md"
     },
     {
       "product": "mods",
@@ -2990,7 +2990,7 @@
       ],
       "path": "/changelog/mods/0.43.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.43.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.43.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.43.0.md"
     },
     {
       "product": "launcher",
@@ -3012,7 +3012,7 @@
       ],
       "path": "/changelog/launcher/0.20.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.20.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.20.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.20.0.md"
     },
     {
       "product": "mods",
@@ -3050,7 +3050,7 @@
       ],
       "path": "/changelog/mods/0.42.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.42.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.42.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.42.0.md"
     },
     {
       "product": "mods",
@@ -3073,7 +3073,7 @@
       ],
       "path": "/changelog/mods/0.41.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.41.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.41.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.41.0.md"
     },
     {
       "product": "mods",
@@ -3111,7 +3111,7 @@
       ],
       "path": "/changelog/mods/0.40.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.40.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.40.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.40.0.md"
     },
     {
       "product": "mods",
@@ -3164,7 +3164,7 @@
       ],
       "path": "/changelog/mods/0.39.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.39.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.39.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.39.0.md"
     },
     {
       "product": "cli",
@@ -3187,7 +3187,7 @@
       ],
       "path": "/changelog/cli/0.6.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.6.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.6.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.6.0.md"
     },
     {
       "product": "launcher",
@@ -3214,7 +3214,7 @@
       ],
       "path": "/changelog/launcher/0.19.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.19.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.19.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.19.0.md"
     },
     {
       "product": "mods",
@@ -3258,7 +3258,7 @@
       ],
       "path": "/changelog/mods/0.38.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.38.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.38.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.38.0.md"
     },
     {
       "product": "cli",
@@ -3291,7 +3291,7 @@
       ],
       "path": "/changelog/cli/0.5.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.5.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.5.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.5.0.md"
     },
     {
       "product": "launcher",
@@ -3320,7 +3320,7 @@
       ],
       "path": "/changelog/launcher/0.18.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.18.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.18.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.18.0.md"
     },
     {
       "product": "launcher",
@@ -3350,7 +3350,7 @@
       ],
       "path": "/changelog/launcher/0.17.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.17.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.17.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.17.0.md"
     },
     {
       "product": "launcher",
@@ -3384,7 +3384,7 @@
       ],
       "path": "/changelog/launcher/0.16.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.16.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.16.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.16.0.md"
     },
     {
       "product": "mods",
@@ -3411,7 +3411,7 @@
       ],
       "path": "/changelog/mods/0.37.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.37.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.37.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.37.0.md"
     },
     {
       "product": "mods",
@@ -3448,7 +3448,7 @@
       ],
       "path": "/changelog/mods/0.36.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.36.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.36.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.36.0.md"
     },
     {
       "product": "mods",
@@ -3478,7 +3478,7 @@
       ],
       "path": "/changelog/mods/0.35.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.35.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.35.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.35.0.md"
     },
     {
       "product": "mods",
@@ -3520,7 +3520,7 @@
       ],
       "path": "/changelog/mods/0.34.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.34.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.34.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.34.0.md"
     },
     {
       "product": "mods",
@@ -3541,7 +3541,7 @@
       ],
       "path": "/changelog/mods/0.33.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.33.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.33.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.33.0.md"
     },
     {
       "product": "mods",
@@ -3582,7 +3582,7 @@
       ],
       "path": "/changelog/mods/0.32.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.32.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.32.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.32.0.md"
     },
     {
       "product": "tag-editor",
@@ -3604,7 +3604,7 @@
       ],
       "path": "/changelog/tag-editor/0.24.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.24.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.24.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.24.0.md"
     },
     {
       "product": "mods",
@@ -3625,7 +3625,7 @@
       ],
       "path": "/changelog/mods/0.31.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.31.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.31.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.31.1.md"
     },
     {
       "product": "mods",
@@ -3656,7 +3656,7 @@
       ],
       "path": "/changelog/mods/0.31.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.31.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.31.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.31.0.md"
     },
     {
       "product": "mods",
@@ -3678,7 +3678,7 @@
       ],
       "path": "/changelog/mods/0.30.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.30.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.30.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.30.0.md"
     },
     {
       "product": "mods",
@@ -3707,7 +3707,7 @@
       ],
       "path": "/changelog/mods/0.29.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.29.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.29.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.29.0.md"
     },
     {
       "product": "mods",
@@ -3750,7 +3750,7 @@
       ],
       "path": "/changelog/mods/0.28.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.28.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.28.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.28.0.md"
     },
     {
       "product": "mods",
@@ -3788,7 +3788,7 @@
       ],
       "path": "/changelog/mods/0.27.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.27.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.27.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.27.0.md"
     },
     {
       "product": "launcher",
@@ -3817,7 +3817,7 @@
       ],
       "path": "/changelog/launcher/0.15.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.15.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.15.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.15.0.md"
     },
     {
       "product": "launcher",
@@ -3838,7 +3838,7 @@
       ],
       "path": "/changelog/launcher/0.14.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.14.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.14.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.14.1.md"
     },
     {
       "product": "launcher",
@@ -3866,7 +3866,7 @@
       ],
       "path": "/changelog/launcher/0.14.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.14.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.14.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.14.0.md"
     },
     {
       "product": "mods",
@@ -3894,7 +3894,7 @@
       ],
       "path": "/changelog/mods/0.26.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.26.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.26.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.26.0.md"
     },
     {
       "product": "mods",
@@ -3927,7 +3927,7 @@
       ],
       "path": "/changelog/mods/0.25.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.25.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.25.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.25.0.md"
     },
     {
       "product": "mods",
@@ -3959,7 +3959,7 @@
       ],
       "path": "/changelog/mods/0.24.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.24.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.24.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.24.0.md"
     },
     {
       "product": "cli",
@@ -3989,7 +3989,7 @@
       ],
       "path": "/changelog/cli/0.4.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.4.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.4.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.4.0.md"
     },
     {
       "product": "launcher",
@@ -4010,7 +4010,7 @@
       ],
       "path": "/changelog/launcher/0.13.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.13.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.13.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.13.1.md"
     },
     {
       "product": "launcher",
@@ -4034,7 +4034,7 @@
       ],
       "path": "/changelog/launcher/0.13.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.13.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.13.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.13.0.md"
     },
     {
       "product": "launcher",
@@ -4056,7 +4056,7 @@
       ],
       "path": "/changelog/launcher/0.12.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.12.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.12.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.12.0.md"
     },
     {
       "product": "mods",
@@ -4077,7 +4077,7 @@
       ],
       "path": "/changelog/mods/0.23.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.23.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.23.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.23.2.md"
     },
     {
       "product": "mods",
@@ -4104,7 +4104,7 @@
       ],
       "path": "/changelog/mods/0.23.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.23.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.23.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.23.1.md"
     },
     {
       "product": "mods",
@@ -4132,7 +4132,7 @@
       ],
       "path": "/changelog/mods/0.23.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.23.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.23.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.23.0.md"
     },
     {
       "product": "mods",
@@ -4155,7 +4155,7 @@
       ],
       "path": "/changelog/mods/0.22.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.22.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.22.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.22.0.md"
     },
     {
       "product": "mods",
@@ -4176,7 +4176,7 @@
       ],
       "path": "/changelog/mods/0.21.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.21.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.21.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.21.0.md"
     },
     {
       "product": "mods",
@@ -4207,7 +4207,7 @@
       ],
       "path": "/changelog/mods/0.20.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.20.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.20.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.20.0.md"
     },
     {
       "product": "tag-editor",
@@ -4236,7 +4236,7 @@
       ],
       "path": "/changelog/tag-editor/0.23.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.23.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.23.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.23.0.md"
     },
     {
       "product": "tag-editor",
@@ -4265,7 +4265,7 @@
       ],
       "path": "/changelog/tag-editor/0.22.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.22.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.22.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.22.0.md"
     },
     {
       "product": "tag-editor",
@@ -4289,7 +4289,7 @@
       ],
       "path": "/changelog/tag-editor/0.21.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.21.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.21.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.21.1.md"
     },
     {
       "product": "mods",
@@ -4343,7 +4343,7 @@
       ],
       "path": "/changelog/mods/0.19.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.19.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.19.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.19.0.md"
     },
     {
       "product": "launcher",
@@ -4372,7 +4372,7 @@
       ],
       "path": "/changelog/launcher/0.11.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.11.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.11.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.11.1.md"
     },
     {
       "product": "launcher",
@@ -4400,7 +4400,7 @@
       ],
       "path": "/changelog/launcher/0.11.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.11.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.11.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.11.0.md"
     },
     {
       "product": "mods",
@@ -4437,7 +4437,7 @@
       ],
       "path": "/changelog/mods/0.18.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.18.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.18.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.18.0.md"
     },
     {
       "product": "mods",
@@ -4479,7 +4479,7 @@
       ],
       "path": "/changelog/mods/0.17.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.17.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.17.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.17.0.md"
     },
     {
       "product": "cli",
@@ -4524,7 +4524,7 @@
       ],
       "path": "/changelog/cli/0.3.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.3.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.3.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.3.0.md"
     },
     {
       "product": "mods",
@@ -4561,7 +4561,7 @@
       ],
       "path": "/changelog/mods/0.16.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.16.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.16.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.16.0.md"
     },
     {
       "product": "tag-editor",
@@ -4591,7 +4591,7 @@
       ],
       "path": "/changelog/tag-editor/0.21.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.21.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.21.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.21.0.md"
     },
     {
       "product": "mods",
@@ -4625,7 +4625,7 @@
       ],
       "path": "/changelog/mods/0.15.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.15.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.15.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.15.0.md"
     },
     {
       "product": "launcher",
@@ -4654,7 +4654,7 @@
       ],
       "path": "/changelog/launcher/0.10.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.10.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.10.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.10.2.md"
     },
     {
       "product": "launcher",
@@ -4682,7 +4682,7 @@
       ],
       "path": "/changelog/launcher/0.10.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.10.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.10.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.10.1.md"
     },
     {
       "product": "mods",
@@ -4711,7 +4711,7 @@
       ],
       "path": "/changelog/mods/0.14.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.14.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.14.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.14.1.md"
     },
     {
       "product": "mods",
@@ -4741,7 +4741,7 @@
       ],
       "path": "/changelog/mods/0.14.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.14.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.14.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.14.0.md"
     },
     {
       "product": "mods",
@@ -4772,7 +4772,7 @@
       ],
       "path": "/changelog/mods/0.13.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.13.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.13.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.13.0.md"
     },
     {
       "product": "mods",
@@ -4816,7 +4816,7 @@
       ],
       "path": "/changelog/mods/0.12.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.12.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.12.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.12.0.md"
     },
     {
       "product": "runtime",
@@ -4844,7 +4844,7 @@
       ],
       "path": "/changelog/runtime/2.0.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/2.0.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/runtime-v2.0.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/2.0.2.md"
     },
     {
       "product": "launcher",
@@ -4872,7 +4872,7 @@
       ],
       "path": "/changelog/launcher/0.10.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.10.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.10.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.10.0.md"
     },
     {
       "product": "launcher",
@@ -4895,7 +4895,7 @@
       ],
       "path": "/changelog/launcher/0.9.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.9.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.9.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.9.2.md"
     },
     {
       "product": "launcher",
@@ -4917,7 +4917,7 @@
       ],
       "path": "/changelog/launcher/0.9.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.9.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.9.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.9.1.md"
     },
     {
       "product": "launcher",
@@ -4952,7 +4952,7 @@
       ],
       "path": "/changelog/launcher/0.9.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.9.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.9.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.9.0.md"
     },
     {
       "product": "mods",
@@ -4979,7 +4979,7 @@
       ],
       "path": "/changelog/mods/0.11.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.11.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.11.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.11.2.md"
     },
     {
       "product": "mods",
@@ -5006,7 +5006,7 @@
       ],
       "path": "/changelog/mods/0.11.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.11.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.11.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.11.1.md"
     },
     {
       "product": "mods",
@@ -5035,7 +5035,7 @@
       ],
       "path": "/changelog/mods/0.11.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.11.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.11.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.11.0.md"
     },
     {
       "product": "mods",
@@ -5063,7 +5063,7 @@
       ],
       "path": "/changelog/mods/0.10.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.10.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.10.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.10.1.md"
     },
     {
       "product": "mods",
@@ -5104,7 +5104,7 @@
       ],
       "path": "/changelog/mods/0.10.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.10.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.10.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.10.0.md"
     },
     {
       "product": "mods",
@@ -5137,7 +5137,7 @@
       ],
       "path": "/changelog/mods/0.9.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.9.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.9.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.9.0.md"
     },
     {
       "product": "mods",
@@ -5159,7 +5159,7 @@
       ],
       "path": "/changelog/mods/0.8.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.8.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.8.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.8.1.md"
     },
     {
       "product": "mods",
@@ -5189,7 +5189,7 @@
       ],
       "path": "/changelog/mods/0.8.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.8.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.8.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.8.0.md"
     },
     {
       "product": "mods",
@@ -5210,7 +5210,7 @@
       ],
       "path": "/changelog/mods/0.7.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.7.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.7.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.7.1.md"
     },
     {
       "product": "mods",
@@ -5248,7 +5248,7 @@
       ],
       "path": "/changelog/mods/0.7.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.7.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.7.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.7.0.md"
     },
     {
       "product": "tag-editor",
@@ -5271,7 +5271,7 @@
       ],
       "path": "/changelog/tag-editor/0.20.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.20.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.20.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.20.1.md"
     },
     {
       "product": "launcher",
@@ -5301,7 +5301,7 @@
       ],
       "path": "/changelog/launcher/0.8.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.8.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.8.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.8.2.md"
     },
     {
       "product": "launcher",
@@ -5322,7 +5322,7 @@
       ],
       "path": "/changelog/launcher/0.8.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.8.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.8.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.8.1.md"
     },
     {
       "product": "tag-editor",
@@ -5360,7 +5360,7 @@
       ],
       "path": "/changelog/tag-editor/0.20.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.20.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.20.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.20.0.md"
     },
     {
       "product": "tag-editor",
@@ -5401,7 +5401,7 @@
       ],
       "path": "/changelog/tag-editor/0.19.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.19.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.19.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.19.0.md"
     },
     {
       "product": "cli",
@@ -5450,7 +5450,7 @@
       ],
       "path": "/changelog/cli/0.2.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.2.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.2.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.2.0.md"
     },
     {
       "product": "tag-editor",
@@ -5493,7 +5493,7 @@
       ],
       "path": "/changelog/tag-editor/0.18.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.18.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.18.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.18.0.md"
     },
     {
       "product": "mods",
@@ -5521,7 +5521,7 @@
       ],
       "path": "/changelog/mods/0.6.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.6.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.6.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.6.0.md"
     },
     {
       "product": "mods",
@@ -5551,7 +5551,7 @@
       ],
       "path": "/changelog/mods/0.5.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.5.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.5.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.5.0.md"
     },
     {
       "product": "tag-editor",
@@ -5583,7 +5583,7 @@
       ],
       "path": "/changelog/tag-editor/0.17.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.17.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.17.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.17.0.md"
     },
     {
       "product": "tag-editor",
@@ -5613,7 +5613,7 @@
       ],
       "path": "/changelog/tag-editor/0.16.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.16.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.16.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.16.0.md"
     },
     {
       "product": "tag-editor",
@@ -5644,7 +5644,7 @@
       ],
       "path": "/changelog/tag-editor/0.15.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.15.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.15.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.15.0.md"
     },
     {
       "product": "tag-editor",
@@ -5673,7 +5673,7 @@
       ],
       "path": "/changelog/tag-editor/0.14.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.14.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.14.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.14.0.md"
     },
     {
       "product": "tag-editor",
@@ -5705,7 +5705,7 @@
       ],
       "path": "/changelog/tag-editor/0.13.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.13.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.13.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.13.0.md"
     },
     {
       "product": "tag-editor",
@@ -5736,7 +5736,7 @@
       ],
       "path": "/changelog/tag-editor/0.12.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.12.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.12.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.12.0.md"
     },
     {
       "product": "runtime",
@@ -5770,7 +5770,7 @@
       ],
       "path": "/changelog/runtime/2.0.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/2.0.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/runtime-v2.0.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/2.0.1.md"
     },
     {
       "product": "launcher",
@@ -5806,7 +5806,7 @@
       ],
       "path": "/changelog/launcher/0.8.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.8.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.8.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.8.0.md"
     },
     {
       "product": "launcher",
@@ -5833,7 +5833,7 @@
       ],
       "path": "/changelog/launcher/0.7.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.7.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.7.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.7.0.md"
     },
     {
       "product": "tag-editor",
@@ -5862,7 +5862,7 @@
       ],
       "path": "/changelog/tag-editor/0.11.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.11.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.11.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.11.0.md"
     },
     {
       "product": "cli",
@@ -5901,7 +5901,7 @@
       ],
       "path": "/changelog/cli/0.1.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.1.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.1.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.1.0.md"
     },
     {
       "product": "tag-editor",
@@ -5929,7 +5929,7 @@
       ],
       "path": "/changelog/tag-editor/0.10.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.10.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.10.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.10.0.md"
     },
     {
       "product": "mods",
@@ -5961,7 +5961,7 @@
       ],
       "path": "/changelog/mods/0.4.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.4.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.4.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.4.0.md"
     },
     {
       "product": "launcher",
@@ -5993,7 +5993,7 @@
       ],
       "path": "/changelog/launcher/0.6.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.6.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.6.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.6.0.md"
     },
     {
       "product": "tag-editor",
@@ -6023,7 +6023,7 @@
       ],
       "path": "/changelog/tag-editor/0.9.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.9.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.9.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.9.0.md"
     },
     {
       "product": "tag-editor",
@@ -6050,7 +6050,7 @@
       ],
       "path": "/changelog/tag-editor/0.8.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.8.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.8.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.8.0.md"
     },
     {
       "product": "tag-editor",
@@ -6080,7 +6080,7 @@
       ],
       "path": "/changelog/tag-editor/0.7.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.7.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.7.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.7.0.md"
     },
     {
       "product": "tag-editor",
@@ -6101,7 +6101,7 @@
       ],
       "path": "/changelog/tag-editor/0.6.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.6.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.6.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.6.2.md"
     },
     {
       "product": "tag-editor",
@@ -6124,7 +6124,7 @@
       ],
       "path": "/changelog/tag-editor/0.6.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.6.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.6.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.6.1.md"
     },
     {
       "product": "tag-editor",
@@ -6154,7 +6154,7 @@
       ],
       "path": "/changelog/tag-editor/0.6.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.6.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.6.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.6.0.md"
     },
     {
       "product": "tag-editor",
@@ -6181,7 +6181,7 @@
       ],
       "path": "/changelog/tag-editor/0.5.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.5.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.5.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.5.0.md"
     },
     {
       "product": "launcher",
@@ -6204,7 +6204,7 @@
       ],
       "path": "/changelog/launcher/0.5.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.5.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.3.md"
     },
     {
       "product": "mods",
@@ -6233,7 +6233,7 @@
       ],
       "path": "/changelog/mods/0.3.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.3.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.3.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.3.0.md"
     },
     {
       "product": "tag-editor",
@@ -6263,7 +6263,7 @@
       ],
       "path": "/changelog/tag-editor/0.4.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.4.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.4.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.4.0.md"
     },
     {
       "product": "tag-editor",
@@ -6300,7 +6300,7 @@
       ],
       "path": "/changelog/tag-editor/0.3.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.3.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.3.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.3.0.md"
     },
     {
       "product": "tag-editor",
@@ -6327,7 +6327,7 @@
       ],
       "path": "/changelog/tag-editor/0.2.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.2.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.2.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.2.0.md"
     },
     {
       "product": "launcher",
@@ -6360,7 +6360,7 @@
       ],
       "path": "/changelog/launcher/0.5.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.5.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.2.md"
     },
     {
       "product": "launcher",
@@ -6388,7 +6388,7 @@
       ],
       "path": "/changelog/launcher/0.5.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.5.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.1.md"
     },
     {
       "product": "launcher",
@@ -6417,7 +6417,7 @@
       ],
       "path": "/changelog/launcher/0.5.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.5.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.5.0.md"
     },
     {
       "product": "launcher",
@@ -6439,7 +6439,7 @@
       ],
       "path": "/changelog/launcher/0.4.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.4.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.4.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.4.1.md"
     },
     {
       "product": "launcher",
@@ -6470,7 +6470,7 @@
       ],
       "path": "/changelog/launcher/0.4.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.4.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.4.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.4.0.md"
     },
     {
       "product": "launcher",
@@ -6498,7 +6498,7 @@
       ],
       "path": "/changelog/launcher/0.3.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.3.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.3.md"
     },
     {
       "product": "mods",
@@ -6525,7 +6525,7 @@
       ],
       "path": "/changelog/mods/0.2.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.2.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.2.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.2.0.md"
     },
     {
       "product": "mods",
@@ -6555,7 +6555,7 @@
       ],
       "path": "/changelog/mods/0.1.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.1.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.1.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.1.0.md"
     },
     {
       "product": "runtime",
@@ -6576,7 +6576,7 @@
       ],
       "path": "/changelog/runtime/2.0.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/2.0.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/runtime-v2.0.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/2.0.0.md"
     },
     {
       "product": "runtime",
@@ -6605,7 +6605,7 @@
       ],
       "path": "/changelog/runtime/1.0.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/1.0.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/runtime-v1.0.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/runtime/1.0.0.md"
     },
     {
       "product": "tag-editor",
@@ -6638,7 +6638,7 @@
       ],
       "path": "/changelog/tag-editor/0.1.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.1.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.1.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.1.0.md"
     },
     {
       "product": "launcher",
@@ -6665,7 +6665,7 @@
       ],
       "path": "/changelog/launcher/0.3.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.3.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.2.md"
     },
     {
       "product": "launcher",
@@ -6693,7 +6693,7 @@
       ],
       "path": "/changelog/launcher/0.3.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.3.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.1.md"
     },
     {
       "product": "launcher",
@@ -6725,7 +6725,7 @@
       ],
       "path": "/changelog/launcher/0.3.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.3.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.3.0.md"
     },
     {
       "product": "launcher",
@@ -6746,7 +6746,7 @@
       ],
       "path": "/changelog/launcher/0.2.6",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.6.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.2.6"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.6.md"
     },
     {
       "product": "launcher",
@@ -6767,7 +6767,7 @@
       ],
       "path": "/changelog/launcher/0.2.5",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.5.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.2.5"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.5.md"
     },
     {
       "product": "launcher",
@@ -6788,7 +6788,7 @@
       ],
       "path": "/changelog/launcher/0.2.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.2.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.4.md"
     },
     {
       "product": "launcher",
@@ -6809,7 +6809,7 @@
       ],
       "path": "/changelog/launcher/0.2.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.2.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.3.md"
     },
     {
       "product": "launcher",
@@ -6830,7 +6830,7 @@
       ],
       "path": "/changelog/launcher/0.2.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.2.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.2.md"
     },
     {
       "product": "launcher",
@@ -6851,7 +6851,7 @@
       ],
       "path": "/changelog/launcher/0.2.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.2.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.1.md"
     },
     {
       "product": "launcher",
@@ -6872,7 +6872,7 @@
       ],
       "path": "/changelog/launcher/0.2.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.2.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.2.0.md"
     },
     {
       "product": "launcher",
@@ -6893,7 +6893,7 @@
       ],
       "path": "/changelog/launcher/0.1.10",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.10.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.10"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.10.md"
     },
     {
       "product": "launcher",
@@ -6914,7 +6914,7 @@
       ],
       "path": "/changelog/launcher/0.1.9",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.9.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.9"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.9.md"
     },
     {
       "product": "launcher",
@@ -6935,7 +6935,7 @@
       ],
       "path": "/changelog/launcher/0.1.8",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.8.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.8"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.8.md"
     },
     {
       "product": "launcher",
@@ -6956,7 +6956,7 @@
       ],
       "path": "/changelog/launcher/0.1.7",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.7.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.7"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.7.md"
     },
     {
       "product": "launcher",
@@ -6977,7 +6977,7 @@
       ],
       "path": "/changelog/launcher/0.1.6",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.6.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.6"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.6.md"
     },
     {
       "product": "launcher",
@@ -6998,7 +6998,7 @@
       ],
       "path": "/changelog/launcher/0.1.5",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.5.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.5"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.5.md"
     },
     {
       "product": "launcher",
@@ -7025,7 +7025,7 @@
       ],
       "path": "/changelog/launcher/0.1.4",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.4.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.4"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.4.md"
     },
     {
       "product": "launcher",
@@ -7052,7 +7052,7 @@
       ],
       "path": "/changelog/launcher/0.1.3",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.3.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.3"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.3.md"
     },
     {
       "product": "launcher",
@@ -7073,7 +7073,7 @@
       ],
       "path": "/changelog/launcher/0.1.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.2.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.2"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.2.md"
     },
     {
       "product": "launcher",
@@ -7100,7 +7100,7 @@
       ],
       "path": "/changelog/launcher/0.1.1",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.1.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.1"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.1.md"
     },
     {
       "product": "launcher",
@@ -7130,7 +7130,7 @@
       ],
       "path": "/changelog/launcher/0.1.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.1.0"
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.1.0.md"
     }
   ]
 }

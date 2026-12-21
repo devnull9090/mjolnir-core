@@ -298,9 +298,12 @@ updates. The steps below are the manual route, for working on the mods themselve
 ### Prerequisites
 - [Halo Campaign Evolved](https://store.steampowered.com/app/2806050/Halo_Campaign_Evolved/) (Steam, or the Xbox app / Game Pass)
 - RE-UE4SS 3.0.1 experimental, build `d0107f63` (`dwmapi.dll` proxy), the one pinned in
-  [`runtime/ue4ss.lock.json`](runtime/ue4ss.lock.json). Upstream no longer serves that build;
-  `runtime.zip` from the latest [`runtime-v` release](https://github.com/devnull9090/mjolnir-core/releases?q=runtime-v)
-  carries it with the signatures and settings in place (Installation steps 1, 3 and 4)
+  [`runtime/ue4ss.lock.json`](runtime/ue4ss.lock.json). The launcher verifies the
+  [signed manifest](https://releases.mjolnircore.com/runtime/latest/manifest.json)
+  with [the project public key](keys/mod-signing.pub) and its
+  [signature](https://releases.mjolnircore.com/runtime/latest/manifest.json.sig).
+  The [current runtime bundle](https://releases.mjolnircore.com/runtime/latest/runtime.zip)
+  includes the game signatures and settings for installation steps 1, 3 and 4.
 
 ### Installation
 1. Install UE4SS into `Meteorite/Binaries/Win64/ue4ss/` (`Meteorite/Binaries/WinGDK/ue4ss/` on the Xbox app)

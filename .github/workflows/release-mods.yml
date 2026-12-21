@@ -22,7 +22,7 @@ jobs:
   # from this job, not from anywhere else.
   build-native:
     name: Build native (Blam console + map registry + lobby + frame times + forge + flycam + bridge + theater DLLs)
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && github.event.deleted != true
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,7 +141,7 @@ jobs:
   # file is installed.
   build-game-types:
     name: Build game types (Megalo variants)
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && github.event.deleted != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -247,7 +247,7 @@ jobs:
 
   release:
     name: Build, sign & publish
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && github.event.deleted != true
     needs: [build-native, build-game-types]
     runs-on: ubuntu-latest
     permissions:

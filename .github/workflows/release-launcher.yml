@@ -9,7 +9,7 @@ on:
 jobs:
   build-windows:
     name: Build & Release
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && github.event.deleted != true
     runs-on: windows-latest
     permissions:
       contents: write

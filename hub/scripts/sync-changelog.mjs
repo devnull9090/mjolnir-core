@@ -145,6 +145,11 @@ function parseEntry(product, version, fileName, raw) {
   }
 
   const body = lines.slice(cursor).join("\n").trim();
+  // The versioned Markdown is a permanent record even when a download
+  // has been retired. Never send readers to an unavailable release page.
+  const sourcePath = `${GITHUB_BLOB}/${product.id}/${fileName}`;
+  const hasDownloads = !product.githubDownloadsFrom ||
+    compareVersions(version, product.githubDownloadsFrom) >= 0;
 
   return {
     product: product.id,
@@ -159,8 +164,8 @@ function parseEntry(product, version, fileName, raw) {
     body,
     sections: parseSections(body),
     path: `/changelog/${product.id}/${version}`,
-    sourcePath: `${GITHUB_BLOB}/${product.id}/${fileName}`,
-    releaseUrl: `${GITHUB_RELEASE}/${product.tagPrefix}${version}`,
+    sourcePath,
+    releaseUrl: hasDownloads ? `${GITHUB_RELEASE}/${product.tagPrefix}${version}` : sourcePath,
   };
 }
 

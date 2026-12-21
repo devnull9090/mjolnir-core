@@ -35,6 +35,7 @@ jobs:
   # and leaves a bad tag on the repository either way.
   gate:
     name: Check the tag
+    if: github.event_name != 'push' || github.event.deleted == false
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}

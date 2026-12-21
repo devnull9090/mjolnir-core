@@ -13,6 +13,7 @@
       "id": "launcher",
       "name": "MJOLNIR Launcher",
       "tagPrefix": "launcher-v",
+      "githubDownloadsFrom": "0.30.1",
       "blurb": "Installs the runtime, manages your mods, and launches Halo Campaign Evolved.",
       "docsUrl": "/download"
     },
@@ -20,6 +21,7 @@
       "id": "tag-editor",
       "name": "MJOLNIR Tag Editor",
       "tagPrefix": "tag-editor-v",
+      "githubDownloadsFrom": "0.26.1",
       "blurb": "Browse and edit the Blam tags, textures, audio and scripts inside your installed game.",
       "docsUrl": "/docs/guides/tag-editing-guide"
     },
@@ -27,6 +29,7 @@
       "id": "runtime",
       "name": "MJOLNIR Runtime",
       "tagPrefix": "runtime-v",
+      "githubDownloadsFrom": "2.0.3",
       "blurb": "The signed UE4SS bundle every mod runs on, with the signatures and config this game needs.",
       "docsUrl": "/docs/notes/hub-architecture"
     },
@@ -34,6 +37,7 @@
       "id": "cli",
       "name": "MJOLNIR CLI",
       "tagPrefix": "cli-v",
+      "githubDownloadsFrom": "0.16.1",
       "blurb": "The `mjolnir` command line: list, inspect, edit and repack the tags in your installed game.",
       "docsUrl": "/docs/guides/getting-started"
     },
@@ -41,6 +45,7 @@
       "id": "mods",
       "name": "MJOLNIR Code Mods",
       "tagPrefix": "mods-v",
+      "githubDownloadsFrom": "0.78.1",
       "blurb": "The first-party script mods, built in CI and covered by one Ed25519 signature.",
       "docsUrl": "/docs/guides/making-your-first-mod"
     }

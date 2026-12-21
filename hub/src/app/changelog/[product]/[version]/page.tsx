@@ -138,7 +138,9 @@ export default async function ReleasePage({
               className="inline-flex items-center gap-1.5 text-gold hover:underline"
             >
               <Tag className="h-4 w-4" />
-              {release.tag} on GitHub
+              {release.releaseUrl === release.sourcePath
+                ? `v${release.version} notes on GitHub`
+                : `${release.tag} on GitHub`}
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
             {product?.docsUrl && (
@@ -187,17 +189,19 @@ export default async function ReleasePage({
           )}
         </nav>
 
-        <footer className="mt-8 border-t border-border pt-8">
-          <a
-            href={release.sourcePath}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 text-sm text-text-dim hover:text-gold"
-          >
-            View this entry&apos;s Markdown source on GitHub
-            <ExternalLink className="h-4 w-4" />
-          </a>
-        </footer>
+        {release.releaseUrl !== release.sourcePath && (
+          <footer className="mt-8 border-t border-border pt-8">
+            <a
+              href={release.sourcePath}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 text-sm text-text-dim hover:text-gold"
+            >
+              View this entry&apos;s Markdown source on GitHub
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </footer>
+        )}
     </PageShell>
   );
 }

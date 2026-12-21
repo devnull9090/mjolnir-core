@@ -24,7 +24,7 @@ on:
 jobs:
   release:
     name: Assemble, sign & publish
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && github.event.deleted != true
     runs-on: ubuntu-latest
     permissions:
       contents: write

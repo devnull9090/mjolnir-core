@@ -37,6 +37,7 @@ export type ChangelogRelease = {
   sections: ChangelogSection[];
   path: string;
   sourcePath: string;
+  /** GitHub release for active downloads, or the version's notes for the archive. */
   releaseUrl: string;
 };
 
