@@ -1,5 +1,8 @@
 /*
- * MJOLNIR FlyCam input lock: keep the player still while the camera flies.
+ * MJOLNIR's local gameplay input. The FlyCam build keeps the player still
+ * while the camera flies. The lobby build uses the same reader to assign
+ * the gamepad to the guest in keyboard + controller mode. The two builds
+ * have separate exports and neither mod requires the other to be installed.
  *
  * The player in this game is a unit in the Blam simulation, which reads its
  * own copy of the keyboard and mouse. Nothing at the Unreal layer stops it:
@@ -43,6 +46,9 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef MJOLNIR_LOBBY_INPUT
+#include "../lobby/split_pad.h"
+#endif
 
 /* ReadInput from its first instruction through the clearing of the block when
    the viewport has no focus. CU4 RVA 0x7b29220, CU5 RVA 0x7da8010. -1 is a
@@ -97,18 +103,27 @@ static read_input_t method;            /* the exe's ReadInput */
 static void **slot;                    /* its vtable slot */
 static volatile read_input_t chained;  /* what the slot held when the lock went on */
 static volatile LONG locked;
-static volatile LONGLONG heartbeat;   /* GetTickCount64 of the last mjolnir_flycam_beat */
+static volatile LONGLONG heartbeat;   /* GetTickCount64 of the last renewal */
 static int resolved;                   /* 1 found, -1 failed */
 static char resolve_error[160];
+#ifndef MJOLNIR_LOBBY_INPUT
 static char dir[MAX_PATH];
+#endif
 
 static char __fastcall read_input_hook(void *source, unsigned user, unsigned char *block) {
     const read_input_t next = chained ? chained : method;
     const char result = next(source, user, block);
+#ifdef MJOLNIR_LOBBY_INPUT
+    static __declspec(thread) split_pad pair;
+    ULONGLONG last = (ULONGLONG)heartbeat;
+    ULONGLONG now = GetTickCount64();
+    split_pad_route(&pair, user, block, now, locked && now - last < 2500);
+#else
     /* A deadman: FlyCam's per-frame tick beats. If the beats stop (a Lua
        error, a tick hook that died with its level), the lock lapses by itself
        rather than leave the player frozen in the next match. */
     if (locked && block && GetTickCount64() - (ULONGLONG)heartbeat < DEADMAN_MS) memset(block + BLOCK_AFTER_DEVICE, 0, BLOCK_SIZE - BLOCK_AFTER_DEVICE);
+#endif
     return result;
 }
 
@@ -211,6 +226,7 @@ static int write_slot(void *value) {
     return 1;
 }
 
+#ifndef MJOLNIR_LOBBY_INPUT
 static void status(const char *text) {
     if (!dir[0]) {
         HMODULE self = NULL;
@@ -231,30 +247,61 @@ static void status(const char *text) {
     MoveFileExA(temporary, final, MOVEFILE_REPLACE_EXISTING);
 }
 
-/* Lock the player's input. Safe to call again while locked. */
-__declspec(dllexport) int mjolnir_flycam_lock(void *L) {
-    (void)L;
+#endif
+
+/* Both uses are opt-in and return the original controls on release. */
+static const char *enable_filter(void) {
     /* The hook must outlive the Lua state that loaded this DLL. */
     HMODULE pinned;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                        (LPCSTR)&read_input_hook, &pinned);
-    if (!resolve()) {
-        char text[200];
-        snprintf(text, sizeof text, "error %s", resolve_error);
-        status(text);
-        return 0;
-    }
+    if (!resolve()) return resolve_error;
     void *current = *slot;
     if (current != (void *)read_input_hook) {
+#ifdef MJOLNIR_LOBBY_INPUT
+        /* A camera lock or test module can take ownership between two
+           lobby visits. Never chain the controller router onto it. */
+        if (current != (void *)method) return "local input is already in use";
+#endif
         chained = (read_input_t)current;
-        if (!write_slot((void *)read_input_hook)) {
-            status("error VirtualProtect refused the vtable slot");
-            return 0;
-        }
+        if (!write_slot((void *)read_input_hook)) return "VirtualProtect refused the vtable slot";
     }
     InterlockedExchange64(&heartbeat, (LONGLONG)GetTickCount64());
     InterlockedExchange(&locked, 1);
+    return NULL;
+}
+
+static void disable_filter(void) {
+    InterlockedExchange(&locked, 0);
+    if (resolved > 0 && *slot == (void *)read_input_hook && chained) {
+        /* A read in progress finishes normally, as the DLL is pinned. */
+        write_slot((void *)chained);
+    }
+}
+
+#ifdef MJOLNIR_LOBBY_INPUT
+/* The lobby only renews this for a managed local pair. The game receives
+   its unmodified input again if the lobby's game-thread poll ever stops. */
+const char *split_pad_enable(int on) {
+    if (!on) {
+        if (locked) disable_filter();
+        return NULL;
+    }
+    if (!locked) return enable_filter();
+    InterlockedExchange64(&heartbeat, (LONGLONG)GetTickCount64());
+    return NULL;
+}
+#else
+/* Lock the player's input. Safe to call again while locked. */
+__declspec(dllexport) int mjolnir_flycam_lock(void *L) {
+    (void)L;
     char text[200];
+    const char *why = enable_filter();
+    if (why) {
+        snprintf(text, sizeof text, "error %s", why);
+        status(text);
+        return 0;
+    }
     snprintf(text, sizeof text, "ok locked slot 0x%llx method 0x%llx over %s",
              (unsigned long long)((const unsigned char *)slot - image),
              (unsigned long long)((const unsigned char *)method - image),
@@ -273,12 +320,8 @@ __declspec(dllexport) int mjolnir_flycam_beat(void *L) {
 /* Give the player their input back. */
 __declspec(dllexport) int mjolnir_flycam_unlock(void *L) {
     (void)L;
-    InterlockedExchange(&locked, 0);
-    if (resolved > 0 && *slot == (void *)read_input_hook && chained) {
-        /* The hook stays callable (the DLL is pinned), so a read already
-           inside it finishes normally. */
-        write_slot((void *)chained);
-    }
+    disable_filter();
     status("ok unlocked");
     return 0;
 }
+#endif

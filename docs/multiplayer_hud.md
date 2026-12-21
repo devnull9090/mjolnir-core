@@ -531,8 +531,12 @@ and respawn timer. Tab and the controller View button open a shared scoreboard.
 `Scripts/split_hud.lua` matches the second local controller to the simulation
 roster when CU5 leaves its player index at -1. It also checks the native HUD
 transform in side-by-side play so the reticle stays centered in each view.
+In [local Firefight](split_screen.md#play-local-firefight), HUD 0.34.1 applies
+the same correction to both views while keeping the game's own score, wave
+counter and shared lives. Top-and-bottom play uses the original transform.
 `tools/tests/test_multiplayer_ui.lua` covers both layouts, including a guest
 whose simulation seat differs from their controller ID.
+`tools/tests/test_splitscreen.lua` also checks Firefight and HUD replacement.
 
 ## Not done yet
 

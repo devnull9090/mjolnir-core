@@ -1509,6 +1509,7 @@ local function drawLobby()
     -- starts the game.
     local host = Net.isHost()
     local split = host and UI.split.active()
+    if split then UI.splitMenu.watchLobby(Lobby) end
     local setup = host and UI.split.options.enabled and (split or #roster == 1)
     setText(Lobby.InviteLabel, split and "SPLIT SCREEN" or setup and "INVITE / SPLIT SCREEN" or "INVITE FRIENDS")
     setShown(Lobby.Invite, not split or setup)
@@ -5933,6 +5934,7 @@ local AUTO = {
 local function initialize()
     UI.init(MOD_DIR)
     UI.splitMenu = dofile(MOD_DIR .. "\\Scripts\\split_menu.lua")(UI, UI.split, {
+        accept = Games.splitAccept,
         inFrontend = inFrontend, mainMenu = liveMainMenu, alive = alive, lobby = function() return Lobby end,
         openLobby = openLobby, refreshLobby = refreshLobby, invite = openFriends, hideInvites = SquadPanel.hideInvites,
         cardOpen = function() return Pick.playerCard and Pick.playerCard.isOpen() end,

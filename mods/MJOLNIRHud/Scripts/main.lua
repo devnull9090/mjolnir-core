@@ -2690,7 +2690,11 @@ local function tick()
         -- level loader knows the match: look again once a second.
         nextRunningCheck = now() + 1
         local running = runningMatch()
-        if running and code == running.code then startMatch(running, code) end
+        if running and code == running.code then
+            startMatch(running, code)
+        else
+            pcall(Split.firefight, Engine, pc, code)
+        end
     end
     Steps.mark("match start")
     if not Match then

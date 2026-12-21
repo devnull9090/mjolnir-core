@@ -113,6 +113,9 @@ and MJOLNIRHud, which the launcher installs with it.
 Choose [**SPLIT SCREEN**](docs/split_screen.md) on the main menu for a private two-player match
 on one PC. Pick two controllers or a keyboard and mouse plus one controller, choose a layout,
 then select **ADD PLAYER 2**. The lobby opens so you can choose a map and game type.
+For [local Firefight](docs/split_screen.md#play-local-firefight) on CU5, leave both players
+connected, go back to the main menu and choose **Firefight → Create Match → Serverless**.
+See the guide for the fixes needed for Firefight and single-controller play.
 
 Adds MULTIPLAYER to the main menu, on MJOLNIR's own cooked screens (the game's own widgets are the
 fallback when the UI container is missing). HOST GAME picks a classic map, a game type and its
