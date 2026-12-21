@@ -212,7 +212,7 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
        )
        SELECT MAX(r.name) AS name, SUM(t.mine) AS kills, SUM(t.theirs) AS deaths,
               u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
-              u.discord_id AS u_discord_id, u.discord_avatar AS u_avatar
+              u.discord_avatar AS u_avatar
        FROM traded t
        JOIN match_players r ON r.match_id = t.match_id AND r.player_index = t.rival
        LEFT JOIN users u ON u.id = r.user_id AND u.banned_at IS NULL
@@ -320,7 +320,7 @@ export async function nameAccount(db: Db, name: string): Promise<RecordRival["us
   const rows = await db
     .prepare(
       `SELECT DISTINCT u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
-              u.discord_id AS u_discord_id, u.discord_avatar AS u_avatar
+              u.discord_avatar AS u_avatar
        FROM match_players p JOIN users u ON u.id = p.user_id AND u.banned_at IS NULL
        WHERE p.name = ?1 COLLATE NOCASE LIMIT 2`,
     )

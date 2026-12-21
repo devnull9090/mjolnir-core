@@ -163,7 +163,7 @@ function userPayload(row: {
     id: row.id,
     username: row.discord_username,
     display_name: row.display_name,
-    avatar_url: avatarUrl(row.discord_id, row.discord_avatar),
+    avatar_url: avatarUrl(row.id, row.discord_avatar),
     role: row.role as "user" | "moderator" | "admin",
     created_at: row.created_at,
   };

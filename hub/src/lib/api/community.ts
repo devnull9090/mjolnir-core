@@ -784,7 +784,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
           : Promise.resolve(null),
         c.env.DB.prepare(
           `SELECT COALESCE(u.display_name, u.discord_username) AS author, u.id AS author_id,
-                  u.discord_id, u.discord_avatar, r.score, r.review_md, r.created_at
+                  u.discord_avatar, r.score, r.review_md, r.created_at
            FROM ratings r JOIN users u ON u.id = r.user_id
            WHERE r.mod_id = ?1 AND r.review_md IS NOT NULL AND length(r.review_md) > 0
            ORDER BY r.updated_at DESC LIMIT 20`,
@@ -805,7 +805,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
           reviews: reviews.results.map((r) => ({
             author: r.author as string,
             author_id: r.author_id as string,
-            author_avatar: avatarUrl(r.discord_id as string, r.discord_avatar as string | null),
+            author_avatar: avatarUrl(r.author_id as string, r.discord_avatar as string | null),
             score: r.score as number,
             review_md: r.review_md as string,
             created_at: r.created_at as string,
@@ -837,7 +837,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       const rows = await c.env.DB.prepare(
         `SELECT cm.id, cm.mod_id, cm.parent_id, cm.body_md, cm.deleted_at, cm.created_at,
                 COALESCE(u.display_name, u.discord_username) AS author, u.id AS author_id,
-                u.discord_id, u.discord_avatar
+                u.discord_avatar
          FROM comments cm JOIN users u ON u.id = cm.user_id
          WHERE cm.mod_id = ?1 ORDER BY cm.created_at`,
       )
@@ -853,7 +853,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
             author_id: r.deleted_at ? null : (r.author_id as string),
             author_avatar: r.deleted_at
               ? null
-              : avatarUrl(r.discord_id as string, r.discord_avatar as string | null),
+              : avatarUrl(r.author_id as string, r.discord_avatar as string | null),
             body_md: r.deleted_at ? null : (r.body_md as string),
             deleted: !!r.deleted_at,
             created_at: r.created_at as string,

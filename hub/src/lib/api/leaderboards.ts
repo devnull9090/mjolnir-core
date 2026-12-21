@@ -112,7 +112,7 @@ export async function leaderboard(db: Db, board: Board, period: Period): Promise
               SUM(p.kills) AS kills, SUM(p.deaths) AS deaths,
               SUM(p.outcome = 'win') AS wins, SUM(p.outcome IS NOT NULL) AS finished,
               u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
-              u.discord_id AS u_discord_id, u.discord_avatar AS u_avatar${bestColumns}
+              u.discord_avatar AS u_avatar${bestColumns}
        FROM counted c
        JOIN match_players p ON p.match_id = c.id
        JOIN users u ON u.id = p.user_id AND u.banned_at IS NULL

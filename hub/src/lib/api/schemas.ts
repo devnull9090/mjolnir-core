@@ -39,15 +39,9 @@ export const CursorQuerySchema = z.object({
 
 // ── Users ─────────────────────────────────────────────────────────────
 
-/**
- * Discord's CDN URL for an account's avatar, or null when it has none.
- *
- * `users` stores the hash Discord hands back at login; the URL is derived
- * rather than stored so a re-uploaded avatar needs no write of ours. Every
- * payload that carries an avatar builds it here, so the shape lives once.
- */
-export function avatarUrl(discordId: string, hash: string | null | undefined): string | null {
-  return hash ? `https://cdn.discordapp.com/avatars/${discordId}/${hash}.png` : null;
+/** Keep external identifiers and avatar hashes out of page markup and API payloads. */
+export function avatarUrl(userId: string, hash: string | null | undefined): string | null {
+  return userId && hash ? `https://mjolnircore.com/api/v1/users/${encodeURIComponent(userId)}/avatar` : null;
 }
 
 /**
@@ -65,7 +59,7 @@ export const UserSchema = z
     username: z.string().openapi({ example: "devnull9090" }),
     display_name: z.string().nullable(),
     avatar_url: z.string().nullable().openapi({
-      description: "Discord CDN avatar, when the user has one.",
+      description: "Hub avatar URL, when the user has one.",
     }),
     role: z.enum(["user", "moderator", "admin"]),
     created_at: z.string(),
@@ -144,7 +138,7 @@ export const ModSchema = z
       description: "The owner's user id, for linking to their profile.",
     }),
     author_avatar: z.string().nullable().openapi({
-      description: "Discord CDN avatar of the owner, when they have one.",
+      description: "Hub avatar of the owner, when they have one.",
     }),
     cover_url: z.string().nullable().openapi({
       description:
@@ -532,7 +526,7 @@ export const CommentListSchema = z
  * queries that name their columns as well as those taking `m.*`.
  */
 export const OWNER_COLUMNS = `COALESCE(u.display_name, u.discord_username) AS author,
-       u.id AS owner_id, u.discord_id AS author_discord_id,
+       u.id AS owner_id,
        u.discord_avatar AS author_discord_avatar`;
 
 /**
@@ -565,7 +559,7 @@ export function modFromRow(r: any): z.infer<typeof ModSchema> {
     owner_id: r.owner_id,
     // Joined in by the queries that select against `users`; a row that did
     // not join reports no avatar rather than inventing one.
-    author_avatar: avatarUrl(r.author_discord_id, r.author_discord_avatar),
+    author_avatar: avatarUrl(r.owner_id, r.author_discord_avatar),
     // CARD_COLUMNS; a query that skipped them reports no cover and no map.
     cover_url: r.cover_id ? mediaUrl(r.cover_id) : null,
     map_code: r.map_code ?? null,

@@ -114,7 +114,7 @@ const PlayerSchema = z
     id: z.string(),
     name: z.string().openapi({ description: "Display name, or the Discord username." }),
     username: z.string(),
-    avatar_url: z.string().nullable().openapi({ description: "Discord CDN avatar, when they have one." }),
+    avatar_url: z.string().nullable().openapi({ description: "Hub avatar, when they have one." }),
     avatar_path: z.string().openapi({
       description: "The avatar through the hub, below /api/v1: always a PNG, Discord's default when they have none.",
     }),
@@ -134,7 +134,7 @@ function playerFromRow(r: Record<string, unknown>, prefix = "") {
       discord_username: r[`${prefix}discord_username`],
     }),
     username: r[`${prefix}discord_username`] as string,
-    avatar_url: avatarUrl(r[`${prefix}discord_id`] as string, r[`${prefix}discord_avatar`] as string | null),
+    avatar_url: avatarUrl(id, r[`${prefix}discord_avatar`] as string | null),
     avatar_path: gameAvatarPath(id),
   };
 }
@@ -379,8 +379,7 @@ export function registerPlayerRoutes(app: OpenAPIHono<ApiEnv>) {
       tags: ["players"],
       summary: "An account's avatar as a 64-pixel PNG",
       description:
-        "The Discord avatar through the hub, or Discord's default one, for the game, whose hub " +
-        "calls reach nothing but the hub.",
+        "Serve the account's picture or a default image without exposing the external account ID.",
       request: { params: z.object({ id: z.string().uuid() }) },
       responses: {
         200: { description: "PNG bytes." },
@@ -396,8 +395,10 @@ export function registerPlayerRoutes(app: OpenAPIHono<ApiEnv>) {
         .bind(id)
         .first<{ discord_id: string; discord_avatar: string | null }>();
       if (!u) return c.json({ error: "not_found" }, 404);
-      const own = avatarUrl(u.discord_id, u.discord_avatar);
-      const url = own ? `${own}?size=64` : defaultAvatar(u.discord_id);
+      // Only the server contacts Discord. Forward the PNG, never the upstream URL or headers.
+      const url = u.discord_avatar
+        ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(u.discord_id)}/${encodeURIComponent(u.discord_avatar)}.png?size=64`
+        : defaultAvatar(u.discord_id);
       const res = await fetch(url, { cf: { cacheTtl: 86400, cacheEverything: true } } as RequestInit);
       if (!res.ok || !res.body) return c.json({ error: "upstream", message: `Discord answered ${res.status}.` }, 502);
       return new Response(res.body, {

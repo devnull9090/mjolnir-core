@@ -32,7 +32,7 @@ const MapSchema = z
     slug: z.string(),
     summary: z.string().nullable(),
     owner: z.string(),
-    /** Discord CDN avatar of the owner, when they have one. */
+    /** Hub avatar of the owner, when they have one. */
     owner_avatar: z.string().nullable(),
     download_count: z.number(),
     rating_count: z.number(),
@@ -93,7 +93,7 @@ function toMap(r: MapRow): MapListing {
     slug: r.slug as string,
     summary: (r.summary as string) ?? null,
     owner: r.owner as string,
-    owner_avatar: avatarUrl(r.owner_discord_id as string, r.owner_discord_avatar as string | null),
+    owner_avatar: avatarUrl(r.owner_id as string, r.owner_discord_avatar as string | null),
     download_count: (r.download_count as number) ?? 0,
     rating_count: (r.rating_count as number) ?? 0,
     rating_mean: (r.rating_mean as number) ?? null,
@@ -128,7 +128,7 @@ const MAP_SELECT = `
   SELECT ml.code, ml.title, ml.modes, ml.official, ml.size, ml.players_min, ml.players_max,
          ml.vehicles, ml.origin, ml.game, m.slug, m.summary, m.download_count, m.rating_count,
          m.rating_mean, m.created_at, COALESCE(u.display_name, u.discord_username) AS owner,
-         u.discord_id AS owner_discord_id, u.discord_avatar AS owner_discord_avatar,
+         u.id AS owner_id, u.discord_avatar AS owner_discord_avatar,
          r.id AS release_id, r.version AS release_version, r.file_size AS release_size,
          r.sha256 AS release_sha256, r.created_at AS release_created_at,
          r.requires AS release_requires,

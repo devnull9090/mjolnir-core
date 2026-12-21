@@ -373,7 +373,7 @@ export function linkedUser(r: Row, prefix = "u_"): z.infer<typeof LinkedUserSche
   return {
     id: r[`${prefix}id`] as string,
     name: ((r[`${prefix}display_name`] ?? r[`${prefix}username`]) as string) ?? "",
-    avatar_url: avatarUrl(r[`${prefix}discord_id`] as string, r[`${prefix}avatar`] as string | null),
+    avatar_url: avatarUrl(r[`${prefix}id`] as string, r[`${prefix}avatar`] as string | null),
   };
 }
 
@@ -398,7 +398,7 @@ const SUMMARY_COLUMNS = `
   m.*, ml.title AS map_title, mo.slug AS map_slug,
   COALESCE(h.display_name, h.discord_username) AS host,
   wp.name AS winner_name, wu.id AS w_id, wu.display_name AS w_display_name,
-  wu.discord_username AS w_username, wu.discord_id AS w_discord_id, wu.discord_avatar AS w_avatar,
+  wu.discord_username AS w_username, wu.discord_avatar AS w_avatar,
   (SELECT md.id FROM media md
    WHERE md.mod_id = mo.id AND md.status = 'approved' AND md.kind <> 'video'
    ORDER BY md.position, md.created_at LIMIT 1) AS map_cover_id,
@@ -406,7 +406,7 @@ const SUMMARY_COLUMNS = `
             'index', pp.player_index, 'name', pp.name, 'team', pp.team, 'score', pp.score,
             'kills', pp.kills, 'deaths', pp.deaths, 'place', pp.place, 'outcome', pp.outcome,
             'u_id', pu.id, 'u_display_name', pu.display_name, 'u_username', pu.discord_username,
-            'u_discord_id', pu.discord_id, 'u_avatar', pu.discord_avatar))
+            'u_avatar', pu.discord_avatar))
    FROM (SELECT * FROM match_players WHERE match_id = m.id ORDER BY place, player_index LIMIT 3) pp
    LEFT JOIN users pu ON pu.id = pp.user_id AND pu.banned_at IS NULL) AS podium_json,
   EXISTS (SELECT 1 FROM match_replays r
@@ -538,7 +538,7 @@ export async function getMatch(db: Db, id: string): Promise<MatchDetail | null> 
     ).bind(id),
     db.prepare(
       `SELECT p.*, u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
-              u.discord_id AS u_discord_id, u.discord_avatar AS u_avatar
+              u.discord_avatar AS u_avatar
        FROM match_players p
        LEFT JOIN users u ON u.id = p.user_id AND u.banned_at IS NULL
        WHERE p.match_id = ?1
@@ -550,7 +550,7 @@ export async function getMatch(db: Db, id: string): Promise<MatchDetail | null> 
     // not enough to put an account's name to a line on a public page.
     db.prepare(
       `SELECT l.*, u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
-              u.discord_id AS u_discord_id, u.discord_avatar AS u_avatar
+              u.discord_avatar AS u_avatar
        FROM matches m
        JOIN match_chat_logs cl ON cl.host_match_id = m.host_match_id AND cl.reporter_user_id = m.reporter_user_id
        JOIN match_chat_lines l ON l.host_match_id = cl.host_match_id
@@ -806,7 +806,7 @@ export async function getMatchChat(db: Db, hostMatchId: string): Promise<MatchCh
   const [head, lines] = await db.batch([
     db.prepare(
       `SELECT l.*, u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
-              u.discord_id AS u_discord_id, u.discord_avatar AS u_avatar
+              u.discord_avatar AS u_avatar
        FROM match_chat_logs l
        LEFT JOIN users u ON u.id = l.reporter_user_id
        WHERE l.host_match_id = ?1`,

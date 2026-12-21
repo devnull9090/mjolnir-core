@@ -80,7 +80,7 @@
               "string",
               "null"
             ],
-            "description": "Discord CDN avatar, when the user has one."
+            "description": "Hub avatar URL, when the user has one."
           },
           "role": {
             "type": "string",
@@ -280,7 +280,7 @@
               "string",
               "null"
             ],
-            "description": "Discord CDN avatar of the owner, when they have one."
+            "description": "Hub avatar of the owner, when they have one."
           },
           "cover_url": {
             "type": [
@@ -4785,7 +4785,7 @@
               "string",
               "null"
             ],
-            "description": "Discord CDN avatar, when they have one."
+            "description": "Hub avatar, when they have one."
           },
           "avatar_path": {
             "type": "string",
@@ -12384,7 +12384,7 @@
           "players"
         ],
         "summary": "An account's avatar as a 64-pixel PNG",
-        "description": "The Discord avatar through the hub, or Discord's default one, for the game, whose hub calls reach nothing but the hub.",
+        "description": "Serve the account's picture or a default image without exposing the external account ID.",
         "parameters": [
           {
             "schema": {

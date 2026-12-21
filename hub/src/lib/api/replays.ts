@@ -172,7 +172,7 @@ export function listedReplayFromRow(r: Record<string, unknown>): ListedReplay {
       ? {
           id: r.u_id as string,
           name: ((r.u_display_name ?? r.u_username) as string) ?? "",
-          avatar_url: avatarUrl(r.u_discord_id as string, r.u_avatar as string | null),
+          avatar_url: avatarUrl(r.u_id as string, r.u_avatar as string | null),
         }
       : null,
   };
@@ -185,7 +185,6 @@ const REPLAY_LIST_COLUMNS = `
   u.id AS u_id,
   u.display_name AS u_display_name,
   u.discord_username AS u_username,
-  u.discord_id AS u_discord_id,
   u.discord_avatar AS u_avatar,
   (SELECT md.id FROM media md
    WHERE md.mod_id = mo.id AND md.status = 'approved' AND md.kind <> 'video'

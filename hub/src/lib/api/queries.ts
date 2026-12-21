@@ -371,7 +371,7 @@ export async function getUserProfile(db: D1Database, id: string): Promise<UserPr
       id: user.id,
       username: user.discord_username,
       display_name: user.display_name,
-      avatar_url: avatarUrl(user.discord_id, user.discord_avatar),
+      avatar_url: avatarUrl(user.id, user.discord_avatar),
       role: user.role,
       trust_level: user.trust_level,
       created_at: user.created_at,

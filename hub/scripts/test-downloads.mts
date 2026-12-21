@@ -9,6 +9,28 @@ const media = "media/tools/editor/" + id + ".jpg";
 const old = "replays/" + id + ".film.gz";
 const current = "replays/" + id + "/" + "b".repeat(64) + ".film.gz";
 
+test("picture links and responses stay on the Hub and omit the external account", async (t) => {
+  const { account, sqlite, call, raw } = hub();
+  const userId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const key = await account(userId);
+  sqlite.prepare("UPDATE users SET discord_avatar = ? WHERE id = ?").run("sample-avatar", userId);
+  const { body } = await call("GET", "/auth/me", key);
+  assert.equal(body.avatar_url, "https://mjolnircore.com/api/v1/users/" + userId + "/avatar");
+  assert.ok(!JSON.stringify(body).includes("discord-" + userId));
+  assert.ok(!JSON.stringify(body).includes("sample-avatar"));
+  const upstream = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.ok(url.startsWith("https://cdn.discordapp.com/avatars/discord-" + userId + "/sample-avatar.png"));
+    return new Response("image", { headers: { "x-upstream": "discord-" + userId } });
+  });
+  const avatar = await raw("GET", "/users/" + userId + "/avatar", null);
+  assert.equal(avatar.status, 200);
+  assert.equal(await avatar.text(), "image");
+  assert.equal(avatar.headers.get("x-upstream"), null);
+  sqlite.exec("UPDATE users SET banned_at = datetime('now')");
+  assert.equal((await raw("GET", "/users/" + userId + "/avatar", null)).status, 404);
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
 test("direct downloads require a published database record and serve its current bytes", async () => {
   const { env, sqlite, account } = hub();
   await account("publisher");
