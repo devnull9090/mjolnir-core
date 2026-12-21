@@ -5,6 +5,7 @@
 .DESCRIPTION
     Compiles native/theater/mjolnir_theater.c into mods\MJOLNIRTheater\native\
     with MSVC (/W4 /WX /MD /LD /Brepro) and runs test_theater.exe.
+    Requires stable x64 MSVC Rust for the shared CU5 archive reader.
 #>
 param(
     [string]$VcVars
@@ -23,7 +24,11 @@ $dll = Join-Path $outDir "mjolnir_theater.dll"
 $testSrc = Join-Path $here "test_theater.c"
 $testExe = Join-Path $objDir "test_theater.exe"
 
-$compileDll = "cl /nologo /std:c11 /O2 /W4 /WX /MD /LD `"$src`" /Fo`"$objDir\\`" /Fe:`"$dll`" winhttp.lib bcrypt.lib /link /NOLOGO /Brepro /IMPLIB:`"$objDir\mjolnir_theater.lib`""
+$target = Join-Path $repo "target"
+cargo build --locked --release -p mjolnir-film --features native --manifest-path "$repo\Cargo.toml" --target-dir "$target"
+if ($LASTEXITCODE -ne 0) { throw "mjolnir-film build failed" }
+$film = Join-Path $target "release\mjolnir_film.lib"
+$compileDll = "cl /nologo /std:c11 /O2 /W4 /WX /MD /LD `"$src`" /Fo`"$objDir\\`" /Fe:`"$dll`" `"$film`" winhttp.lib bcrypt.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib /link /NOLOGO /Brepro /IMPLIB:`"$objDir\mjolnir_theater.lib`""
 $compileTest = "cl /nologo /std:c11 /O2 /W4 /WX /MD `"$testSrc`" /Fo`"$objDir\\`" /Fe:`"$testExe`" /link /NOLOGO"
 
 if (-not $VcVars -and (Get-Command cl.exe -ErrorAction SilentlyContinue)) {

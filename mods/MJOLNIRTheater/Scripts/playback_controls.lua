@@ -51,7 +51,8 @@ function Playback.new(d)
         -- replay. Confirm only the same active, named local film twice.
         local path = d.film()
         local name = path and path:match("([^/\\]+)$")
-        if not name or name ~= status.film_name or not name:lower():match("%.film$") or
+        local film = name and name:lower()
+        if not film or name ~= status.film_name or not (film:match(".+%.film$") or film:match(".+%.filmhce$")) or
             path:find('["\r\n]') or status.play_state ~= "playing" then
             armed = nil
             hud.toast("CHOOSE A SAVED FILM IN THE THEATER BROWSER TO SHARE", 3)

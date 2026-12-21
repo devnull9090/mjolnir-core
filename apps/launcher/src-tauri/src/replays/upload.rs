@@ -1,7 +1,8 @@
 //! Manual, two-stage sharing. The review step is completely local. Keep at
 //! most one bounded, compressed film in Rust until the player confirms.
+pub(super) use mjolnir_film::check_complete;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -12,9 +13,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    is_strict_film_name, parse_film_header_meta, read_le_u32, read_uploaded_url, replay_url,
-    selected_dirs, sidecar, validate_film_name, validate_replay_id, write_atomic, FilmHeaderMeta,
-    ReplayBookmark, MAX_COMPRESSED_REPLAY_BYTES, MAX_DECOMPRESSED_REPLAY_BYTES,
+    is_strict_film_name, parse_film_header_meta, read_uploaded_url, replay_url, selected_dirs,
+    sidecar, validate_film_name, validate_replay_id, write_atomic, FilmHeaderMeta, ReplayBookmark,
+    MAX_COMPRESSED_REPLAY_BYTES, MAX_DECOMPRESSED_REPLAY_BYTES,
 };
 use crate::hub;
 
@@ -120,33 +121,6 @@ pub(super) fn find_film(dirs: &[PathBuf], name: &str) -> Result<PathBuf, String>
         }
     }
     Err("Recording not found. Refresh Theater and select a local film.".into())
-}
-
-pub(super) fn check_complete(file: &mut File, prefix: &[u8], raw_bytes: u64) -> Result<(), String> {
-    // PC saved films end in an _eof chunk. A growing autosave can already
-    // have a plausible header even when its stream is not complete.
-    let data = if prefix.get(0x210..0x214) == Some(b"flmh") {
-        0x1f1f0
-    } else if prefix.get(0x340..0x344) == Some(b"flmh") {
-        0x1f9a8
-    } else {
-        return Err("Unrecognized film header.".into());
-    };
-    // The flmd length (little-endian) includes 12 of its 16 header bytes.
-    let stream_len = read_le_u32(prefix, data + 4).unwrap_or_default();
-    let eof = data as u64 + u64::from(stream_len) + 4;
-    let mut tag = [0u8; 4];
-    if prefix.get(0x30..0x34) != Some(b"chdr")
-        || prefix.get(data..data + 4) != Some(b"flmd")
-        || stream_len <= 12
-        || eof + 17 > raw_bytes
-        || file.seek(SeekFrom::Start(eof)).is_err()
-        || file.read_exact(&mut tag).is_err()
-        || &tag != b"_eof"
-    {
-        return Err("This recording is incomplete or damaged.".into());
-    }
-    Ok(())
 }
 
 fn prepare(dirs: &[PathBuf], name: &str) -> Result<Prepared, String> {

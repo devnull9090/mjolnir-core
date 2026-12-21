@@ -111,6 +111,12 @@ idle()
 press(share); idle() -- one press from each device is not confirmation
 press(0, 65536); idle()
 press(0, 65536); sent([[share_playing "D:\Films\My Film.film"]])
+file, status.film_name = [[D:\Films\Archive.FILMHCE]], "Archive.FILMHCE"
+press(share); idle()
+press(share); sent([[share_playing "D:\Films\Archive.FILMHCE"]])
+file, status.film_name = [[D:\Films\Archive.filmhce.tmp]], "Archive.filmhce.tmp"
+press(share); press(share); idle()
+file, status.film_name = [[D:\Films\My Film.film]], "My Film.film"
 canToast = false
 press(share); press(share); idle()
 canToast = true

@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "summary": "Theater & Match Replays: record matches via Blam's built-in Saved Film stack, bookmark kills and medals, scrub/seek replays, and attach replays to the MJOLNIR Hub (auto-attaching small films, optional share for larger ones).",
   "category": "multiplayer",
   "settings": [
