@@ -126,8 +126,39 @@ local cu5 = {
 }
 eq(#TB.filterFilms(cu5, "mp"), 1, "only multiplayer")
 eq(TB.filterFilms(cu5, "forge")[1].map_code, "BGL", "sandbox is Forge")
-eq(TB.rowModel(cu5[4]).code, "SUR", "compact scenario badge")
+eq(TB.rowModel(cu5[4]).code, "CES", "distinct Firefight badge")
+eq(TB.rowModel(cu5[4]).title, "CESSPOOL  /  FIREFIGHT", "friendly title")
+eq(TB.resolveMapTitle("a30_survival"), "ZERO FOUR")
+eq(TB.resolveMapTitle("sur_plagueship"), "PLAGUE SHIP")
 eq(TB.filterFilms(cu5, "all", "cesspool")[1].map_code, "SUR_CESSPOOL", "full scenario available")
+eq(TB.filterFilms(cu5, "all", "sur_cesspool")[1], cu5[4], "scenario ID is also searchable")
+
+for _, n in ipairs({ 0, 1, 48, 49, 64, 93, 150 }) do
+    local collection, visited = {}, {}
+    for i = 1, n do collection[i] = { path = tostring(i), recorded = "" } end
+    local selected = collection[1]
+    repeat
+        local rows = TB.filmPage(collection, selected)
+        assert(#rows <= TB.ROWS)
+        selected = nil
+        for _, film in ipairs(rows) do
+            if film.target then
+                local label = TB.rowModel(film).title
+                if film.newer then
+                    eq(label, "NEWER FILMS")
+                    eq(film.target, visited[#visited], "return to the previous boundary")
+                else
+                    eq(label, "OLDER FILMS")
+                    selected = film.target
+                end
+            else
+                visited[#visited + 1] = film
+                eq(film, collection[#visited], "visit recordings in date order")
+            end
+        end
+    until not selected
+    eq(#visited, n, "every recording reachable")
+end
 
 -- Run the real event handler against in-memory IPC. The native function
 -- succeeds even when the decoder rejected the file, so check its reply.
@@ -140,11 +171,27 @@ io.open = function(path, mode)
         close = function() end,
     }
 end
+local blocked, failLaunch = false, false
+local settings = { bFilmPlaybackEnabledShipping = false }
+function StaticFindObject(path)
+    eq(path, "/Script/BlamSavedFilm.Default__BlamSavedFilmSettings")
+    return settings
+end
+function FindFirstOf(class)
+    eq(class, "BlamSavedFilmGameInstanceSubsystem")
+    return { IsFilmPlaybackSupported = function() return not blocked and settings.bFilmPlaybackEnabledShipping end }
+end
+local remove = os.remove
+os.remove = function(path) files[path] = nil end
 local ctrl = TB.create({
     ui = { valid = function(w) return w ~= nil end },
     theaterNativeDir = "native", loaderDir = "loader",
     hasMap = function() return true end,
-    launchTheaterMap = function() trips = trips + 1; return true end,
+    launchTheaterMap = function()
+        if failLaunch then return false, "local player unavailable" end
+        trips = trips + 1
+        return true
+    end,
 })
 ctrl.screen = {}
 ctrl.nativeReady = true
@@ -152,8 +199,9 @@ ctrl.nativeExports = { exec = function() commands[#commands + 1] = files["native
 ctrl.selected = { valid = true, film_name = "one.filmhce", path = "films\\one.filmhce", map_code = "BGL", engine_index = 2 }
 for _, status in ipairs({
     '{}', '{"play_state":"error","play_error":"archive_failed"}',
-    '{"play_state":"armed","launch_hooked":true,"film_name":"other.filmhce"}',
-    '{"play_state":"armed","launch_hooked":false,"film_name":"one.filmhce"}'
+    '{"play_state":"armed","sim_resolved":true,"launch_hooked":true,"film_name":"other.filmhce"}',
+    '{"play_state":"armed","sim_resolved":true,"launch_hooked":false,"film_name":"one.filmhce"}',
+    '{"play_state":"armed","sim_resolved":false,"launch_hooked":true,"film_name":"one.filmhce"}'
 }) do
     files["native\\theater_status.json"] = status
     ctrl.handleEvent("play")
@@ -161,11 +209,74 @@ for _, status in ipairs({
     eq(files["loader\\pending_theater.txt"], nil, "no stale travel")
     eq(trips, 0, "stay in Theater")
 end
-files["native\\theater_status.json"] = '{"play_state":"armed","launch_hooked":true,"film_name":"one.filmhce"}'
+files["native\\theater_status.json"] = '{"play_state":"armed","sim_resolved":true,"launch_hooked":true,"film_name":"one.filmhce"}'
+blocked = true
+ctrl.handleEvent("play")
+eq(trips, 0, "unsupported playback stays on the browser")
+eq(settings.bFilmPlaybackEnabledShipping, false, "failed player check restores the default")
+blocked, failLaunch = false, true
+ctrl.handleEvent("play")
+eq(files["loader\\pending_theater.txt"], nil, "failed countdown clears its request")
+eq(settings.bFilmPlaybackEnabledShipping, false, "failed launch restores the default")
+failLaunch = false
 ctrl.handleEvent("play")
 eq(trips, 1, "confirmed film opens once")
 eq(files["loader\\pending_theater.txt"], "BGL\t2\tfilms\\one.filmhce\t\n", "handoff retains archive identity")
 eq(files["native\\last_film.txt"], nil, "only native launch can update the playing film")
-io.open = original
+ctrl.updatePlayback(true)
+eq(settings.bFilmPlaybackEnabledShipping, true, "countdown is still in the menu")
+ctrl.updatePlayback(false)
+ctrl.updatePlayback(true)
+eq(settings.bFilmPlaybackEnabledShipping, false, "restore on return to menu")
+ctrl.screen = {}
+settings.bFilmPlaybackEnabledShipping = true
+files["loader\\pending_theater.txt"] = nil
+ctrl.handleEvent("play")
+files["loader\\pending_theater.txt"] = "another request"
+ctrl.updatePlayback(false)
+ctrl.updatePlayback(true)
+eq(settings.bFilmPlaybackEnabledShipping, true, "leave an existing setting alone")
+ctrl.screen = {}
+local prior = #commands
+ctrl.handleEvent("play")
+ctrl.handleEvent("back")
+eq(#commands, prior, "neither a second Play nor Back cancels the launcher's request")
+eq(files["loader\\pending_theater.txt"], "another request")
+
+local realTime = os.time
+local time = 10
+os.time = function() return time end
+ctrl.screen = {}
+settings.bFilmPlaybackEnabledShipping = false
+files["loader\\pending_theater.txt"] = nil
+ctrl.handleEvent("play")
+time = time + 151
+ctrl.updatePlayback(true)
+eq(files["loader\\pending_theater.txt"], nil, "stalled countdown relinquishes its handoff")
+eq(settings.bFilmPlaybackEnabledShipping, false, "timeout restores player setting")
+os.time = realTime
+
+local focus, scrolled
+ctrl.screen = { FilmScroll = { ScrollWidgetIntoView = function(_, row) scrolled = row end } }
+for i = 0, TB.ROWS - 1 do
+    ctrl.screen["FilmRow" .. i] = { SetFocus = function(row) focus = row end }
+end
+for i = 1, 64 do
+    local film = TB.parseFilmsJson('{"films":[{"valid":true,"map_code":"CHL"}]}')[1]
+    film.path = "test-" .. i
+    ctrl.films[i] = film
+end
+prior = #commands
+ctrl.handleEvent("filter:all")
+ctrl.handleEvent("film:" .. (#ctrl.shown - 1))
+eq(ctrl.selected, ctrl.films[47], "older page selects the next recording")
+eq(focus, ctrl.screen.FilmRow1, "focus the actual film, past the page link")
+eq(scrolled, focus)
+ctrl.handleEvent("film:0")
+eq(ctrl.selected, ctrl.films[46], "back to the last recording on the newer page")
+eq(focus, ctrl.screen.FilmRow45)
+eq(scrolled, focus)
+eq(#commands, prior, "page changes cannot arm playback or sharing")
+io.open, os.remove = original, remove
 
 print("test_theater_browser: all assertions passed")

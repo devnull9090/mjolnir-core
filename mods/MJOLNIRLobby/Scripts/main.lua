@@ -5112,6 +5112,7 @@ local function watchMainMenu()
             local watched, notWatched = pcall(Live.watchStranded)
             if not watched then log("stranded watch: " .. tostring(notWatched)) end
             local frontend = inFrontend()
+            if Pick.theater.browser then pcall(Pick.theater.browser.updatePlayback, frontend) end
             UI.split.sync(frontend)
             if not frontend then
                 pcall(Live.logPings)

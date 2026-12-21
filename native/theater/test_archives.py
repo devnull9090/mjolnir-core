@@ -89,6 +89,21 @@ def exercise(root):
     assert not list(root.glob("MJOLNIR-*.film"))
     assert film.read_bytes() == good and broken.read_bytes() == archive(damaged)
 
+    # Enumeration order and the order of save folders must not hide the
+    # newest recording. The game renders this index across multiple pages.
+    for i in range(70):
+        path = (active if i < 68 else packaged) / f"large-{i:02}.filmhce"
+        path.write_bytes(good)
+        stamp = 2_000_000_000 + i
+        os.utime(path, (stamp, stamp))
+    command("list_films")
+    index = json.loads((root / "theater_films.json").read_text(encoding="mbcs"))
+    assert index["count"] == 64
+    assert [row["film_name"] for row in index["films"]] == [
+        f"large-{i:02}.filmhce" for i in range(69, 5, -1)
+    ]
+    assert all(row["valid"] for row in index["films"])
+
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:

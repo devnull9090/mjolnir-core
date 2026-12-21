@@ -1305,53 +1305,69 @@ static void collect_dir_films(const char *dir, ListedFilmItem *items, uint32_t *
         if (!packed && !mjolnir_theater_is_film_filename(fd.cFileName)) continue;
         if (strlen(fd.cFileName) >= sizeof(items[0].film_name) ||
             strlen(dir) + 1 + strlen(fd.cFileName) >= sizeof(items[0].path)) continue;
+        /* Windows enumerates by name on NTFS. Bound the header work to
+           the most recent recordings across folders, not the first names. */
+        uint32_t oldest = 0u;
         int dup = 0;
         for (uint32_t i = 0u; i < *count; i++) {
             if (_stricmp(items[i].film_name, fd.cFileName) == 0) {
                 dup = 1;
                 break;
             }
+            if (items[i].mtime < items[oldest].mtime ||
+                (items[i].mtime == items[oldest].mtime && strcmp(items[i].film_name, items[oldest].film_name) > 0))
+                oldest = i;
         }
         if (dup) continue;
-        if (*count >= MJOLNIR_THEATER_MAX_LISTED_FILMS) break;
-
-        ListedFilmItem *it = &items[*count];
-        memset(it, 0, sizeof(*it));
-        snprintf(it->film_name, sizeof(it->film_name), "%s", fd.cFileName);
-        snprintf(it->path, sizeof(it->path), "%s\\%s", dir, fd.cFileName);
         ULARGE_INTEGER sz, ft;
         sz.LowPart = fd.nFileSizeLow;
         sz.HighPart = fd.nFileSizeHigh;
         ft.LowPart = fd.ftLastWriteTime.dwLowDateTime;
         ft.HighPart = fd.ftLastWriteTime.dwHighDateTime;
+        uint32_t index = *count;
+        if (index < MJOLNIR_THEATER_MAX_LISTED_FILMS) {
+            (*count)++;
+        } else {
+            if (ft.QuadPart < items[oldest].mtime ||
+                (ft.QuadPart == items[oldest].mtime && strcmp(fd.cFileName, items[oldest].film_name) >= 0))
+                continue;
+            index = oldest;
+        }
+        ListedFilmItem *it = &items[index];
+        snprintf(it->film_name, sizeof(it->film_name), "%s", fd.cFileName);
+        snprintf(it->path, sizeof(it->path), "%s\\%s", dir, fd.cFileName);
         it->bytes = sz.QuadPart;
         it->mtime = ft.QuadPart;
-
-        FILE *f = fopen(it->path, "rb");
-        if (f) {
-            uint8_t *hdr = (uint8_t *)malloc((size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES);
-            if (hdr) {
-                size_t got = packed ? read_film_archive(f, hdr, BLAM_CU4_SAVED_FILM_HEADER_BYTES, 1)
-                                    : fread(hdr, 1u, BLAM_CU4_SAVED_FILM_HEADER_BYTES, f);
-                if (got > BLAM_CU4_SAVED_FILM_HEADER_BYTES) got = BLAM_CU4_SAVED_FILM_HEADER_BYTES;
-                mjolnir_theater_parse_film_header(hdr, got, it->film_name, &it->hdr);
-                if (it->hdr.valid && !it->hdr.recorded[0]) {
-                    FILETIME local;
-                    SYSTEMTIME st;
-                    if (FileTimeToLocalFileTime(&fd.ftLastWriteTime, &local) && FileTimeToSystemTime(&local, &st)) {
-                        snprintf(it->hdr.recorded, sizeof(it->hdr.recorded), "%04u-%02u-%02u %02u:%02u",
-                                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
-                    }
-                }
-                free(hdr);
-            }
-            fclose(f);
-        }
-        it->bookmark_count = count_bookmarks_sidecar(it->path);
-        read_uploaded_sidecar(it->path, it->replay_id, sizeof(it->replay_id), it->replay_url, sizeof(it->replay_url));
-        (*count)++;
     } while (FindNextFileA(h, &fd));
     FindClose(h);
+}
+
+static void describe_film(ListedFilmItem *it) {
+    int packed = mjolnir_theater_is_archive(it->film_name);
+    FILE *f = fopen(it->path, "rb");
+    if (f) {
+        uint8_t *hdr = (uint8_t *)malloc((size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES);
+        if (hdr) {
+            size_t got = packed ? read_film_archive(f, hdr, BLAM_CU4_SAVED_FILM_HEADER_BYTES, 1)
+                                : fread(hdr, 1u, BLAM_CU4_SAVED_FILM_HEADER_BYTES, f);
+            if (got > BLAM_CU4_SAVED_FILM_HEADER_BYTES) got = BLAM_CU4_SAVED_FILM_HEADER_BYTES;
+            mjolnir_theater_parse_film_header(hdr, got, it->film_name, &it->hdr);
+            if (it->hdr.valid && !it->hdr.recorded[0]) {
+                ULARGE_INTEGER stamp;
+                stamp.QuadPart = it->mtime;
+                FILETIME written = {stamp.LowPart, stamp.HighPart}, local;
+                SYSTEMTIME st;
+                if (FileTimeToLocalFileTime(&written, &local) && FileTimeToSystemTime(&local, &st)) {
+                    snprintf(it->hdr.recorded, sizeof(it->hdr.recorded), "%04u-%02u-%02u %02u:%02u",
+                             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+                }
+            }
+            free(hdr);
+        }
+        fclose(f);
+    }
+    it->bookmark_count = count_bookmarks_sidecar(it->path);
+    read_uploaded_sidecar(it->path, it->replay_id, sizeof(it->replay_id), it->replay_url, sizeof(it->replay_url));
 }
 
 static int compare_film_items_desc(const void *a, const void *b) {
@@ -1404,7 +1420,8 @@ static void list_films_to_json(void) {
         qsort(items, count, sizeof(ListedFilmItem), compare_film_items_desc);
     }
 
-    size_t cap = 128u * 1024u;
+    /* Even a full page of long escaped paths and player names must fit. */
+    size_t cap = 128u + (size_t)count * 3072u;
     char *buf = (char *)malloc(cap);
     if (!buf) {
         free(items);
@@ -1415,6 +1432,7 @@ static void list_films_to_json(void) {
     if (head > 0 && (size_t)head < cap) {
         pos = (size_t)head;
         for (uint32_t i = 0u; i < count; i++) {
+            describe_film(&items[i]);
             const ListedFilmItem *it = &items[i];
             char e_name[260], e_path[MAX_PATH * 2], e_map[66], e_gt[64], e_rec[260], e_pl[520], e_rid[160], e_rurl[520];
             mjolnir_theater_json_escape(it->film_name, e_name, sizeof(e_name));
