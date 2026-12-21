@@ -80,8 +80,9 @@ local function available(ui, entry)
     return true
 end
 
-local function focused(entry)
-    return entry.widget:HasKeyboardFocus() or (entry.spec.text and entry.widget:HasFocusedDescendants())
+local function focused(ui, entry)
+    return ui.valid(entry.widget) and (entry.widget:HasKeyboardFocus()
+        or (entry.spec.text and entry.widget:HasFocusedDescendants()))
 end
 
 local function tint(ui, entry, on)
@@ -157,7 +158,26 @@ end
 
 function Nav.new(ui, pages, input, keyboard, controls)
     local self, tracked = {}, {}
-    local state, pumping, layout
+    local state, pumping, layout, transition
+    local enter, lastClick
+    local function reset()
+        enter = nil
+        input:reset()
+    end
+
+    -- A quick Enter can begin and end between foreground samples. Remember
+    -- only the currently focused action. The game-thread tick must still
+    -- confirm the same foreground page, focus, release and availability.
+    if Key and Key.RETURN and type(RegisterKeyBind) == "function" then
+        pcall(RegisterKeyBind, Key.RETURN, {}, function()
+            if not state or not state.focus or state.focus.spec.text or state.edit or input.slot == nil
+                or input:down("a") or input:down("b") then return end
+            local now = os.clock()
+            if not lastClick or now - lastClick > .1 then
+                enter = { target = state.focus, at = now }
+            end
+        end)
+    end
     local function backHandler()
         -- CommonUI's default Back pops the entire screen. An inline
         -- report, player card or keyboard needs to go away first.
@@ -175,7 +195,7 @@ function Nav.new(ui, pages, input, keyboard, controls)
         local was, s = state.focus, state.screen
         if was == entry then return end
         state.pending, state.targets = nil, nil
-        input.accept = nil
+        input.accept, enter = nil, nil
         tint(ui, was, false)
         state.focus = entry
         if was and was.spec.leave and not was.widget:IsHovered() then s:MJ_Event(was.spec.leave) end
@@ -232,14 +252,14 @@ function Nav.new(ui, pages, input, keyboard, controls)
     local function current(now)
         -- A stable focus needs only one Slate query between refreshes.
         -- Recheck its entire parent chain on input and before activation.
-        if state.focus and focused(state.focus) then
+        if state.focus and focused(ui, state.focus) then
             if now and not state.relink and input.pad == 0 and input.keys == 0
                 and not input.accept and now < (state.verifyAt or 0) then return state.focus end
             state.verifyAt = (now or 0) + .2
             if available(ui, state.focus) then return state.focus end
         end
         for _, e in ipairs(state.entries) do
-            if focused(e) and available(ui, e) then return e end
+            if focused(ui, e) and available(ui, e) then return e end
         end
     end
 
@@ -250,7 +270,7 @@ function Nav.new(ui, pages, input, keyboard, controls)
         if cancel and ui.valid(edit.field) then edit.field:SetText(FText(edit.original)) end
         state.edit = nil
         backHandler()
-        input:reset()
+        reset()
         focus((useKeyboard and byName(edit.name)) or byName(edit.returnTo) or neighbor(ui, state.entries, nil, 1))
     end
 
@@ -278,18 +298,19 @@ function Nav.new(ui, pages, input, keyboard, controls)
         state.pending = nil
         backHandler()
         keyboard:show(state.screen, false, name == "ReportText")
-        input:reset()
+        reset()
     end
 
     local function leave()
-        input:reset()
-        if state and ui.valid(state.screen) then
-            tint(ui, state.focus, false)
-            if state.edit then keyboard:hide() end
-            if state.previousBack ~= nil then state.screen.bIsBackHandler = state.previousBack end
-        end
+        reset()
+        -- IsValid() can outlive the Slate tree. Once CommonUI switches
+        -- screens, do not query or repaint anything on the old one.
         if state then
-            state.focus, state.previousBack, state.edit, state.page = nil, nil, nil, nil
+            state.tinted = state.focus and not state.focus.spec.text and state.focus.spec.key
+            if state.edit then
+                state.panel, keyboard.panel, keyboard.visible = keyboard.panel, nil, false
+            end
+            state.focus, state.screen, state.edit, state.page = nil, nil, nil, nil
             state.pending, state.native, state.targets, state.entries = nil, nil, nil, nil
         end
         state = nil
@@ -302,7 +323,7 @@ function Nav.new(ui, pages, input, keyboard, controls)
         state.pending, state.native = nil, nil
         state.entries = collect(ui, state.screen, pages[page])
         backHandler()
-        input:reset()
+        reset()
         hints(ui, state.screen, page, state.pad)
         local selected = current()
         if not selected or (returning and not state.modal) or (state.pad and selected.spec.text) then
@@ -316,9 +337,9 @@ function Nav.new(ui, pages, input, keyboard, controls)
     -- Called synchronously from MJ_Event, before the deferred click
     -- handler. A real UButton activation always wins over a sampled one.
     function self.event(screen, event)
-        if not state or ui.addressOf(screen) ~= ui.addressOf(state.screen) then return true end
+        if not state or ui.addressOf(screen) ~= state.id then return true end
         if event:find("hover", 1, true) or event == "search" then return true end
-        input.accept = nil
+        input.accept, enter, lastClick = nil, nil, os.clock()
         if state.edit then return false end
         if state.page == "card" and not event:match("^pcard_") then return false end
         if state.page == "report" and not (event:match("^report_") or event:match("^reason:")) then return false end
@@ -330,37 +351,52 @@ function Nav.new(ui, pages, input, keyboard, controls)
     -- BP_AddWidget can return before its transition activates the new
     -- screen. Native submenus such as Friends can also cover a mounted
     -- lobby without destroying it. Do not sample input in either case.
-    local function mounted()
-        local list = layout.ContentStack.WidgetList
-        for i = 1, #list do
-            local w = list[i]
-            if tracked[ui.addressOf(w)] then return true end
-        end
-    end
-
     local function sample(now)
         if not ui.valid(layout) or not layout:IsInViewport() then return end
         local popup = layout.PopupsStack
         local top = layout.ContentStack:GetActiveWidget()
-        local active = tracked[ui.addressOf(top)]
-        if not active or not ui.valid(active.screen) or not active.screen:IsActivated() then
-            input:reset()
+        local present = ui.valid(top)
+        local active = present and tracked[ui.addressOf(top)]
+        if not active or not top:IsActivated() then
+            leave()
             for _, entry in pairs(tracked) do
                 if entry.waiting and now < entry.waiting then return 50 end
             end
-            local ok, present = pcall(mounted)
-            if ok and present then return 100 end
+            -- The stack can be empty for a few frames during a pop. Its
+            -- internal WidgetList contains widgets being torn down then.
+            if not present or active then
+                transition = transition or now + .5
+                if now < transition then return 50 end
+            elseif top:GetClass():GetFName():ToString() ~= "WBP_MainMenu_C" then
+                return 150
+            end
             return
         end
-        active.waiting = nil
-        if (ui.valid(popup) and ui.valid(popup:GetActiveWidget())) or not active.screen:IsVisible() then
-            input:reset()
+        active.waiting, transition = nil, nil
+        if (ui.valid(popup) and ui.valid(popup:GetActiveWidget())) or not top:IsVisible() then
+            reset()
             return 100
         end
-        if state ~= active then leave(); state = active end
-        local s = state.screen
+        if state ~= active then
+            leave()
+            state, active.screen = active, top
+            if ui.polish then ui.polish.armBack(top) end
+            if state.tinted then
+                local old = top[state.tinted]
+                if ui.valid(old) then old:SetColorAndOpacity(NORMAL) end
+                state.tinted = nil
+            end
+            if state.panel then
+                keyboard.panel, state.panel = state.panel, nil
+                keyboard:hide()
+            end
+        end
+        local s = top
         local route = ui.split.managed() and (ui.split.options.keyboard and 2 or 1) or 0
-        if not input:poll(now, route) then return 80 end
+        if not input:poll(now, route) then enter = nil; return 80 end
+        local tap = enter
+        enter = nil
+        if input.changed or input:down("a") or input:down("b") or input.move then tap = nil end
         if state.previousBack ~= nil then backHandler() end
         if not state.page or now >= state.readDevice then
             state.readDevice = now + .15
@@ -406,8 +442,12 @@ function Nav.new(ui, pages, input, keyboard, controls)
             if input:padPressed("a") then startEdit(f.spec.key) end
         elseif f and input:pressed("x") and f.spec.action:find("^roster_click:") and available(ui, f) then
             s:MJ_Event(f.spec.action)
-        elseif input:click(f, f and f.widget:IsPressed()) and available(ui, f) then
-            s:MJ_Event(f.spec.key == "PlayerCardClose" and "pcard_activate_close" or f.spec.action)
+        else
+            local native = f and f.widget:IsPressed()
+            local quick = tap and tap.target == f and not native and now - tap.at < .2
+            if (input:click(f, native) or quick) and available(ui, f) then
+                s:MJ_Event(f.spec.key == "PlayerCardClose" and "pcard_activate_close" or f.spec.action)
+            end
         end
         return 30
     end
@@ -417,15 +457,16 @@ function Nav.new(ui, pages, input, keyboard, controls)
         if ok and delay then return ExecuteInGameThreadWithDelay(delay, tick) end
         if not ok then ui.log("menu navigation: " .. tostring(delay)) end
         if state then pcall(leave) end
+        if ui.polish then ui.polish.armBack(nil) end
         if controls then controls.capture("lobby", false) end
-        pumping, tracked, layout = false, {}, nil
+        pumping, tracked, layout, transition = false, {}, nil, nil
     end
 
     function self.adopt(screen, kind)
         if not pages[kind] or not ui.valid(screen) then return end
         local id = ui.addressOf(screen)
-        if not tracked[id] or not ui.valid(tracked[id].screen) then
-            tracked[id] = { screen = screen, kind = kind, waiting = os.clock() + 1 }
+        if not tracked[id] or tracked[id].kind ~= kind then
+            tracked[id] = { id = id, kind = kind, waiting = os.clock() + 1 }
         end
         if not pumping then
             if controls then controls.capture("lobby", true) end
