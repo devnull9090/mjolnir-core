@@ -19,8 +19,9 @@ and FIND GAMES as a server browser in mods-v0.13.0 (PR #132)
 Two people on one PC can choose **Split Screen** in the bottom-right
 [MJOLNIR panel](mod_menu.md) or **Invite / Split Screen** in a solo lobby.
 Adding a player from the panel keeps the selected game mode in focus.
-The [local play guide](split_screen.md) covers controller assignments,
-screen layouts and starting a private classic or Firefight match.
+The [split-screen guide](split_screen.md) covers controller assignments,
+screen layouts and starting [classic Multiplayer](split_screen.md#play-classic-multiplayer)
+or [Serverless Firefight](split_screen.md#play-local-firefight).
 
 Code: `mods/MJOLNIRLobby` (Lua) and `native/lobby` (its native half,
 `mjolnir_lobby.dll`).
