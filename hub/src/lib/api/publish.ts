@@ -58,6 +58,7 @@ import { checkArchiveSignature } from "./signing";
 import { chunkIdToHex } from "./iostore";
 import { compareForgeVersions, ForgePackSchema, forgeUpdateIssues, sameForgeLine } from "./forge";
 import type { MapBlock } from "./manifest";
+import { privateText, privacyMessage } from "../asset-privacy";
 
 type Ctx = Context<ApiEnv>;
 
@@ -86,23 +87,35 @@ async function ownedRelease(c: Ctx, releaseId: string) {
   return { user, release: row };
 }
 
-/** Claims a release for a new archive, before its bytes change. A review is of
- *  one archive, so a new one starts it over: the release rejoins the queue when
- *  /complete scans it. A 409 if the release left pending or rejected since the
- *  caller looked. */
-async function openForArchive(c: Ctx, id: string) {
+/** Each attempt gets a new private object. An old multipart completion or
+ * concurrent reviewer must never change the bytes under a published key. */
+async function attachArchive(c: Ctx, id: string, key: string, size: number, sha: string | null, previous: unknown) {
   const [release] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `UPDATE mod_releases SET status = 'pending', sha256 = NULL
+      `UPDATE mod_releases SET status = 'pending', sha256 = ?2, r2_key = ?3, file_size = ?4
        WHERE id = ?1 AND status IN ('pending', 'rejected')`,
-    ).bind(id),
-    c.env.DB.prepare(`DELETE FROM release_reviews WHERE release_id = ?1 AND state = 'pending'`).bind(id),
+    ).bind(id, sha, key, size),
+    c.env.DB.prepare(
+      `DELETE FROM release_reviews WHERE release_id = ?1 AND state = 'pending'
+       AND EXISTS (SELECT 1 FROM mod_releases WHERE id = ?1 AND r2_key = ?2 AND status = 'pending')`,
+    ).bind(id, key),
   ]);
   if (!release.meta.changes) {
+    await c.env.UPLOADS_BUCKET.delete(key);
     throw new HTTPException(409, {
       res: c.json({ error: "immutable", message: "Release is no longer open for upload." }, 409),
     });
   }
+  if (typeof previous === "string" && previous.startsWith(`releases/${id}/`) && previous !== key) {
+    c.executionCtx.waitUntil(c.env.UPLOADS_BUCKET.delete(previous));
+  }
+}
+
+function resumeArchive(c: Ctx, id: string, token: string) {
+  const match = /^([a-f0-9-]{36})\.(.+)$/.exec(token);
+  if (!match) throw new HTTPException(409, { res: c.json({ error: "restart_upload" }, 409) });
+  const key = `releases/${id}/${match[1]}.mjolnir`;
+  return { key, upload: c.env.UPLOADS_BUCKET.resumeMultipartUpload(key, match[2]) };
 }
 
 /** Who may see a mod before the public does: its owner, its authors and staff.
@@ -286,6 +299,7 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
           description: "The new mod.",
           content: { "application/json": { schema: ModDetailSchema } },
         },
+        400: { description: "Remove private metadata before publishing.", content: { "application/json": { schema: ErrorSchema } } },
         401: { description: "Not signed in.", content: { "application/json": { schema: ErrorSchema } } },
         409: { description: "Slug taken.", content: { "application/json": { schema: ErrorSchema } } },
       },
@@ -293,6 +307,9 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
     async (c) => {
       const { user } = await requireScoped(c, "mods:write", "publish", 30);
       const body = c.req.valid("json");
+      if (privateText(JSON.stringify(body))) {
+        return c.json({ error: "private_metadata", message: privacyMessage }, 400);
+      }
 
       const id = crypto.randomUUID();
       try {
@@ -353,6 +370,7 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
           description: "The pending release; upload its archive next.",
           content: { "application/json": { schema: ReleaseSchema } },
         },
+        400: { description: "Remove private metadata before publishing.", content: { "application/json": { schema: ErrorSchema } } },
         401: { description: "Not signed in.", content: { "application/json": { schema: ErrorSchema } } },
         403: { description: "Not the owner, or not a content mod.", content: { "application/json": { schema: ErrorSchema } } },
         404: { description: "No such mod.", content: { "application/json": { schema: ErrorSchema } } },
@@ -363,6 +381,9 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
       const { user } = await requireScoped(c, "mods:write", "publish", 60);
       const { slug } = c.req.valid("param");
       const body = c.req.valid("json");
+      if (privateText(JSON.stringify(body))) {
+        return c.json({ error: "private_metadata", message: privacyMessage }, 400);
+      }
 
       const mod = await c.env.DB.prepare(`SELECT id, owner_id, type FROM mods WHERE slug = ?1`)
         .bind(slug)
@@ -462,18 +483,10 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
       if (bytes.length > MAX_ARCHIVE_BYTES) return c.json({ error: "too_large" }, 413);
       if (bytes.length === 0) return c.json({ error: "too_large", message: "Empty body." }, 413);
 
-      const key = `releases/${id}.mjolnir`;
+      const key = `releases/${id}/${crypto.randomUUID()}.mjolnir`;
       const hash = await sha256Hex(bytes);
-      // The body can take minutes to arrive, so the status read above is old.
-      await openForArchive(c, id);
-      await c.env.MODS_BUCKET.put(key, bytes as unknown as ArrayBuffer);
-      await c.env.DB.prepare(
-        `UPDATE mod_releases
-         SET r2_key = ?2, sha256 = ?3, file_size = ?4, status = 'pending'
-         WHERE id = ?1`,
-      )
-        .bind(id, key, hash, bytes.length)
-        .run();
+      await c.env.UPLOADS_BUCKET.put(key, bytes as unknown as ArrayBuffer);
+      await attachArchive(c, id, key, bytes.length, hash, release.r2_key);
       return c.json({ sha256: hash, file_size: bytes.length }, 200);
     },
   );
@@ -538,12 +551,13 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
     async (c) => {
       const { id } = c.req.valid("param");
       await uploadableRelease(c, id);
-      const upload = await c.env.MODS_BUCKET.createMultipartUpload(`releases/${id}.mjolnir`, {
+      const nonce = crypto.randomUUID();
+      const upload = await c.env.UPLOADS_BUCKET.createMultipartUpload(`releases/${id}/${nonce}.mjolnir`, {
         httpMetadata: { contentType: "application/zip" },
       });
       return c.json(
         {
-          upload_id: upload.uploadId,
+          upload_id: nonce + "." + upload.uploadId,
           min_part_bytes: MIN_PART_BYTES,
           max_part_bytes: MAX_PART_BYTES,
           max_archive_bytes: MAX_MULTIPART_ARCHIVE_BYTES,
@@ -595,7 +609,7 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
       const bytes = new Uint8Array(await c.req.arrayBuffer());
       if (bytes.length > MAX_PART_BYTES) return c.json({ error: "too_large" }, 413);
       if (bytes.length === 0) return c.json({ error: "too_large", message: "Empty body." }, 413);
-      const upload = c.env.MODS_BUCKET.resumeMultipartUpload(`releases/${id}.mjolnir`, upload_id);
+      const { upload } = resumeArchive(c, id, upload_id);
       const done = await upload.uploadPart(part, bytes as unknown as ArrayBuffer);
       return c.json({ part: done.partNumber, etag: done.etag }, 200);
     },
@@ -637,23 +651,15 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
     async (c) => {
       const { id, upload_id } = c.req.valid("param");
       const { parts } = c.req.valid("json");
-      await uploadableRelease(c, id);
-      await openForArchive(c, id);
-      const key = `releases/${id}.mjolnir`;
-      const upload = c.env.MODS_BUCKET.resumeMultipartUpload(key, upload_id);
+      const release = await uploadableRelease(c, id);
+      const { key, upload } = resumeArchive(c, id, upload_id);
       const obj = await upload.complete(parts.map((p) => ({ partNumber: p.part, etag: p.etag })));
       if (obj.size > MAX_MULTIPART_ARCHIVE_BYTES) {
-        await c.env.MODS_BUCKET.delete(key);
+        await c.env.UPLOADS_BUCKET.delete(key);
         return c.json({ error: "too_large" }, 413);
       }
       // The archive changed: its hash is the scan's to fill in.
-      await c.env.DB.prepare(
-        `UPDATE mod_releases
-         SET r2_key = ?2, sha256 = NULL, file_size = ?3, status = 'pending'
-         WHERE id = ?1`,
-      )
-        .bind(id, key, obj.size)
-        .run();
+      await attachArchive(c, id, key, obj.size, null, release.r2_key);
       return c.json({ file_size: obj.size }, 200);
     },
   );
@@ -673,7 +679,7 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
     async (c) => {
       const { id, upload_id } = c.req.valid("param");
       await uploadableRelease(c, id);
-      await c.env.MODS_BUCKET.resumeMultipartUpload(`releases/${id}.mjolnir`, upload_id).abort();
+      await resumeArchive(c, id, upload_id).upload.abort();
       return c.body(null, 204);
     },
   );
@@ -708,7 +714,11 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
         );
       }
 
-      const obj = await c.env.MODS_BUCKET.get(release.r2_key as string);
+      const key = release.r2_key as string;
+      if (!key.startsWith(`releases/${id}/`)) {
+        return c.json({ error: "not_ready", message: "Upload this archive again to scan it." }, 409);
+      }
+      const obj = await c.env.UPLOADS_BUCKET.get(key);
       if (!obj) return c.json({ error: "not_ready", message: "Archive missing from storage." }, 409);
       // Streamed from R2, never held whole: a multipart archive may be
       // bigger than the Worker's memory.
@@ -887,7 +897,9 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
         c.env.DB.prepare(`DELETE FROM release_chunks WHERE release_id = ?1`).bind(id),
         c.env.DB.prepare(
           `UPDATE mod_releases
-           SET status = ?2, signing_key_id = ?3, changes_json = ?4, sha256 = ?5, file_size = ?6,
+           SET status = CASE WHEN status = 'pending' AND r2_key = ?11 THEN ?2 ELSE NULL END,
+               r2_key = CASE WHEN ?2 = 'rejected' THEN NULL ELSE r2_key END,
+               signing_key_id = ?3, changes_json = ?4, sha256 = ?5, file_size = ?6,
                forge_pack_json = ?7, banks_json = ?8, map_json = ?9, requires = ?10
            WHERE id = ?1`,
         ).bind(
@@ -901,6 +913,7 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
           JSON.stringify(scan.banks),
           scan.verdict === "pass" && map ? JSON.stringify(map) : null,
           requires.size ? JSON.stringify([...requires]) : null,
+          key,
         ),
         c.env.DB.prepare(`DELETE FROM release_deps WHERE release_id = ?1`).bind(id),
       ];
@@ -965,7 +978,17 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
           );
         }
       }
-      await c.env.DB.batch(statements);
+      try {
+        // The status NOT NULL constraint rolls back the entire D1 batch on
+        // a stale scan, including listings, reviews and chunk-index writes.
+        await c.env.DB.batch(statements);
+      } catch (e) {
+        if (String(e).includes("NOT NULL constraint failed: mod_releases.status")) {
+          return c.json({ error: "changed", message: "The upload changed during scanning." }, 409);
+        }
+        throw e;
+      }
+      if (finalStatus === "rejected") c.executionCtx.waitUntil(c.env.UPLOADS_BUCKET.delete(key));
 
       return c.json(
         {
@@ -973,7 +996,7 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
           mod_id: release.mod_id as string,
           version: release.version as string,
           status: finalStatus as "pending" | "published" | "rejected",
-          sha256: (release.sha256 as string) ?? null,
+          sha256: streamed.sha256,
           signature: (release.signature as string) ?? null,
           file_size: (release.file_size as number) ?? null,
           chunk_count: scan.verdict === "pass" ? scan.chunkIds.length : 0,
@@ -1224,7 +1247,8 @@ export function registerPublishRoutes(app: OpenAPIHono<ApiEnv>) {
         return c.redirect(`${publicBase}/${release.r2_key!.split("/").map(encodeURIComponent).join("/")}`, 302);
       }
 
-      const obj = await c.env.MODS_BUCKET.get(release.r2_key!);
+      const store = release.r2_key!.startsWith(`releases/${id}/`) ? c.env.UPLOADS_BUCKET : c.env.MODS_BUCKET;
+      const obj = await store.get(release.r2_key!);
       if (!obj) return c.json({ error: "not_found" }, 404);
       return c.body(obj.body as unknown as ReadableStream, 200, {
         "Content-Type": "application/zip",

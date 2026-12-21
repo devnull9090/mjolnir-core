@@ -23,6 +23,7 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import type { ApiEnv } from "./bindings";
+import { privateStream, privateText, privacyMessage } from "../asset-privacy";
 import { getTool } from "../tools";
 import { authenticate, rateLimit, requireScoped } from "./auth";
 import {
@@ -38,6 +39,10 @@ import {
 } from "./schemas";
 
 type Ctx = Context<ApiEnv>;
+
+function mediaStore(c: Ctx, key: string) {
+  return key.startsWith("gallery/") ? c.env.UPLOADS_BUCKET : c.env.MODS_BUCKET;
+}
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
@@ -285,6 +290,9 @@ async function submitMedia(
   if (type.kind === "screenshot" && file.size > MAX_IMAGE_BYTES) {
     return c.json({ error: "too_large" }, 413);
   }
+  if (privateText(alt) || await privateStream(file.stream(), "media." + type.ext, MAX_VIDEO_BYTES)) {
+    return c.json({ error: "private_metadata", message: privacyMessage }, 400);
+  }
 
   const counts = await c.env.DB.prepare(
     `SELECT
@@ -306,10 +314,10 @@ async function submitMedia(
 
   const status = user.role === "user" ? "pending" : "approved";
   const id = crypto.randomUUID();
-  const key = `${keyPrefix}/${id}.${type.ext}`;
+  const key = `gallery/${keyPrefix}/${id}.${type.ext}`;
   // Goes to R2 as a Blob: known length (which a bare stream would lack) and
   // no second in-memory copy of a large video.
-  await c.env.MODS_BUCKET.put(key, file as unknown as Parameters<typeof c.env.MODS_BUCKET.put>[1], {
+  await c.env.UPLOADS_BUCKET.put(key, file as unknown as Parameters<typeof c.env.UPLOADS_BUCKET.put>[1], {
     httpMetadata: { contentType: type.mime },
   });
   await c.env.DB.prepare(
@@ -503,7 +511,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       if (row.owner_id !== user.id && row.uploader_id !== user.id && user.role === "user") {
         return c.json({ error: "forbidden" }, 403);
       }
-      await c.env.MODS_BUCKET.delete(row.r2_key);
+      await mediaStore(c, row.r2_key).delete(row.r2_key);
       await c.env.DB.prepare(`DELETE FROM media WHERE id = ?1`).bind(id).run();
       return c.json({ ok: true }, 200);
     },
@@ -603,7 +611,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       if (parsed) {
         const offset = Number(parsed[1]);
         const end = parsed[2] ? Number(parsed[2]) : undefined;
-        const obj = await c.env.MODS_BUCKET.get(row.r2_key, {
+        const obj = await mediaStore(c, row.r2_key).get(row.r2_key, {
           range: end === undefined ? { offset } : { offset, length: end - offset + 1 },
         });
         if (!obj || !("body" in obj) || offset >= obj.size) {
@@ -618,7 +626,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
         });
       }
 
-      const obj = await c.env.MODS_BUCKET.get(row.r2_key);
+      const obj = await mediaStore(c, row.r2_key).get(row.r2_key);
       if (!obj) return c.json({ error: "not_found" }, 404);
       return c.body(obj.body as unknown as ReadableStream, 200, {
         ...headers,

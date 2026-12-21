@@ -10,7 +10,7 @@
  * for the full dump too, and the launcher asks the player a second time.
  *
  * Any signed-in key may file a report: every launcher key qualifies, so the
- * sign-ins players already have work. The files sit in MODS_BUCKET under
+ * sign-ins players already have work. The files sit in PRIVATE_BUCKET under
  * crashes/<id>/, which nothing serves directly; admins download them here.
  * Reports and their files go after `RETENTION_DAYS`, swept as new reports
  * arrive.
@@ -167,7 +167,7 @@ async function sweep(c: Ctx) {
     .all<{ id: string; bundle_key: string | null; dump_key: string | null }>();
   if (!old.results.length) return;
   const keys = old.results.flatMap((r) => [r.bundle_key, r.dump_key]).filter((k): k is string => !!k);
-  if (keys.length) await c.env.MODS_BUCKET.delete(keys);
+  if (keys.length) await c.env.PRIVATE_BUCKET.delete(keys);
   const ids = old.results.map((r) => r.id);
   await c.env.DB.prepare(`DELETE FROM crash_reports WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(", ")})`)
     .bind(...ids)
@@ -368,7 +368,7 @@ export function registerCrashRoutes(app: OpenAPIHono<ApiEnv>) {
         return c.json({ error: "hash_mismatch", message: "This is not the bundle the report announced." }, 400);
       }
       const key = `crashes/${id}/bundle.zip`;
-      await c.env.MODS_BUCKET.put(key, bytes as unknown as ArrayBuffer, {
+      await c.env.PRIVATE_BUCKET.put(key, bytes as unknown as ArrayBuffer, {
         httpMetadata: { contentType: "application/zip" },
       });
       await c.env.DB.prepare(`UPDATE crash_reports SET bundle_key = ?2, bundle_bytes = ?3 WHERE id = ?1`)
@@ -414,7 +414,7 @@ export function registerCrashRoutes(app: OpenAPIHono<ApiEnv>) {
       const bytes = await readUpload(c, MAX_DUMP_BYTES);
       const sha256 = await sha256Hex(bytes);
       const key = `crashes/${id}/dump.zip`;
-      await c.env.MODS_BUCKET.put(key, bytes as unknown as ArrayBuffer, {
+      await c.env.PRIVATE_BUCKET.put(key, bytes as unknown as ArrayBuffer, {
         httpMetadata: { contentType: "application/zip" },
       });
       await c.env.DB.prepare(`UPDATE crash_reports SET dump_key = ?2, dump_zip_bytes = ?3 WHERE id = ?1`)
@@ -545,7 +545,7 @@ export function registerCrashRoutes(app: OpenAPIHono<ApiEnv>) {
         .first<{ crash_id: string; bundle_key: string | null; dump_key: string | null }>();
       const key = file === "bundle" ? row?.bundle_key : row?.dump_key;
       if (!row || !key) return c.json({ error: "not_found" }, 404);
-      const obj = await c.env.MODS_BUCKET.get(key);
+      const obj = await c.env.PRIVATE_BUCKET.get(key);
       if (!obj) return c.json({ error: "not_found" }, 404);
       return c.body(obj.body as unknown as ReadableStream, 200, {
         "Content-Type": "application/zip",

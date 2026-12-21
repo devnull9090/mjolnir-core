@@ -24,6 +24,14 @@
   ],
   "r2_buckets": [
     {
+      "binding": "PRIVATE_BUCKET",
+      "bucket_name": "mjolnir-private"
+    },
+    {
+      "binding": "UPLOADS_BUCKET",
+      "bucket_name": "mjolnir-uploads"
+    },
+    {
       "binding": "MODS_BUCKET",
       "bucket_name": "mjolnir-mods"
     },
@@ -71,8 +79,7 @@
     // Lives here rather than as a secret so the policy is visible and
     // deploys atomically with the worker (docs/mod_signing_design.md).
     "REQUIRE_SIGNED_UPLOADS": "1",
-    // The mods bucket's public host. A release download redirects here
-    // rather than streaming the archive through the Worker.
+    // The download Worker verifies publication before opening the R2 object.
     "MODS_PUBLIC_URL": "https://user-content.mjolnircore.com",
     // The admin notices' sender (notify.ts).
     "NOTIFY_FROM": "hub@mjolnircore.com"

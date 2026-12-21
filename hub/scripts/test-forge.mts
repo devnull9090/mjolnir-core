@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fixtureToc } from "./fixture-toc.mjs";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { zipSync } from "fflate";
@@ -23,10 +24,7 @@ const manifest = {
 };
 
 function archive(value: unknown = manifest, packages: string[] = [], options: { kind?: number; prefix?: string; emptyCas?: boolean } = {}) {
-  const toc = new Uint8Array(144 + Math.max(1, packages.length) * 12);
-  toc.set(new TextEncoder().encode("-==--==--==--==-"));
-  new DataView(toc.buffer).setUint32(20, 144, true);
-  new DataView(toc.buffer).setUint32(24, Math.max(1, packages.length), true);
+  const toc = fixtureToc(Math.max(1, packages.length));
   for (const [i, name] of packages.entries()) {
     new DataView(toc.buffer).setBigUint64(144 + i * 12, forgePackageId(name), true);
     toc[144 + i * 12 + 11] = options.kind ?? 1;
@@ -179,7 +177,8 @@ test("publishing retains versioned inventory, dependencies, download, catalog an
   const key = await h.account("author");
   h.sqlite.prepare("UPDATE api_keys SET scopes = 'mods:write' WHERE user_id = 'author'").run();
   const stored = new Map<string, Uint8Array>();
-  Object.assign(h.env, { MODS_BUCKET: {
+  Object.assign(h.env, { UPLOADS_BUCKET: {
+    async delete(path: string) { stored.delete(path); },
     async put(path: string, bytes: Uint8Array) { stored.set(path, bytes); },
     async get(path: string) {
       const bytes = stored.get(path);
@@ -275,7 +274,8 @@ test("a release in a published caret line must keep the earlier releases' entrie
   const key = await h.account("author");
   h.sqlite.prepare("UPDATE api_keys SET scopes = 'mods:write' WHERE user_id = 'author'").run();
   const stored = new Map<string, Uint8Array>();
-  Object.assign(h.env, { MODS_BUCKET: {
+  Object.assign(h.env, { UPLOADS_BUCKET: {
+    async delete(path: string) { stored.delete(path); },
     async put(path: string, bytes: Uint8Array) { stored.set(path, bytes); },
     async get(path: string) {
       const bytes = stored.get(path);

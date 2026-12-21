@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { zipSync } from "fflate";
+import { fixtureToc } from "./fixture-toc.mjs";
+import { PrivacyScan, privateText } from "../src/lib/asset-privacy";
 
 import { checkBank, MAX_BANK_BYTES } from "../src/lib/api/banks";
 import { needsReview } from "../src/lib/api/publish";
@@ -16,10 +18,7 @@ const state = {
 const texture = new Uint8Array(513).map((_, i) => i & 255);
 
 function fixture(water = true): Record<string, Uint8Array> {
-  const toc = new Uint8Array(156);
-  toc.set(new TextEncoder().encode("-==--==--==--==-"));
-  new DataView(toc.buffer).setUint32(20, 144, true);
-  new DataView(toc.buffer).setUint32(24, 1, true);
+  const toc = fixtureToc();
   const members: Record<string, Uint8Array> = {
     "mjolnir.json": json({
       schema_version: 1, name: "Test map", version: "0.3.0", type: "map", summary: "Test map",
@@ -43,6 +42,74 @@ function rejects(members: Record<string, Uint8Array>, code: string) {
   assert.equal(scan.verdict, "fail", JSON.stringify(scan.findings));
   assert.ok(scan.findings.some((f) => f.code === code), JSON.stringify(scan.findings));
 }
+
+test("profile paths survive split reads, escaping and either UTF-16 alignment", () => {
+  const path = ["C:", "Users", "example", "file"].join("\\");
+  for (const text of [path, JSON.stringify(path), encodeURIComponent(encodeURIComponent(path)),
+    path.replaceAll("\\", "\\u005c"), path.replaceAll("\\", "\\/")]) {
+    for (const encoding of ["utf8", "utf16le"] as const) {
+      const bytes = Buffer.from(text, encoding);
+      for (let split = 1; split < bytes.length; split++) {
+        const scan = new PrivacyScan("bundle.ucas");
+        assert.equal(scan.push(new Uint8Array(65535)), null);
+        assert.ok(scan.push(bytes.subarray(0, split)) || scan.push(bytes.subarray(split)));
+      }
+    }
+  }
+  for (const value of ["//Game/Environments/Users/Example/Atlas", "../../../Game/Content/Users/Example"]) {
+    assert.equal(privateText(value), null);
+  }
+  for (const value of ["MovieSceneMetaData_Author", "name@example.com", "MachineId=example", "LastSavedBy=\"example\""]) {
+    assert.ok(privateText(value));
+  }
+});
+
+test("a private member, name or payload never appears in the response", async () => {
+  for (const surface of ["name", "text", "cooked", "image"]) {
+    const members = fixture();
+    const marker = "sample-owner";
+    const path = ["C:", "Users", marker, "image"].join("/");
+    if (surface === "name") members[path] = texture;
+    if (surface === "text") members["map/level.json"] = json({ path });
+    if (surface === "cooked") members["content/pakchunk987-MJOLNIR-TST_P.ucas"] = Buffer.from(path, "utf16le");
+    if (surface === "image") members["map/flux_state/height.exr"] = Buffer.from("owner\0string\0" + marker);
+    const bytes = zipSync(members);
+    const scan = scanArchive(bytes);
+    assert.equal(scan.verdict, "fail");
+    assert.equal(scan.findings[0].code, "private_metadata");
+    assert.ok(!JSON.stringify(scan).includes(marker));
+    const streamed = await scanArchiveStream(new ReadableStream({ start(controller) {
+      for (let at = 0; at < bytes.length; at += 17) controller.enqueue(bytes.slice(at, at + 17));
+      controller.close();
+    } }), bytes.length);
+    assert.deepEqual(streamed.scan, scan);
+  }
+});
+
+test("reject ZIP comments, extension fields, trailing data, incomplete and conflicting directories", () => {
+  const members = fixture(false);
+  const archive = zipSync(members);
+  const central = new DataView(archive.buffer).getUint32(archive.length - 6, true);
+  const badName = archive.slice();
+  badName[central + 46] ^= 1;
+  const extra = archive.slice();
+  extra[28] = 1;
+  const duplicate = zipSync({ "a.txt": texture, "b.txt": texture });
+  const b = Buffer.from(duplicate.buffer);
+  b[b.indexOf("b.txt")] = b[b.lastIndexOf("b.txt")] = 97;
+  for (const bytes of [zipSync(members, { comment: "private" }), badName, duplicate, extra,
+    archive.slice(0, -1), Buffer.concat([archive, Buffer.from("tail")])]) {
+    assert.equal(scanArchive(bytes).verdict, "fail");
+  }
+});
+
+test("override containers must expose every block to the scanner", () => {
+  for (const at of [16, 36, 80, 144 + 22 + 11, 144 + 22 + 8, 144 + 22]) {
+    const members = fixture(false);
+    members["content/pakchunk987-MJOLNIR-TST_P.utoc"][at] = at === 80 ? 2 : 3;
+    rejects(members, at === 80 ? "encrypted_container" : "uninspectable_container");
+  }
+});
 
 /** ue_iostore::bank::sample: one media file and one HIRC record. */
 function bank(id: number): Uint8Array {

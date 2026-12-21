@@ -1,0 +1,21 @@
+{
+  "name": "mjolnir-downloads",
+  "main": "src/downloads.ts",
+  "compatibility_date": "2025-07-20",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "user-content.mjolnircore.com/*", "zone_name": "mjolnircore.com" }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mjolnir-db",
+      "database_id": "2bd39427-6b15-48aa-bce7-74913218e245"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "UPLOADS_BUCKET", "bucket_name": "mjolnir-uploads" },
+    { "binding": "MODS_BUCKET", "bucket_name": "mjolnir-mods" }
+  ]
+}

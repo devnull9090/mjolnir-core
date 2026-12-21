@@ -6895,6 +6895,16 @@
               }
             }
           },
+          "400": {
+            "description": "Remove private metadata before publishing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in.",
             "content": {
@@ -7029,6 +7039,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Release"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Remove private metadata before publishing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

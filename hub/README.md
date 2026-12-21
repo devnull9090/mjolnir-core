@@ -34,9 +34,10 @@ pnpm dev             # syncs docs, defs, changelog and blog, then starts Next
 
 Discord sign-in needs `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `JWT_SECRET`: copy
 `.dev.vars.example` to `.dev.vars` (git-ignored) and fill them in. In production they are GitHub
-Actions secrets that `deploy-hub.yml` uploads to the Worker. Settings that are not secret are
-`vars` in `wrangler.jsonc`: `SITE_URL`, `REQUIRE_SIGNED_UPLOADS` (on, so an upload must carry an
-author signature) and `SUPER_ADMIN_DISCORD_ID` (the account seated as admin at sign-in).
+Actions secrets that `deploy-hub.yml` uploads to the Worker. Set the account that receives the
+admin role at sign-in through the `SUPER_ADMIN_DISCORD_ID` secret. The deployment binds it as
+`HUB_ADMIN_ACCOUNT`. Keep public settings such as `SITE_URL` and `REQUIRE_SIGNED_UPLOADS`
+in `wrangler.jsonc`. A production upload requires an author signature.
 
 `pnpm dev` runs `pnpm sync` first, which regenerates `src/generated/` from `../docs`, `../defs`,
 `../changelog` and `../blog`. That is why editing a repo doc shows up on the site without
@@ -149,10 +150,10 @@ pnpm openapi:check          # spec matches the code
 pnpm sync:check             # committed sync output matches what pnpm sync writes
 ```
 
-Two more run locally only:
+Run the route suite and verify signing locally.
 
 ```bash
-pnpm test                   # match chat and bench routes against every migration, in memory
+pnpm test                   # upload, review, download and match routes against every migration
 pnpm conformance:signing    # TS signature verification agrees with the Rust mjolnir-sign crate (needs cargo)
 ```
 
@@ -163,6 +164,18 @@ TypeScript implementation, so the two cannot drift into disagreeing about what a
 is.
 
 ## Deploying
+
+Keep both upload and diagnostic buckets private with no public domain or development URL.
+Only the Hub needs access to diagnostic reports. The download Worker reads approved records
+from D1 before opening the corresponding object, including range requests. To update it, run
+`pnpm test` followed by `pnpm exec wrangler deploy --config wrangler.downloads.jsonc`
+from this directory. Deploy the download Worker before releasing a new storage layout.
+
+Use the current packer to publish cooked content. It expands supported storage blocks before
+signing, so both the author and the Hub can inspect every member. Rebuild if an upload contains
+local paths, editor attribution, embedded location data or an unsupported container. Remove
+personal details visible in screenshots and video before uploading. Automated checks inspect
+metadata and encoded text and cannot determine what a picture or a recording depicts.
 
 ```bash
 pnpm db:migrate:prod        # apply migrations to the deployed D1 first

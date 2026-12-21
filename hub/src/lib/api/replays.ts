@@ -19,6 +19,8 @@ import { HTTPException } from "hono/http-exception";
 import type { ApiEnv } from "./bindings";
 import { requireScoped, sha256Hex } from "./auth";
 import { ErrorSchema, avatarUrl, mediaUrl } from "./schemas";
+import { privateText, privacyMessage } from "../asset-privacy";
+import { safeReplay } from "./replay-privacy";
 
 type Ctx = Context<ApiEnv>;
 export type ReplayDb = ApiEnv["Bindings"]["DB"];
@@ -284,6 +286,9 @@ export function registerReplayRoutes(app: OpenAPIHono<ApiEnv>) {
     async (c) => {
       const auth = await requireScoped(c, "lobbies:write", "match_replay", 30);
       const b = c.req.valid("json");
+      if (b.bookmarks.some((mark) => privateText(mark.label))) {
+        return c.json({ error: "private_metadata", message: privacyMessage }, 400);
+      }
       if (b.compressed_bytes > MAX_REPLAY_BYTES) {
         return c.json(
           {
@@ -362,7 +367,7 @@ export function registerReplayRoutes(app: OpenAPIHono<ApiEnv>) {
           auth.user.id,
           b.map_code,
           b.game_type,
-          b.film_name,
+          "replay-" + b.host_match_id.slice(0, 12) + ".film",
           b.encoding,
           b.raw_bytes,
           b.compressed_bytes,
@@ -428,7 +433,7 @@ export function registerReplayRoutes(app: OpenAPIHono<ApiEnv>) {
       const auth = await requireScoped(c, "lobbies:write", "match_replay_upload", 30);
       const { id } = c.req.valid("param");
       const row = await c.env.DB.prepare(
-        `SELECT id, uploader_user_id, encoding, compressed_bytes, sha256, auto_uploaded
+        `SELECT id, uploader_user_id, encoding, raw_bytes, compressed_bytes, sha256, auto_uploaded
          FROM match_replays WHERE id = ?1`,
       )
         .bind(id)
@@ -436,6 +441,7 @@ export function registerReplayRoutes(app: OpenAPIHono<ApiEnv>) {
           id: string;
           uploader_user_id: string;
           encoding: string;
+          raw_bytes: number;
           compressed_bytes: number;
           sha256: string;
           auto_uploaded: number;
@@ -464,8 +470,18 @@ export function registerReplayRoutes(app: OpenAPIHono<ApiEnv>) {
         return c.json({ error: "hash_mismatch", message: "Replay SHA-256 does not match announcement." }, 400);
       }
 
+      if (!(await safeReplay(bytes, row.encoding, row.raw_bytes))) {
+        // Allow a corrected upload to be announced with a new digest.
+        await c.env.DB.prepare(
+          "DELETE FROM match_replays WHERE id = ?1 AND sha256 = ?2 AND r2_key IS NULL",
+        ).bind(id, actualSha).run();
+        return c.json({
+          error: "unsafe_recording",
+          message: "Use the latest Theater or launcher to prepare a complete recording without workstation metadata.",
+        }, 400);
+      }
       const ext = row.encoding === "gzip" ? "film.gz" : "film";
-      const key = `replays/${id}.${ext}`;
+      const key = `replays/${id}/${actualSha}.${ext}`;
       await c.env.MODS_BUCKET.put(key, bytes as unknown as ArrayBuffer, {
         httpMetadata: {
           contentType: row.encoding === "gzip" ? "application/gzip" : "application/octet-stream",
@@ -573,7 +589,7 @@ export function registerReplayRoutes(app: OpenAPIHono<ApiEnv>) {
         headers: {
           "content-type": row.encoding === "gzip" ? "application/gzip" : "application/octet-stream",
           "content-disposition": `attachment; filename="${dlName}"`,
-          "cache-control": "public, max-age=3600",
+          "cache-control": "private, no-store",
         },
       });
     },

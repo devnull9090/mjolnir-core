@@ -46,6 +46,13 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: hub
 
+      - name: Check uploads, downloads and public API
+        working-directory: hub
+        run: |
+          pnpm typecheck
+          pnpm test
+          pnpm openapi:check
+
       - name: Build with OpenNext
         run: pnpm run cf:build
         working-directory: hub
@@ -66,12 +73,15 @@ jobs:
           DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
           DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
           DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          HUB_ADMIN_ACCOUNT: ${{ secrets.SUPER_ADMIN_DISCORD_ID }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           # Who the hub's admin notices go to (src/lib/api/notify.ts), comma
           # separated. Left out while the repository secret is unset: no mail.
           ADMIN_NOTIFY_EMAILS: ${{ secrets.ADMIN_NOTIFY_EMAILS }}
         run: |
-          jq -n '{DISCORD_CLIENT_ID: env.DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET: env.DISCORD_CLIENT_SECRET,
+          test -n "$HUB_ADMIN_ACCOUNT"
+          jq -n '{HUB_ADMIN_ACCOUNT: env.HUB_ADMIN_ACCOUNT,
+                  DISCORD_CLIENT_ID: env.DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET: env.DISCORD_CLIENT_SECRET,
                   DISCORD_PUBLIC_KEY: env.DISCORD_PUBLIC_KEY, JWT_SECRET: env.JWT_SECRET}
                  + (if (env.ADMIN_NOTIFY_EMAILS // "") != "" then {ADMIN_NOTIFY_EMAILS: env.ADMIN_NOTIFY_EMAILS} else {} end)' \
             > "$RUNNER_TEMP/secrets.json"

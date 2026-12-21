@@ -15,6 +15,7 @@ import { authenticate, rateLimit } from "./auth";
 import { requireModerator } from "./account";
 import type { MapBlock } from "./manifest";
 import { mapListingUpsert, sharedLibraryOwner } from "./publish";
+import { SCANNER_VERSION } from "./scan";
 import { LOCAL_CHUNK_NUMBERS, parseRequires } from "./clients";
 import { ErrorSchema, FindingSchema } from "./schemas";
 
@@ -634,7 +635,9 @@ export function registerModerationRoutes(app: OpenAPIHono<ApiEnv>) {
       const { id } = c.req.valid("param");
       const { action, reason, sha256 } = c.req.valid("json");
       const pending = await c.env.DB.prepare(
-        `SELECT r.mod_id, r.sha256, r.map_json, r.requires,
+        `SELECT r.mod_id, r.sha256, r.r2_key, r.map_json, r.requires,
+                (SELECT scanner_version FROM release_scans WHERE release_id = r.id AND verdict = 'pass'
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1) AS scanner_version,
                 EXISTS (SELECT 1 FROM mod_releases n
                         WHERE n.mod_id = r.mod_id AND n.status = 'published'
                           AND n.created_at > r.created_at) AS superseded
@@ -645,6 +648,8 @@ export function registerModerationRoutes(app: OpenAPIHono<ApiEnv>) {
         .first<{
           mod_id: string;
           sha256: string | null;
+          r2_key: string | null;
+          scanner_version: string | null;
           map_json: string | null;
           requires: string | null;
           superseded: number;
@@ -659,14 +664,24 @@ export function registerModerationRoutes(app: OpenAPIHono<ApiEnv>) {
         );
       }
       const approve = action === "approve";
+      if (approve && (!pending.r2_key?.startsWith(`releases/${id}/`) ||
+          pending.scanner_version !== SCANNER_VERSION || !pending.sha256)) {
+        return c.json({ error: "changed", message: "A new upload and privacy check are required." }, 409);
+      }
       const statements = [
         c.env.DB.prepare(
           `UPDATE release_reviews SET state = ?2, reason = ?3, reviewed_by = ?4,
              reviewed_at = datetime('now') WHERE release_id = ?1`,
         ).bind(id, approve ? "approved" : "rejected", reason ?? null, auth.user.id),
-        c.env.DB.prepare(`UPDATE mod_releases SET status = ?2 WHERE id = ?1`).bind(
+        c.env.DB.prepare(
+          `UPDATE mod_releases SET status = CASE
+             WHEN status = 'pending' AND sha256 IS ?3 AND r2_key IS ?4 THEN ?2 ELSE NULL END
+           WHERE id = ?1`,
+        ).bind(
           id,
           approve ? "published" : "rejected",
+          pending.sha256,
+          pending.r2_key,
         ),
       ];
       // The listing follows the newest published release, so one approved after
@@ -698,6 +713,9 @@ export function registerModerationRoutes(app: OpenAPIHono<ApiEnv>) {
       try {
         await c.env.DB.batch(statements);
       } catch (e) {
+        if (String(e).includes("NOT NULL constraint failed: mod_releases.status")) {
+          return c.json({ error: "changed", message: "The review is no longer current." }, 409);
+        }
         // A held code stops a later scan, but two in the same instant can't see
         // each other, and the listing's own constraint is what settles it.
         if (map && String(e).includes("UNIQUE")) {

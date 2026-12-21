@@ -8,6 +8,8 @@ declare global {
   interface CloudflareEnv {
     DB: D1Database;
     MODS_BUCKET: R2Bucket;
+    PRIVATE_BUCKET: R2Bucket;
+    UPLOADS_BUCKET: R2Bucket;
     RELEASES_BUCKET: R2Bucket;
     SITE_URL: string;
     ASSETS?: Fetcher;
@@ -16,6 +18,7 @@ declare global {
     DISCORD_CLIENT_ID?: string;
     DISCORD_CLIENT_SECRET?: string;
     DISCORD_PUBLIC_KEY?: string;
+    HUB_ADMIN_ACCOUNT?: string;
     JWT_SECRET?: string;
     EMAIL?: SendEmail;
     ADMIN_NOTIFY_EMAILS?: string;

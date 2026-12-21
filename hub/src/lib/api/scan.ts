@@ -29,6 +29,8 @@ import { chunkIdToHex, parseTocChunkIds } from "./iostore";
 import { forgePackageId, requiredForgePackages } from "./forge-content";
 import { Sha256 } from "./sha256";
 import { LOCAL_CHUNK_NUMBERS } from "./clients";
+import { PrivacyScan, privacyMessage } from "../asset-privacy";
+import { ArchiveLayout, PrivateAsset } from "./archive-layout";
 
 // The direct upload stays under Cloudflare's 100 MB request limit.
 // Larger archives come from R2 as a stream at /complete.
@@ -36,7 +38,7 @@ export { MAX_ARCHIVE_BYTES, MAX_MULTIPART_ARCHIVE_BYTES } from "../archive-limit
 /** Zip-bomb guard: decompressed total may not exceed this. */
 const MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024;
 
-export const SCANNER_VERSION = "ts-7";
+export const SCANNER_VERSION = "ts-8";
 
 /** File kinds a content archive may carry, by extension. */
 const ALLOWED = new Set(["utoc", "ucas", "json", "md", "txt", "png", "jpg", "jpeg", "webp"]);
@@ -222,12 +224,15 @@ interface Unpacked {
  *  never needs the archive whole; `finish` throws on a broken zip or past
  *  MAX_UNPACKED_BYTES. */
 function unpacker() {
-  const out: Unpacked = { files: {}, hashes: {}, sizes: {} };
+  const out: Unpacked = { files: Object.create(null), hashes: Object.create(null), sizes: Object.create(null) };
+  const layout = new ArchiveLayout();
   const open = new Set<string>();
   let unpacked = 0;
   let banks = 0;
+  let retained = 0;
   let failure: unknown = null;
   const unzip = new Unzip((file) => {
+    const privacy = new PrivacyScan(file.name);
     const keep = READ_WHOLE.test(file.name);
     const bank = BANK.test(file.name);
     const parts: Uint8Array[] = [];
@@ -251,6 +256,17 @@ function unpacker() {
       if (bank) banks += chunk.length;
       if (bank && (size > MAX_BANK_BYTES || banks > MAX_ALL_BANKS_BYTES)) {
         failure = new Error("bank size limit exceeded");
+        file.terminate();
+        return;
+      }
+      if (keep && !bank) retained += chunk.length;
+      if (retained > 16 * 1024 * 1024) {
+        failure = new Error("metadata size limit exceeded");
+        file.terminate();
+        return;
+      }
+      if (privacy.push(chunk)) {
+        failure = new PrivateAsset();
         file.terminate();
         return;
       }
@@ -282,6 +298,7 @@ function unpacker() {
      *  inflates to a few MB at most, hashed and dropped. */
     push(bytes: Uint8Array, final: boolean) {
       if (failure) return;
+      layout.push(bytes);
       if (bytes.length === 0) {
         if (final) unzip.push(bytes, true);
         return;
@@ -293,7 +310,8 @@ function unpacker() {
     },
     finish(): Unpacked {
       if (failure) throw failure;
-      if (open.size > 0) throw new Error(`truncated member ${[...open][0]}`);
+      if (open.size > 0) throw new Error("truncated member");
+      layout.finish(out.sizes);
       return out;
     },
   };
@@ -335,7 +353,10 @@ export async function scanArchiveStream(
     }
     unpacked = u.finish();
   } catch (e) {
+    await reader.cancel().catch(() => {});
     unpacked = e instanceof Error ? e : new Error(String(e));
+  } finally {
+    reader.releaseLock();
   }
   return { scan: inspect(unpacked), sha256: hash.hex(), size };
 }
@@ -358,7 +379,9 @@ function inspect(unpacked: Unpacked | Error): ScanResult {
     findings.push({ level: "warning", code, message });
 
   if (unpacked instanceof Error) {
-    err("bad_zip", `Archive did not unzip: ${unpacked.message}`);
+    if (unpacked instanceof PrivateAsset) err("private_metadata", privacyMessage);
+    else if (/^(bank|unpacked|metadata) size limit exceeded$/.test(unpacked.message)) err("bad_zip", unpacked.message);
+    else err("bad_zip", "Cannot fully inspect this ZIP. Use a current packer to rebuild the archive.");
     return {
       verdict: "fail",
       findings,
@@ -489,6 +512,9 @@ function inspect(unpacked: Unpacked | Error): ScanResult {
       }
       const cas = name.slice(0, -"utoc".length) + "ucas";
       if (!(cas in sizes)) err("orphan_utoc", `${name} has no matching .ucas.`);
+      else if (!toc.inspectable || toc.dataEnd > sizes[cas]) {
+        err("uninspectable_container", "Cannot inspect all storage blocks. Rebuild with the latest packer before sharing.");
+      }
       if (toc.chunkIds.length === 0) warn("empty_container", `${name} holds no chunks.`);
       for (const id of toc.chunkIds) seen.set(chunkIdToHex(id), id);
       if (name.startsWith("content/")) {

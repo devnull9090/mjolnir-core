@@ -16,7 +16,7 @@ import { notifyAdmins, oneLine, recipients } from "../src/lib/api/notify";
 const { sqlite, env, account, call, raw, settle } = hub();
 
 const objects = new Map<string, Uint8Array>();
-env.MODS_BUCKET = {
+env.PRIVATE_BUCKET = {
   async put(key: string, bytes: ArrayBuffer | Uint8Array) {
     objects.set(key, new Uint8Array(bytes as ArrayBuffer));
   },

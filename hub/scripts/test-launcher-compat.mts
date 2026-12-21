@@ -5,6 +5,7 @@
  * against every migration in an in-memory SQLite (hub-harness.mts).
  */
 import assert from "node:assert/strict";
+import { fixtureToc } from "./fixture-toc.mjs";
 import { test } from "node:test";
 import { zipSync } from "fflate";
 
@@ -19,7 +20,8 @@ const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as never;
 
 const stored = new Map<string, Uint8Array>();
 Object.assign(env, {
-  MODS_BUCKET: {
+  UPLOADS_BUCKET: {
+    async delete(path: string) { stored.delete(path); },
     async put(path: string, bytes: Uint8Array) {
       stored.set(path, bytes);
     },
@@ -58,10 +60,7 @@ function chunk(id: number, type: number): Uint8Array {
 }
 
 function toc(ids: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(144 + 12 * ids.length);
-  out.set(new TextEncoder().encode("-==--==--==--==-"));
-  new DataView(out.buffer).setUint32(20, 144, true);
-  new DataView(out.buffer).setUint32(24, ids.length, true);
+  const out = fixtureToc(ids.length);
   ids.forEach((id, i) => out.set(id, 144 + 12 * i));
   return out;
 }

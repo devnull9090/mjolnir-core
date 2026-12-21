@@ -15,7 +15,7 @@ import { hub } from "./hub-harness.mjs";
 const { sqlite, env, account, call, raw, settle } = hub();
 
 const objects = new Map<string, { bytes: Uint8Array; contentType?: string }>();
-env.MODS_BUCKET = {
+env.UPLOADS_BUCKET = {
   async put(
     key: string,
     value: Blob | ArrayBuffer | Uint8Array,
@@ -235,4 +235,17 @@ test("HubClient.uploadMedia sends raw application/octet-stream and HubError.need
   assert.equal(new HubError(403, "forbidden", "Tool previews are curated by moderators.").needsAuth, false);
   assert.equal(new HubError(403, "http_error", "Hub returned 403").needsAuth, false);
   await settle();
+});
+
+test("block embedded media metadata and private captions before storage for any role", async () => {
+  const before = objects.size;
+  for (const key of [userKey, modKey]) {
+    for (const [alt, extra] of [["scene", "Exif\0\0"], ["scene", "\0\0\0\x0atEXtFile\0"], ["test@example.org", ""]]) {
+      const file = new Uint8Array([...PNG, ...new TextEncoder().encode(extra)]);
+      const response = await raw("POST", "/mods/hud-color/media?alt_text=" + encodeURIComponent(alt), key, file, "application/octet-stream");
+      assert.equal(response.status, 400);
+      assert.equal((await response.json() as { error: string }).error, "private_metadata");
+    }
+  }
+  assert.equal(objects.size, before);
 });

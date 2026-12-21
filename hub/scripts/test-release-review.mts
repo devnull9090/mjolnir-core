@@ -5,6 +5,7 @@
  * SQLite (hub-harness.mts). Archives are the shape test-scan.mts builds.
  */
 import assert from "node:assert/strict";
+import { fixtureToc } from "./fixture-toc.mjs";
 import { test } from "node:test";
 import { unzipSync, zipSync } from "fflate";
 
@@ -14,15 +15,22 @@ import { hub } from "./hub-harness.mjs";
 const { sqlite, env, account, call } = hub();
 
 const stored = new Map<string, Uint8Array>();
+let duringRead: (() => Promise<void>) | undefined;
 /** What the next multipart upload completes to. */
 let multipartBytes: Uint8Array = new Uint8Array();
 Object.assign(env, {
-  MODS_BUCKET: {
+  UPLOADS_BUCKET: {
+    async delete(path: string) { stored.delete(path); },
     async put(path: string, bytes: Uint8Array) {
       stored.set(path, bytes);
     },
     async get(path: string) {
       const bytes = stored.get(path);
+      if (duringRead) {
+        const callback = duringRead;
+        duringRead = undefined;
+        await callback();
+      }
       return bytes
         ? {
             body: new ReadableStream({
@@ -86,11 +94,7 @@ function bank(id: number): Uint8Array {
 }
 
 function toc(): Uint8Array {
-  const out = new Uint8Array(156);
-  out.set(new TextEncoder().encode("-==--==--==--==-"));
-  new DataView(out.buffer).setUint32(20, 144, true);
-  new DataView(out.buffer).setUint32(24, 1, true);
-  return out;
+  return fixtureToc();
 }
 
 /** A pack: a map when `code` is given, plain content otherwise. */
@@ -368,7 +372,7 @@ test("so does one uploaded in parts, the way a big map goes up", async () => {
   assert.ok(await queued(id));
 
   multipartBytes = refused("1.0.0", "SWM");
-  const done = await call("POST", `/releases/${id}/archive/multipart/upload-1/complete`, author, {
+  const done = await call("POST", `/releases/${id}/archive/multipart/11111111-1111-4111-8111-111111111111.upload-1/complete`, author, {
     parts: [{ part: 1, etag: "etag" }],
   });
   assert.equal(done.status, 200, JSON.stringify(done.body));
@@ -383,6 +387,35 @@ test("a published release's archive stays put", async () => {
   await call("POST", `/moderation/releases/${id}`, moderator, { action: "approve" });
   assert.equal((await upload(id, refused("1.0.0", "SET"))).status, 409);
   assert.equal(statusOf("mod_releases", id), "published");
+});
+
+test("a concurrent replacement rolls back a stale scan and cannot inherit approval", async () => {
+  const { id } = await publish("during-scan", "1.0.0", archive("1.0.0", { code: "DUR" }));
+  const replacement = archive("1.0.0", { code: "DUR", title: "MachineId=example" });
+  duringRead = async () => {
+    assert.equal((await upload(id, replacement)).status, 200);
+  };
+  const complete = () => call("POST", `/releases/${id}/complete`, author);
+  const stale = await complete();
+  assert.equal(stale.status, 409);
+  assert.equal(await queued(id), undefined);
+  assert.equal((await call("POST", `/moderation/releases/${id}`, moderator, { action: "approve" })).status, 404);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM release_scans WHERE release_id = ?").all(id)[0].n, 1);
+  const rejected = await complete();
+  assert.equal(rejected.body.status, "rejected");
+  assert.ok(JSON.stringify(rejected.body.findings).includes("private_metadata"));
+  assert.ok(!JSON.stringify(rejected.body.findings).includes("MachineId"));
+  assert.equal(sqlite.prepare("SELECT r2_key FROM mod_releases WHERE id = ?").all(id)[0].r2_key, null);
+  assert.equal([...stored.keys()].some((key) => key.startsWith(`releases/${id}/`)), false);
+  assert.equal(await download(id), null);
+});
+
+test("an earlier scanner result cannot be approved", async () => {
+  const { id } = await publish("old-scan", "1.0.0", archive("1.0.0", { code: "PRV" }));
+  sqlite.prepare("UPDATE release_scans SET scanner_version = 'old' WHERE release_id = ?").run(id);
+  const response = await call("POST", `/moderation/releases/${id}`, moderator, { action: "approve" });
+  assert.equal(response.status, 409);
+  assert.equal(await download(id), null);
 });
 
 test("a held release uploaded again comes back with its new scan", async () => {

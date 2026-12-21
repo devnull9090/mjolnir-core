@@ -11,6 +11,10 @@ import type { Ai, D1Database, Fetcher, R2Bucket, SendEmail, Vectorize } from "@c
 export interface HubBindings {
   DB: D1Database;
   MODS_BUCKET: R2Bucket;
+  /** Private, no public domains. The download Worker has no binding for reports. */
+  PRIVATE_BUCKET: R2Bucket;
+  /** New content, addressable only after the database grants publication. */
+  UPLOADS_BUCKET: R2Bucket;
   RELEASES_BUCKET: R2Bucket;
   SITE_URL: string;
   /** The site's static files. Absent under `next dev`, which serves them itself. */
@@ -26,9 +30,11 @@ export interface HubBindings {
   /** When "1"/"true", the `unsigned` finding becomes an error — the rollout
    *  switch for requiring author signatures on new uploads. */
   REQUIRE_SIGNED_UPLOADS?: string;
-  /** The public host of MODS_BUCKET; set, archive downloads redirect to it. */
+  /** Approved archive downloads redirect through this Worker. */
   MODS_PUBLIC_URL?: string;
   /** Discord snowflake of the account the OAuth callback seats as admin. */
+  HUB_ADMIN_ACCOUNT?: string;
+  /** Local development setting. */
   SUPER_ADMIN_DISCORD_ID?: string;
   /** Cloudflare Email Service: mail to the admins (notify.ts). Optional,
    *  because local dev connects it only with MJ_REMOTE_BINDINGS=1. */

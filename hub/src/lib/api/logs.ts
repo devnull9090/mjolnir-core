@@ -8,7 +8,7 @@
  * Once a zip is stored the admins are mailed (notify.ts), once per report.
  *
  * Any signed-in key may send, with an hourly budget, like crash reports. The
- * zips sit in MODS_BUCKET under logs/<id>/, which nothing serves directly;
+ * zips sit in PRIVATE_BUCKET under logs/<id>/, which nothing serves directly;
  * admins download them here. Reports and their zips go after
  * `RETENTION_DAYS`, swept as new reports arrive.
  */
@@ -106,7 +106,7 @@ async function sweep(c: Ctx) {
     .all<{ id: string; bundle_key: string | null }>();
   if (!old.results.length) return;
   const keys = old.results.map((r) => r.bundle_key).filter((k): k is string => !!k);
-  if (keys.length) await c.env.MODS_BUCKET.delete(keys);
+  if (keys.length) await c.env.PRIVATE_BUCKET.delete(keys);
   const ids = old.results.map((r) => r.id);
   await c.env.DB.prepare(`DELETE FROM log_reports WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(", ")})`)
     .bind(...ids)
@@ -295,7 +295,7 @@ export function registerLogRoutes(app: OpenAPIHono<ApiEnv>) {
         return c.json({ error: "hash_mismatch", message: "This is not the zip the report announced." }, 400);
       }
       const key = `logs/${id}/bundle.zip`;
-      await c.env.MODS_BUCKET.put(key, bytes as unknown as ArrayBuffer, {
+      await c.env.PRIVATE_BUCKET.put(key, bytes as unknown as ArrayBuffer, {
         httpMetadata: { contentType: "application/zip" },
       });
       await c.env.DB.prepare(`UPDATE log_reports SET bundle_key = ?2, bundle_bytes = ?3 WHERE id = ?1`)
@@ -369,7 +369,7 @@ export function registerLogRoutes(app: OpenAPIHono<ApiEnv>) {
         .bind(id)
         .first<{ bundle_key: string | null; created_at: string; discord_username: string }>();
       if (!row?.bundle_key) return c.json({ error: "not_found" }, 404);
-      const obj = await c.env.MODS_BUCKET.get(row.bundle_key);
+      const obj = await c.env.PRIVATE_BUCKET.get(row.bundle_key);
       if (!obj) return c.json({ error: "not_found" }, 404);
       const who = row.discord_username.replace(/[^A-Za-z0-9_.-]+/g, "_").slice(0, 40) || "player";
       const day = row.created_at.slice(0, 10);

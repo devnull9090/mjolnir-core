@@ -35,11 +35,22 @@ const other = await account("replay_other");
 
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
+function sampleFilm(cu5 = false) {
+  const film = new Uint8Array(0x20400);
+  const data = cu5 ? 0x1f1f0 : 0x1f9a8;
+  const marker = (offset: number, value: string) => film.set(new TextEncoder().encode(value), offset);
+  marker(0, "_blf");
+  marker(0x30, "chdr");
+  marker(cu5 ? 0x210 : 0x340, "flmh");
+  marker(data, "flmd");
+  const end = film.length - 21;
+  new DataView(film.buffer).setUint32(data + 4, end - data - 4, true);
+  marker(end, "_eof");
+  return film;
+}
+
 function sampleFilmGz(): Uint8Array {
-  // Minimal synthetic film buffer prefixed with CU4 header size marker in payload.
-  const rawFilm = new Uint8Array(4096);
-  rawFilm.set([0x66, 0x69, 0x6c, 0x6d]); // "film"
-  return new Uint8Array(gzipSync(rawFilm));
+  return new Uint8Array(gzipSync(sampleFilm()));
 }
 
 function announcePayload(
@@ -53,7 +64,7 @@ function announcePayload(
     game_type: "slayer",
     film_name: `match_${hostMatchId}.film`,
     encoding: "gzip",
-    raw_bytes: 4096,
+    raw_bytes: 0x20400,
     compressed_bytes: bytes.length,
     sha256: sha(bytes),
     duration_ms: 185_000,
@@ -214,7 +225,9 @@ test("small replay auto-attaches to reported match and downloads cleanly", async
   // Valid PUT
   const putRes = await raw("PUT", `/matches/replays/${replayId}/file`, host, gz, "application/octet-stream");
   assert.equal(putRes.status, 200);
-  assert.ok(objects.has(`replays/${replayId}.film.gz`));
+  assert.ok(objects.has(`replays/${replayId}/${sha(gz)}.film.gz`));
+  assert.equal(sqlite.prepare("SELECT film_name FROM match_replays WHERE id = ?1").all(replayId)[0].film_name,
+    "replay-" + hostMatchId.slice(0, 12) + ".film");
 
   // Report public match using same host_match_id and check match detail attaches replay
   const reported = await call("POST", "/matches", host, {
@@ -360,4 +373,28 @@ test("replay gallery lists standalone and match-linked replays with filters", as
   assert.equal(one.status, 200);
   assert.equal(one.body.map_code, "SDW");
   assert.equal(one.body.match_id, null);
+});
+
+test("reject unsafe raw and compressed films before storage, allow a clean retry", async () => {
+  for (const cu5 of [false, true]) {
+    const match = (cu5 ? "57" : "49").repeat(10);
+    const clean = sampleFilm(cu5);
+    const original = clean.slice();
+    original.set(new TextEncoder().encode("test-stamp"), (cu5 ? 0x210 : 0x340) + 0x94);
+    const encoding = cu5 ? "raw" : "gzip";
+    async function share(data: Uint8Array, extra: Record<string, unknown> = {}) {
+      const b = cu5 ? data : new Uint8Array(gzipSync(data));
+      const announced = await call("POST", "/matches/replays", host, announcePayload(match, b, { encoding, ...extra }));
+      assert.equal(announced.status, 201);
+      return raw("PUT", "/matches/replays/" + announced.body.id + "/file", host, b, "application/octet-stream");
+    }
+    const before = objects.size;
+    assert.equal((await share(original)).status, 400);
+    assert.equal((await share(clean, { raw_bytes: clean.length + 1 })).status, 400);
+    const path = clean.slice();
+    path.set(new TextEncoder().encode("D:" + "/Users/" + "fixture/track"), 0x20100);
+    assert.equal((await share(path)).status, 400);
+    assert.equal(objects.size, before);
+    assert.equal((await share(clean)).status, 200);
+  }
 });

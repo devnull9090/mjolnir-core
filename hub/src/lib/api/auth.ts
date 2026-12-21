@@ -136,7 +136,7 @@ export async function loginCallback(c: Ctx) {
 
   // Seat the configured super admin on every login rather than once in a
   // migration, so the role survives database resets and first-ever sign-ins.
-  const superAdmin = process.env.SUPER_ADMIN_DISCORD_ID ?? c.env.SUPER_ADMIN_DISCORD_ID;
+  const superAdmin = c.env.HUB_ADMIN_ACCOUNT ?? process.env.SUPER_ADMIN_DISCORD_ID ?? c.env.SUPER_ADMIN_DISCORD_ID;
   if (superAdmin && me.id === superAdmin) {
     await c.env.DB.prepare(
       `UPDATE users SET role = 'admin', updated_at = datetime('now')
