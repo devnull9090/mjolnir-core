@@ -22,6 +22,30 @@ for reviewing the input changes before release.
 
 On Windows, `native/lobby/test-lua-channel.ps1` calls the production input exports with a stand-in UE4SS stack and simulated Windows devices. `native/forge/test-pack-bindings.ps1` runs the controller state machine. `native/theater/build.ps1` runs the replay core tests.
 
+### In-game checks on Steam CU5
+
+With a keyboard and mouse at 3840 × 2160, the lobby showed eight actions
+with space above the status line. **Right → Right → Down** moved from
+Start Game to Map, Game Type and Game Settings. One Enter tap opened
+settings. Escape returned focus to the card. Opening the card with a
+mouse and using Escape also returned to the lobby.
+
+Both the MJOLNIR panel and the lobby opened Theater with 20 local CU5
+archives. The Multiplayer filter showed 14. Moving focus to All Films and
+pressing Enter brought back all 20, as did clicking All Films. The
+Firefight rows showed map names including Zero Four and Plague Ship.
+Both screens kept the version information clear of the input hints. The
+Theater controls fit between the heading and film list with space on both
+sides. Escape from Theater returned to the lobby.
+
+These checks covered browsing and navigation. No film was played or
+shared in the game. The controller tests used simulated input.
+
+Run `python native/theater/test_archives.py` after the Windows build to
+check archive discovery, profile precedence, the 64-film limit, invalid
+archives and cleanup. The Lua browser tests cover paging, failed launches
+and returning the film player to its previous setting.
+
 ### In-game verification still required
 
 - [ ] On a physical controller, navigate from launch through setup, join by code, search and post-game without touching the mouse. Test the empty and full lists. Confirm that one tap moves one row and a hold repeats smoothly.

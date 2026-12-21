@@ -1,11 +1,57 @@
 # Theater mode & match replays guide
 
-Watch any multiplayer match back in full 3D Theater, jump straight to kills and multi-kills using automatic highlight bookmarks, share compressed `.film.gz` replays on match pages, or install another player's match film in one click through the MJOLNIR Launcher.
+Watch a saved match in 3D, jump to bookmarked highlights or share a replay
+from MJOLNIR Theater. You can also open a replay from the Hub through the
+MJOLNIR Launcher.
 
 ## What you need
 
-- **MJOLNIR Launcher** (`v0.28.0+`) with **MJOLNIR Core Modpack** enabled (`MJOLNIRTheater` + `MJOLNIRLobby`).
+- **MJOLNIR Core Modpack** with **MJOLNIRTheater 0.4.1** and **MJOLNIRLobby 0.50.1** for the in-game CU5 browser.
+- **MJOLNIR Launcher 0.30.0** or newer to browse recordings across save profiles.
 - **Hub account** paired in the Launcher (only required to upload replays — anyone can download public replays).
+
+## Find a saved film
+
+Open **Multiplayer → Theater** or use the **MJOLNIR** panel at the bottom
+right of the main menu. Look for **Saved Films / MJOLNIR** above the title.
+The **Theater** entry on the left side of Halo’s main menu opens Halo’s
+own film browser.
+
+Choose **All Films**, clear any search and select **Refresh**. This view
+includes Firefight and campaign recordings. **Multiplayer** and **Forge**
+filter the list to their respective modes.
+
+![MJOLNIR Theater with the filters above the recordings and the selected film’s details and actions on the right.](images/controller-theater.jpg)
+
+Use **LB/RB** or **Page Up/Down** to move between the list, actions and
+filters. Press **Y** to search by map, filename or date. Choose a row with
+**A**, **Enter** or a click, then choose **Play Film**. **View+X** or
+**F7** moves focus to **Share to Hub**. Activating that button publishes
+the selected film to the [Theater Replays](/replays) catalog.
+
+The browser lists up to 64 recent recordings, newest first. When the
+results span two pages, select **Older Films** at the bottom or **Newer
+Films** at the top. Both work with **A**, **Enter** or a click. You can
+search by a map’s display name, such as **Plague Ship**, or its scenario
+code, such as `sur_plagueship`.
+
+### If a recording is missing
+
+Restart Halo after updating both mods. The in-game browser checks the
+current save profile and the default profile. On Steam, look under
+`%LOCALAPPDATA%\Meteorite\Saved`.
+
+| Folder | What belongs there |
+| --- | --- |
+| `PersistentDownloadDir\SavedFilms` | Completed CU5 recordings ending in `.filmhce` |
+| `BlamData\autosave` | Raw `.film` recordings, including replays installed from the Hub |
+
+Leave the files in place. Theater reads the first block to build the list,
+then unpacks and verifies the full recording when you play or share it.
+Renaming an archive to `.film` will prevent it from opening. Temporary
+files and `.film-unreal` companions do not appear as separate recordings.
+For an earlier recording or one in a different profile, use
+**Saved Theater Replays** in the launcher.
 
 ## How automatic recording & compression work
 
@@ -44,10 +90,10 @@ You can customize `auto_record_matches`, `auto_upload_replays`, `auto_upload_max
 
 Post-Game shows the compressed size of an eligible local replay and a **Share Replay** button. **View+X** or **F7** focuses that button. Press **A** or **Enter**, or click **Share Replay**, to start the upload. This attaches the replay to the match.
 
-## Opening saved films in-game or from the Hub
+## Opening saved films from the Hub
 
-1. Open **Theater** from the main menu or lobby. Filter by category, search with **Y** or type in the search box. Select a film and choose **Play Film** to watch it. **View+X** or **F7** focuses **Share to Hub**. Activating that button publishes the selected film to the [Theater Replays](/replays) catalog.
-2. Or open any replay on [Theater Replays](/replays) or a match page carrying the **Replay** pill, preview its **Highlight bookmarks**, and click **Open in Theater** (`mjolnir://replay/<id>`).
+1. Open a replay on [Theater Replays](/replays) or a match page carrying the **Replay** pill.
+2. Preview its **Highlight bookmarks** and click **Open in Theater** (`mjolnir://replay/<id>`).
 3. The MJOLNIR Launcher opens the **Theater Replay** modal, verifies the SHA-256 digest and gzip stream cleanly (with a `256 MiB` decompression safety cap), writes the `.film` + `.bookmarks.json` into `%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave` (also scanning legacy `%LOCALAPPDATA%\HaloCampaignEvolved\Saved\SavedFilms` for existing installs), and lets you click **Install & Launch Game**. Installed and locally recorded films also appear under **Launcher → Tools → Saved Theater Replays**.
 
 ## Inspecting, packing, and replaying `.film` files offline
