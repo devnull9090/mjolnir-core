@@ -18,6 +18,7 @@ local function widget(name)
     function w:GetVisibility() return self.mode or (self.visible and 0 or 1) end
     function w:GetIsEnabled() return self.enabled end
     function w:IsActivated() return self == top end
+    function w:GetClass() return { GetFName = function() return { ToString = function() return self.key end } end } end
     function w:IsPressed() return self.pressed end
     function w:IsHovered() return false end
     function w:GetParent() return self.parent end
@@ -55,6 +56,11 @@ end
 local keyboard = dofile("mods/MJOLNIRCore/Scripts/PadKeyboard.lua").new()
 function keyboard:show(_, _, above)
     self.visible, self.above, focused = true, above, nil
+end
+local enterKey
+Key = { RETURN = 13 }
+RegisterKeyBind = function(key, _, fn)
+    if key == Key.RETURN then enterKey = fn end
 end
 local nav = Nav.new(ui, pages, input, keyboard)
 local function tick(p, k)
@@ -221,6 +227,33 @@ tick(4096)
 lobby.Listing.enabled = false
 tick()
 eq(#events, 3, "disabled at release")
+events = {}
+lobby.RulesButton:SetFocus()
+tick()
+tick()
+tick()
+enterKey()
+tick()
+eq(events[1], "gamesettings", "short Enter between samples")
+tick(); tick(); tick()
+enterKey()
+lobby:MJ_Event("gamesettings")
+tick()
+eq(#events, 2, "native activation cancels queued Enter")
+enterKey()
+tick()
+eq(#events, 2, "late Enter callback cannot double fire")
+tick(); tick(); tick()
+enterKey()
+lobby.Invite:SetFocus()
+tick()
+eq(#events, 2, "short Enter belongs to original focus")
+enterKey()
+popup = widget("dialog")
+tick()
+popup = nil
+tick(); tick()
+eq(#events, 2, "no Enter through popup")
 lobby.Start:SetFocus()
 tick()
 lobby.MapTile.mode = 3
@@ -367,6 +400,13 @@ eq(events[#events], "hover:2")
 activate(settings.Row11Prev, "prev:11")
 activate(settings.Row11Next, "next:11")
 activate(settings.Page4, "page:4")
+settings.Page4.SetColorAndOpacity = function() error("repainted a popped screen") end
+settings.IsActivated = function() error("queried a popped screen") end
+top, focused = nil, nil
+tick()
+top = lobby
+tick()
+eq(focused, lobby.FFAPlayerBtn1, "restore lobby after transient empty stack")
 local gameType = make("gametype")
 enter(gameType, gameType.Mode0)
 activate(gameType.Variant4, "variant:4")
@@ -437,7 +477,7 @@ for _, page in ipairs({ "lobby", "mapselect", "settings", "findgames", "gametype
     end
 end
 top = nil
-tick()
+for _ = 1, 16 do if pending then tick() end end
 eq(pending, nil, "no input polling during play")
 os.clock = clock
 print("menu navigation: " .. checks .. " checks passed, " .. reached .. " controls reached")

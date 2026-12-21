@@ -513,7 +513,7 @@ function M.new(deps)
     local lastBackAt = -10
     local tracks = {}          -- key -> animation track
     local adopted = {}         -- widget address -> when it was last adopted
-    local trackedScreens = {}  -- key -> { screen = w, wasActive = bool }
+    local backScreen           -- address only, never dereference a popped screen
     local backKeyBound = false
     local voteState = nil      -- { screen, left, leftAt, total, held, barWidth, lastTick }
     local pump = { scheduled = false, errors = 0 }
@@ -921,37 +921,24 @@ function M.new(deps)
         self.ensureFrameHook()
     end
 
-    local function isScreenActive(screen)
-        if not valid(screen) then return false end
-        local ok, a = pcall(function() return screen.bIsActive == true end)
-        return ok and a
-    end
-
-    --- Handle an Escape press: if any MJOLNIR menu screen is active (or just
-    --- popped on this press), play the game's native Back sound once.
-    function self.onEscapeKey()
-        local t = now()
-        local shouldPlay = false
-        for k, entry in pairs(trackedScreens) do
-            if not valid(entry.screen) then
-                trackedScreens[k] = nil
-            else
-                local activeNow = isScreenActive(entry.screen)
-                if activeNow or entry.wasActive then
-                    shouldPlay = true
-                end
-                entry.wasActive = activeNow
-            end
-        end
-        if shouldPlay and t - lastBackAt >= M.BACK_DEBOUNCE then
-            return self.sound("Back")
-        end
-        return false
-    end
-
     local function screenKey(screen)
         local okA, addr = pcall(function() return screen:GetAddress() end)
         return okA and addr or screen
+    end
+
+    -- CommonUI can release the old Slate tree before the deferred key callback
+    -- runs. Arm one cue on entry, including a return from a pushed screen.
+    function self.armBack(screen)
+        backScreen = screen and screenKey(screen)
+    end
+
+    function self.onEscapeKey()
+        if not backScreen then return false end
+        backScreen = nil
+        if now() - lastBackAt >= M.BACK_DEBOUNCE then
+            return self.sound("Back")
+        end
+        return false
     end
 
     local function armBackSound()
@@ -984,17 +971,9 @@ function M.new(deps)
         for k, at in pairs(adopted) do
             if t - at > M.ADOPT_AGAIN then adopted[k] = nil end
         end
-        for k, entry in pairs(trackedScreens) do
-            if not valid(entry.screen) then trackedScreens[k] = nil end
-        end
         local again = adopted[key] ~= nil
         adopted[key] = t
-        local entry = trackedScreens[key]
-        if entry then
-            entry.screen, entry.wasActive = screen, true
-        else
-            trackedScreens[key] = { screen = screen, wasActive = true }
-        end
+        backScreen = key
         armBackSound()
         if again then return end
         self.layout(screen, kind)
@@ -1029,10 +1008,7 @@ function M.new(deps)
 
         local cue = M.cueForEvent(event)
         if cue then self.sound(cue) end
-        if CLOSES[event] and valid(screen) then
-            local entry = trackedScreens[screenKey(screen)]
-            if entry then entry.wasActive = false end
-        end
+        if CLOSES[event] and screen and screenKey(screen) == backScreen then backScreen = nil end
 
         if valid(screen) then
             if event:find("^vote:(%d+)$") then
