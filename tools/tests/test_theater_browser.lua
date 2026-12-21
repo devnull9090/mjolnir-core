@@ -118,4 +118,54 @@ eq(row3.badge, "INVALID", "row3 invalid badge")
 local tierShared = TB.tierInfo(films[2])
 eq(tierShared, "ON MJOLNIR HUB", "tierInfo shared")
 
+local cu5 = {
+    { valid = true, engine_index = 1, map_code = "BGL" },
+    { valid = true, engine_index = 2, map_code = "CHL" },
+    { valid = true, engine_index = 3, map_code = "A30", game_type = "campaign" },
+    { valid = true, engine_index = 4, map_code = "SUR_CESSPOOL", game_type = "firefight" },
+}
+eq(#TB.filterFilms(cu5, "mp"), 1, "only multiplayer")
+eq(TB.filterFilms(cu5, "forge")[1].map_code, "BGL", "sandbox is Forge")
+eq(TB.rowModel(cu5[4]).code, "SUR", "compact scenario badge")
+eq(TB.filterFilms(cu5, "all", "cesspool")[1].map_code, "SUR_CESSPOOL", "full scenario available")
+
+-- Run the real event handler against in-memory IPC. The native function
+-- succeeds even when the decoder rejected the file, so check its reply.
+local original, files, commands, trips = io.open, {}, {}, 0
+io.open = function(path, mode)
+    if mode == "rb" and not files[path] then return nil end
+    return {
+        read = function() return files[path] end,
+        write = function(_, value) files[path] = value end,
+        close = function() end,
+    }
+end
+local ctrl = TB.create({
+    ui = { valid = function(w) return w ~= nil end },
+    theaterNativeDir = "native", loaderDir = "loader",
+    hasMap = function() return true end,
+    launchTheaterMap = function() trips = trips + 1; return true end,
+})
+ctrl.screen = {}
+ctrl.nativeReady = true
+ctrl.nativeExports = { exec = function() commands[#commands + 1] = files["native\\theater_cmd.txt"] end }
+ctrl.selected = { valid = true, film_name = "one.filmhce", path = "films\\one.filmhce", map_code = "BGL", engine_index = 2 }
+for _, status in ipairs({
+    '{}', '{"play_state":"error","play_error":"archive_failed"}',
+    '{"play_state":"armed","launch_hooked":true,"film_name":"other.filmhce"}',
+    '{"play_state":"armed","launch_hooked":false,"film_name":"one.filmhce"}'
+}) do
+    files["native\\theater_status.json"] = status
+    ctrl.handleEvent("play")
+    eq(commands[#commands], "cancel_play\n", "reject stale or failed playback")
+    eq(files["loader\\pending_theater.txt"], nil, "no stale travel")
+    eq(trips, 0, "stay in Theater")
+end
+files["native\\theater_status.json"] = '{"play_state":"armed","launch_hooked":true,"film_name":"one.filmhce"}'
+ctrl.handleEvent("play")
+eq(trips, 1, "confirmed film opens once")
+eq(files["loader\\pending_theater.txt"], "BGL\t2\tfilms\\one.filmhce\t\n", "handoff retains archive identity")
+eq(files["native\\last_film.txt"], nil, "only native launch can update the playing film")
+io.open = original
+
 print("test_theater_browser: all assertions passed")

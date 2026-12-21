@@ -234,6 +234,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -317,6 +318,9 @@ jobs:
       - name: Build mjolnir_theater.dll
         shell: pwsh
         run: .\native\theater\build.ps1
+
+      - name: Test in-game Theater with synthetic raw and archived films
+        run: python native/theater/test_archives.py
 
       - name: Test native mod settings header
         shell: pwsh

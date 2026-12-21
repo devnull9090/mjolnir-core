@@ -273,7 +273,7 @@ function M.tierInfo(film)
 end
 
 local function isForgeFilm(film)
-    if (tonumber(film.engine_index) or 0) == 3 then return true end
+    if tonumber(film.engine_index) == 1 then return true end
     local gt = string.lower(tostring(film.game_type or ""))
     return gt:find("forge", 1, true) ~= nil
 end
@@ -292,7 +292,8 @@ function M.filterFilms(films, filterKey, query, maps)
     for _, f in ipairs(films or {}) do
         local keep = true
         if fk == "mp" then
-            keep = f.valid and not isForgeFilm(f)
+            local engine = tonumber(f.engine_index)
+            keep = f.valid and not isForgeFilm(f) and engine ~= 3 and engine ~= 4
         elseif fk == "forge" then
             keep = f.valid and isForgeFilm(f)
         elseif fk == "shared" then
@@ -359,7 +360,9 @@ function M.rowModel(film, maps)
     end
 
     return {
-        code = code,
+        -- The code pill is three characters wide. Keep the full identifier
+        -- in the title, search, and map handoff for longer scenario names.
+        code = code:sub(1, 3),
         title = title,
         sub = table.concat(subParts, "  •  "),
         duration = M.formatDuration(film.duration_ms),
@@ -474,7 +477,7 @@ function M.create(deps)
             if deps.showCover then pcall(deps.showCover, s, nil, "DetailCover") end
             setText(s.DetailMode, "THEATER")
             setText(s.DetailTitle, "NO FILM SELECTED")
-            setText(s.DetailRecorded, "Select a saved .film capture on the left to inspect, watch, or share.")
+            setText(s.DetailRecorded, "Select a recording on the left to inspect, watch, or share.")
             setText(s.StatDurationValue, "—")
             setText(s.StatSizeValue, "—")
             setText(s.StatTierValue, "—")
@@ -550,6 +553,12 @@ function M.create(deps)
 
         setText(s.CountLabel, string.format("%d %s", #ctrl.shown, #ctrl.shown == 1 and "SAVED FILM" or "SAVED FILMS"))
         setShown(s.EmptyBox, #ctrl.shown == 0)
+        if #ctrl.shown == 0 then
+            local filtered = #ctrl.films > 0
+            setText(s.EmptyTitle, filtered and "NO MATCHING FILMS" or "NO SAVED FILMS FOUND")
+            setText(s.EmptyBody, filtered and "Clear your search or choose All Films to see more recordings."
+                or "Finish a match or open a replay from the Hub, then select Refresh.")
+        end
 
         for i = 0, M.ROWS - 1 do
             local f = ctrl.shown[i + 1]
@@ -661,7 +670,7 @@ function M.create(deps)
         setNotice(nil)
         setText(s.Status, "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM")
         reloadFilms()
-        pcall(function() s.PlayFilm:SetFocus() end)
+        pcall(function() (ctrl.selected and s.FilmRow0 or s.FilterAll):SetFocus() end)
         return true
     end
 
@@ -716,13 +725,23 @@ function M.create(deps)
                 setNotice("MAP " .. string.upper(f.map_code) .. " IS NOT INSTALLED ON THIS PC.", RED)
                 return
             end
+            -- A successful DLL call can still reject a damaged recording.
+            -- The native launch writes last_film.txt only after it opens.
+            local sent = sendCmd('play_film "' .. f.path .. '"')
+            local st = sent and M.decodeJson(readFile(theaterNativeDir .. "\\theater_status.json"))
+            if type(st) ~= "table" or st.play_state ~= "armed" or st.film_name ~= f.film_name or not st.launch_hooked then
+                if sent then sendCmd("cancel_play") end
+                local reason = type(st) == "table" and st.play_error
+                setNotice(reason == "archive_failed" and "COULD NOT UNPACK THIS FILM. CHECK THE FILE AND FREE SPACE."
+                    or reason == "incompatible_build" and "THIS FILM REQUIRES CU5."
+                    or "COULD NOT ARM THEATER PLAYBACK ENGINE.", RED)
+                return
+            end
             local gt = tostring(f.game_type or ""):lower():gsub("[^%w_]", "")
             local pending = string.format("%s\t%d\t%s\t%s\n", f.map_code, tonumber(f.engine_index) or 2, f.path, gt)
-            writeFile(loaderDir .. "\\pending_theater.txt", pending)
-            writeFile(theaterNativeDir .. "\\last_film.txt", f.path .. "\n")
-            if not sendCmd('play_film "' .. f.path .. '"') then
-                os.remove(loaderDir .. "\\pending_theater.txt")
-                setNotice("COULD NOT ARM THEATER PLAYBACK ENGINE.", RED)
+            if not writeFile(loaderDir .. "\\pending_theater.txt", pending) then
+                sendCmd("cancel_play")
+                setNotice("COULD NOT PREPARE THEATER MAP.", RED)
                 return
             end
             ctrl.screen = nil
