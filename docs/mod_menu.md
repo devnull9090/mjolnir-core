@@ -18,11 +18,12 @@ The heading remembers its collapsed state during the session. **Ctrl+M**
 also expands a collapsed panel. When focus is already inside, **Ctrl+M**
 goes back one level. Shortcuts are registered only if available.
 
-- **Split Screen** shows the number of local players. Choose the controls,
-  layout and **Add Player 2**. With **2/2** showing, start the selected
-  mode. **Ctrl+Y** and **Ctrl+U** still add and remove the guest. See
-  [two-player setup and Firefight](split_screen.md) for the full steps,
-  earlier versions and restrictions on online play.
+- **Split Screen** supports [classic Multiplayer](split_screen.md#play-classic-multiplayer)
+  and [Serverless Firefight](split_screen.md#play-local-firefight) on one PC.
+  Choose the controls, layout and **Add Player 2**. When the panel shows
+  **2/2**, start the selected mode. **Ctrl+Y** and **Ctrl+U** add and remove
+  the guest. See the [setup guide](split_screen.md) for earlier versions
+  and restrictions on online play.
 - **Theater** opens MJOLNIR's saved-film browser when its UI and playback
   module are installed. The game's own Theater stays in the left column.
 - **Mod Settings** controls extra MJOLNIR menu sounds and motion for this
