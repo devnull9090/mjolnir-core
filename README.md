@@ -109,6 +109,10 @@ mjolnir-core/
 A map pack from the hub plays through four of these: MJOLNIRCore, MJOLNIRLevelLoader, MJOLNIRLobby
 and MJOLNIRHud, which the launcher installs with it.
 
+See the [keyboard, mouse and controller guide](docs/controller_support.md) for
+the full HUD, menu and camera controls. In a match, hold **View** for standings
+and D-pad shortcuts. **Pause → MJOLNIR Tools** lists the available local tools.
+
 ### MJOLNIRLobby
 The [MJOLNIR panel](docs/mod_menu.md) at the bottom right of the main menu holds
 mod actions and settings. Click it, press **Ctrl+M**, or press **Right** from
@@ -146,8 +150,9 @@ In [split screen](docs/split_screen.md) each player has their own score, feed, o
 medal callouts and respawn timer. Both players share the full-screen scoreboard.
 
 The multiplayer HUD for the classic maps: an animated kill feed with the game's weapon icons,
-medals, score bars, the respawn countdown, name tags over teammates, and a scoreboard while Tab is
-held. Match chat opens on T (all) and Y (team); a line starting with `/` is a command, and `/help`
+medals, score bars, the respawn countdown, name tags over teammates, and a scoreboard while Tab or
+View is held. Use T or **View + Left** for all chat and Y or **View + Right** for team chat.
+A line starting with `/` is a command, and `/help`
 lists them (the host also has `/kick`, `/ban` and `/slay`). On the host of a public game it
 records the match for the hub's match history. `mjolnir_hitches` logs frame hitches, and
 `mjolnir_bench` times what the foliage or a console variable costs a frame; its native half,

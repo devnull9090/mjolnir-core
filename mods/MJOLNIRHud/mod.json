@@ -1,6 +1,6 @@
 {
-  "version": "0.34.1",
-  "summary": "The multiplayer HUD for classic CE maps with a feed, medals, scores and respawn countdowns for each local player and a shared scoreboard on Tab or View.",
+  "version": "0.35.0",
+  "summary": "Match HUD with individual feeds, medals, scores and respawn timers for each local player. Hold Tab or View for standings. Hold View and press D-pad Left for chat or Right for team chat.",
   "category": "multiplayer",
   "settings": [
     {

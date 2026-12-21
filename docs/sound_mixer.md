@@ -5,6 +5,18 @@ opens a panel over the match with a slider for each sound the map plays.
 Each player sets their own levels. They are kept for that map on that PC
 and read again whenever the map loads.
 
+Hold **View** and press **D-pad Down** with the tactical map closed, or
+choose **Pause → MJOLNIR Tools → Sound Mixer**. The **>** marks the selected
+row. You can switch between a mouse, keyboard and controller while editing.
+
+| Action | Controller | Keyboard and mouse |
+| --- | --- | --- |
+| Select sound | Up / Down on D-pad or left stick | Up / Down or drag the sound's slider |
+| Change level | Left / Right | Left / Right or drag |
+| Change page | LB / RB | Page Up / Page Down or click the arrows |
+| Reset all | Press X twice within two seconds | Press F1 twice within two seconds or click Reset All |
+| Save and close | B | Esc or Done |
+
 ![The mixer on Zanzibar](images/sound_mixer_zan.png)
 
 ## What it lists
@@ -43,8 +55,9 @@ closes the panel and saves the file.
     for longer lists.
   - Its sliders send no events Lua can take, so the loader reads them 10
     times a second, only while the panel is open.
-  - While open, input goes to the UI, so the player stands still. DONE,
-    or `/sounds` again, hands input back.
+  - While open, input goes to the UI, so the player stands still. Closing
+    or paging reads a final mouse drag immediately. Closing stops the
+    input loop and hands control back to the game or pause menu.
 - Levels are saved to `%LOCALAPPDATA%\Meteorite\Saved\MJOLNIR_SoundMix_<map>.json`,
   keyed by tag path, so a rebuilt map keeps them:
 

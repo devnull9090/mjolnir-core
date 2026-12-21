@@ -40,6 +40,18 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 The console opens on `~` only. `MJOLNIRConsoleEnabler` takes Tab out of
 `InputSettings.ConsoleKeys`, as Halo CE on PC had it.
 
+## Match shortcuts
+
+Hold **View** for scores, tap a direction, then release both buttons.
+Use Left for all chat, Right for team chat, Up for the Warfare map and
+Down for the mixer. When the map is open, Down zooms instead. In split
+screen both players can check scores. Player 1 controls the shared tools.
+
+![Hold View and tap the D-pad. The keyboard equivalents are Tab for scores, T or Home for all chat, Y for team chat, M for the Warfare map, N for zoom and /sounds in chat for the mixer.](images/controller-match.svg)
+
+See [Controller support and keyboard shortcuts](controller_support.md)
+for setup, text entry and a practice run in a private match.
+
 ## Slash commands
 
 `Scripts/commands.lua`. A chat line starting with `/` is a command: it is
@@ -94,12 +106,19 @@ again for the next match.
 
 ## Chat
 
-`Scripts/chat.lua`. **T** opens all chat, **Y** team chat (all chat in free
-for all), **Home** all chat. **Enter** sends, **Esc** cancels. The first
-time, the box shows the chat rules instead (chat is recorded, public matches
-post their chat, keep it civil): I AGREE or Enter opens chat and is
-remembered in `chat_rules.txt` beside the mod; NOT NOW or Esc leaves it
-shut. A new version of the rules asks again. Lines show for
+Hold **View** and press **D-pad Left** for all chat or **D-pad Right**
+for team chat. Move around the on-screen keyboard with the left stick or
+D-pad. **A** types, **X** erases, **Y** adds a space, **LS** switches
+case, **LB** completes a command or name, **RB** sends and **B** cancels.
+See the [controls guide](controller_support.md) for map and mixer shortcuts.
+
+**T** or **Home** opens all chat. **Y** opens team chat. Free-for-all
+matches always use all chat. **Tab** completes, **Enter** sends and **Esc**
+cancels. The first time, the box shows the chat rules. Chat is recorded
+and public matches post their chat. Choose **I Agree** or **Not Now**
+with the mouse, **A** or **Enter**. **B** or **Esc** declines.
+`Scripts/chat.lua` remembers agreement in `chat_rules.txt` beside the mod.
+A new version of the rules asks again. Lines show for
 nine seconds, then fade; while the box is open the last ten show on a dark
 panel. A line is at most 160 bytes. Each line shows the sender's hub avatar,
 round, as the feed and the scoreboard do; MJOLNIRLobby may cache the
@@ -527,6 +546,7 @@ lua tools/tests/test_oddball_grip.lua
 a separate feed widget anchored to its half of the viewport. Each player
 gets their own scores, feed highlights, medal callouts, objective directions
 and respawn timer. Tab and the controller View button open a shared scoreboard.
+Either player can check it. Player 1 owns the chat, map and mixer shortcuts.
 
 `Scripts/split_hud.lua` matches the second local controller to the simulation
 roster when CU5 leaves its player index at -1. It also checks the native HUD

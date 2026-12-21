@@ -27,6 +27,7 @@ local C = {
     rowNone = { R = 0, G = 0, B = 0, A = 0 },
     rowHere = { R = 0.30, G = 0.78, B = 1.00, A = 0.20 },
     rowFlash = { R = 0.35, G = 0.90, B = 0.50, A = 0.28 },
+    rowSelected = { R = 0.15, G = 0.62, B = 0.98, A = 0.54 },
     black = { R = 0, G = 0, B = 0, A = 1 },
 }
 
@@ -232,8 +233,11 @@ function Panel:showCard(pc, model)
             if s.n > 10 then extra[#extra + 1] = s end
         end
         local list = {}
-        for n = 1, 10 do list[#list + 1] = { n = n, shot = byN[n] } end
-        for _, s in ipairs(extra) do list[#list + 1] = { n = s.n, shot = s } end
+        local first = model.selected and (math.floor((model.selected - 1) / 10) * 10 + 1) or 1
+        for n = first, math.min(first + 9, model.max or 10) do list[#list + 1] = { n = n, shot = byN[n] } end
+        if not model.selected then
+            for _, s in ipairs(extra) do list[#list + 1] = { n = s.n, shot = s } end
+        end
 
         for i, r in ipairs(self.rows) do
             local item = list[i]
@@ -242,7 +246,7 @@ function Panel:showCard(pc, model)
             else
                 r.row:SetVisibility(HIT_TEST_INVISIBLE)
                 local s = item.shot
-                r.key:SetText(FText(item.n <= 10 and keyLabel(item.n) or tostring(item.n)))
+                r.key:SetText(FText(not model.selected and item.n <= 10 and keyLabel(item.n) or tostring(item.n)))
                 r.badge:SetBrushColor(s and C.accent or C.badgeEmpty)
                 r.key:SetColorAndOpacity(slate(s and C.black or C.faint))
                 if s then
@@ -252,23 +256,31 @@ function Panel:showCard(pc, model)
                 else
                     r.name:SetText(FText("empty"))
                     r.name:SetColorAndOpacity(slate(C.faint))
-                    r.info:SetText(FText(item.n <= 10 and ("Ctrl+" .. keyLabel(item.n) .. " to save") or ""))
+                    r.info:SetText(FText(model.selected and (model.selected == item.n and "X to save" or "")
+                        or (item.n <= 10 and ("Ctrl+" .. keyLabel(item.n) .. " to save") or "")))
                 end
                 local bg = C.rowNone
                 if model.flash == item.n then bg = C.rowFlash elseif s and model.here == item.n then bg = C.rowHere end
+                if model.selected == item.n then bg = C.rowSelected end
                 r.row:SetBrushColor(bg)
             end
         end
         local hidden = #list - #self.rows
         if model.shotsError then
-            self.more:SetText(FText("Shots file problem: " .. model.shotsError))
+            self.more:SetText(FText("Shot list unavailable for this map. Check the FlyCam log."))
             self.more:SetColorAndOpacity(slate(C.warn))
+        elseif model.selected then
+            self.more:SetText(FText(string.format("SLOT %d / %d     ↑ ↓ select     ← → page", model.selected, model.max)))
+            self.more:SetColorAndOpacity(slate(C.accent))
         else
             self.more:SetText(FText(hidden > 0 and ("+" .. hidden .. " more (mjolnir_camera shots)") or ""))
             self.more:SetColorAndOpacity(slate(C.faint))
         end
-        self.hints:SetText(FText("1-0 go     PgUp/PgDn fly     Ctrl+1-0 save     Ctrl+Z undo" .. (model.canRedo and "     Ctrl+Y redo" or "")
-            .. "     Z/X zoom     R reset     F6 pin"))
+        local hints = model.selected and ("A go     X save     Y fly     LB undo     RB redo     B close\n"
+            .. "In flight    A / X zoom     ↑ ↓ speed     ← → fly     Y HUD     B exit")
+            or ("1-0 go     PgUp/PgDn fly     Ctrl+1-0 save     Ctrl+Z undo" .. (model.canRedo and "     Ctrl+Y redo" or "")
+                .. "     Z/X zoom     R reset     F6 pin")
+        self.hints:SetText(FText(hints))
         if not self.cardShown then self.card:SetVisibility(HIT_TEST_INVISIBLE) end
     end)
     if not ok then

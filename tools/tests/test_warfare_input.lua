@@ -82,12 +82,13 @@ do
         return original(path)
     end
     local move={MoveForward="I",MoveBackward="K",MoveLeft="J",MoveRight="L"}
+    local padJump="Gamepad_FaceButton_Bottom"
     for user=0,1 do
         local c=owners[user]
         c.held,c.analog={},{}
         c.subsystem.QueryKeysMappedToAction=function(_,asset)
             local suffix=asset.path:match("/IA_Blam(%w+)%.")
-            if suffix=="Jump" then return {{KeyName=FName("U")},{KeyName=FName("Gamepad_FaceButton_Bottom")}} end
+            if suffix=="Jump" then return {{KeyName=FName("U")},{KeyName=FName(padJump)}} end
             return {{KeyName=FName(move[suffix] or "Mouse4")}}
         end
         function c:IsInputKeyDown(k) return self.held[k.KeyName:ToString()]==true end
@@ -100,7 +101,7 @@ do
     a.stage,b.stage=2,4
     input.tick(snapshot,{})
     input.frame(1)
-    assert(input.labels(0)=="U" and select(2,input.labels(1))=="L3")
+    assert(input.labels(0)=="U" and input.labels(1)=="A" and select(2,input.labels(1))=="L3")
     local c=owners[0]
     c.held.I,c.held.J,c.held.U,c.held.LeftShift=true,true,true,true
     owners[1].held.Gamepad_LeftThumbstick=true
@@ -123,6 +124,18 @@ do
     paused=true; input.frame(1.4); assert(not sent[0].brake)
     paused=false;c.held.U=true;input.frame(1.46);assert(not sent[0].edge)
     c.held.U=false;input.frame(1.52);c.held.U=true;input.frame(1.58);assert(sent[0].edge)
+    -- Re-read the active profile without leaving the seat.
+    padJump="Gamepad_LeftShoulder"
+    input.frame(2.05)
+    assert(input.labels(0)=="U" and input.labels(1)=="LB")
+    owners[1].held.Gamepad_FaceButton_Bottom=true
+    input.frame(2.10)
+    assert(not sent[1].edge,"old Jump binding must stop working")
+    owners[1].held.Gamepad_LeftShoulder=true
+    input.frame(2.15)
+    assert(sent[1].edge and not sent[0].edge,"rebound button deploys for the right player")
+    input.frame(2.20)
+    assert(not sent[1].edge,"holding remapped Jump cannot deploy twice")
     a.stage,b.stage=5,5;input.tick(snapshot,{})
     assert(not sent[0].brake and not sent[1].brake and input.controls(0,a.unit)==0)
     StaticFindObject=original

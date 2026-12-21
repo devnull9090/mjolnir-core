@@ -241,9 +241,21 @@ function M.formatRecorded(raw)
     return string.upper(trimmed)
 end
 
+-- Firefight scenarios have no entry in the multiplayer map catalog. Keep
+-- their scenario IDs for playback and search, and show the in-game names
+-- from the CU5 crosswalk (hub/src/lib/firefight.ts).
+local FIREFIGHT = {
+    A30_SURVIVAL = "ZERO FOUR", SUR_B30_BACKSHORE = "TOUCHDOWN",
+    SUR_TWO_BRIDGES = "HIGH ROADS", SUR_C10_NIGHT = "BACKWATER",
+    SUR_ZIGGURAT = "ZIGGURAT", SUR_CESSPOOL = "CESSPOOL",
+    SUR_PLAGUESHIP = "PLAGUE SHIP", SUR_E10_DOCKINGBAY = "SALVATION",
+    SUR_E20_BREAKOUT = "CONVICT", SUR_DELIVERANCE = "DELIVERANCE",
+}
+
 function M.resolveMapTitle(code, maps)
     local up = string.upper(tostring(code or ""))
     if up == "" then return "UNKNOWN MAP" end
+    if FIREFIGHT[up] then return FIREFIGHT[up] end
     if type(maps) == "function" then
         local title = maps(up)
         if type(title) == "string" and title ~= "" then
@@ -273,7 +285,7 @@ function M.tierInfo(film)
 end
 
 local function isForgeFilm(film)
-    if (tonumber(film.engine_index) or 0) == 3 then return true end
+    if tonumber(film.engine_index) == 1 then return true end
     local gt = string.lower(tostring(film.game_type or ""))
     return gt:find("forge", 1, true) ~= nil
 end
@@ -292,7 +304,8 @@ function M.filterFilms(films, filterKey, query, maps)
     for _, f in ipairs(films or {}) do
         local keep = true
         if fk == "mp" then
-            keep = f.valid and not isForgeFilm(f)
+            local engine = tonumber(f.engine_index)
+            keep = f.valid and not isForgeFilm(f) and engine ~= 3 and engine ~= 4
         elseif fk == "forge" then
             keep = f.valid and isForgeFilm(f)
         elseif fk == "shared" then
@@ -328,7 +341,28 @@ function M.filterFilms(films, filterKey, query, maps)
     return out
 end
 
+-- The existing UI package has 48 focusable rows. Reuse the first/last
+-- row to reach adjacent pages only when the results don't fit.
+function M.filmPage(films, selected)
+    if #films <= M.ROWS then return films end
+    local first, size = 1, M.ROWS - 2
+    for i, film in ipairs(films) do
+        if film == selected then first = i - (i - 1) % size; break end
+    end
+    local rows = {}
+    if first > 1 then rows[1] = { newer = true, target = films[first - 1] } end
+    for i = first, math.min(first + size - 1, #films) do rows[#rows + 1] = films[i] end
+    if films[first + size] then rows[#rows + 1] = { target = films[first + size] } end
+    return rows
+end
+
 function M.rowModel(film, maps)
+    if film.target then
+        return {
+            code = film.newer and "<<" or ">>", title = film.newer and "NEWER FILMS" or "OLDER FILMS",
+            sub = M.formatRecorded(film.target.recorded), duration = "", size = "", badge = "", badgeColor = GREY,
+        }
+    end
     local code = string.upper(tostring(film.map_code or ""))
     if code == "" then code = "---" end
     local mapTitle = M.resolveMapTitle(film.map_code, maps)
@@ -359,7 +393,8 @@ function M.rowModel(film, maps)
     end
 
     return {
-        code = code,
+        -- The code pill is three characters wide.
+        code = FIREFIGHT[code] and mapTitle:gsub(" ", ""):sub(1, 3) or code:sub(1, 3),
         title = title,
         sub = table.concat(subParts, "  •  "),
         duration = M.formatDuration(film.duration_ms),
@@ -448,6 +483,50 @@ function M.create(deps)
         return ok
     end
 
+    -- CU5 can have a working simulation but a disabled saved-film player.
+    -- Match the launcher's local replay session. Only change the in-memory
+    -- default on Play, and only restore it if this browser changed it.
+    local settingsPath = "/Script/BlamSavedFilm.Default__BlamSavedFilmSettings"
+    local handoff = loaderDir .. "\\pending_theater.txt"
+    local session
+    local function enablePlayer(film)
+        if not film.path:lower():match("%.filmhce$") then return true end
+        local player = FindFirstOf("BlamSavedFilmGameInstanceSubsystem")
+        if not ui.valid(player) then return false end
+        if player:IsFilmPlaybackSupported() then return true end
+        local settings = StaticFindObject(settingsPath)
+        if not ui.valid(settings) or settings.bFilmPlaybackEnabledShipping ~= false then return false end
+        settings.bFilmPlaybackEnabledShipping = true
+        session.restore = true
+        return player:IsFilmPlaybackSupported()
+    end
+
+    local function restorePlayer()
+        if not session then return end
+        if session.restore then
+            local settings = StaticFindObject(settingsPath)
+            if not ui.valid(settings) then return end
+            settings.bFilmPlaybackEnabledShipping = false
+        end
+        session = nil
+    end
+
+    function ctrl.updatePlayback(frontend)
+        if not session then return end
+        if not frontend then
+            session.away = true
+        elseif session.away or os.time() - session.started > 150 then
+            -- A cancelled countdown may leave the map request unconsumed.
+            -- A launcher request that arrived later belongs to the launcher.
+            if readFile(handoff) == session.line then
+                os.remove(handoff)
+                local st = M.decodeJson(readFile(theaterNativeDir .. "\\theater_status.json"))
+                if st and st.film_name == session.name and st.play_state == "armed" then sendCmd("cancel_play") end
+            end
+            restorePlayer()
+        end
+    end
+
     local function setNotice(text, color)
         local s = ctrl.screen
         if not ui.valid(s) then return end
@@ -474,7 +553,7 @@ function M.create(deps)
             if deps.showCover then pcall(deps.showCover, s, nil, "DetailCover") end
             setText(s.DetailMode, "THEATER")
             setText(s.DetailTitle, "NO FILM SELECTED")
-            setText(s.DetailRecorded, "Select a saved .film capture on the left to inspect, watch, or share.")
+            setText(s.DetailRecorded, "Select a recording on the left to inspect, watch, or share.")
             setText(s.StatDurationValue, "—")
             setText(s.StatSizeValue, "—")
             setText(s.StatTierValue, "—")
@@ -540,16 +619,17 @@ function M.create(deps)
         end
         setShown(s.SearchClear, ctrl.query ~= "")
 
-        ctrl.shown = M.filterFilms(ctrl.films, ctrl.filter, ctrl.query, deps.mapTitle)
-        if ctrl.selected then
-            ctrl.selected = findByPath(ctrl.shown, ctrl.selected.path)
+        local matches = M.filterFilms(ctrl.films, ctrl.filter, ctrl.query, deps.mapTitle)
+        ctrl.selected = (ctrl.selected and findByPath(matches, ctrl.selected.path)) or matches[1]
+        ctrl.shown = M.filmPage(matches, ctrl.selected)
+        setText(s.CountLabel, string.format("%d %s", #matches, #matches == 1 and "SAVED FILM" or "SAVED FILMS"))
+        setShown(s.EmptyBox, #matches == 0)
+        if #matches == 0 then
+            local filtered = #ctrl.films > 0
+            setText(s.EmptyTitle, filtered and "NO MATCHING FILMS" or "NO SAVED FILMS FOUND")
+            setText(s.EmptyBody, filtered and "Clear your search or choose All Films to see more recordings."
+                or "Finish a match or open a replay from the Hub, then select Refresh.")
         end
-        if not ctrl.selected and #ctrl.shown > 0 then
-            ctrl.selected = ctrl.shown[1]
-        end
-
-        setText(s.CountLabel, string.format("%d %s", #ctrl.shown, #ctrl.shown == 1 and "SAVED FILM" or "SAVED FILMS"))
-        setShown(s.EmptyBox, #ctrl.shown == 0)
 
         for i = 0, M.ROWS - 1 do
             local f = ctrl.shown[i + 1]
@@ -564,7 +644,7 @@ function M.create(deps)
                 setText(s["FilmRow" .. i .. "Size"], rm.size)
                 setText(s["FilmRow" .. i .. "Badge"], rm.badge)
                 setTint(s["FilmRow" .. i .. "Badge"], rm.badgeColor)
-                setTint(s["FilmRow" .. i .. "Title"], active and ACCENT or WHITE)
+                setTint(s["FilmRow" .. i .. "Title"], f.target and GOLD or (active and ACCENT or WHITE))
                 pcall(function()
                     row:SetBackgroundColor(active and SELECTED_BG or (i % 2 == 1 and ZEBRA_BG or NORMAL_BG))
                 end)
@@ -578,17 +658,12 @@ function M.create(deps)
     end
 
     local function reloadFilms()
-        local prevPath = ctrl.selected and ctrl.selected.path or nil
+        ctrl.clickAt = nil
         if sendCmd("list_films") then
             local raw = readFile(theaterNativeDir .. "\\theater_films.json")
             ctrl.films = M.parseFilmsJson(raw)
         else
             ctrl.films = {}
-        end
-        if prevPath then
-            ctrl.selected = findByPath(ctrl.films, prevPath)
-        else
-            ctrl.selected = nil
         end
         drawList()
     end
@@ -654,6 +729,7 @@ function M.create(deps)
             return false
         end
         ctrl.screen = s
+        ctrl.selected = nil
         ctrl.filter = "all"
         ctrl.query = ""
         ctrl.uploading = false
@@ -661,7 +737,7 @@ function M.create(deps)
         setNotice(nil)
         setText(s.Status, "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM")
         reloadFilms()
-        pcall(function() s.PlayFilm:SetFocus() end)
+        pcall(function() (ctrl.selected and s.FilmRow0 or s.FilterAll):SetFocus() end)
         return true
     end
 
@@ -670,7 +746,6 @@ function M.create(deps)
         local s = ctrl.screen
 
         if event == "back" then
-            sendCmd("cancel_play")
             ctrl.close()
             return
         elseif event == "refresh" then
@@ -682,6 +757,7 @@ function M.create(deps)
             local q = ok and tostring(txt or ""):gsub("^%s+", ""):gsub("%s+$", "") or ""
             if q ~= ctrl.query then
                 ctrl.query = q
+                ctrl.clickAt = nil
                 drawList()
             end
             return
@@ -691,6 +767,7 @@ function M.create(deps)
                 s.SearchBox:SetKeyboardFocus()
             end)
             ctrl.query = ""
+            ctrl.clickAt = nil
             drawList()
             return
         elseif event == "searched" then
@@ -707,6 +784,10 @@ function M.create(deps)
                 setNotice("SELECT A VALID SAVED FILM FIRST.", RED)
                 return
             end
+            if session or readFile(handoff) then
+                setNotice("ANOTHER FILM IS ALREADY STARTING.", RED)
+                return
+            end
             local installed = deps.hasMap and deps.hasMap(f.map_code)
             if not installed then
                 if deps.openDownload then
@@ -716,24 +797,45 @@ function M.create(deps)
                 setNotice("MAP " .. string.upper(f.map_code) .. " IS NOT INSTALLED ON THIS PC.", RED)
                 return
             end
-            local gt = tostring(f.game_type or ""):lower():gsub("[^%w_]", "")
-            local pending = string.format("%s\t%d\t%s\t%s\n", f.map_code, tonumber(f.engine_index) or 2, f.path, gt)
-            writeFile(loaderDir .. "\\pending_theater.txt", pending)
-            writeFile(theaterNativeDir .. "\\last_film.txt", f.path .. "\n")
-            if not sendCmd('play_film "' .. f.path .. '"') then
-                os.remove(loaderDir .. "\\pending_theater.txt")
-                setNotice("COULD NOT ARM THEATER PLAYBACK ENGINE.", RED)
+            -- A successful DLL call can still reject a damaged recording.
+            -- The native launch writes last_film.txt only after it opens.
+            local sent = sendCmd('play_film "' .. f.path .. '"')
+            local st = sent and M.decodeJson(readFile(theaterNativeDir .. "\\theater_status.json"))
+            if type(st) ~= "table" or st.play_state ~= "armed" or st.film_name ~= f.film_name
+                or not st.sim_resolved or not st.launch_hooked then
+                if sent then sendCmd("cancel_play") end
+                local reason = type(st) == "table" and st.play_error
+                setNotice(reason == "archive_failed" and "COULD NOT UNPACK THIS FILM. CHECK THE FILE AND FREE SPACE."
+                    or reason == "incompatible_build" and "THIS FILM REQUIRES CU5."
+                    or "COULD NOT ARM THEATER PLAYBACK ENGINE.", RED)
                 return
             end
-            ctrl.screen = nil
-            ctrl.uploading = false
-            pcall(function() s:DeactivateWidget() end)
-            local ok, err = deps.launchTheaterMap(f.map_code)
-            if not ok then
+            local gt = tostring(f.game_type or ""):lower():gsub("[^%w_]", "")
+            local pending = string.format("%s\t%d\t%s\t%s\n", f.map_code, tonumber(f.engine_index) or 2, f.path, gt)
+            session = { started = os.time(), name = f.film_name, line = pending }
+            local checked, supported = pcall(enablePlayer, f)
+            if not checked or not supported then
                 sendCmd("cancel_play")
-                os.remove(loaderDir .. "\\pending_theater.txt")
-                log("theater play failed: " .. tostring(err))
+                restorePlayer()
+                setNotice("THE SAVED FILM PLAYER IS UNAVAILABLE ON THIS BUILD.", RED)
+                return
             end
+            if not writeFile(handoff, pending) then
+                sendCmd("cancel_play")
+                restorePlayer()
+                setNotice("COULD NOT PREPARE THEATER MAP.", RED)
+                return
+            end
+            local called, ok, err = pcall(deps.launchTheaterMap, f.map_code)
+            if not called or not ok then
+                sendCmd("cancel_play")
+                restorePlayer()
+                if readFile(handoff) == pending then os.remove(handoff) end
+                log("theater play failed: " .. tostring(called and err or ok))
+                setNotice(called and err or "COULD NOT LAUNCH THEATER.", RED)
+                return
+            end
+            ctrl.close()
             return
         elseif event == "share" then
             local f = ctrl.selected
@@ -766,6 +868,7 @@ function M.create(deps)
         local filterKey = event:match("^filter:(%a+)$")
         if filterKey then
             ctrl.filter = filterKey
+            ctrl.clickAt = nil
             drawList()
             return
         end
@@ -774,7 +877,18 @@ function M.create(deps)
         if idxStr then
             local idx = tonumber(idxStr) + 1
             local f = ctrl.shown[idx]
-            if f then
+            if f and f.target then
+                ctrl.clickAt, ctrl.selected = nil, f.target
+                drawList()
+                for i, row in ipairs(ctrl.shown) do
+                    if row == ctrl.selected then
+                        local button = s["FilmRow" .. (i - 1)]
+                        button:SetFocus()
+                        s.FilmScroll:ScrollWidgetIntoView(button, false, 0, 0)
+                        break
+                    end
+                end
+            elseif f then
                 local same = ctrl.selected and ctrl.selected.path == f.path
                 ctrl.selected = f
                 drawList()
@@ -789,7 +903,9 @@ function M.create(deps)
         local hIdxStr = event:match("^film_hover:(%d+)$")
         if hIdxStr then
             local f = ctrl.shown[tonumber(hIdxStr) + 1]
-            if f then
+            if f and f.target then
+                setText(s.Status, f.newer and "SHOW NEWER FILMS" or "SHOW OLDER FILMS")
+            elseif f then
                 setText(s.Status, M.resolveMapTitle(f.map_code, deps.mapTitle) .. "  /  " .. f.film_name)
             end
             return

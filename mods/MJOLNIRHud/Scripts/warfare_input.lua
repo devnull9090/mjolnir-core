@@ -78,11 +78,20 @@ local function axis(c,positive,negative,stick)
     return analog<0 and -magnitude or magnitude
 end
 
+local buttons = {
+    Gamepad_FaceButton_Bottom="A", Gamepad_FaceButton_Right="B",
+    Gamepad_FaceButton_Left="X", Gamepad_FaceButton_Top="Y",
+    Gamepad_LeftShoulder="LB", Gamepad_RightShoulder="RB",
+    Gamepad_LeftTrigger="LT", Gamepad_RightTrigger="RT",
+    Gamepad_LeftThumbstick="L3", Gamepad_RightThumbstick="R3",
+}
+
 local function jumpLabel(c)
     local pad = (valid(c.commonInput) and c.commonInput:GetCurrentInputType()==1) or false
     for _,name in ipairs(c.bindings.Jump) do
         if (name:sub(1,8)=="Gamepad_")==pad then
             if name=="SpaceBar" then return "SPACE",pad end
+            if buttons[name] then return buttons[name],pad end
             local ok,label=pcall(function()
                 local lib=StaticFindObject("/Script/Engine.Default__KismetInputLibrary")
                 return lib:Key_GetDisplayName(key(name),false):ToString():upper()

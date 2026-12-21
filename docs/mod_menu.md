@@ -18,6 +18,9 @@ The heading remembers its collapsed state during the session. **Ctrl+M**
 also expands a collapsed panel. When focus is already inside, **Ctrl+M**
 goes back one level. Shortcuts are registered only if available.
 
+For chat, text entry, Warfare and the sound mixer, see the
+[controller and keyboard guide](controller_support.md).
+
 - **Split Screen** supports [classic Multiplayer](split_screen.md#play-classic-multiplayer)
   and [Serverless Firefight](split_screen.md#play-local-firefight) on one PC.
   Choose the controls, layout and **Add Player 2**. When the panel shows

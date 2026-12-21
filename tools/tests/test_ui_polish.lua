@@ -35,6 +35,10 @@ local function fakeWidget(size)
     function w:SetRenderTransformPivot(p) self.pivot = p end
     function w:SetWidthOverride(v) self.width = v end
     function w:SetVisibility(v) self.vis = v end
+    function w:GetIsEnabled() return not self.disabled end
+    function w:SetAnchors(v) self.anchors = v end
+    function w:SetAlignment(v) self.align = v end
+    function w:SetPosition(v) self.pos = v end
     return w
 end
 
@@ -85,6 +89,35 @@ local p = Polish.new({
         return true
     end,
 })
+
+local screen = fakeWidget()
+screen.TopBarSize, screen.Watermark = { Slot = fakeWidget() }, { Slot = fakeWidget() }
+p.layout(screen, "lobby")
+check(screen.TopBarSize.Slot.pos == nil, "only move Theater filters")
+check(screen.Watermark.Slot.anchors.Maximum.X == .94 and screen.Watermark.Slot.align.X == 1
+    and screen.Watermark.Slot.pos.Y == -23, "right-align versions inside footer")
+p.layout(screen, "theater")
+p.layout(screen, "theater")
+check(screen.TopBarSize.Slot.anchors.Minimum.Y == .217 and screen.TopBarSize.Slot.pos.Y == 0,
+    "reopening Theater does not accumulate spacing")
+for _, key in ipairs({"MapTile", "ModeTile", "RulesButton", "RulesGrid", "ChangeMap", "GameType", "GameSettings"}) do
+    screen[key] = fakeWidget()
+end
+p.lobbyChoices(screen, true, true)
+check(screen.ChangeMap.vis == 1 and screen.GameType.vis == 1 and screen.GameSettings.vis == 1,
+    "collapse the three duplicate lobby actions")
+check(screen.MapTile.vis == 0 and screen.ModeTile.vis == 0 and screen.RulesButton.vis == 0,
+    "host can use all three tiles")
+p.lobbyChoices(screen, false, true)
+check(screen.MapTile.vis == 3 and screen.ModeTile.vis == 3 and screen.RulesButton.vis == 3
+    and screen.ChangeMap.vis == 1 and screen.GameType.vis == 1 and screen.GameSettings.vis == 1,
+    "guests only see read-only tiles")
+screen.MapTile, screen.ModeTile.disabled, screen.RulesGrid = nil, true, nil
+p.lobbyChoices(screen, true, true)
+check(screen.ChangeMap.vis == 0 and screen.GameType.vis == 0 and screen.GameSettings.vis == 0,
+    "legacy, disabled and old empty rules tiles keep a shortcut")
+p.lobbyChoices(screen, true, false)
+check(screen.GameSettings.vis == 1, "no shortcut if settings are unavailable")
 
 local lobby = fakeWidget()
 lobby.Title = fakeWidget(72)
@@ -425,5 +458,27 @@ left.bIsActive = false
 local before = #escCues
 clock2 = clock2 + 30
 check(e.onEscapeKey() == false and #escCues == before, "Escape after BACK closed the screen plays nothing")
+
+-- An inline dialog uses the same binding without consuming the parent cue.
+local boundEscape, nested = nil, true
+local inline = Polish.new({
+    clock = function() return clock2 end,
+    noFrameHook = true,
+    registerKeyBind = function(_, _, cb) boundEscape = cb end,
+    escape = function() return nested end,
+    loadAsset = function() return nil end,
+    playSound = function(cue) escCues[#escCues + 1] = cue return true end,
+})
+left.bIsActive = true
+inline.adopt(left, LOBBY_PATH)
+before = #escCues
+boundEscape()
+check(#escCues == before, "panel waits for validated dismissal before playing a cue")
+inline.onEvent(left, "pcard_dismiss", "lobby")
+check(#escCues == before + 1 and escCues[#escCues] == "Back", "one card dismissal cue")
+nested = false
+clock2 = clock2 + 1
+boundEscape()
+check(#escCues == before + 2 and escCues[#escCues] == "Back", "parent Escape remains armed")
 
 print(string.format("UI polish: %d checks passed", checks))

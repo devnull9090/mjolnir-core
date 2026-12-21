@@ -58,6 +58,8 @@ local function modDirectory()
 end
 
 local MOD = modDirectory()
+local hasControls, Controls = pcall(dofile, MOD .. "..\\MJOLNIRCore\\Scripts\\Controls.lua")
+if not hasControls then Controls = nil end
 local DLL = MOD .. "native\\mjolnir_forge.dll"
 local STATE = MOD .. "native\\forge_state.txt"
 local PALETTE = MOD .. "native\\forge_palette.txt"
@@ -281,6 +283,28 @@ local latestState = {}
 local latestLabels = {}
 local palette = {}
 local menuDirty = false
+local paused = false
+
+local function blocked()
+    local owner = Controls and Controls.owner()
+    return paused or (owner ~= nil and owner ~= "forge")
+end
+
+-- Publish keyboard opens and pause transitions immediately. Otherwise
+-- XInput can still edit the world until the next HUD refresh.
+local lastUiCapture, lastSuspended = false, false
+local function syncCapture(active, suspended)
+    if active == nil then active = latestState.forge == "1" and latestState.player ~= "-1" end
+    if suspended == nil then suspended = active and blocked() end
+    local overlay = (Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) or false
+    local capture = active and overlay and not suspended
+    if Controls and capture ~= lastUiCapture then Controls.capture("forge", capture) end
+    if native.set_ui_capture and (capture or suspended or lastUiCapture or lastSuspended) then
+        pcall(native.set_ui_capture, capture, suspended)
+    end
+    lastUiCapture, lastSuspended = capture, suspended
+    return overlay
+end
 
 local MENU_ROUTE = {
     prev_item = "up",
@@ -352,32 +376,25 @@ local function bind(action, keyName)
         return false
     end
     local ok = pcall(RegisterKeyBind, key, {}, function()
+        if latestState.forge ~= "1" or latestState.player == "-1" or blocked() then return end
         local now = os.clock()
         if lastPress[action] and now - lastPress[action] < 0.2 then return end
         lastPress[action] = now
-        if typingInChat() then return end
+        if (not Controls or not rawget(_G, "ModRef")) and typingInChat() then return end
         if native.notify_kbm then pcall(native.notify_kbm) end
         if action == "create_menu" and Browser then
             if not Browser:isOpen() and Menu and Menu:isOpen() then Menu:close(true) end
             if Browser:handleInput("toggle", latestState, palette, native) then menuDirty = true end
+            syncCapture()
             return
         elseif action == "menu" and Menu then
             if not Menu:isOpen() and Browser and Browser:isOpen() then Browser:close(true) end
             if Menu:handleInput("toggle", latestState, latestLabels, palette, native) then menuDirty = true end
+            syncCapture()
             return
-        elseif action == "menu_confirm" then
-            if Browser and Browser:isOpen() then
-                if routeOverlayEvent("confirm") then return end
-            elseif Menu and Menu:isOpen() then
-                if routeOverlayEvent("confirm") then return end
-            end
-            return
-        elseif action == "menu_close" then
-            if Browser and Browser:isOpen() then
-                if routeOverlayEvent("close") then return end
-            elseif Menu and Menu:isOpen() then
-                if routeOverlayEvent("close") then return end
-            end
+        elseif action == "menu_confirm" or action == "menu_close" then
+            routeOverlayEvent(action == "menu_confirm" and "confirm" or "close")
+            syncCapture()
             return
         elseif Browser and Browser:isOpen() and BROWSER_ROUTE[action] then
             if routeOverlayEvent(BROWSER_ROUTE[action]) then return end
@@ -386,6 +403,7 @@ local function bind(action, keyName)
             if routeOverlayEvent(MENU_ROUTE[action]) then return end
             return
         end
+        if (Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) then return end
         if native[action] then pcall(native[action]) end
     end)
     if not ok then log("could not bind " .. keyName .. " to " .. action) end
@@ -481,7 +499,20 @@ end
 local function describe(s, keys, palette)  -- luacheck: ignore 431
     if s.forge ~= "1" or s.player == "-1" then return nil end
     local hint = {}
-    if s.editing == "1" then
+    local pad = s.input_mode == "gamepad"
+    if pad then
+        if s.editing ~= "1" then
+            hint[1] = "[D-PAD ↑] Monitor   [D-PAD ↓] Tools"
+        else
+            local holding = s.held and s.held ~= "ffffffff"
+            local aiming = s.cursor and s.cursor ~= "ffffffff"
+            hint[1] = "[D-PAD ↑] Spartan"
+            if holding or aiming then
+                hint[2] = (s.pad_preset == "reach" and "[A]" or "[RT]") .. (holding and " Drop" or " Pick up")
+                if s.rotating ~= "1" then hint[3] = "[Y] Delete" end
+            end
+        end
+    elseif s.editing == "1" then
         for _, action in ipairs(ORDER) do
             if not action:find("^prev_") and not action:find("^next_") then
                 hint[#hint + 1] = string.format("[%s] %s", keys[action], action == "toggle" and "Spartan" or LABELS[action])
@@ -506,13 +537,13 @@ local function describe(s, keys, palette)  -- luacheck: ignore 431
             lines[#lines + 1] = string.format("Team %s  label %s  respawn %s s  spawn order %s",
                 s.team, s.label ~= "" and s.label or "none", s.respawn or "?", s.order or "?")
         end
-        if s.channel then lines[#lines + 1] = "Teleporter channel: " .. s.channel .. "  [" .. keys.channel .. "] change" end
+        if s.channel then lines[#lines + 1] = "Teleporter channel: " .. s.channel .. (pad and "" or "  [" .. keys.channel .. "] change") end
         local settings = Hud.editSettings(s, keys)
         if settings ~= "" then lines[#lines + 1] = settings end
         local physics = Hud.physicsName(s.physics)
-        if physics then lines[#lines + 1] = "Physics: " .. physics .. "  [" .. keys.physics .. "] change" end
+        if physics then lines[#lines + 1] = "Physics: " .. physics .. (pad and "" or "  [" .. keys.physics .. "] change") end
         local row = selectedRow(s, palette)
-        if row then
+        if row and not pad then
             lines[#lines + 1] = string.format("Palette: %s%s%s  [%s/%s] object  [%s/%s] category",
                 Hud.paletteCategory(row) .. " · " .. Hud.paletteName(row), row.maximum > 0 and string.format(" %d/%d", row.placed, row.maximum) or "",
                 row.placeable and "" or " (cannot place)", keys.prev_item, keys.next_item,
@@ -628,7 +659,7 @@ local warningGeneration = 0
 local lastDrawn = false
 local lastTitle = ""
 local lastBrowserShown = false
-local lastUiCapture = false
+local wasActive = false
 local function render(s, title, palette)  -- luacheck: ignore 431
     lastTitle = title or lastTitle
     local identity = s.layout_id or s.layout
@@ -679,7 +710,7 @@ local function renderStateKey(s)
         tostring(s.channel), tostring(s.physics), tostring(s.selected), tostring(s.grid),
         tostring(s.rotation_snap), tostring(s.axes_mode), tostring(s.drop_fixed),
         tostring(s.budget), tostring(s.spent), tostring(s.last), tostring(s.layout_id), tostring(s.layout),
-        tostring(s.palette_version), tostring(s.labels_version),
+        tostring(s.palette_version), tostring(s.labels_version), tostring(s.input_mode), tostring(s.pad_preset), tostring(s.rotating),
     }, "|")
 end
 
@@ -689,9 +720,13 @@ end
 -- reproduced by tools/remote/audio-probe.lua). A mailbox coalesces snapshots
 -- while the game thread is busy; neither HUD updates nor lamp scans backlog.
 local function gameThreadTick()
-    if native.poll_ui_events and latestState.forge == "1" and latestState.player ~= "-1" then
+    local activeForge = latestState.forge == "1" and latestState.player ~= "-1"
+    if Controls and wasActive ~= activeForge then Controls.feature("editing", activeForge) end
+    wasActive = activeForge
+    local suspended = activeForge and blocked()
+    if native.poll_ui_events and activeForge then
         local okEv, evs = pcall(native.poll_ui_events)
-        if okEv and type(evs) == "table" and #evs > 0 then
+        if not suspended and okEv and type(evs) == "table" and #evs > 0 then
             for i = 1, #evs do
                 routeOverlayEvent(evs[i])
             end
@@ -722,17 +757,7 @@ local function gameThreadTick()
         if Telemetry then pcall(Telemetry.sync, Telemetry, latestState, overlayOpen) end
         if Shapes then pcall(Shapes.sync, Shapes, latestState, not Menu or Menu:isShapePreviewEnabled()) end
     end
-    if native.set_ui_capture then
-        local activeForge = latestState.forge == "1" and latestState.player ~= "-1"
-        local wantCapture = activeForge and ((Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) or false)
-        if wantCapture then
-            pcall(native.set_ui_capture, true)
-            lastUiCapture = true
-        elseif lastUiCapture then
-            pcall(native.set_ui_capture, false)
-            lastUiCapture = false
-        end
-    end
+    local overlayActive = syncCapture(activeForge, suspended)
     if uiAudio and #pendingAudio > 0 then
         local cues = pendingAudio
         pendingAudio = {}
@@ -753,7 +778,6 @@ local function gameThreadTick()
         materialError = not ok
         reportWork("pack surfaces", started)
     end
-    local overlayActive = (Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) or false
     local delay = overlayActive and OVERLAY_POLL_MS or (latestState.forge == "1" and POLL_MS or IDLE_POLL_MS)
     ExecuteInGameThreadWithDelay(delay, gameThreadTick)
 end
@@ -761,6 +785,10 @@ end
 ExecuteInGameThreadWithDelay(5000, function()
     if not loadNative() then return end
     pcall(native.open)
+    if Controls then Controls.onPause(function(on)
+        paused = on
+        syncCapture()
+    end) end
     ExecuteInGameThreadWithDelay(POLL_MS, gameThreadTick)
     LoopAsync(POLL_MS, function()
         local activeForge = latestState.forge == "1"

@@ -115,25 +115,24 @@ overlay restores normal palette and distance controls.
 
 ## Xbox Controller Controls
 
-MJOLNIR Forge reads Xbox controllers natively through XInput and automatically
-switches all HUD prompts, Target Card hints, Create Browser controls, and
-Inspector footers between **Xbox glyphs** and **KB+M keycaps** as soon as you
-touch either device.
+MJOLNIR Forge reads Windows XInput controllers. The HUD, target card,
+browser and inspector follow the active input device. In a single-player
+session a lone controller may occupy any XInput slot.
 
 Two controller presets are built in and switchable live under **Inspector (`X`) → TOOLS → Controller Layout**:
 
-| Action | **Hybrid (Default — Zero Conflict)** | **Reach Classic** |
+| Action | **Hybrid (default)** | **Reach Classic** |
 |---|---|---|
 | **Monitor / Spartan Toggle** | **D-Pad Up** | **D-Pad Up** |
 | **Fly Up / Down** | **A** / **LS Click** (native HCE) | **Hold A** / **LS Click** (native HCE) |
-| **Grab / Drop Object** | **RT** | **Tap A** |
-| **Drop Frozen (Fixed)** | **LB + RT** | **LB + A** |
+| **Grab / Drop Object** | **RT** | **Tap A** or **RT** |
+| **Drop Frozen (Fixed)** | **LB + RT** | **LB + A** or **LB + RT** |
 | **3-Axis Analog Rotate** | **Hold LT + Right Stick** (Yaw/Pitch) + **LB / RB** (Roll) | **Hold LT + Right Stick** (Yaw/Pitch) + **LB / RB** (Roll) |
 | **Reset Rotation (Held) / Global↔Local Axes (Free)** | **RS Click** | **RS Click** |
 | **Push / Pull Distance (Holding)** | **RB** / **LB** (continuous smooth) | **RB** / **LB** (continuous smooth) |
 | **Duplicate Object (Aiming)** | **RB** | **RB** |
 | **Cycle Physics Mode (Aiming)** | **LB** | **LB** |
-| **Delete Object** | **Y** (while holding/aiming, or **D-Pad Down**) | **Y** |
+| **Delete held or targeted object** | **Y** or **D-pad Down** | **Y** or **D-pad Down** |
 | **Create Object Browser** | **Y** (when not targeting) | **B** |
 | **Object Properties Inspector / Tools** | **X** (`PROPERTIES` on target, `TOOLS` when empty; **D-Pad Down** in Spartan) | **X** (`PROPERTIES` on target, `TOOLS` when empty; **D-Pad Down** in Spartan) |
 | **Position Grid / Rotation Snap (Free)** | **D-Pad Left** / **D-Pad Right** | **D-Pad Left** / **D-Pad Right** |
@@ -145,7 +144,11 @@ Pose Telemetry Pill** beneath the reticle; releasing **LT** restores camera
 look immediately. While the **Create Browser** or **Forge Inspector** is open,
 gameplay input is captured safely so **D-Pad / Left Stick** navigates rows and
 values, **LB / RB** switches tabs/categories, **LT / RT** pages, **A** confirms
-or places, **X / Y** flips between Browser and Inspector, and **B** closes.
+or places, **X** goes from Browser to Inspector, **Y** opens Create from
+the Inspector and **B** closes. Use **View** for the [HUD shortcuts](controller_support.md).
+Release buttons and triggers after a shortcut, reconnection or focus change
+before editing again. **F5** saves the layout in Forge. Use **Pause →
+MJOLNIR Tools → Next HUD Color** to cycle a color preset separately.
 
 As the Monitor you move with your usual movement keys and the mouse (or left
 and right sticks on controller); jump flies up.
@@ -180,8 +183,10 @@ still depend on the map and engine (*Budgets and quotas*).
 
 ## Create Object Browser (**F1** / **Y** / **B**)
 
-Press **F1** (keyboard) or **Y** / **B** (controller) to open the **Create
-Object Browser**, modeled after Halo Reach's Forge spawn menu:
+Press **F1** to open the **Create Object Browser**. In Hybrid, aim at
+empty space with nothing held before pressing **Y**. **Y deletes a held or
+targeted object.** You can also press **X** to enter the Inspector, then
+**Y** to open Create. In Reach Classic, press **B** to open it.
 
 - **Category Tab Pills**: Browse Weapons, Vehicles, Equipment, Scenery, Crates,
   and installed Forge Packs using **LB / RB** or **← / →**.
@@ -195,7 +200,7 @@ Object Browser**, modeled after Halo Reach's Forge spawn menu:
 
 ## Forge Inspector & Tools Menu (**M** / **X**)
 
-Press **M** (keyboard) or **X** (controller) in any Forge game to open the
+Press **M** or, in Monitor mode, **X** to open the
 rounded glass five-tab **Forge Inspector** (with team color swatches, ON/OFF
 toggle pills, inline range bars, amber 2-press safety highlights, and native
 Halo UI audio cues). While holding an object with menus closed, a live **3-Axis

@@ -53,6 +53,8 @@ assert(not bad and badError)
 -- Integration exercises the actual console and tick callbacks with mocked UE
 -- objects. File I/O is an in-memory Saved directory, never the installed game.
 local originalGetenv, originalOpen = os.getenv, io.open
+local originalLoadlib = package.loadlib
+package.loadlib = function() return nil, "mock inputs only" end
 local savedText
 os.getenv = function(name) if name == "LOCALAPPDATA" then return "FAKE_LOCAL" end return originalGetenv(name) end
 io.open = function(name, mode)
@@ -87,6 +89,7 @@ function pc:IsLocalController() return true end
 function pc:GetWorld() return world end
 function pc:SetViewTargetWithBlend(target) self.target = target end
 function pc:IsInputKeyDown() return true end -- manual input must not corrupt playback
+function pc:GetInputAnalogKeyState() return 1 end
 function pc:GetInputMouseDelta(dx, dy) dx.DeltaX = 50; dy.DeltaY = 50 end
 local remote = valid({ GetAddress = function() return 202 end, IsLocalController = function() return false end })
 local engine = valid({ GameViewport = { GameInstance = { LocalPlayers = { { PlayerController = pc } } } } })
@@ -171,4 +174,5 @@ tick(context(remote), delta(1)) -- owner destruction cancels even on another con
 near(camera.loc.X, 0)
 pc.IsValid = function() return true end
 os.getenv, io.open = originalGetenv, originalOpen
+package.loadlib = originalLoadlib
 print("flycam path: pure interpolation, persistence and mocked console/tick integration passed")

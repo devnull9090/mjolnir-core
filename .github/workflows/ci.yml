@@ -51,6 +51,21 @@ jobs:
           sudo apt-get install -y -qq luarocks lua5.4 > /dev/null 2>&1
           sudo luarocks install luacheck > /dev/null 2>&1 || true
 
+      - name: Test keyboard, mouse and gamepad input
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror native/lobby/test_split_pad.c -o "$RUNNER_TEMP/test_split_pad"
+          "$RUNNER_TEMP/test_split_pad"
+          lua5.4 tools/tests/test_controls.lua
+          lua5.4 tools/tests/test_menu_navigation.lua
+          python3 tools/tests/test_menu_catalog.py
+          lua5.4 tools/tests/test_mixer_input.lua
+          lua5.4 tools/tests/test_pause_tools.lua
+          lua5.4 tools/tests/test_playback_controls.lua
+          lua5.4 tools/tests/test_flycam_input.lua
+          lua5.4 tools/tests/test_flycam_path.lua
+          lua5.4 tools/tests/test_tactical_map.lua
+          lua5.4 tools/tests/test_warfare_input.lua
+
       - name: Test multiplayer HUD and team presentation
         run: |
           lua5.4 tools/tests/test_multiplayer_ui.lua
@@ -61,6 +76,7 @@ jobs:
           lua5.4 tools/tests/test_theater_browser.lua
           lua5.4 tools/tests/test_launcher_replay.lua
           lua5.4 tools/tests/test_player_card.lua
+          lua5.4 tools/tests/test_map_progress.lua
           lua5.4 tools/tests/test_team_picker.lua
           lua5.4 tools/tests/test_flycam_shots.lua
           lua5.4 tools/tests/test_signal.lua
@@ -219,6 +235,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -302,6 +319,9 @@ jobs:
       - name: Build mjolnir_theater.dll
         shell: pwsh
         run: .\native\theater\build.ps1
+
+      - name: Test in-game Theater with synthetic raw and archived films
+        run: python native/theater/test_archives.py
 
       - name: Test native mod settings header
         shell: pwsh

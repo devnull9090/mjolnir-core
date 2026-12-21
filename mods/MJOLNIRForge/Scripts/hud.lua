@@ -312,20 +312,34 @@ function Hud.rotationName(value)
     return nil
 end
 
+-- Never label Y as Create when that same press would delete a target.
+local function paletteButtons(s)
+    local holding = s.held and s.held ~= "ffffffff"
+    local target = holding or (s.cursor and s.cursor ~= "ffffffff")
+    if holding and s.rotating == "1" then return "RS", "RESET", "LB / RB", "ROLL" end
+    if s.pad_preset == "reach" then return "B", "CREATE", "X", target and "INSPECTOR" or "TOOLS" end
+    if target then return "Y", "DELETE", "X", "INSPECTOR" end
+    return "Y", "CREATE", "X", "TOOLS"
+end
+
 -- Three short lines fit the existing 380 px palette panel. The same text
 -- serves the fallback panel; no additional widget or class is needed.
 function Hud.editSettings(s, keys)
     local lines = {}
     local isPad = s.input_mode == "gamepad"
-    local isReach = s.pad_preset == "reach"
     local grid, rotation = Hud.gridName(s.grid_m), Hud.rotationName(s.rotation_snap)
     if isPad then
-        if grid then lines[#lines + 1] = "[D-PAD ←] GRID " .. grid end
-        if rotation then
-            lines[#lines + 1] = "[D-PAD →] SNAP " .. rotation
+        local first, action, other, menu = paletteButtons(s)
+        if s.held and s.held ~= "ffffffff" and s.rotating == "1" then
+            lines[#lines + 1] = "[RS] YAW / PITCH"
+        elseif s.held and s.held ~= "ffffffff" then
+            lines[#lines + 1] = "[D-PAD ← / →] TURN " .. (rotation ~= "OFF" and rotation or "22.5°")
             lines[#lines + 1] = "[LT+RS] ROTATE 3-AXIS"
+        else
+            if grid then lines[#lines + 1] = "[D-PAD ←] GRID " .. grid end
+            if rotation then lines[#lines + 1] = "[D-PAD →] SNAP " .. rotation end
         end
-        local extra = "[" .. (isReach and "B" or "Y") .. "] CREATE  [X] MENU"
+        local extra = "[" .. first .. "] " .. action .. "  [" .. other .. "] " .. menu
         if s.axes_mode == "local" then extra = extra .. " · LOCAL" end
         if s.megalo_triggers == "1" then extra = extra .. " · TEST" end
         lines[#lines + 1] = extra
@@ -477,7 +491,7 @@ local function showToast(text, color)
 end
 
 -- What the DLL says it did -> the toast's words and colour.
-function Hud.notice(last, name, keys)
+function Hud.notice(last, name, keys, isPad)
     keys = keys or {}
     -- A pack binding refusal includes the recovery action. Do not replace
     -- it with the generic "no palette entry" message below.
@@ -499,11 +513,12 @@ function Hud.notice(last, name, keys)
     local restored = last:match("^restored layout %S+, (%d+) objects$")
     if restored then return "SAVED LAYOUT RESTORED  " .. restored .. " OBJECTS", GREEN end
     if last == "press again: saved layout goes to history" or last == "press again: map's own layout" then
-        local key = Hud.keyLabel(keys.revert or "F2")
+        local key = isPad and "A" or Hud.keyLabel(keys.revert or "F2")
         local cost = last:find("history", 1, true) and "YOUR SAVE GOES TO HISTORY" or "UNSAVED OBJECTS ARE LOST"
         return "PRESS " .. key .. " AGAIN FOR THE MAP'S OWN LAYOUT  " .. cost, GOLD
     end
     if last == "reverted: saved layout moved to history" then
+        if isPad then return "THE MAP'S OWN LAYOUT  /  TOOLS > LOAD LAYOUT TO RESTORE", ACCENT end
         return "THE MAP'S OWN LAYOUT  " .. Hud.keyLabel(keys.load or "F6") .. " BRINGS YOUR SAVE BACK", ACCENT
     end
     if last == "reverted to the map's own layout" then return "THE MAP'S OWN LAYOUT", ACCENT end
@@ -593,7 +608,6 @@ local function drawPalette(palette, row, keys, editing, budgetOf, browserOpen)
     setText(W.PaletteCount, string.format("%d / %d", at, #members))
     setText(W.PaletteGroup, Hud.paletteCategory(row))
     local isPad = budgetOf.input_mode == "gamepad"
-    local isReach = budgetOf.pad_preset == "reach"
     setVisible(W.PalettePrev, not isPad)
     setVisible(W.PaletteNext, not isPad)
     setText(W.PalettePrevKey, Hud.keyLabel(keys.prev_category))
@@ -625,10 +639,11 @@ local function drawPalette(palette, row, keys, editing, budgetOf, browserOpen)
             setVisible(line, false)
         end
     end
-    setText(W.PaletteHint0Key, isPad and (isReach and "B" or "Y") or (Hud.keyLabel(keys.prev_item) .. " / " .. Hud.keyLabel(keys.next_item)))
-    setText(W.PaletteHint0Act, isPad and "CREATE" or "OBJECT")
-    setText(W.PaletteHint1Key, isPad and "X" or Hud.keyLabel(keys.place))
-    setText(W.PaletteHint1Act, isPad and "INSPECTOR" or "PLACE")
+    local firstKey, action, other, menu = paletteButtons(budgetOf)
+    setText(W.PaletteHint0Key, isPad and firstKey or (Hud.keyLabel(keys.prev_item) .. " / " .. Hud.keyLabel(keys.next_item)))
+    setText(W.PaletteHint0Act, isPad and action or "OBJECT")
+    setText(W.PaletteHint1Key, isPad and other or Hud.keyLabel(keys.place))
+    setText(W.PaletteHint1Act, isPad and menu or "PLACE")
     setOpacity(W.PaletteHint1, (isPad or row.placeable) and 1 or 0.35)
     setVisible(panel, true)
 end
@@ -656,7 +671,7 @@ function Hud.render(s, keys, mapTitle, palette, choice, browserOpen)
     local isPad = s.input_mode == "gamepad"
     local isReach = s.pad_preset == "reach"
     local padGrab = isReach and "A" or "RT"
-    local padCreate = isReach and "B" or "Y"
+    local rotating = holding and s.rotating == "1"
     local tag = holding and s.held_tag or (aiming and s.cursor_tag or nil)
     local fullTag = holding and s.held_path or (aiming and s.cursor_path or nil)
     local group = holding and s.held_group or (aiming and s.cursor_group or nil)
@@ -685,8 +700,8 @@ function Hud.render(s, keys, mapTitle, palette, choice, browserOpen)
             if isPad then
                 fillKeys("Target", CARD_HINTS, {
                     { key = padGrab, act = "DROP" },
-                    { key = "LT+RS", act = "ROTATE" },
-                    { key = "Y", act = "DELETE" },
+                    rotating and { key = "LB / RB", act = "ROLL" } or { key = "LT+RS", act = "ROTATE" },
+                    rotating and { key = "RS", act = "RESET" } or { key = "Y", act = "DELETE" },
                 })
             else
                 fillKeys("Target", CARD_HINTS, {
@@ -727,16 +742,17 @@ function Hud.render(s, keys, mapTitle, palette, choice, browserOpen)
     end
 
     -- The control bar.
-    if isPad and editing then
+    if isPad and rotating then
+        fillKeys("Control", CONTROLS, {
+            { key = "RS", act = "YAW / PITCH" },
+            { key = "LB / RB", act = "ROLL" },
+            { key = "RS CLICK", act = "RESET" },
+            { key = padGrab, act = "DROP" },
+            { key = "LB+" .. padGrab, act = "DROP FIXED" },
+        })
+    elseif isPad and editing then
         local physics = Hud.physicsName(s.physics)
-        local slot5
-        if holding then
-            slot5 = { key = "Y", act = "DELETE", on = true }
-        elseif not isReach and aiming then
-            slot5 = { key = "Y", act = "DELETE", on = true }
-        else
-            slot5 = { key = padCreate, act = "CREATE", on = true }
-        end
+        local key, act = paletteButtons(s)
         fillKeys("Control", CONTROLS, {
             { key = "D-PAD ↑", act = "SPARTAN" },
             { key = padGrab, act = holding and "DROP" or "PICK UP", on = holding or aiming },
@@ -745,7 +761,7 @@ function Hud.render(s, keys, mapTitle, palette, choice, browserOpen)
             holding and { key = "LT+RS", act = "ROTATE", on = true }
                 or { key = "RB", act = "DUPLICATE", on = aiming },
             { key = "X", act = (holding or aiming) and "INSPECTOR" or "TOOLS", on = true },
-            slot5,
+            { key = key, act = act },
         })
     elseif isPad then
         fillKeys("Control", CONTROLS, {
@@ -788,7 +804,7 @@ function Hud.render(s, keys, mapTitle, palette, choice, browserOpen)
         local first = toast.id == nil
         toast.id = s.last_id
         if not first and s.last and s.last ~= "" then
-            local text, color = Hud.notice(s.last, lastTarget or "Object", keys)
+            local text, color = Hud.notice(s.last, lastTarget or "Object", keys, isPad)
             showToast(text, color)
         end
     end

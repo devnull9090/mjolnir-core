@@ -167,7 +167,8 @@ function Corner.new(ui, viewClass, api, env)
                 draw()
             end
             if owner:hasFocus() then
-                local down = env.back(split.managed() and opts.keyboard)
+                local managed = split.managed()
+                local down = env.back(managed and opts.keyboard, managed)
                 if down and previous == false then back() end
                 previous, focused = down, true
                 return 32

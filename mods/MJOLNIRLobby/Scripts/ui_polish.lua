@@ -98,7 +98,7 @@ function M.cueForEvent(event)
         return "Primary"
     end
     if event == "back" or event == "lobby" or event == "cancel" or event == "report_cancel"
-        or event == "search_clear" or event == "pcard_close" then
+        or event == "search_clear" or event == "pcard_close" or event == "pcard_dismiss" then
         return "Back"
     end
     if event:find("^vote:") then
@@ -513,7 +513,7 @@ function M.new(deps)
     local lastBackAt = -10
     local tracks = {}          -- key -> animation track
     local adopted = {}         -- widget address -> when it was last adopted
-    local trackedScreens = {}  -- key -> { screen = w, wasActive = bool }
+    local backScreen           -- address only, never dereference a popped screen
     local backKeyBound = false
     local voteState = nil      -- { screen, left, leftAt, total, held, barWidth, lastTick }
     local pump = { scheduled = false, errors = 0 }
@@ -621,6 +621,52 @@ function M.new(deps)
         applyRoleList(screen, COMMON_FONTS)
         if kind and SCREEN_FONTS[kind] then
             applyRoleList(screen, SCREEN_FONTS[kind])
+        end
+    end
+
+    -- Keep shipped UI packages in step with build_mjolnir_ui.py. Use absolute
+    -- canvas slots so re-opening a screen never shifts it a second time.
+    function self.layout(screen, kind)
+        if not kind or not valid(screen) then return end
+        pcall(function()
+            local slot = screen.Watermark.Slot
+            slot:SetAnchors({ Minimum = { X = .94, Y = 1 }, Maximum = { X = .94, Y = 1 } })
+            slot:SetAlignment({ X = 1, Y = 1 })
+            slot:SetPosition({ X = 0, Y = -23 })
+        end)
+        if kind == "theater" then
+            pcall(function()
+                local slot = screen.TopBarSize.Slot
+                slot:SetAnchors({ Minimum = { X = .06, Y = .217 }, Maximum = { X = .06, Y = .217 } })
+                slot:SetPosition({ X = 0, Y = 0 })
+            end)
+        end
+    end
+
+    -- The center tiles and the old left-hand shortcuts dispatch the same
+    -- actions. Keep a shortcut only if its tile is absent on this package.
+    function self.lobbyChoices(screen, host, settings)
+        local function choice(key, button, allowed)
+            local ok, usable = pcall(function()
+                local tile = screen[key]
+                if not valid(tile) then return false end
+                tile:SetVisibility(allowed and 0 or 3)
+                return tile:GetIsEnabled()
+            end)
+            local available = ok and usable
+            pcall(function() screen[button]:SetVisibility(allowed and not available and 0 or 1) end)
+        end
+        choice("MapTile", "ChangeMap", host)
+        choice("ModeTile", "GameType", host)
+        -- A pre-grid card can collapse when no rules differ from defaults.
+        -- Its left button must still provide a way into settings.
+        local grid = false
+        pcall(function() grid = valid(screen.RulesGrid) end)
+        if grid then
+            choice("RulesButton", "GameSettings", host and settings)
+        else
+            pcall(function() screen.GameSettings:SetVisibility(host and settings and 0 or 1) end)
+            pcall(function() screen.RulesButton:SetVisibility(host and settings and 0 or 3) end)
         end
     end
 
@@ -875,45 +921,35 @@ function M.new(deps)
         self.ensureFrameHook()
     end
 
-    local function isScreenActive(screen)
-        if not valid(screen) then return false end
-        local ok, a = pcall(function() return screen.bIsActive == true end)
-        return ok and a
-    end
-
-    --- Handle an Escape press: if any MJOLNIR menu screen is active (or just
-    --- popped on this press), play the game's native Back sound once.
-    function self.onEscapeKey()
-        local t = now()
-        local shouldPlay = false
-        for k, entry in pairs(trackedScreens) do
-            if not valid(entry.screen) then
-                trackedScreens[k] = nil
-            else
-                local activeNow = isScreenActive(entry.screen)
-                if activeNow or entry.wasActive then
-                    shouldPlay = true
-                end
-                entry.wasActive = activeNow
-            end
-        end
-        if shouldPlay and t - lastBackAt >= M.BACK_DEBOUNCE then
-            return self.sound("Back")
-        end
-        return false
-    end
-
     local function screenKey(screen)
         local okA, addr = pcall(function() return screen:GetAddress() end)
         return okA and addr or screen
     end
 
-    local function armBackSound()
+    -- CommonUI can release the old Slate tree before the deferred key callback
+    -- runs. Arm one cue on entry, including a return from a pushed screen.
+    function self.armBack(screen)
+        backScreen = screen and screenKey(screen)
+    end
+
+    function self.onEscapeKey()
+        if not backScreen then return false end
+        backScreen = nil
+        if now() - lastBackAt >= M.BACK_DEBOUNCE then
+            return self.sound("Back")
+        end
+        return false
+    end
+
+    local function bindEscape()
         if backKeyBound or deps.noKeyBind then return backKeyBound end
         local reg = deps.registerKeyBind or RegisterKeyBind
         if type(reg) ~= "function" then return false end
         local key = (Key and Key.ESCAPE) or 0x1B
         local ok = pcall(reg, key, {}, function()
+            -- Inline panels play their own cue on dismissal. Leave the
+            -- parent screen armed for the next CommonUI Back.
+            if deps.escape and deps.escape() then return end
             if type(ExecuteInGameThread) == "function" then
                 ExecuteInGameThread(function() pcall(self.onEscapeKey) end)
             else
@@ -928,6 +964,7 @@ function M.new(deps)
     function self.adopt(screen, classPath)
         if not valid(screen) then return end
         local kind = M.screenKind(classPath)
+        if deps.navigate then deps.navigate(screen, kind) end
         local key = screenKey(screen)
         local t = now()
         -- The lobby is adopted by whoever pushed it, by adoptLobby and by the
@@ -937,19 +974,12 @@ function M.new(deps)
         for k, at in pairs(adopted) do
             if t - at > M.ADOPT_AGAIN then adopted[k] = nil end
         end
-        for k, entry in pairs(trackedScreens) do
-            if not valid(entry.screen) then trackedScreens[k] = nil end
-        end
         local again = adopted[key] ~= nil
         adopted[key] = t
-        local entry = trackedScreens[key]
-        if entry then
-            entry.screen, entry.wasActive = screen, true
-        else
-            trackedScreens[key] = { screen = screen, wasActive = true }
-        end
-        armBackSound()
+        backScreen = key
+        bindEscape()
         if again then return end
+        self.layout(screen, kind)
         self.applyFonts(screen, kind)
         self.applyClips(screen, kind)
         local played = self.sound("Open")
@@ -981,10 +1011,7 @@ function M.new(deps)
 
         local cue = M.cueForEvent(event)
         if cue then self.sound(cue) end
-        if CLOSES[event] and valid(screen) then
-            local entry = trackedScreens[screenKey(screen)]
-            if entry then entry.wasActive = false end
-        end
+        if CLOSES[event] and screen and screenKey(screen) == backScreen then backScreen = nil end
 
         if valid(screen) then
             if event:find("^vote:(%d+)$") then

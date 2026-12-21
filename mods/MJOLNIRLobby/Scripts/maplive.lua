@@ -465,6 +465,40 @@ local function emit(event)
     for _, cb in ipairs(job.listeners) do pcall(cb, event) end
 end
 
+-- Estimate from bytes on this transfer, before the network report rounds
+-- to a whole percent. Smooth one-second samples and forget an old speed
+-- after a stall, retry or size correction. Never include time spent in
+-- the prompt or in signature checks and mounting.
+function MapLive.download(transfer, received, total, now, stamp)
+    received = math.max(0, received)
+    local e = { stage = "download", received = received, total = total, at = stamp }
+    if not total or total <= 0 then
+        e.total = nil
+        transfer.speed = nil
+        return e
+    end
+    e.percent = math.min(100, received * 100.0 / total)
+    local s = transfer.speed
+    if not s or total ~= s.total or received < s.last or now - s.moved >= 5 or now < s.at then
+        transfer.speed = { total = total, last = received, bytes = received, at = now, moved = now, start = now }
+        return e
+    end
+    if received > s.last then
+        s.moved, s.last = now, received
+        local dt = now - s.at
+        if dt >= 1 then
+            local rate = (received - s.bytes) / dt
+            s.rate = s.rate and (s.rate * 0.65 + rate * 0.35) or rate
+            s.at, s.bytes = now, received
+        end
+    end
+    if s.rate and s.rate > 0 and now - s.start >= 2 and received < total then
+        local seconds = math.ceil((total - received) / s.rate)
+        if seconds <= 35999 then e.eta = seconds end
+    end
+    return e
+end
+
 local function poll()
     if not job then return end
     local text = readFile(nativeDir .. "map_install_progress.json")
@@ -516,9 +550,13 @@ local function poll()
         elseif p.stage == "download" then
             -- The hub streams the archive without a length; its listing has one.
             local listing = catalog.byCode[job.code]
-            local total = tonumber(p.total) or
-                (listing and type(listing.release) == "table" and tonumber(listing.release.file_size)) or nil
-            emit({ stage = "download", received = tonumber(p.received) or 0, total = total })
+            local total = tonumber(p.total)
+            if not total or total <= 0 then
+                local release = listing and listing.release
+                total = type(release) == "table" and (not job.release or job.release == release.id)
+                    and tonumber(release.file_size) or nil
+            end
+            emit(MapLive.download(job, tonumber(p.received) or 0, total, os.clock(), os.time()))
         end
     end
     -- The launcher gone without a word, or silent for too long.
@@ -544,7 +582,8 @@ local function poll()
 end
 
 --- Install `code` from the hub. `onEvent` hears { stage = "download",
---- received, total }, { stage = "installing" }, then { stage = "ready" } or
+--- received, total, percent, eta, at } (total, percent and eta may be
+--- unknown), { stage = "installing" }, then { stage = "ready" } or
 --- { stage = "error", message }. A second call for the map already
 --- installing joins it. Returns false and why when it cannot start.
 function MapLive.install(code, onEvent, release)

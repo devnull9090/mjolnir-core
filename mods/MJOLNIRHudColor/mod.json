@@ -1,5 +1,5 @@
 {
-  "version": "0.1.1",
+  "version": "0.1.2",
   "summary": "Recolor Halo Campaign Evolved's Unreal Engine 5 HUD and menu theme at runtime with built-in presets or any hex color, without tag edits or recooking.",
   "category": "tools",
   "slug": "mjolnir-hud-color",
@@ -42,7 +42,7 @@
       "key": "enable_hotkey",
       "type": "boolean",
       "label": "F5 preset cycle hotkey",
-      "description": "Press F5 in game to cycle through built-in presets.",
+      "description": "Cycle presets with F5 during play. In Forge, use Pause > MJOLNIR Tools > Next HUD Color because F5 saves the layout.",
       "section": "Scope & Controls",
       "default": true
     }

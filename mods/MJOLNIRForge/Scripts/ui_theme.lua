@@ -224,6 +224,9 @@ local PAD_REACH_MAP = {
 --- Forge action, adapting seamlessly between KB+M, Gamepad Hybrid, and Reach Classic.
 function Theme.glyph(action, mode, preset, keys)
     keys = keys or {}
+    if action == "ui_move" then
+        return mode == "gamepad" and xboxCap("D-PAD") or kbmCap("↑↓←→")
+    end
     if mode == "gamepad" then
         local map = (preset == "reach") and PAD_REACH_MAP or PAD_HYBRID_MAP
         local lbl = map[action] or string.upper(tostring(action))

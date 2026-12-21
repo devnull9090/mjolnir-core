@@ -25,7 +25,7 @@ pub mod playback;
 pub mod upload;
 
 pub const MAX_COMPRESSED_REPLAY_BYTES: u64 = 24 * 1024 * 1024;
-pub const MAX_DECOMPRESSED_REPLAY_BYTES: u64 = 256 * 1024 * 1024;
+pub use mjolnir_film::MAX_DECOMPRESSED_REPLAY_BYTES;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ReplayBookmark {

@@ -27,6 +27,11 @@ int main(void) {
     forge_gamepad_init(&g);
     CHECK(g.input_mode == FORGE_INPUT_KBM);
     CHECK(g.preset == FORGE_PAD_HYBRID);
+    r = pad(FG_BTN_DPAD_DOWN, 0, 0);
+    forge_gamepad_step(&g, &r, 950, .016f, 1, 1, 0, 0, &out);
+    CHECK(out.commands == 0); /* a held button at start is not a press */
+    r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 980, .016f, 1, 1, 0, 0, &out);
 
     /* Deadzone suppresses small stick drift, passes full deflection */
     CHECK(forge_pad_axis(4000, FG_STICK_DEADZONE) == 0.0f);
@@ -51,6 +56,7 @@ int main(void) {
     forge_gamepad_step(&g, &r, 1100, 1.0f / 60.0f, 0, 0, 0, 0, &out);
     CHECK(out.ui_event_count == 1 && out.ui_events[0] == FUI_OPEN_TOOLS);
     r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 1125, .016f, 0, 0, 0, 1, &out);
     forge_gamepad_step(&g, &r, 1150, 1.0f / 60.0f, 1, 0, 0, 0, &out);
 
     /* Hybrid Monitor aiming: RT grabs, RB duplicates, LB cycles physics, X opens inspector, Y deletes */
@@ -66,13 +72,24 @@ int main(void) {
     forge_gamepad_step(&g, &r, 1240, 1.0f / 60.0f, 1, 0, 1, 0, &out);
 
     /* Hybrid Monitor aiming: Y deletes, X opens inspector, RB duplicates, LB physics */
-    r = pad(FG_BTN_RB | FG_BTN_LB | FG_BTN_X | FG_BTN_Y, 0, 0);
+    r = pad(FG_BTN_RB | FG_BTN_LB | FG_BTN_Y, 0, 0);
     forge_gamepad_step(&g, &r, 1300, 1.0f / 60.0f, 1, 0, 1, 0, &out);
     CHECK((out.commands & FGC_DUPLICATE) != 0);
     CHECK((out.commands & FGC_PHYSICS) != 0);
     CHECK((out.commands & FGC_DELETE) != 0);
+    r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 1301, .016f, 1, 0, 1, 0, &out);
+    r = pad(FG_BTN_X | FG_BTN_Y, 0, 0);
+    forge_gamepad_step(&g, &r, 1302, .016f, 1, 0, 1, 0, &out);
+    CHECK(out.commands == 0);
     CHECK(out.ui_event_count == 1 && out.ui_events[0] == FUI_TOGGLE_INSPECTOR);
     r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 1303, .016f, 1, 0, 1, 0, &out);
+    r = pad(FG_BTN_Y, 0, 0);
+    forge_gamepad_step(&g, &r, 1304, .016f, 1, 0, 1, 0, &out);
+    CHECK(out.commands == 0 && out.ui_event_count == 0);
+    r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 1310, .016f, 1, 0, 1, 1, &out);
     forge_gamepad_step(&g, &r, 1320, 1.0f / 60.0f, 1, 0, 0, 0, &out);
 
     /* Hybrid Monitor empty air: missed RT is a no-op, Y opens Create Browser */
@@ -83,6 +100,7 @@ int main(void) {
     forge_gamepad_step(&g, &r, 1360, 1.0f / 60.0f, 1, 0, 0, 0, &out);
     CHECK(out.commands == 0 && out.ui_event_count == 1 && out.ui_events[0] == FUI_TOGGLE_CREATE);
     r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 1370, .016f, 1, 0, 0, 1, &out);
     forge_gamepad_step(&g, &r, 1380, 1.0f / 60.0f, 1, 0, 0, 0, &out);
 
     /* Hybrid Monitor holding: LT + Right Stick locks camera and yields signed 3-axis analog rotation */
@@ -139,7 +157,7 @@ int main(void) {
 
     r = pad(FG_BTN_B | FG_BTN_Y, 0, 0);
     forge_gamepad_step(&g, &r, 2700, 1.0f / 60.0f, 1, 0, 1, 0, &out);
-    CHECK((out.commands & FGC_DELETE) != 0);
+    CHECK(out.commands == 0);
     CHECK(out.ui_event_count == 1 && out.ui_events[0] == FUI_TOGGLE_CREATE);
 
     /* Entering UI capture while Left Stick is deflected does not immediately jump rows */
@@ -170,6 +188,69 @@ int main(void) {
     CHECK(out.ui_event_count == 1 && out.ui_events[0] == FUI_BACK);
     forge_gamepad_step(&g, &r, 3520, 1.0f / 60.0f, 1, 0, 1, 0, &out);
     CHECK(out.ui_event_count == 0 && out.commands == 0);
+
+    /* Both editor layouts and both screens ignore View, Start and
+       releases after another overlay. Neither actions nor UI leak. */
+    for (int preset = 0; preset < 2; ++preset) {
+        g.preset = preset;
+        for (int menu = 0; menu < 2; ++menu) {
+            r = pad(0, 0, 0);
+            forge_gamepad_step(&g, &r, 3600, .016f, 1, 1, 0, menu, &out);
+            r = pad(FG_BTN_BACK | FG_BTN_DPAD_DOWN, 0, 0);
+            forge_gamepad_step(&g, &r, 3620, .016f, 1, 1, 0, menu, &out);
+            CHECK(!out.commands && !out.ui_event_count);
+            r = pad(FG_BTN_DPAD_DOWN | FG_BTN_Y, 255, 255);
+            forge_gamepad_step(&g, &r, 3650, .016f, 1, 1, 0, menu, &out);
+            CHECK(!out.commands && !out.ui_event_count && !out.lock_camera);
+            forge_gamepad_step(&g, NULL, 3670, .016f, 1, 1, 0, menu, &out);
+            CHECK(!g.connected && g.preset == preset && !out.commands);
+            forge_gamepad_step(&g, &r, 3690, .016f, 1, 1, 0, menu, &out);
+            CHECK(!out.commands && !out.ui_event_count && !out.lock_camera);
+            r = pad(0, 0, 0);
+            forge_gamepad_step(&g, &r, 3710, .016f, 1, 1, 0, menu, &out);
+            forge_gamepad_step(&g, &r, 3720, .016f, 1, 1, 0, menu, &out);
+            r = pad(FG_BTN_DPAD_DOWN, 0, 0);
+            forge_gamepad_step(&g, &r, 3730, .016f, 1, 1, 0, menu, &out);
+            CHECK(menu ? (out.ui_event_count == 1 && out.ui_events[0] == FUI_DOWN)
+                       : (out.commands == FGC_DELETE));
+            r = pad(FG_BTN_START | FG_BTN_A, 0, 0);
+            forge_gamepad_step(&g, &r, 3750, .016f, 1, 1, 0, menu, &out);
+            CHECK(!out.commands && !out.ui_event_count);
+        }
+    }
+
+    /* Every menu button, cancellation priority, and no accidental
+       double activation when two presses arrive on the same tick. */
+    const struct { uint16_t btn; uint8_t lt, rt, event; } cases[] = {
+        {FG_BTN_LB, 0, 0, FUI_PREV_TAB}, {FG_BTN_RB, 0, 0, FUI_NEXT_TAB},
+        {0, 200, 0, FUI_PAGE_UP}, {0, 0, 200, FUI_PAGE_DOWN},
+        {FG_BTN_Y, 0, 0, FUI_TERTIARY}, {FG_BTN_X, 0, 0, FUI_SECONDARY},
+        {FG_BTN_A | FG_BTN_X, 0, 0, FUI_CONFIRM},
+        {FG_BTN_DPAD_DOWN | FG_BTN_A, 0, 0, FUI_DOWN},
+        {FG_BTN_B | FG_BTN_DPAD_UP | FG_BTN_A | FG_BTN_X, 255, 255, FUI_BACK},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        r = pad(0, 0, 0);
+        forge_gamepad_step(&g, &r, 3800 + 32 * i, .016f, 1, 1, 0, 1, &out);
+        r = pad(cases[i].btn, cases[i].lt, cases[i].rt);
+        forge_gamepad_step(&g, &r, 3816 + 32 * i, .016f, 1, 1, 0, 1, &out);
+        CHECK(!out.commands && out.ui_event_count == 1 && out.ui_events[0] == cases[i].event);
+    }
+
+    /* An unavailable Inspector times out without turning held Y into a delete. */
+    r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 4200, .016f, 1, 0, 1, 0, &out);
+    r = pad(FG_BTN_X, 0, 0);
+    forge_gamepad_step(&g, &r, 4220, .016f, 1, 0, 1, 0, &out);
+    CHECK(out.ui_event_count == 1);
+    r = pad(FG_BTN_Y, 0, 0);
+    forge_gamepad_step(&g, &r, 5300, .016f, 1, 0, 1, 0, &out);
+    CHECK(out.commands == 0 && out.ui_event_count == 0);
+    r = pad(0, 0, 0);
+    forge_gamepad_step(&g, &r, 5320, .016f, 1, 0, 1, 0, &out);
+    r = pad(FG_BTN_Y, 0, 0);
+    forge_gamepad_step(&g, &r, 5340, .016f, 1, 0, 1, 0, &out);
+    CHECK(out.commands == FGC_DELETE);
 
     /* Ring queue eviction, FIFO order & exact UI event names */
     forge_ui_ring_t ring;

@@ -53,6 +53,10 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <xinput.h>
+#pragma comment(lib, "xinput.lib")
+#pragma comment(lib, "user32.lib")
+#include "../include/mjolnir_pad.h"
 #include <intrin.h>
 #include <math.h>
 #include <stdarg.h>
@@ -376,55 +380,22 @@ static unsigned g_grid, g_rotation_snap; // session-local placement settings
 static forge_action_queue_t g_actions;   // parameterized Lua -> simulation actions
 static forge_gamepad_t g_pad;            // XInput controller state machine (sim thread only)
 static forge_ui_ring_t g_ui_ring;        // controller -> Lua UI navigation events
-static volatile LONG g_ui_capture;       // 1 when Forge Create/Inspector menu is open
-static volatile LONG64 g_ui_capture_ms;  // heartbeat timestamp for ReadInput capture
 static volatile LONG g_pad_preset;       // 0 = hybrid, 1 = reach (atomic Lua -> sim)
 static volatile LONG g_kbm_notify;       // 1 when keyboard/mouse input occurred (atomic Lua -> sim)
 static volatile LONG g_pad_rotating;     // 1 while holding LT to 3-axis rotate
 
-// ---- XInput + safe ReadInput capture hook (same pattern as mjolnir_flycam.c) ----
-typedef struct {
-    uint16_t wButtons;
-    uint8_t bLeftTrigger, bRightTrigger;
-    int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
-} fg_xinput_gamepad_t;
-
-typedef struct {
-    uint32_t dwPacketNumber;
-    fg_xinput_gamepad_t Gamepad;
-} fg_xinput_state_t;
-
-typedef uint32_t (WINAPI *fg_xinput_get_state_fn)(uint32_t user, fg_xinput_state_t *state);
-static fg_xinput_get_state_fn g_xinput_get_state;
-static int g_xinput_tried;
-
-static void xinput_ensure(void) {
-    if (g_xinput_tried) return;
-    g_xinput_tried = 1;
-    HMODULE mod = LoadLibraryA("XInput1_4.dll");
-    if (!mod) mod = LoadLibraryA("xinput9_1_0.dll");
-    if (mod) g_xinput_get_state = (fg_xinput_get_state_fn)GetProcAddress(mod, "XInputGetState");
-}
-
 static void xinput_read(forge_pad_raw_t *out) {
+    XINPUT_GAMEPAD pad;
     memset(out, 0, sizeof *out);
-    xinput_ensure();
-    if (!g_xinput_get_state) return;
-    for (uint32_t u = 0; u < 4; u++) {
-        fg_xinput_state_t st;
-        memset(&st, 0, sizeof st);
-        if (g_xinput_get_state(u, &st) == 0) {
-            out->connected = 1;
-            out->buttons = st.Gamepad.wButtons;
-            out->lt = st.Gamepad.bLeftTrigger;
-            out->rt = st.Gamepad.bRightTrigger;
-            out->lx = st.Gamepad.sThumbLX;
-            out->ly = st.Gamepad.sThumbLY;
-            out->rx = st.Gamepad.sThumbRX;
-            out->ry = st.Gamepad.sThumbRY;
-            return;
-        }
-    }
+    if (!mj_pad_foreground() || mj_pad_read(0, &pad) < 0) return;
+    out->connected = 1;
+    out->buttons = pad.wButtons;
+    out->lt = pad.bLeftTrigger;
+    out->rt = pad.bRightTrigger;
+    out->lx = pad.sThumbLX;
+    out->ly = pad.sThumbLY;
+    out->rx = pad.sThumbRX;
+    out->ry = pad.sThumbRY;
 }
 
 /* ReadInput patterns (CU4 RVA 0x7b29220, CU5 RVA 0x7da8010) from native/flycam/mjolnir_flycam.c.
@@ -3007,10 +2978,13 @@ static void refresh_labels(const uint8_t *mv) {
     }
 }
 
+#include "forge_ui_capture.h"
+
 static void poll_gamepad(uint8_t *tls, int player) {
     uint64_t now = GetTickCount64();
     const float sim_dt = 1.0f / 60.0f;
     if (player < 0) {
+        forge_gamepad_reset(&g_pad);
         InterlockedExchange(&g_pad_rotating, 0);
         ri_set_lock(0, now);
         return;
@@ -3028,14 +3002,13 @@ static void poll_gamepad(uint8_t *tls, int player) {
         cursor = soft_target(tls, player, (const float *)(state + EDITOR_POINT));
     int holding = editing && (held != 0xffffffffu || g_carry.active);
     int aiming = editing && !holding && (cursor != 0xffffffffu);
-    uint64_t cap_hb = (uint64_t)InterlockedCompareExchange64(&g_ui_capture_ms, 0, 0);
-    int ui_cap = g_ui_capture && (now <= cap_hb || (now - cap_hb) < RI_DEADMAN_MS);
-    if (!ui_cap && g_ui_capture) InterlockedExchange(&g_ui_capture, 0);
+    int capture = forge_ui_capture(now);
+    int ui_cap = capture == 1;
 
     forge_pad_raw_t raw;
     xinput_read(&raw);
     forge_pad_out_t out;
-    forge_gamepad_step(&g_pad, &raw, now, sim_dt, editing, holding, aiming, ui_cap, &out);
+    forge_gamepad_step(&g_pad, capture == 2 ? NULL : &raw, now, sim_dt, editing, holding, aiming, ui_cap, &out);
 
     InterlockedExchange(&g_pad_rotating, out.lock_camera ? 1 : 0);
     ri_set_lock(ui_cap || out.lock_camera, now);
@@ -3727,22 +3700,6 @@ static void buf_append(char *dst, size_t cap, size_t *used, const char *fmt, ...
     else *used += add;
 }
 
-__declspec(dllexport) int mjolnir_forge_set_ui_capture(void *L) {
-    lc_frame f;
-    if (!lc_begin(&f, L)) return 0;
-    int active = lc_top(&f) >= 1 && lc_take_bool(&f, 1);
-    lc_end(&f);
-    uint64_t now = GetTickCount64();
-    if (active) {
-        InterlockedExchange64(&g_ui_capture_ms, (LONG64)now);
-        InterlockedExchange(&g_ui_capture, 1);
-    } else {
-        InterlockedExchange(&g_ui_capture, 0);
-        if (!g_pad_rotating) ri_set_lock(0, now);
-    }
-    return 0;
-}
-
 __declspec(dllexport) int mjolnir_forge_poll_ui_events(void *L) {
     lc_frame f;
     if (!lc_begin(&f, L)) return 0;
@@ -3823,7 +3780,7 @@ __declspec(dllexport) int mjolnir_forge_pump(void *L) {
     LeaveCriticalSection(&g_lock);
     int live = forge_snapshot_live(&g_liveness, s.tick, GetTickCount64());
     if (!live) {
-        InterlockedExchange(&g_ui_capture, 0);
+        InterlockedExchange64(&g_ui_capture, 0);
         InterlockedExchange(&g_pad_rotating, 0);
         ri_set_lock(0, GetTickCount64());
     }

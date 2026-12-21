@@ -88,6 +88,14 @@ three unchanged. The menu therefore skips that popup.
 
 ## Our own screens
 
+Use the D-pad, left stick or arrow keys to move focus. **A** or **Enter**
+selects and **B** or **Esc** goes back. **LB/RB** or **Page Up/Down**
+jumps between sections. Use **X** or **F1** on a roster player to open
+their card. Press **Y** to type a search, join code or report with the
+[on-screen keyboard](controller_support.md#typing-on-a-controller). **RB**
+keeps the text and **B** restores the original. Mouse clicks and physical
+typing still use the existing widgets.
+
 `WBP_MJOLNIRLobby`, `WBP_MJOLNIRMapSelect` and
 `WBP_MJOLNIRGameTypeSelect` are MJOLNIR's own Widget Blueprints, cooked
 into `pakchunk984-MJOLNIRUI`
@@ -97,22 +105,18 @@ into `pakchunk984-MJOLNIRUI`
 hides the main menu beneath, and Back (Escape, B) pops them
 (`bIsBackHandler`).
 
-- **The lobby:** the players (the frontend's player states), START GAME,
-  INVITE FRIENDS, CHANGE MAP, GAME TYPE (opens the current map's mode
-  picker), GAME SETTINGS (host only, since mods-v0.16.0;
-  [host_game_settings.md](host_game_settings.md)), PRIVATE / PUBLIC GAME,
-  the game's SHARE LINK or a private game's JOIN CODE (MJOLNIRLobby 0.38.0;
-  [multiplayer_servers.md](multiplayer_servers.md)),
-  MAX PLAYERS (2 to 16, host only;
-  [fireteam_join_and_cap.md](fireteam_join_and_cap.md)), FIND GAMES and BACK,
-  and a card with what the game will be. Since mods-v0.39.0 (with CE
-  runtime 1.16.0's UI container) the card is two tiles, the map (its
-  screenshot, name, game and players) and the game type (its icon, name and
-  format), over the game settings away from the defaults in two columns of
-  at most five lines, the last saying how many more. The tiles and the
-  settings are buttons for the host, with the events of CHANGE MAP, GAME
-  TYPE and GAME SETTINGS; a fireteam client's are HitTestInvisible. An older
-  UI container keeps the one-column card with each part's description.
+- **The lobby** keeps Start Game, Invite / Split Screen, privacy,
+  [Share Link or Join Code](multiplayer_servers.md),
+  [Max Players](fireteam_join_and_cap.md), Find Games, Theater and Back
+  on the left. The roster is on the right. Choices depend on your role
+  and whether you are playing split screen.
+- **Match setup** lives in the center. From Start Game, press **Right** for
+  Map, **Right** again for Game Type and **Down** for
+  [Game Settings](host_game_settings.md). Press **A** or **Enter**, or click
+  the card. The host can edit the choices marked **Change**. Guests can
+  read them. Older UI packages keep a button on the left for any missing
+  card. The settings summary shows up to five rows in two columns.
+- **Community links** appear above the roster.
   JOIN THE DISCORD, beside the MJOLNIR CORE emblem at the top right, opens
   MJOLNIR's Discord invite (`KismetSystemLibrary:LaunchURL`: the browser, or
   the Discord app, opens beside the game) and writes the link in the footer.
@@ -123,9 +127,13 @@ hides the main menu beneath, and Back (Escape, B) pops them
   `find-games`, `post-game` or `map-download` (`Pick.openSite`; UE4SS.log
   records the link). The emblem's button is cooked HitTestInvisible and made
   clickable by `pushScreen`, so with an older MJOLNIRLobby it only shows.
-  A fireteam client without the host's map, or with another release of it,
+- **Map downloads and player rows**. A fireteam client without the host's map, or with another release of it,
   sees START GAME as DOWNLOAD MAP or UPDATE MAP (since mods-v0.20.0;
   [live_map_install.md](live_map_install.md)).
+  Choose **Hide** during a download to return to Multiplayer. The entire
+  player row fills as bytes arrive. The percentage needs a known file
+  size, and the time left needs a recent speed sample. Select the row as
+  usual to open the player's profile.
   - Team modes (CTF, Team Slayer and the other team game types) show
     separate Red/Blue roster sections, and the match starts on those teams
     (#516, MJOLNIRLobby 0.38.9). The host keeps the list: a newcomer joins

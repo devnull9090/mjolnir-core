@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="526" viewBox="0 0 960 526"
+     font-family="Arial, Helvetica, sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">MJOLNIR match shortcuts</title>
+  <desc id="desc">Hold View or Tab for scores. While holding View, tap D-pad Left for all chat, Right for team chat, Up for the Warfare map or Down for sound. Down zooms when the map is open.</desc>
+  <defs>
+    <linearGradient id="bg" x2="0" y2="1">
+      <stop stop-color="#17283c"/>
+      <stop offset="1" stop-color="#0b111c"/>
+    </linearGradient>
+    <g id="direction">
+      <path d="M0 -8 -25 -33V-79Q-25 -89 -15 -89H15Q25 -89 25 -79V-33Z" fill="#ffcf67" stroke="#ffe5a5" stroke-width="2"/>
+      <path d="M0 -74 13 -57H-13Z" fill="#261d0a"/>
+    </g>
+  </defs>
+  <rect width="960" height="526" rx="18" fill="url(#bg)"/>
+  <g font-weight="bold">
+    <text x="34" y="37" fill="#92d9ff" font-size="16" letter-spacing="3">MJOLNIR / MATCH SHORTCUTS</text>
+    <g fill="#f1f6fc" font-size="32">
+      <text x="32" y="85">Hold</text>
+      <rect x="124" y="51" width="95" height="43" rx="15" fill="#ffcf67"/>
+      <text x="171" y="82" fill="#261d0a" text-anchor="middle" font-size="27">View</text>
+      <text x="231" y="85">and tap the D-pad</text>
+    </g>
+    <text x="926" y="81" text-anchor="end" fill="#c7d6e6" font-size="21">Hold View or Tab for scores</text>
+  </g>
+  <path d="M32 117H928" stroke="#43566e" stroke-width="2"/>
+  <g transform="translate(480 305)">
+    <circle r="113" stroke="#466078" stroke-width="2" fill="#0b121c"/>
+    <circle r="101" stroke="#223348" stroke-width="6" fill="none"/>
+    <use href="#direction"/>
+    <use href="#direction" transform="rotate(90)"/>
+    <use href="#direction" transform="rotate(180)"/>
+    <use href="#direction" transform="rotate(270)"/>
+    <path d="M-132 0H-166M132 0H166M0 -132V-116M0 116V132" stroke="#92d9ff" stroke-width="3"/>
+  </g>
+  <g fill="#f1f6fc" font-weight="bold" font-size="29" text-anchor="middle">
+    <text x="480" y="163">Warfare map</text>
+    <text x="188" y="298">All chat</text>
+    <text x="772" y="298">Team chat</text>
+    <text x="480" y="467">Sound mixer</text>
+  </g>
+  <g fill="#2a4058">
+    <rect x="601" y="138" width="38" height="32" rx="6"/>
+    <rect x="112" y="312" width="38" height="32" rx="6"/>
+    <rect x="188" y="312" width="80" height="32" rx="6"/>
+    <rect x="753" y="312" width="38" height="32" rx="6"/>
+  </g>
+  <g text-anchor="middle" fill="#e1edfa" font-weight="bold" font-size="21">
+    <text x="620" y="161">M</text>
+    <text x="131" y="335">T</text>
+    <text x="169" y="334" font-weight="normal" font-size="18">or</text>
+    <text x="228" y="335">Home</text>
+    <text x="772" y="335">Y</text>
+  </g>
+  <text x="480" y="498" text-anchor="middle" fill="#c7d6e6" font-size="21">/sounds in chat</text>
+  <g font-size="20">
+    <text x="36" y="462" fill="#92d9ff" font-weight="bold">In split screen</text>
+    <text x="36" y="493" fill="#c7d6e6">Player 1 uses the shortcuts.</text>
+    <text x="924" y="462" text-anchor="end" fill="#92d9ff" font-weight="bold">With the map open</text>
+    <text x="924" y="493" text-anchor="end" fill="#c7d6e6">Zoom with View + Down or N.</text>
+  </g>
+</svg>

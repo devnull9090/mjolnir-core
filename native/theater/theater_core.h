@@ -362,6 +362,23 @@ static inline int mjolnir_theater_is_film_filename(const char *name) {
     return 0;
 }
 
+/* Keep archive discovery separate from the raw autosave recorder. Its
+   "latest" selection must never pick up an unrelated archived match. */
+static inline int mjolnir_theater_is_archive(const char *name) {
+    if (!name) return 0;
+    const char *base = mjolnir_theater_basename(name);
+    return mjolnir_theater_ascii_eq_ci_suffix(base, strlen(base), ".filmhce", 8u);
+}
+
+/* The playback shortcut confirms an exact path. A newly selected film,
+   a stale last recording, or a same-named file in another folder cannot
+   stand in for the film on screen. The browser has its own Share action. */
+static inline int mjolnir_theater_matches_playing(const char *state, const char *playing, const char *requested) {
+    return state && !strcmp(state, "playing") && playing
+        && (mjolnir_theater_is_film_filename(requested) || mjolnir_theater_is_archive(requested))
+        && !strcmp(playing, requested);
+}
+
 /**
  * Escapes `src` as JSON string contents (without outer quotes) into `dst`.
  * Always NUL-terminates `dst` when `dst_cap > 0` and returns the truncated length.
@@ -490,7 +507,7 @@ typedef struct MjolnirFilmHeaderInfo {
     uint32_t engine_index;
     uint32_t tick_count;
     uint32_t duration_ms;
-    char     map_code[4];
+    char     map_code[33];
     char     game_type[25];
     char     scenario_path[260];
     char     recorded[128];
@@ -616,10 +633,9 @@ static inline void mjolnir_theater_infer_game_type(
     snprintf(out_type, 25u, "slayer");
 }
 
-/**
- * Parses a CU4 `.film` BLF header (`>= 0x1f9b8` bytes) into `out`.
- * Returns 1 when `_blf` magic and size checks succeed, 0 otherwise.
- */
+/* CU5 shortened both the content header and the game options. Detect
+   the inner format by its chunks, including raw films from the Hub. */
+#define MJOLNIR_CU5_FILM_HEADER_BYTES 0x1f200u
 static inline int mjolnir_theater_parse_film_header(
     const uint8_t *buf,
     size_t len,
@@ -632,34 +648,53 @@ static inline int mjolnir_theater_parse_film_header(
     strcpy(out->game_type, "slayer");
     out->tick_rate = 60u;
 
-    if (!buf || len < (size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES) {
+    if (!buf || len < MJOLNIR_CU5_FILM_HEADER_BYTES || memcmp(buf, "_blf", 4u) != 0) {
         return 0;
     }
-    if (memcmp(buf, "_blf", 4u) != 0) {
+    int cu5 = memcmp(buf + 0x210u, "flmh", 4u) == 0;
+    if (cu5 ? (memcmp(buf + 0x30u, "chdr", 4u) || memcmp(buf + 0x1f1f0u, "flmd", 4u))
+            : (len < BLAM_CU4_SAVED_FILM_HEADER_BYTES || mjolnir_theater_is_archive(filename))) {
         return 0;
     }
 
-    const uint8_t *opts = buf + 0x08e8u;
-    out->valid = 1u;
+    const uint8_t *opts = buf + (cu5 ? 0x07b8u : 0x08e8u);
     out->game_mode = opts[0];
     out->simulation_type = opts[1];
     uint16_t hz = mjolnir_theater_read_le16(opts + 6u);
     out->tick_rate = (hz >= 1u && hz <= 240u) ? hz : 60u;
-    out->engine_index = mjolnir_theater_read_le32(opts + 0x15e0u);
+    out->engine_index = mjolnir_theater_read_le32(buf + (cu5 ? 0x1708u : 0x1ec8u));
 
-    int32_t raw_ticks = (int32_t)mjolnir_theater_read_le32(buf + 0x045cu);
+    int32_t raw_ticks = (int32_t)mjolnir_theater_read_le32(buf + (cu5 ? 0x032cu : 0x045cu));
     out->tick_count = raw_ticks > 0 ? (uint32_t)raw_ticks : 0u;
     out->duration_ms = (uint32_t)(((uint64_t)out->tick_count * 1000ULL) / (uint64_t)out->tick_rate);
 
+    const uint8_t *scenario = opts + (cu5 ? 0x40u : 0x44u);
     size_t slen = 0u;
-    while (slen < 0x104u && slen + 1u < sizeof(out->scenario_path) && opts[0x44u + slen] != 0u) {
-        out->scenario_path[slen] = (char)opts[0x44u + slen];
+    while (slen + 1u < sizeof(out->scenario_path) && scenario[slen] != 0u) {
+        out->scenario_path[slen] = (char)scenario[slen];
         slen++;
     }
     out->scenario_path[slen] = '\0';
 
-    mjolnir_theater_derive_map_code(out->scenario_path, filename, out->map_code);
     mjolnir_theater_infer_game_type(out->engine_index, filename, out->game_type);
+    if (cu5) {
+        const char *leaf = mjolnir_theater_basename(out->scenario_path);
+        size_t n = strlen(leaf);
+        if (out->engine_index > 4u || !out->tick_count || !n || n >= sizeof(out->map_code)) return 0;
+        for (size_t i = 0; i < n; ++i) {
+            char c = leaf[i];
+            if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+            if (!(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_') return 0;
+            out->map_code[i] = c;
+        }
+        out->map_code[n] = '\0';
+        out->valid = 1u;
+        /* The CU4 description and roster offsets are unrelated data here. */
+        return 1;
+    }
+
+    out->valid = 1u;
+    mjolnir_theater_derive_map_code(out->scenario_path, filename, out->map_code);
 
     char raw_desc[128] = {0};
     mjolnir_theater_decode_utf16le_ascii(buf + 0x01c0u, 0x0100u, raw_desc, sizeof(raw_desc));

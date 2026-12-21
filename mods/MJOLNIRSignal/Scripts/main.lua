@@ -2,11 +2,21 @@
 local path = debug.getinfo(1, "S").source:match("^@(.+[\\/])")
 local mods = path .. "../../"
 local signal = dofile(path .. "signal.lua")
+local hasControls, controls = pcall(dofile, mods .. "MJOLNIRCore/Scripts/Controls.lua")
+if hasControls then
+    signal.controls = controls
+    controls.feature("signal", true)
+end
 local help = "mjolnir_signal play [standard|amber] [a|b] | status | skip | stop"
 
 local function command(verb, output, appearance, take)
     local ok, reply = pcall(function()
-        if verb == "play" then return signal.play(mods, appearance, take) end
+        if verb == "play" then
+            if hasControls and (controls.owner() or controls.feature("editing")) then
+                return "close the active tool or leave Forge first"
+            end
+            return signal.play(mods, appearance, take)
+        end
         if verb == "status" then return signal.status() end
         if verb == "skip" then return signal.skip() end
         if verb == "stop" then return signal.stop() end
