@@ -57,6 +57,12 @@ local ui = {
 local net = { isHost = function() return host end }
 local private, creates, removals, fail = 0, 0, 0, nil
 local games = { setPublic = function(on) eq(on, false); private = private + 1 end }
+local routed, unavailable, beats = false, false, 0
+function games.splitPad(on)
+    if on and unavailable then return false, "unavailable" end
+    routed, beats = on, beats + 1
+    return true
+end
 local maps = { bOffsetPlayerGamepadIds = true, bUseSplitscreen = false, TwoPlayerSplitscreenLayout = 1 }
 local gameplay = {}
 function gameplay:CreatePlayer(context, id, spawn)
@@ -97,6 +103,7 @@ end
 fail = nil
 eq(private, 0)
 eq(split.change(true), true); eq(private, 1); eq(split.active(), true)
+eq(routed, false); eq(beats, 0)
 eq(maps.bOffsetPlayerGamepadIds, false); eq(maps.TwoPlayerSplitscreenLayout, 0)
 eq(split.guestState(), states[2]); eq(states[2].name, "Player 2")
 assert(split.onlineBlock()); assert(split.startError({ forge = true }))
@@ -122,56 +129,130 @@ eq(split.change(false), false); eq(split.toggle("vertical"), false); eq(removals
 join(2, "Third"); assert(split.startError({}))
 localPlayers[2], states[2], localPlayers[3], states[3] = nil, nil, nil, nil
 
+-- A missing native router must not strand a guest with no usable pad.
+opts.keyboard, unavailable = true, true
+eq(split.change(true), false); eq(split.active(), false); eq(maps.bUseSplitscreen, false)
+eq(routed, false)
+unavailable, fail = false, "null"
+eq(split.change(true), false); eq(routed, false)
+fail, opts.keyboard = nil, false
+
 -- UI actions and the familiar shortcuts share the same state and guards.
-local keys, opened, refreshed, record, appended = {}, 0, 0, nil, 0
+local keys, opened, refreshed, record, changed = {}, 0, 0, nil, 0
 Key = { Y = "Y", U = "U" }
 ModifierKey = { CONTROL = "Ctrl" }
 function IsKeyBindRegistered(key) return keys[key] ~= nil end
 function RegisterKeyBind(key, mods, callback) eq(mods[1], "Ctrl"); keys[key] = callback end
 function ExecuteInGameThread(fn) fn() end
 function ExecuteInGameThreadWithDelay(_, fn) fn() end
-local main = { active = true, MainButtonContainer = {
-    AddChildToButtonContainer = function() appended = appended + 1 end } }
+local main = { active = true }
 local lobby = { active = false }
 local env = {
     alive = function(o) return o and o.active end, inFrontend = function() return worldName == "Frontend" end,
-    lobby = function() return lobby end, mainMenu = function() return main end, cardOpen = function() return false end,
+    lobby = function() return lobby end, mainReady = function() return main.active end, cardOpen = function() return false end,
+    mainChanged = function() changed = changed + 1 end,
     refreshLobby = function() refreshed = refreshed + 1 end,
     hideInvites = function(screen) screen.localSetup = true end,
     openLobby = function() opened = opened + 1; lobby.active = true; main.active = false end, note = function() end,
 }
-ui.button = function() return { widget = { SetVisibility = function() end } } end
 ui.push = function(spec)
     record = { spec = spec, buttons = spec.buttons, screen = { active = true } }
     return record
 end
 ui.label = function(button, text) button.label = text end
 ui.describe = function(rec, text) rec.spec.description = text end
-ui.syncMainMenuShaderLock = function() end
 ui.pop = function(rec) rec.screen.active = false end
 opts.stock = true
 local stock = Menu(ui, split, env)
 eq(next(keys), nil); stock.open(false); eq(record.buttons[1].label, "BACK")
 opts.stock, opts.enabled = false, false
-Menu(ui, split, env).inject(main); eq(appended, 0); eq(next(keys), nil)
+Menu(ui, split, env); eq(next(keys), nil)
 opts.enabled = true
 local menu = Menu(ui, split, env)
-menu.inject(main); menu.inject(main); eq(appended, 1)
+eq(menu.inject, nil)
 menu.open(false)
 eq(record.screen.localSetup, true)
+assert(record.spec.description:find("Firefight, Create Match, then Serverless", 1, true))
 record.buttons[2].onClick(); record.buttons[3].onClick()
 eq(opts.vertical, true); eq(opts.keyboard, true); eq(maps.bUseSplitscreen, false)
 record.buttons[1].onClick()
-eq(opened, 1); eq(refreshed, 1); eq(maps.bUseSplitscreen, true)
+eq(opened, 0); eq(changed, 1); eq(main.active, true); eq(refreshed, 1); eq(maps.bUseSplitscreen, true)
 eq(maps.bOffsetPlayerGamepadIds, true); eq(maps.TwoPlayerSplitscreenLayout, 1)
+eq(routed, true)
+local before = beats
+split.sync(true); eq(beats, before + 1)
+eq(split.toggle("keyboard"), true); eq(routed, false)
+unavailable = true
+eq(split.toggle("keyboard"), false); eq(opts.keyboard, false); eq(routed, false)
+unavailable = false
+eq(split.toggle("keyboard"), true); eq(routed, true)
+local guest = localPlayers[2]
+localPlayers[2] = nil
+split.sync(false); eq(routed, false); eq(split.managed(), true)
+localPlayers[2] = guest
+split.sync(false); eq(routed, true)
+states[3] = {}; split.sync(false); eq(routed, false); states[3] = nil
+host = false; split.sync(false); eq(routed, false)
+host = true; split.sync(false); eq(routed, true)
+
+-- Regular lobby buttons get focus from CommonUI, but don't receive Accept
+-- on CU5. Only a fresh host press and release on one button counts.
+main.active, lobby.active = false, true
+do
+    local schedule = ExecuteInGameThreadWithDelay
+    local pending, held, card, focus, hits = nil, true, false, "Start", {}
+    function ExecuteInGameThreadWithDelay(_, fn) assert(not pending); pending = fn end
+    local function tick(value)
+        local fn = assert(pending)
+        pending, held = nil, value
+        fn()
+    end
+    env.accept = function(kb) eq(kb, opts.keyboard); return held end
+    env.cardOpen = function() return card end
+    function lobby:IsVisible() return self.active end
+    function lobby:HasFocusedDescendants() return focus ~= nil end
+    function lobby:MJ_Event(action) hits[#hits + 1] = action end
+    for _, key in ipairs({ "Start", "Invite" }) do
+        lobby[key] = {
+            HasKeyboardFocus = function() return key == focus end,
+            IsVisible = function(btn) return not btn.hidden end,
+            GetIsEnabled = function(btn) return not btn.disabled end,
+            IsPressed = function(btn) return btn.native end,
+            SetFocus = function() focus = key end,
+            SetColorAndOpacity = function(btn, color) btn.r = color.R end,
+            SetRenderTranslation = function(btn, t) btn.x = t.X end,
+        }
+    end
+    menu.watchLobby(lobby); menu.watchLobby(lobby)
+    tick(true); tick(false); eq(#hits, 0); assert(lobby.Start.x > 0)
+    tick(true); tick(true); tick(false); eq(#hits, 1); eq(hits[1], "start")
+    tick(true); focus = "Invite"; tick(false); eq(#hits, 1)
+    eq(lobby.Start.x, 0); eq(lobby.Start.r, 1)
+    tick(true); tick(nil); tick(false); eq(#hits, 1)
+    tick(true); card = true; tick(false); card = false; eq(#hits, 1)
+    for _, flag in ipairs({ "disabled", "hidden", "native" }) do
+        lobby.Invite[flag] = true; tick(true); tick(false); eq(#hits, 1)
+        lobby.Invite[flag] = false
+    end
+    tick(true); tick(false); eq(hits[2], "invite")
+    tick(true); lobby.active = false; tick(false)
+    eq(pending, nil); eq(lobby.Invite.x, 0); eq(#hits, 2)
+    lobby.active, focus = true, nil
+    menu.watchLobby(lobby); tick(false); eq(focus, "Invite")
+    lobby.active = false; tick(false); eq(pending, nil)
+    lobby.active = true
+    ExecuteInGameThreadWithDelay = schedule
+end
 worldName = "BGL"; keys.U(); eq(split.count(), 2)
-worldName = "Frontend"; keys.U(); eq(split.count(), 1)
+worldName = "Frontend"; keys.U(); eq(split.count(), 1); eq(routed, false)
 menu.open(true); eq(record.buttons[1].label, "INVITE FRIENDS")
 eq(record.screen.localSetup, nil)
 lobby.active = false -- the setup screen is now on top
-keys.Y(); eq(split.count(), 2); eq(opened, 1)
+keys.Y(); eq(split.count(), 2); eq(opened, 0)
+eq(changed, 1) -- lobby-originated actions never jump to the main menu
 localPlayers[2], states[2] = nil, nil
 split.sync(true); eq(split.active(), false); eq(maps.bUseSplitscreen, false)
+eq(routed, false)
 
 -- Only the CU5 vertical-split transform should be corrected, once.
 local overlay = { RenderTransform = { Scale = { X = 0.5, Y = 0.5 }, Translation = { X = -480, Y = -540 } } }
@@ -180,4 +261,42 @@ Hud.align(overlay, 3840, 2160); Hud.align(overlay, 3840, 2160)
 eq(overlay.RenderTransform.Translation.X, -960); eq(overlay.RenderTransform.Translation.Y, -1080)
 overlay.RenderTransform.Translation = { X = -479, Y = -20 }
 Hud.align(overlay, 3840, 2160); eq(overlay.RenderTransform.Translation.X, -479)
+
+-- Native Firefight has no LevelLoader match. Correct both live widgets only
+-- for a local vertical pair and leave the UI alone in campaign or solo.
+local function native()
+    local root = {
+        RenderTransform = { Scale = { X = 0.5, Y = 0.5 }, Translation = { X = -480, Y = -540 } },
+        SetRenderTranslation = overlay.SetRenderTranslation,
+    }
+    local w = { WidgetTree = { RootWidget = root }, IsValid = function() return true end,
+        IsInViewport = function(self) return not self.gone end }
+    Hud.remember(w)
+    return w, root.RenderTransform
+end
+local _, left = native()
+local rightHud, right = native()
+local engine = { GameViewport = { GameInstance = { LocalPlayers = localPlayers } } }
+local oldFind = StaticFindObject
+function StaticFindObject(path)
+    if path:find("WidgetLayoutLibrary", 1, true) then
+        return { GetViewportSize = function() return { X = 1920, Y = 1080 } end,
+            GetViewportScale = function() return 0.5 end }
+    end
+    return oldFind(path)
+end
+maps.IsValid = function() return true end
+maps.bUseSplitscreen, maps.TwoPlayerSplitscreenLayout = true, 1
+Hud.firefight(engine, first, "SUR_A30"); eq(left.Translation.X, -480)
+join(1, "Player 2")
+Hud.firefight(engine, first, "A30"); eq(right.Translation.Y, -540)
+maps.TwoPlayerSplitscreenLayout = 0
+Hud.firefight(engine, first, "SUR_A30"); eq(right.Translation.X, -480)
+maps.TwoPlayerSplitscreenLayout = 1
+rightHud.gone = true
+Hud.firefight(engine, first, "SUR_B30")
+eq(left.Translation.X, -960); eq(right.Translation.X, -480)
+rightHud.gone = false
+Hud.firefight(engine, first, "SUR_B30")
+eq(left.Translation.X, -960); eq(right.Translation.Y, -1080)
 print("Local split screen: " .. checks .. " checks passed")

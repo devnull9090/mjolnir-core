@@ -23,13 +23,11 @@ function Split.align(root, width, height)
     end
 end
 
--- Called on the existing roster refresh, including when the window is
--- resized or the engine replaces a HUD after respawning.
-function Split.fit(view, pc, first)
+local function fitNative(pc, vertical)
     local layout = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
     local size = layout:GetViewportSize(pc)
     if size.X <= 0 or size.Y <= 0 then return end
-    if view.vertical then
+    if vertical then
         local scale = layout:GetViewportScale(pc)
         if scale > 0 then
             for _, hud in ipairs(nativeHud) do
@@ -39,8 +37,14 @@ function Split.fit(view, pc, first)
             end
         end
     end
-    local aspect = size.X / size.Y * (view.vertical and 0.5 or 2)
-    if view.aspect == aspect then return end
+    return size.X / size.Y * (vertical and 0.5 or 2)
+end
+
+-- Called on the existing roster refresh, including when the window is
+-- resized or the engine replaces a HUD after respawning.
+function Split.fit(view, pc, first)
+    local aspect = fitNative(pc, view.vertical)
+    if not aspect or view.aspect == aspect then return end
     -- The design canvas normally letterboxes into a 16:9 rectangle.
     -- Extend its longer axis so the score stays at the foot of each view.
     for _, widget in ipairs({ first, view.widget }) do
@@ -65,12 +69,23 @@ function Split.bounds(vertical, guest)
     return { x = 0, y = start, width = 1, height = 0.5 }
 end
 
-function Split.new(engine, rows, anim)
+local function layoutOf(engine)
     local ok, guest = pcall(second, engine)
     if not ok or not guest then return end
     local maps = StaticFindObject("/Script/EngineSettings.Default__GameMapsSettings")
     if not maps or not maps:IsValid() or not maps.bUseSplitscreen then return end
-    local vertical = maps.TwoPlayerSplitscreenLayout == 1
+    return maps.TwoPlayerSplitscreenLayout == 1
+end
+
+-- Native CU5 Firefight has no LevelLoader match. Its two HUDs need the
+-- same reticle correction without adding a classic feed or scoreboard.
+function Split.firefight(engine, pc, code)
+    if code and code:match("^SUR_") and layoutOf(engine) then fitNative(pc, true) end
+end
+
+function Split.new(engine, rows, anim)
+    local vertical = layoutOf(engine)
+    if vertical == nil then return end
     return {
         vertical = vertical, feed = rows.new(), anim = anim.new(),
         bounds = { [0] = Split.bounds(vertical, false), [1] = Split.bounds(vertical, true) },

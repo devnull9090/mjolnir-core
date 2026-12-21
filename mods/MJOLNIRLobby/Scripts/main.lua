@@ -520,8 +520,6 @@ Pick.theater = {
     class = UI_ROOT .. "WBP_MJOLNIRTheaterBrowser.WBP_MJOLNIRTheaterBrowser_C",
     available = nil,
     browser = nil,
-    entry = { menu = nil, button = nil },
-    menuHook = false,
 }
 
 -- The map select's rows: the installed maps, then the hub's maps this PC
@@ -712,7 +710,12 @@ local function hasGameSettings()
 end
 
 Pick.theater.availableFn = function()
-    if Pick.theater.available == nil then Pick.theater.available = loadClass(Pick.theater.class) ~= nil end
+    if Pick.theater.available == nil then
+        -- The browser is in the shared UI pack. Its playback library is
+        -- a separate, optional code mod, absent on a standard install.
+        Pick.theater.available = fileExists(MODS_DIR .. "\\MJOLNIRTheater\\native\\mjolnir_theater.dll")
+            and loadClass(Pick.theater.class) ~= nil
+    end
     return Pick.theater.available
 end
 
@@ -1509,6 +1512,7 @@ local function drawLobby()
     -- starts the game.
     local host = Net.isHost()
     local split = host and UI.split.active()
+    if split then UI.splitMenu.watchLobby(Lobby) end
     local setup = host and UI.split.options.enabled and (split or #roster == 1)
     setText(Lobby.InviteLabel, split and "SPLIT SCREEN" or setup and "INVITE / SPLIT SCREEN" or "INVITE FRIENDS")
     setShown(Lobby.Invite, not split or setup)
@@ -3225,10 +3229,11 @@ end
 Pick.theater.open = function()
     hookScreenEvents()
     local ctrl = Pick.theater.ensure()
-    if not ctrl then return end
-    if not ctrl.open() then
+    if not ctrl or not ctrl.open() then
         log("theater: could not push " .. Pick.theater.class)
+        return false
     end
+    return true
 end
 
 --- The main menu's own MULTIPLAYER button (pakchunk985-MJOLNIRMENU) pushes
@@ -3339,70 +3344,15 @@ local function injectMainMenu()
     log("MULTIPLAYER added to the main menu (injected: pakchunk985-MJOLNIRMENU is not installed)")
 end
 
---- Insert THEATER on WBP_MainMenu right below MULTIPLAYER (both with and without
---- pakchunk985-MJOLNIRMENU), using MainButtonContainer. On CU5+, WBP_MainMenu
---- ships its own TheaterButton; label ours "MJOLNIR THEATER" so the two are
---- distinct while keeping the classic "THEATER" label on CU4.
-Pick.theater.injectMainMenu = function(menu)
-    menu = menu or liveMainMenu()
-    if not UI.valid(menu) then return end
-    if not Pick.theater.availableFn() then return end
-    local okShipped, hasShippedTheater = pcall(function() return UI.valid(menu.TheaterButton) end)
-    local labelText = (okShipped and hasShippedTheater) and "MJOLNIR THEATER" or "THEATER"
-    local te = Pick.theater.entry
-    if te.menu == UI.addressOf(menu) and te.button and UI.valid(te.button.widget) then
-        UI.label(te.button, labelText)
-        UI.syncMainMenuShaderLock(menu)
-        return
-    end
-    local container = menu.MainButtonContainer
-    if not UI.valid(container) then return end
-    local mpAddr
-    local okN, mpBtn = pcall(function() return menu.MultiplayerButton end)
-    if okN and UI.valid(mpBtn) then
-        mpAddr = UI.addressOf(mpBtn)
-    elseif entry.button and UI.valid(entry.button.widget) then
-        mpAddr = UI.addressOf(entry.button.widget)
-    end
-    local mpIndex
-    local count = 0
-    pcall(function() count = container:GetChildrenCount() end)
-    for i = 0, count - 1 do
-        local okC, child = pcall(function() return container:GetChildAt(i) end)
-        if okC and mpAddr and UI.addressOf(child) == mpAddr then
-            mpIndex = i
-        end
-    end
-    local button, err = UI.button(menu, labelText, function()
-        if UI.shadersCompiling() then
-            log(labelText .. " is locked while shaders are compiling")
-            return
-        end
-        if Pick.theater.open then Pick.theater.open() end
-    end)
-    if not button then
-        log("main menu theater entry: " .. tostring(err))
-        return
-    end
-    local added = false
-    if mpIndex then
-        added = pcall(function() container:InsertChildAt(mpIndex + 1, button.widget) end)
-    end
-    if not added then
-        added = pcall(function() container:AddChildToButtonContainer(button.widget) end)
-    end
-    if not added then
-        log("main menu theater entry: could not add to MainButtonContainer")
-        return
-    end
-    te.menu, te.button = UI.addressOf(menu), button
-    ExecuteInGameThreadWithDelay(60, function()
-        UI.label(button, labelText)
-        pcall(function() button.widget:SetVisibility(0) end)
-        UI.syncMainMenuShaderLock(menu)
-    end)
-    UI.syncMainMenuShaderLock(menu)
-    log(labelText .. " added to the main menu")
+-- The main menu owns the panel. Input must also yield to screens that
+-- leave the underlying menu visible, such as a sign-in or exit prompt.
+function UI.cornerReady(menu)
+    if not alive(menu) or not menu:IsVisible() then return false end
+    local layout = menu:GetOuter():GetOuter()
+    if not UI.valid(layout) then return false end
+    local popups = layout.PopupsStack
+    if UI.valid(popups) and UI.valid(popups:GetActiveWidget()) then return false end
+    return UI.addressOf(layout.ContentStack:GetActiveWidget()) == UI.addressOf(menu)
 end
 
 UI.STYLE_DEFAULT_BTN = "/Game/UI/Shared/Styles/Buttons/BP_MetUI_Default_ButtonStyle.BP_MetUI_Default_ButtonStyle_C"
@@ -3426,6 +3376,8 @@ function UI.syncMainMenuShaderLock(menu)
     menu = menu or liveMainMenu()
     if not UI.valid(menu) then return end
     local compiling = UI.shadersCompiling()
+    local ok, err = pcall(UI.corner.sync, menu, compiling)
+    if not ok then log("corner menu: " .. tostring(err)) end
     local wantStyle = StaticFindObject(compiling and UI.STYLE_DISABLED_BTN or UI.STYLE_DEFAULT_BTN)
     if not UI.valid(wantStyle) then
         local okFallback, fallback = pcall(function()
@@ -3441,12 +3393,6 @@ function UI.syncMainMenuShaderLock(menu)
         UI.applyShaderLockStyle(entry.button.widget, wantStyle)
     end
     pcall(function() UI.applyShaderLockStyle(menu.MultiplayerButton, wantStyle) end)
-    UI.splitMenu.style(wantStyle)
-    if Pick.theater and Pick.theater.entry and Pick.theater.entry.button
-        and UI.valid(Pick.theater.entry.button.widget) then
-        UI.applyShaderLockStyle(Pick.theater.entry.button.widget, wantStyle)
-        setShown(Pick.theater.entry.button.widget, not UI.split.active())
-    end
 end
 
 -------------------------------------------------------------------------------
@@ -5208,15 +5154,15 @@ local function watchMainMenu()
                 end
                 UI.shaderLockHooked = hooked
             end
-            if not Pick.theater.menuHook then
-                Pick.theater.menuHook = pcall(function()
+            if not menuHook then
+                menuHook = pcall(function()
                     RegisterHook(MAIN_MENU .. ":BP_OnActivated", function()
                         ExecuteInGameThreadWithDelay(60, function()
                             pcall(hostPostGame)
-                            if not nativeEntry(liveMainMenu()) then injectMainMenu() end
-                            Pick.theater.injectMainMenu()
-                            UI.splitMenu.inject(liveMainMenu())
-                            UI.syncMainMenuShaderLock(liveMainMenu())
+                            local current = liveMainMenu()
+                            if not UI.valid(current) then return end
+                            if not nativeEntry(current) then injectMainMenu() end
+                            UI.syncMainMenuShaderLock(current)
                         end)
                     end)
                 end)
@@ -5226,23 +5172,9 @@ local function watchMainMenu()
                     nativeSeen = UI.addressOf(menu)
                     log("MULTIPLAYER is on the main menu (its own button)")
                 end
-                Pick.theater.injectMainMenu(menu)
-                UI.splitMenu.inject(menu)
-                UI.syncMainMenuShaderLock(menu)
-                return
-            end
-            if not menuHook then
-                menuHook = pcall(function()
-                    RegisterHook(MAIN_MENU .. ":BP_OnActivated", function()
-                        ExecuteInGameThreadWithDelay(60, injectMainMenu)
-                    end)
-                end)
-            end
-            if entry.menu ~= UI.addressOf(menu) or not (entry.button and UI.valid(entry.button.widget)) then
+            elseif entry.menu ~= UI.addressOf(menu) or not (entry.button and UI.valid(entry.button.widget)) then
                 injectMainMenu()
             end
-            Pick.theater.injectMainMenu(menu)
-            UI.splitMenu.inject(menu)
             UI.syncMainMenuShaderLock(menu)
         end)
         if not ok then log("main menu watch: " .. tostring(err)) end
@@ -5933,11 +5865,23 @@ local AUTO = {
 local function initialize()
     UI.init(MOD_DIR)
     UI.splitMenu = dofile(MOD_DIR .. "\\Scripts\\split_menu.lua")(UI, UI.split, {
-        inFrontend = inFrontend, mainMenu = liveMainMenu, alive = alive, lobby = function() return Lobby end,
+        accept = Games.splitAccept,
+        inFrontend = inFrontend, alive = alive, lobby = function() return Lobby end,
+        mainReady = function() return UI.cornerReady(liveMainMenu()) end,
+        mainChanged = function(why) UI.corner.changed(why) end,
         openLobby = openLobby, refreshLobby = refreshLobby, invite = openFriends, hideInvites = SquadPanel.hideInvites,
         cardOpen = function() return Pick.playerCard and Pick.playerCard.isOpen() end,
         note = function(text) if alive(Lobby) then setText(Lobby.Status, text) end end,
     })
+    UI.corner = dofile(MOD_DIR .. "\\Scripts\\corner_menu.lua").new(UI,
+        dofile(MOD_DIR .. "\\Scripts\\corner_view.lua"), dofile(MOD_DIR .. "\\Scripts\\menu_api.lua"), {
+            ready = UI.cornerReady, back = Games.menuBack,
+            theater = Pick.theater.open, theaterAvailable = Pick.theater.availableFn,
+            multiplayer = function(menu)
+                if nativeEntry(menu) then return menu.MultiplayerButton end
+                if entry.menu == UI.addressOf(menu) and entry.button then return entry.button.widget end
+            end,
+        })
     -- First: the main menu pushes the lobby without us, and if anything
     -- below fails, a lobby nobody watches for shows with dead buttons.
     watchNewLobbies()

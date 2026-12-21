@@ -2,6 +2,9 @@
 
 Start with a question. To find out why six enemies survived a wave, trace the [AI director](firefight_ai.md). To find out why four victims produced one medal, trace [incidents and the HUD](firefight_hud.md). To try the same ideas in a MJOLNIR match, turn on the [personal AI feed](firefight_feed.md).
 
+To play together on one PC, follow the [two-player split-screen guide](split_screen.md).
+Local Firefight uses **Create Match → Settings → Serverless**.
+
 [Explore the wave planner and data tables](/docs/firefight) · [Review a recorded match](firefight_match_review.md) · [Download the data](#reference-tables) · [Repeat the checks](#repeat-the-checks)
 
 ## What the evidence covers

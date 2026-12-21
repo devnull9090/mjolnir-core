@@ -126,7 +126,7 @@ static const unsigned char REGISTRATION[] = {
 
 static void test_table_offsets(void) {
     long encoder = 0, global = 0;
-    CHECK(sizeof REGISTRATION >= TEAMS_PROPS_PATTERN);
+    _Static_assert(sizeof REGISTRATION >= TEAMS_PROPS_PATTERN, "team registration fixture is too short");
     CHECK(teams_table_offsets(REGISTRATION, sizeof REGISTRATION, &encoder, &global) == 1);
     CHECK(REGISTRATION_AT + encoder == 0x5365d0L);
     CHECK(REGISTRATION_AT + global == 0x2c3cec0L);
@@ -143,6 +143,17 @@ static void test_table_offsets(void) {
 }
 
 int main(void) {
+    /* Survival advertises teams even in a fresh process. A previous team
+       match leaves the lobby override set until the next classic start. */
+    CHECK(!teams_competitive(4, -1, 1));
+    CHECK(!teams_competitive(4, 1, 1));
+    CHECK(!teams_competitive(4, 0, 1));
+    CHECK(teams_competitive(2, 1, 6));
+    CHECK(!teams_competitive(2, 0, 6));
+    CHECK(teams_competitive(3, 1, 6));
+    CHECK(!teams_competitive(3, 0, 1));
+    CHECK(teams_competitive(3, -1, 1));
+    CHECK(!teams_competitive(3, -1, 6));
     test_nobody_chose();
     test_joiner_asks_for_the_hosts_team();
     test_choices_kept_rest_balanced();

@@ -106,6 +106,25 @@ local function native(name)
     return ok
 end
 
+--- The viewport setting covers menus. Gameplay has its own per-seat input.
+function Games.splitPad(on)
+    local fn = export("mjolnir_split_pad")
+    if not fn then return false, "update the Lobby native module" end
+    local ok, active, why = pcall(fn, on)
+    if not ok then return false, tostring(active) end
+    return active == true, why
+end
+
+function Games.splitAccept(keyboard)
+    local fn = export("mjolnir_split_accept")
+    if fn then return fn(keyboard) end
+end
+
+function Games.menuBack(keyboard)
+    local fn = export("mjolnir_menu_back")
+    if fn then return fn(keyboard) end
+end
+
 --- Whether a world joined under way is held: mjolnir_jip_held, or
 --- native\jip_held.txt from an older DLL (opening it each second waited on
 --- Windows Defender's scan).
