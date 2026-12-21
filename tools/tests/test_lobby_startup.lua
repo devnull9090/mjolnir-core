@@ -56,6 +56,7 @@ local modules = {
     settings = { variantLine = function() return "" end, registerModes = function() end },
     net = { on = function() end, toClients = function() calls[#calls+1] = "starting message" end },
     json = { encode = function() return "{}" end },
+    map_progress = dofile("mods/MJOLNIRLobby/Scripts/map_progress.lua"),
     -- Armed at module load; its own test is test_title_skip.lua.
     title = { start = function(env) calls[#calls+1] = "title:" .. tostring(env.settingsPath) end },
 }

@@ -120,6 +120,7 @@ local modules = {
     class_lifetime = { new = function() return function(_, cls) return cls end end },
     gametype = { new = function() return permissive() end },
     team_picker = dofile("mods/MJOLNIRLobby/Scripts/team_picker.lua"),
+    map_progress = dofile("mods/MJOLNIRLobby/Scripts/map_progress.lua"),
 }
 
 local function contents(path)
@@ -933,5 +934,72 @@ do
     eq(vote.chosen, 2); eq(#sent, 0)
     UI.split.active = previous
     reset()
+end
+-- A downloading guest → host roster → second guest. Drive the actual
+-- mapstate/lobby handlers, including an older peer in each direction.
+do
+    reset()
+    host, worldName = false, "Frontend"
+    local sample
+    Net.toHost = function(verb, ...)
+        eq(verb, "mapstate")
+        sample = { ... }
+    end
+    Live.report("BGL", "download", 64.7, 38)
+    eq(sample[3], "64")
+    eq(sample[4], 38)
+    Live.report("BGL", "download", 65, 37)
+    eq(sample[3], "64", "rate limited")
+    host = true
+    handlers.mapstate(sample, "Player One")
+    handlers.mapstate({ "BGL", "download", "30" }, "Old Player")
+    handlers.mapstate({ "BGL", "unknown", "90" }, "Player One")
+    eq(Live.waitingOn("BGL"), 2)
+    local draw = upvalue(handlers.lobby, "drawLobby")
+    local game, pick = upvalue(draw, "Game"), upvalue(draw, "Pick")
+    local broadcast = upvalue(upvalue(initialize, "watchMainMenu"), "broadcastLobby")
+    game.map, game.mode = { code = "BGL", title = "Blood Gulch" }, { id = "slayer" }
+    setUpvalue(draw, "Lobby", fakeLobby)
+    setUpvalue(draw, "rosterPlayers", function()
+        return { { name = "devnull" }, { name = "Player One" }, { name = "Old Player" } }
+    end)
+    modules.settings.changes = function() return {} end
+    modules.settings.describe = modules.settings.changes
+    UI.navigation, UI.polish = false, permissive()
+    local slots
+    pick.playerCard = { setRoster = function(rows) slots = rows end }
+    draw()
+    eq(slots["FFA:1"].download.pct, 64)
+    eq(slots["FFA:1"].download.eta, 38)
+    eq(slots["FFA:2"].download.pct, 30)
+    eq(slots["FFA:2"].download.eta, nil)
+    eq(lobbyStatus:find("64%", 1, true), nil, "no misleading overall percent for two downloads")
+    broadcast()
+    local fields = sent[#sent]
+    eq(table.remove(fields, 1), "lobby")
+    has(fields[8], "Player%20One:BGL:download:64:38")
+    host = false
+    Live.peers = {}
+    handlers.lobby(fields)
+    eq(slots["FFA:1"].download.eta, 38, "second guest sees the progress")
+    fields[8] = nil
+    handlers.lobby(fields)
+    eq(slots["FFA:1"].download, nil, "legacy host clears old display")
+    Live.report("BGL", "download", 100)
+    eq(sample[3], "100", "completion does not wait for the next second")
+    host = true
+    handlers.mapstate(sample, "Player One")
+    eq(Live.waitingOn("BGL"), 2, "100% still needs installation")
+    handlers.mapstate({ "BGL", "ready" }, "Player One")
+    handlers.mapstate({ "BGL", "error" }, "Old Player")
+    eq(Live.waitingOn("BGL"), 0)
+    draw()
+    broadcast()
+    eq(sent[#sent][9], nil, "idle lobby omits the extension")
+    eq(slots["FFA:1"].download, nil)
+    local dialog = upvalue(Live.refreshEstimate, "Dl")
+    dialog.event = { stage = "download", percent = 45, eta = 12, at = os.time() - 6 }
+    Live.refreshEstimate()
+    eq(dialog.event.eta, nil, "no old ETA in a silent download dialog")
 end
 print("Lobby after a match: " .. checks .. " checks passed")

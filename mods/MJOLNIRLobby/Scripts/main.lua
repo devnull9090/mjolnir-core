@@ -759,6 +759,8 @@ end
 -- lobby and vote messages give it (MapLive.follow).
 -- hostRelease: code -> { id, version } of the release the host runs.
 local Live = { states = {}, prompted = {}, hostIndex = {}, hostRelease = {}, DOWNLOAD_WAIT = 180 }
+Live.progress = dofile(MOD_DIR .. "\\Scripts\\map_progress.lua")
+Live.peers = {}
 do
 local DL_CLASS = UI_ROOT .. "WBP_MJOLNIRMapDownload.WBP_MJOLNIRMapDownload_C"
 local TRACK = 1000                -- the progress bar's width: the column's (build_mjolnir_ui.py)
@@ -851,14 +853,17 @@ function Live.metaLine(code)
 end
 
 --- Tell the host how this PC's copy of `code` stands: "prompt" (asked),
---- "download" (with a percentage), "ready", "declined" or "error".
+--- "start", "download" (with optional percent and ETA), "installing",
+--- "ready", "declined" or "error".
 local lastReport = {}
-function Live.report(code, stage, pct)
+function Live.report(code, stage, pct, eta)
     if Net.isHost() then return end
     local key = code .. stage
-    if stage == "download" and lastReport.key == key and os.clock() - (lastReport.at or 0) < 1 then return end
-    lastReport.key, lastReport.at = key, os.clock()
-    pcall(Net.toHost, "mapstate", code, stage, pct and tostring(math.floor(pct)) or "")
+    local complete = pct == 100
+    if stage == "download" and lastReport.key == key and lastReport.complete == complete
+        and os.clock() - lastReport.at < 1 then return end
+    lastReport.key, lastReport.at, lastReport.complete = key, os.clock(), complete
+    pcall(Net.toHost, "mapstate", code, stage, pct and tostring(math.floor(pct)) or "", eta)
 end
 
 --- The host: fireteam members still deciding on, or downloading, `code`:
@@ -992,7 +997,8 @@ end
 
 Net.on("mapstate", function(f, sender)
     if not Net.isHost() then return end
-    Live.states[sender or "?"] = { code = f[1], stage = f[2], pct = tonumber(f[3] or ""), at = os.time() }
+    local state = Live.progress.report(f[1], f[2], f[3], f[4], os.time())
+    if state and sender then Live.states[sender] = state end
 end)
 
 -- Which maps each fireteam member has, so the post-game vote offers only
@@ -1071,11 +1077,6 @@ function Live.modsToRemove(players, now)
     return out
 end
 
-local function percent(event)
-    if not (event and event.received and event.total and event.total > 0) then return nil end
-    return math.min(100, event.received * 100 / event.total)
-end
-
 local function draw()
     local s, code = Dl.screen, Dl.code
     if Dl.fallback then
@@ -1121,15 +1122,15 @@ local function draw()
     setText(s.MapDescription, m and (m.summary or "") or (stage == "error" and "" or "Looking the map up on mjolnircore.com..."))
 
     setShown(s.Progress, e ~= nil and stage ~= "error")
-    local pct = percent(e)
+    local pct = e and e.percent
     local fill = (stage == "ready" or stage == "installing") and 1 or (pct and pct / 100) or 0
     pcall(function() s.ProgressFillSize:SetWidthOverride(math.max(1, math.floor(TRACK * fill))) end)
     local line = ""
     if stage == "start" then
         line = "Starting the download..."
     elseif stage == "download" then
-        line = string.format("%s OF %s   /   %d%%", MapLive.size(e.received), e.total and MapLive.size(e.total) or "?",
-            math.floor(pct or 0))
+        line = pct and string.format("%s OF %s   /   %d%%", MapLive.size(e.received), MapLive.size(e.total),
+            math.floor(pct)) .. Live.progress.remaining(e.eta) or (MapLive.size(e.received) .. " DOWNLOADED")
     elseif stage == "installing" then
         line = "Checking and loading the map..."
     elseif stage == "ready" then
@@ -1157,6 +1158,16 @@ local function draw()
     Live.showCover(s, code)
 end
 
+-- The launcher file stops changing during a stall. Drop the estimate on
+-- the open dialog too, without sending a new progress report to the host.
+function Live.refreshEstimate()
+    local e = Dl.event
+    if e and e.eta and os.time() - e.at >= Live.progress.STALE_AFTER then
+        e.eta = nil
+        draw()
+    end
+end
+
 local function close()
     if alive(Dl.screen) then pcall(function() Dl.screen:DeactivateWidget() end) end
     Dl.screen = nil
@@ -1165,7 +1176,7 @@ end
 local function onInstallEvent(code, event)
     -- In place where the host has it before the host hears it is ready.
     if event.stage == "ready" and Live.hostIndex[code] then MapLive.follow(code, Live.hostIndex[code]) end
-    Live.report(code, event.stage, percent(event))
+    Live.report(code, event.stage, event.percent, event.eta)
     if Dl.code ~= code then return end
     Dl.event = event
     draw()
@@ -1245,7 +1256,7 @@ function Live.prompt(code, opts)
     if current and current.code == code then
         MapLive.install(code, function(event) onInstallEvent(code, event) end, opts.release)
     end
-    Live.report(code, Dl.event and Dl.event.stage or "prompt")
+    Live.report(code, Dl.event and Dl.event.stage or "prompt", Dl.event and Dl.event.percent, Dl.event and Dl.event.eta)
     if loadClass(DL_CLASS) and hook() then
         Dl.screen = pushScreen(DL_CLASS)
     end
@@ -1596,7 +1607,7 @@ local function drawLobby()
     if host and map then waiting, pct = Live.waitingOn(map.code) end
     if waiting > 0 then
         status = string.format("WAITING FOR %d PLAYER%s TO DOWNLOAD %s%s", waiting, waiting == 1 and "" or "S",
-            titleOf(map), pct and string.format(" (%d%%)", pct) or "")
+            titleOf(map), waiting == 1 and pct and string.format(" (%d%%)", pct) or "")
     end
     if status ~= "" and status ~= listingStatus then setText(Lobby.Status, status) end
     -- A line that no longer holds gives way to the lobby's resting line. A
@@ -1614,6 +1625,9 @@ local function drawLobby()
     end)
     local mine = okMine and mineName or nil
     if UI.teams then UI.teams.apply(mine, not split and UI.teams.active(host)) end
+    local downloads = Live.progress.rows(roster, mine, MapLive.current(), host and Live.states or Live.peers,
+        map and map.code, os.time())
+    Live.transfers = host and Live.progress.encode(downloads, Live.names) or nil
     local cardSlots = {}
     for _, group in ipairs({ "FFA", "Red", "Blue", "Unassigned" }) do
         local members = {}
@@ -1652,6 +1666,7 @@ local function drawLobby()
                     guest = member.guest,
                     isLocal = member.isLocal,
                     isHost = member.isHost,
+                    download = not member.guest and downloads[member.rawName] or nil,
                 }
             end
             setText(Lobby[group .. "Player" .. i], member and UI.playerText.display(member.name) or "")
@@ -3276,6 +3291,7 @@ end
 
 --- Keep the lobby's player list current while it is up.
 local function refreshLobby()
+    Live.refreshEstimate()
     if alive(Lobby) then drawLobby() end
 end
 
@@ -4873,6 +4889,7 @@ end
 
 Net.on("lobby", function(f)
     if Net.isHost() or not inFrontend() then return end
+    Live.peers = Live.progress.decode(f[8], Live.names, os.time())
     local map = mapByCode(f[1]) or { code = f[1], title = f[1], missing = true,
         description = "This map is not installed on this PC." }
     -- Fields 5 and 6: the hub release of the map the host runs, and its
@@ -4954,10 +4971,11 @@ local function broadcastLobby()
     -- The fifth and sixth: the hub release of the map, and its version, which
     -- a client with another release updates to (Live.offerHostMap).
     -- The seventh: who is on which team (team_picker.lua, #516).
+    -- Optional eighth: current map transfers for the roster. Omit when idle.
     local index = MapLive.register(Game.map.code) and MapLive.place(Game.map.code)
     local release = MapLive.release(Game.map.code) or {}
     Net.toClients("lobby", Game.map.code, Game.mode.id, Settings.variantLine(), index or "", release.id or "",
-        release.version or "", UI.teams and UI.teams.encoded() or "")
+        release.version or "", UI.teams and UI.teams.encoded() or "", Live.transfers)
 end
 
 --- Hand this machine's lobby team to the native half (team_picker.lua): its own
@@ -5277,6 +5295,7 @@ UI.teams = (function(ok, m)
         log("team_picker.lua did not load: " .. tostring(m))
         return nil
     end
+    Live.names = m
     return m.new({
         log = log,
         want = function(team)
@@ -5295,6 +5314,7 @@ Pick.playerCard = UI.guarded((function(ok, m)
     if not ok then log("player_card.lua did not load: " .. tostring(m)) end
     return ok and type(m) == "table" and m.new and m.new({
         playerText = UI.playerText,
+        progress = Live.progress,
         valid = UI.valid,
         alive = alive,
         log = log,
