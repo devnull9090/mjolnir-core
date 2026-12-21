@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, BookOpen, ExternalLink } from "lucide-react";
 import { getGuide, getGuides } from "@/lib/docs";
 import { Markdown } from "../../_components/Markdown";
+import { ControllerReference } from "../ControllerReference";
 import { SignalWorkshop } from "../SignalWorkshop";
 
 const SIGNAL = "signal-workshop";
@@ -84,6 +85,7 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
 
       <article className="py-9">
         {slug === SIGNAL && <SignalWorkshop base={RECORDINGS} />}
+        {slug === "controller-support" && <ControllerReference />}
         <Markdown source="docs">{guide.body}</Markdown>
       </article>
 

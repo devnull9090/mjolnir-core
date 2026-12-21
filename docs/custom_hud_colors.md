@@ -120,9 +120,14 @@ Changes save to `<game_binaries>/ue4ss/mjolnir-settings/MJOLNIRHudColor.json` (o
 
 ### Live controls
 
+With MJOLNIRHudColor 0.1.2 and Lobby 0.50.0, choose **Pause → MJOLNIR
+Tools → Next HUD Color** during a custom match. This works with a
+[controller](controller_support.md) and while editing in Forge, where
+**F5 saves the layout**.
+
 | Control | What it does |
 |---|---|
-| `F5` | Cycle built-in presets (`amber` → `emerald` → `crimson` → `violet` → `white` → `default`) when enabled in Settings |
+| `F5` | Outside Forge, cycle built-in presets (`amber` → `emerald` → `crimson` → `violet` → `white` → `default`) when enabled in Settings |
 | `mjolnir_hud_color <preset>` | Switch to a named preset in the `~` console (e.g. `mjolnir_hud_color emerald`) |
 | `mjolnir_hud_color #RRGGBB` | Derive a full 6-shade theme live from any hex color (e.g. `mjolnir_hud_color #FF6600`) |
 | `mjolnir_hud_color default` | Restore the exact original shipped cyan values without restarting |

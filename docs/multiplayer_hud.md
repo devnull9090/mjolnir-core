@@ -98,7 +98,7 @@ Hold **View** and press **D-pad Left** for all chat or **D-pad Right**
 for team chat. Move around the on-screen keyboard with the left stick or
 D-pad. **A** types, **X** erases, **Y** adds a space, **LS** switches
 case, **LB** completes a command or name, **RB** sends and **B** cancels.
-See the [controls guide](controller_audit.md) for map and mixer shortcuts.
+See the [controls guide](controller_support.md) for map and mixer shortcuts.
 
 **T** or **Home** opens all chat. **Y** opens team chat. Free-for-all
 matches always use all chat. **Tab** completes, **Enter** sends and **Esc**

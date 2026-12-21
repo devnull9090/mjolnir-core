@@ -92,7 +92,7 @@ Use the D-pad, left stick or arrow keys to move focus. **A** or **Enter**
 selects and **B** or **Esc** goes back. **LB/RB** or **Page Up/Down**
 jumps between sections. Use **X** or **F1** on a roster player to open
 their card. Press **Y** to type a search, join code or report with the
-[on-screen keyboard](controller_audit.md#typing-on-a-controller). **RB**
+[on-screen keyboard](controller_support.md#typing-on-a-controller). **RB**
 keeps the text and **B** restores the original. Mouse clicks and physical
 typing still use the existing widgets.
 

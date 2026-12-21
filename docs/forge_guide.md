@@ -3,7 +3,7 @@
 Build a raised courtyard, walk through it as a Spartan, then add the details
 that make it a playable space: cover, spawns, doors and a route back up.
 MJOLNIR exposes the game's native Forge editor and adds modular construction
-packs, a palette and keyboard controls.
+packs, a palette and [keyboard and controller support](controller_support.md).
 
 This guide uses **Foundry Wide 0.2** and MJOLNIRForge's placement controls.
 Forge editing is host-only. Use the matching maps and runtime together;
@@ -34,25 +34,34 @@ vehicle kit.
 A map must include a pack's pieces in its baked palette. Installing another
 pack does not automatically add its pieces to every map.
 
-Press **B** to become the Monitor. Use your normal movement and mouse controls
-to look around. The target card beside the cursor names the object you are
+Press **D-pad Up** on a controller or **B** on a keyboard to become the
+Monitor. Use the sticks or your normal movement and mouse controls to
+look around. The target card beside the cursor names the object you are
 aiming at or holding; the palette appears on the right.
 
 ## Learn the small set of building controls
 
-| Action | Key |
-| --- | --- |
-| Switch Monitor / Spartan | **B** |
-| Choose palette category / item | **Left / Right**, then **Up / Down** |
-| Place the selected piece | **Insert** |
-| Grab / drop the targeted piece | **V** |
-| Bring a held piece closer / move it farther | **Page Down / Page Up** |
-| Turn left / right around the vertical axis | **Comma / Period** |
-| Duplicate / delete the target | **N / Delete** |
-| Change target physics | **F3** |
-| Change position grid / rotation increment | **F4 / F10** |
-| Save / reload this map's saved layout | **F5 / F6** |
-| Restore the map's authored layout | **F2** twice |
+On the **Hybrid** controller preset, press **X** to open the Inspector
+and **Y** from there to open Create. **Y in the world deletes the held
+or targeted object.** It opens Create only if you have empty hands and
+aim at empty space. In **Reach Classic**, use **B** to open Create.
+See [both controller layouts](forge.md#xbox-controller-controls).
+
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Switch Monitor / Spartan | D-pad Up | B |
+| Choose category / item | In Create, LB / RB then Up / Down | Left / Right, then Up / Down |
+| Place the selected piece | A in Create | Insert |
+| Grab / drop the targeted piece | RT | V |
+| Bring a held piece closer / move it farther | LB / RB | Page Down / Page Up |
+| Turn left / right around the vertical axis | LT + right stick | Comma / Period |
+| Duplicate / delete the target | RB / Y | N / Delete |
+| Change target physics | LB when aiming | F3 |
+| Change position grid / rotation increment | D-pad Left / Right with empty hands | F4 / F10 |
+| Save / reload this map's saved layout | X → Tools → Save Layout / Load Saved Layout | F5 / F6 |
+| Restore the map's authored layout | X → Tools → Revert to Map's Own Layout, then confirm | F2 twice |
+
+![Forge on Crossline in an earlier keyboard build. Check the target card beside the reticle before pressing Y.](images/forge-controls-crossline.png)
 
 Start with **F4: 0.5 m** and **F10: 90°**. These suit the rectangular kit.
 The position grid aligns an object's origin when it is placed or dropped;

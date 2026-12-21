@@ -109,7 +109,7 @@ mjolnir-core/
 A map pack from the hub plays through four of these: MJOLNIRCore, MJOLNIRLevelLoader, MJOLNIRLobby
 and MJOLNIRHud, which the launcher installs with it.
 
-See the [keyboard, mouse and controller guide](docs/controller_audit.md) for
+See the [keyboard, mouse and controller guide](docs/controller_support.md) for
 the full HUD, menu and camera controls. In a match, hold **View** for standings
 and D-pad shortcuts. **Pause → MJOLNIR Tools** lists the available local tools.
 
