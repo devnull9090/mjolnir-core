@@ -1,0 +1,10 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.5",
+  "Description": "Signal | Original sample sequences for a local MJOLNIR playback experiment",
+  "Plugins": [
+    { "Name": "SequencerScripting", "Enabled": true },
+    { "Name": "PythonScriptPlugin", "Enabled": true },
+    { "Name": "EditorScriptingUtilities", "Enabled": true }
+  ]
+}
