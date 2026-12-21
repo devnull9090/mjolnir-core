@@ -4,6 +4,10 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, BookOpen, ExternalLink } from "lucide-react";
 import { getGuide, getGuides } from "@/lib/docs";
 import { Markdown } from "../../_components/Markdown";
+import { SignalWorkshop } from "../SignalWorkshop";
+
+const SIGNAL = "signal-workshop";
+const RECORDINGS = "https://releases.mjolnircore.com/workshops/signal/1.0.0";
 
 /**
  * Do not set `dynamicParams = false` here. OpenNext runs with a dummy
@@ -24,9 +28,23 @@ export async function generateMetadata({
   const { slug } = await params;
   const guide = getGuide(slug);
   if (!guide) return { title: "Guide | MJOLNIR Docs" };
-  return {
+  const base = {
     title: `${guide.title} | MJOLNIR Guides`,
     description: guide.summary.slice(0, 200),
+  };
+  if (slug !== SIGNAL) return base;
+  const url = `https://mjolnircore.com/docs/guides/${slug}`;
+  const image = {
+    url: `${RECORDINGS}/reel.jpg`,
+    width: 1920,
+    height: 940,
+    alt: "Signal in Unreal Sequencer and the equipped player in a live match, side by side",
+  };
+  return {
+    ...base,
+    alternates: { canonical: url },
+    openGraph: { ...base, url, siteName: "MJOLNIR Core", type: "article", images: [image] },
+    twitter: { ...base, card: "summary_large_image", images: [image] },
   };
 }
 
@@ -65,6 +83,7 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
       </header>
 
       <article className="py-9">
+        {slug === SIGNAL && <SignalWorkshop base={RECORDINGS} />}
         <Markdown source="docs">{guide.body}</Markdown>
       </article>
 
