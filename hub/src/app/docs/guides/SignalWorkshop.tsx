@@ -1,7 +1,15 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Download, ExternalLink, Film } from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight, Download, ExternalLink, Film } from "lucide-react";
+
+const downloads = "https://releases.mjolnircore.com/workshops/signal/1.1.0";
+
+const installs = [
+  { path: "/mods/mjolnir-signal", title: "MJOLNIRSignal", label: "Script mod", detail: "Binds your Spartan and runs the objective." },
+  { path: "/mods/signal-scenes", title: "Signal Scenes", label: "Content mod", detail: "Adds both drone performances and cameras." },
+];
 
 const recordings = [
   {
@@ -41,24 +49,57 @@ export function SignalWorkshop({ base }: { base: string }) {
 
   return (
     <section aria-label="Signal downloads and recordings" className="mb-8">
+      <div className="mb-6 rounded-lg border border-border-bright bg-surface p-4 sm:p-5">
+        <h2 className="text-lg font-bold">Play with your Spartan</h2>
+        <p className="mt-1 text-sm leading-6 text-silver">
+          Get both mods in the <Link className="font-semibold text-gold hover:underline" href="/download">MJOLNIR Launcher</Link>.
+          No Unreal installation needed.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {installs.map(({ path, title, label, detail }, index) => (
+            <Link key={path} href={path}
+              className="rounded-md border border-border-bright bg-surface-raised p-3 hover:border-gold focus-visible:outline-2 focus-visible:outline-gold">
+              <span className="block font-mono text-xs uppercase tracking-wider text-silver">0{index + 1} / {label}</span>
+              <span className="mt-1 flex items-center justify-between gap-2 font-bold text-gold">
+                {title} <ArrowUpRight aria-hidden className="size-4 shrink-0" />
+              </span>
+              <span className="mt-1 block text-sm leading-5 text-silver">{detail}</span>
+            </Link>
+          ))}
+        </div>
+        <p className="mt-4 text-sm leading-6 text-silver">
+          Enable FlyCam 1.4+ and Lobby. Host private Slayer alone on Blood Gulch.
+          On foot, press <strong className="text-gold">Ctrl+F10</strong> or <strong className="text-gold">Shift+F10</strong>.
+          Walk up to the drone to finish.
+        </p>
+      </div>
+      <h2 className="mb-3 text-lg font-bold">Edit the shots</h2>
       <div className="flex flex-col gap-3 text-sm font-bold sm:flex-row sm:flex-wrap">
-        <a href={`${base}/SignalStudio-UE55.zip`}
+        <a href={`${downloads}/SignalStudio-UE55.zip`}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-gold px-4 py-3 text-background hover:bg-yellow-300">
           <Download aria-hidden className="size-4 shrink-0" />
           UE 5.5 project <span className="text-xs font-medium">4.8 MiB</span>
         </a>
-        <a href={`${base}/Signal-Workshop-UE55.zip`}
+        <a href={`${downloads}/Signal-Workshop-UE55.zip`}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border-bright bg-surface-raised px-4 py-3 hover:border-gold">
           <Download aria-hidden className="size-4 shrink-0" />
           Offline workshop <span className="text-xs font-medium text-silver">63 MiB</span>
         </a>
       </div>
       <p className="mt-3 text-sm leading-6 text-silver">
-        Both downloads include the editable Sequencer project. The offline kit adds the guide and both videos.
-        The in-game prototype appears in the recordings only.
+        The offline workshop includes the project, videos and export commands.
+        For a local build, get the{" "}
+        <a href="https://github.com/devnull9090/mjolnir-core/tree/main/examples/director"
+          className="font-semibold text-gold hover:underline">Studio tools</a>.
       </p>
 
-      <div className="mt-6 overflow-hidden rounded-lg border border-border-bright bg-surface">
+      <nav aria-label="Workshop steps" className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold text-gold">
+        <a href="#play-it-first" className="py-2 hover:underline">Play instructions</a>
+        <a href="#make-one-camera-edit" className="py-2 hover:underline">Camera edit</a>
+        <a href="#export-a-shot-and-play-it" className="py-2 hover:underline">Export and install</a>
+        <a href="#troubleshooting" className="py-2 hover:underline">Troubleshooting</a>
+      </nav>
+      <div className="mt-4 overflow-hidden rounded-lg border border-border-bright bg-surface">
         <div role="group" aria-label="Recording" className="grid grid-cols-2">
           {recordings.map((item, index) => (
             <button key={item.id} type="button" aria-pressed={index === selected}
