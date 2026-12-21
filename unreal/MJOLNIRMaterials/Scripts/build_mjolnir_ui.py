@@ -159,12 +159,13 @@ def shadowed(block):
     block.set_shadow_color_and_opacity(unreal.LinearColor(0.0, 0.0, 0.0, 0.85))
 
 
-def watermark(bp, y_offset=-10.0):
-    """`Watermark`, the build line at the bottom centre of every MJOLNIR
-    screen and of the HUD (mod versions and the game build, filled from
-    Lua), so a screenshot or a stream shows what was running."""
+def watermark(bp, menu=False):
+    """Keep the HUD centered. Menu controls own the left of the footer."""
     line = widget(bp, unreal.TextBlock, "Watermark", "Root")
-    place(line, (0.5, 1.0), (0.5, 1.0), (0.0, y_offset))
+    if menu:
+        place(line, (0.94, 1.0), (1.0, 1.0), (0.0, -23.0))
+    else:
+        place(line, (0.5, 1.0), (0.5, 1.0), (0.0, -10.0))
     text_style(line, "MJOLNIR MULTIPLAYER", 14, (0.62, 0.74, 0.82, 0.65))
     line.set_editor_property("justification", unreal.TextJustify.CENTER)
     shadowed(line)
@@ -877,7 +878,7 @@ def footer(bp, hints=()):
         text_style(act, action, 16, WHITE)
         act.get_editor_property("slot").set_padding(unreal.Margin(10, 0, 0, 0))
         middle(act)
-    watermark(bp, y_offset=-23.0)
+    watermark(bp, menu=True)
     return status
 
 
@@ -3803,7 +3804,7 @@ def build_theater_browser():
 
     # Top filter & search bar across the full content width.
     bar_wrap = sized(bp, "TopBarSize", "Root", width=2252)
-    place(bar_wrap, (0.06, 0.202), (0.0, 0.0))
+    place(bar_wrap, (0.06, 0.217), (0.0, 0.0))
     bar = widget(bp, unreal.HorizontalBox, "TopBar", bar_wrap.get_name())
 
     for key, label in (

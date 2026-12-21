@@ -624,6 +624,52 @@ function M.new(deps)
         end
     end
 
+    -- Keep shipped UI packages in step with build_mjolnir_ui.py. Use absolute
+    -- canvas slots so re-opening a screen never shifts it a second time.
+    function self.layout(screen, kind)
+        if not kind or not valid(screen) then return end
+        pcall(function()
+            local slot = screen.Watermark.Slot
+            slot:SetAnchors({ Minimum = { X = .94, Y = 1 }, Maximum = { X = .94, Y = 1 } })
+            slot:SetAlignment({ X = 1, Y = 1 })
+            slot:SetPosition({ X = 0, Y = -23 })
+        end)
+        if kind == "theater" then
+            pcall(function()
+                local slot = screen.TopBarSize.Slot
+                slot:SetAnchors({ Minimum = { X = .06, Y = .217 }, Maximum = { X = .06, Y = .217 } })
+                slot:SetPosition({ X = 0, Y = 0 })
+            end)
+        end
+    end
+
+    -- The center tiles and the old left-hand shortcuts dispatch the same
+    -- actions. Keep a shortcut only if its tile is absent on this package.
+    function self.lobbyChoices(screen, host, settings)
+        local function choice(key, button, allowed)
+            local ok, usable = pcall(function()
+                local tile = screen[key]
+                if not valid(tile) then return false end
+                tile:SetVisibility(allowed and 0 or 3)
+                return tile:GetIsEnabled()
+            end)
+            local available = ok and usable
+            pcall(function() screen[button]:SetVisibility(allowed and not available and 0 or 1) end)
+        end
+        choice("MapTile", "ChangeMap", host)
+        choice("ModeTile", "GameType", host)
+        -- A pre-grid card can collapse when no rules differ from defaults.
+        -- Its left button must still provide a way into settings.
+        local grid = false
+        pcall(function() grid = valid(screen.RulesGrid) end)
+        if grid then
+            choice("RulesButton", "GameSettings", host and settings)
+        else
+            pcall(function() screen.GameSettings:SetVisibility(host and settings and 0 or 1) end)
+            pcall(function() screen.RulesButton:SetVisibility(host and settings and 0 or 3) end)
+        end
+    end
+
     --- Clip SCREEN_CLIPS' text blocks to their own bounds, so their ellipsis
     --- works (once, when the screen is adopted).
     function self.applyClips(screen, kind)
@@ -951,6 +997,7 @@ function M.new(deps)
         end
         armBackSound()
         if again then return end
+        self.layout(screen, kind)
         self.applyFonts(screen, kind)
         self.applyClips(screen, kind)
         local played = self.sound("Open")
