@@ -10,6 +10,7 @@ on:
       # deploys even though no file under hub/ moved.
       - 'docs/**'
       - 'defs/hce/tag-definitions.json'
+      - 'scripts/check-privacy.py'
       - '.github/workflows/deploy-hub.yml'
 
 # One deploy at a time. Two merges a minute apart ran two deploys, and the

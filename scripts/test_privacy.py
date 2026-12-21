@@ -49,6 +49,14 @@ class PublicationTests(unittest.TestCase):
             raw = b"\0" * (size - 5) + LOCAL.encode(encoding)
             self.assertEqual(inspect_bytes(raw, ""), "profile path")
 
+    def test_virtual_next_build_root_is_scoped_to_framework_chunks(self):
+        name = "assets/_next/static/chunks/dependency.js"
+        virtual = b'="/ROOT' + b'/node_modules/.pnpm/next@16/node_modules/next"'
+        self.assertIsNone(inspect_bytes(virtual, name, True))
+        self.assertEqual(inspect_bytes(virtual.lower(), name, True), "profile path")
+        self.assertEqual(inspect_bytes(virtual, "data.txt", True), "profile path")
+        self.assertEqual(inspect_bytes(virtual + LOCAL.encode(), name, True), "profile path")
+
     def test_unsupported_data_and_archived_paths_are_private(self):
         audit = Audit()
         log = io.StringIO()

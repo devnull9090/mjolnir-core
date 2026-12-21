@@ -79,7 +79,13 @@ def inspect_text(data, name="", artifact=False, art=False):
     if any(v in low for v in (b"users", b"home/", b"settings", b"root/", b"var/folders")):
         for match in PROFILE.finditer(data):
             profile = match[1].decode("utf8", errors="replace").strip()
-            if profile and profile not in FIXTURES.get(name, set()):
+            # Turbopack's virtual root for the bundled Next.js runtime. Keep
+            # matching real home directories elsewhere in the same chunk.
+            if (artifact and "/_next/static/chunks/" in "/" + name and name.endswith(".js")
+                    and match[0].endswith(b"/ROOT" + b"/node_modules")
+                    and data.startswith(b"/.pnpm/next@", match.end())):
+                continue
+            if profile and (artifact or profile not in FIXTURES.get(name, set())):
                 return "profile path"
     if b"\\\\" in data and UNC.search(data):
         return "network path"
@@ -239,7 +245,7 @@ class Audit:
         if depth > 5 or len(data) > LIMIT or self.total > MAX_EXPANDED or self.count > MAX_MEMBERS:
             raise ValueError("inspection limits")
         ext = Path(name).suffix.lower()
-        source = name if not artifact and depth == 0 else ""
+        source = name if depth == 0 else ""
         if ext == ".blend":
             data = scene(data)
             self.total += len(data)
