@@ -145,7 +145,7 @@ look immediately. While the **Create Browser** or **Forge Inspector** is open,
 gameplay input is captured safely so **D-Pad / Left Stick** navigates rows and
 values, **LB / RB** switches tabs/categories, **LT / RT** pages, **A** confirms
 or places, **X** goes from Browser to Inspector, **Y** opens Create from
-the Inspector and **B** closes. Use **View** for the [HUD shortcuts](controller_audit.md).
+the Inspector and **B** closes. Use **View** for the [HUD shortcuts](controller_support.md).
 Release buttons and triggers after a shortcut, reconnection or focus change
 before editing again. **F5** saves the layout in Forge. Use **Pause →
 MJOLNIR Tools → Next HUD Color** to cycle a color preset separately.
