@@ -71,7 +71,7 @@ def decode(m):
     return m[3] or bytes([int(m[1] or m[2], 16)])
 
 
-def inspect_text(data, name="", artifact=False, art=False):
+def inspect_text(data, name="", artifact=False, art=False, *, check_build=True):
     """Operate on bounded windows. Anchor private paths without confusing game asset namespaces."""
     low = data.lower()
     if any(t in low for t in TERMS):
@@ -95,7 +95,7 @@ def inspect_text(data, name="", artifact=False, art=False):
                               b"@proton", b"@outlook", b"desktop-", b"laptop-", b"s-1-5-21-", b"discord_id",
                               b"hub_admin_account")) and STAMPS.search(data):
         return "account metadata"
-    if artifact and BUILD.search(data):
+    if artifact and check_build and BUILD.search(data):
         return "build path"
     if art:
         for sep in (b":\\", b":/"):
@@ -116,9 +116,22 @@ def inspect_bytes(data, name, artifact=False, art=False):
     for start in range(0, len(data), WINDOW):
         part = data[max(0, start - 2048):start + WINDOW]
         buffers = (part, part.replace(b"\x00", b"")) if b"\x00" in part else (part,)
-        for buf in buffers:
+        for flattened, buf in enumerate(buffers):
             for depth in range(3):
                 reason = inspect_text(buf, name, artifact, art)
+                if flattened and reason == "build path":
+                    # NUL-delimited constants are independent strings. A selector
+                    # ending in a colon next to a Rust source location can look
+                    # like a drive letter after collapsing NULs. Verify paths in
+                    # the original UTF-16/32 code units, including unaligned ones.
+                    for width in (2, 4):
+                        for offset in range(width):
+                            units = part[offset::width]
+                            for _ in range(depth):
+                                units = EXT.sub(decode, units)
+                            if BUILD.search(units):
+                                return reason
+                    reason = inspect_text(buf, name, artifact, art, check_build=False)
                 if reason:
                     return reason
                 if depth == 2 or not any(mark in buf for mark in (b"\\u00", b"\\/\\/", b"%2f", b"%2F", b"%5c", b"%5C", b"%3A", b"%3a", b"%25")):

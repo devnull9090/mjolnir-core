@@ -34,6 +34,19 @@ class PublicationTests(unittest.TestCase):
                 with self.subTest(encoding=encoding, example=value):
                     self.assertIsNotNone(inspect_bytes(b"\0" + value.encode(encoding), "item"))
 
+    def test_distinguishes_adjacent_constants_from_wide_build_paths(self):
+        constants = b"setOpaque:\0/rustc/" + b"a" * 40 + b"/library/core/file.rs"
+        self.assertIsNone(inspect_bytes(constants, "cli", True))
+        for value in ("\\".join(("X:", "workspace", "project", "file")),
+                      "\\".join(("H:", "LocalProject", "src", "file.cpp"))):
+            for encoding in ("utf8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+                for sep in ("\\", "%255C"):
+                    with self.subTest(encoding=encoding, separator=sep):
+                        path = value.replace("\\", sep).encode(encoding)
+                        for pad in (b"", b"\0", b"\0\0", b"\0\0\0"):
+                            self.assertEqual(inspect_bytes(constants + pad + path, "cli", True),
+                                             "build path")
+
     def test_workshop_and_game_paths(self):
         for value in (b"/Game/_Prototyping/Users/Artist/example",
                       b'"RelativeFilename" : "../../../../SourceArt/Shot.fbx"',
