@@ -186,6 +186,19 @@ eq(screen.PageTimeline.visibility, 0); eq(screen.PageOverview.visibility, 1); eq
 view.choose(screen, 9)
 eq(screen.PageTimeline.visibility, 0, "a tab that is not there changes nothing")
 view.choose(screen, 0)
+-- Both players contribute to the named medal row in local play. Keep
+-- the per-seat labels and each player's individual podium counts.
+local pair = { split = true, players = {
+    { name = "Guest", score = 4, seat = "P2", medalCount = 3, medals = {
+        { name = "headshot_kill", count = 2 }, { name = "multikill_x2", count = 1 } } },
+    { name = "Host", score = 3, seat = "P1", you = true, medalCount = 1, medals = {
+        { name = "headshot_kill", count = 1 } } },
+} }
+view.draw(screen, pair)
+eq(screen.PodPlace0.text, "1ST   /   P2"); eq(screen.PodPlace1.text, "2ND   /   P1")
+eq(screen.MineKicker.text, "MEDALS   /   P1   1     P2   3")
+eq(screen.Mine0Cap.text, "DOUBLE KILL"); eq(screen.Mine1Count.text, "x3")
+eq(screen.PodMedal0_1Count.text, "x2"); eq(pair.players[1].medals[1].count, 2)
 view.draw(screen, { players = { { name = "One", score = "1", kills = "1", deaths = "1" } } })
 eq(screen.PodLine0.text, "1 KILL / 1 DEATH / 1.00 K/D")
 view.draw(screen, { players = { { name = "Bot", score = 14, kills = 14, deaths = 3 } } })

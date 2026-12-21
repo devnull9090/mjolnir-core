@@ -327,6 +327,7 @@ function Feed.draw(state, w, t, Icons)
             Feed.finishBadge(slot, image, Icons, e, t)
         end
         local x, y, alpha, flash = Feed.pose(e, t)
+        if state.scale then y = y * state.scale end
         local d = e.drawn
         if not d or math.abs(d.x - x) > 0.05 or math.abs(d.y - y) > 0.05 then
             call(edge, "SetRenderTranslation", { X = x, Y = y })

@@ -60,14 +60,18 @@ end
 --- return the previous world's controller, and FindAllOf walks every object
 --- in the game, ~20 ms on a converted map (200,000 objects, 2026-10-02).
 local Engine = nil
-function UI.playerController()
+function UI.localPlayers()
     if not valid(Engine) then
         Engine = FindFirstOf("GameEngine")
         if not valid(Engine) then return nil end
     end
-    local ok, pc = pcall(function()
-        return Engine.GameViewport.GameInstance.LocalPlayers[1].PlayerController
-    end)
+    local ok, players = pcall(function() return Engine.GameViewport.GameInstance.LocalPlayers end)
+    if ok then return players end
+end
+
+function UI.playerController()
+    local players = UI.localPlayers()
+    local ok, pc = pcall(function() return players[1].PlayerController end)
     if ok and valid(pc) then return pc end
     return nil
 end

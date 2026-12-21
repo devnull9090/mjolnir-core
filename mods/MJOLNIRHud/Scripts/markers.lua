@@ -10,8 +10,10 @@ local Markers = {}
 --- log(text), and Roster (Scripts/roster.lua's reader; optional).
 function Markers.new(deps)
     local self = {}
+    local bounds
+    deps.Hill.bounds = function(pc) return bounds and bounds[pc.Player.ControllerId] end
     deps.Hill.Waypoint, deps.Hill.log = deps.Waypoint, deps.log
-    if deps.FlagMark and deps.FlagMark.watchHud then deps.FlagMark.watchHud() end
+    if deps.FlagMark and deps.FlagMark.watchHud then deps.FlagMark.watchHud(deps.onHud) end
     function self.preload()
         if deps.OddballGrip then deps.OddballGrip.preload(deps.log) end
     end
@@ -31,15 +33,17 @@ function Markers.new(deps)
 
     -- A remote carrier's Unreal biped can stay at the pickup while their
     -- simulation unit moves. Match the whole handle, including its salt.
-    local function carrierByUnit(unit)
+    local function carrierByUnit(unit, user)
         local r = roster and roster.read()
         if not r then return end
         for index, seat in pairs(r.seats) do
             if seat.alive and seat.unit == unit then
-                return seat.at, follower(index), seat.here and seat.user == 0
+                return seat.at, follower(index), seat.here and seat.user == (user or 0)
             end
         end
     end
+
+    local function guestCarrier(unit) return carrierByUnit(unit, 1) end
 
     local unitClass
 
@@ -94,11 +98,11 @@ function Markers.new(deps)
     --- user 0, or the HUD's index (`me`) when no seat is marked. Two copies
     --- of the game on one PC read index 0 from every PlayerState (2026-11-09),
     --- so the index alone made a joiner take the host's seat for its own.
-    local function fromRoster(match, r, me)
+    local function fromRoster(match, r, me, user)
         local mine
         for index = 0, 15 do
             local seat = r.seats[index]
-            if seat and seat.here and seat.user == 0 then
+            if seat and seat.here and seat.user == (user or 0) then
                 mine = index
                 break
             end
@@ -122,10 +126,10 @@ function Markers.new(deps)
     end
     self.fromRoster = fromRoster
 
-    local function playersOn(match, pc, myIndex)
+    local function playersOn(match, pc, myIndex, user)
         return function()
             local r = roster and roster.read()
-            if r then return fromRoster(match, r, myIndex) end
+            if r then return fromRoster(match, r, myIndex, user) end
             local players = {}
             local mine = pc.Pawn
             local myAddress = mine and mine:IsValid() and mine:GetAddress() or nil
@@ -195,17 +199,48 @@ function Markers.new(deps)
         end
     end
 
-    function self.tick(match, now, pc, hidden, me, currentCode)
-        made(match)
-        if match.hill then match.hill.tick(now, pc, hidden, playersOn(match, pc, me)) end
-        if match.race then match.race.tick(now, pc, hidden, lapsDone(match, me), match.mode.toWin or 0) end
-        if match.juggernaut then match.juggernaut.tick(now, pc, hidden, me, playersOn(match, pc, me)) end
-        if match.flags or match.ball then
+    -- The second player needs their own distance, bearing, target and
+    -- checkpoint. Share the parsed map, world meshes and equipment.
+    local function makeGuest(match, view)
+        if match.hill and not view.hill then
+            view.hill = deps.Hill.new(deps.readLevel)
+            view.hill.screenOnly, view.hill.hills, view.hill.live = true, match.hill.hills, match.hill.live
+        elseif match.race and not view.race then
+            view.race = deps.Race.new(deps.Hill, deps.readLevel, match.mode.rally)
+            view.race.screenOnly, view.race.flags = true, match.race.flags
+        elseif match.juggernaut and not view.juggernaut then
+            view.juggernaut = deps.Juggernaut.new(deps.Hill, match.mode.holder)
+            view.juggernaut.screenOnly, view.juggernaut.it = true, match.juggernaut.it
+        elseif match.flags and not view.flags then
+            local seconds = match.mode.sideSeconds
+            local side = seconds and { seconds = seconds, host = match.host } or nil
+            view.flags = deps.FlagMark.new(deps.Hill, side, nil, guestCarrier)
+        elseif match.ball and not view.ball then
+            view.ball = deps.FlagMark.ball(deps.Hill, nil, guestCarrier)
+        end
+    end
+
+    local function tickView(match, view, now, pc, hidden, me, user)
+        if view.hill then view.hill.tick(now, pc, hidden, playersOn(match, pc, me, user)) end
+        if view.race then view.race.tick(now, pc, hidden, lapsDone(match, me), match.mode.toWin or 0) end
+        if view.juggernaut then view.juggernaut.tick(now, pc, hidden, me, playersOn(match, pc, me, user)) end
+        if view.flags or view.ball then
             local mine = match.players[me]
             -- The gloves belong to the carrier, regardless of the flag's colour.
-            if match.grip and match.mode.teams and mine then match.grip.team = mine.team end
-            if match.flags then match.flags.tick(now, pc, hidden, mine and mine.team) end
-            if match.ball then match.ball.tick(now, pc, hidden) end
+            if view.grip and match.mode.teams and mine then view.grip.team = mine.team end
+            if view.flags then view.flags.tick(now, pc, hidden, mine and mine.team) end
+            if view.ball then view.ball.tick(now, pc, hidden) end
+        end
+    end
+
+    function self.tick(match, now, pc, hidden, me, currentCode, guest)
+        local view = match.second
+        bounds = view and view.bounds
+        made(match)
+        tickView(match, match, now, pc, hidden, me, 0)
+        if view and guest then
+            makeGuest(match, view)
+            tickView(match, view, now, guest, hidden, view.index, 1)
         end
         if match.warfare then return match.warfare.tick(match, now, pc, hidden, me, currentCode) end
     end
@@ -214,10 +249,16 @@ function Markers.new(deps)
     --- client's, and the marker is the local player's.
     function self.frame(match, pc, now)
         local marker = match.hill or match.race or match.juggernaut or match.flags or match.ball or match.warfare
-        if marker and pc:IsLocalController() then marker.frame(pc, now) end
+        if not marker or not pc:IsLocalController() then return end
+        if match.second and pc.Player.ControllerId == 1 then
+            local view = match.second
+            marker = view.hill or view.race or view.juggernaut or view.flags or view.ball
+        end
+        if marker then marker.frame(pc, now) end
     end
 
     function self.hide(match)
+        if match.second then self.hide(match.second) end
         for _, marker in ipairs({ match.hill or false, match.race or false, match.juggernaut or false,
             match.flags or false, match.ball or false, match.warfare or false }) do
             if marker then marker.hide() end
@@ -255,6 +296,7 @@ function Markers.new(deps)
     --- An incident a marker reads. Returns true when someone new became the
     --- Juggernaut, for the feed.
     function self.incident(match, inc, me)
+        if match.second then self.incident(match.second, inc, match.second.index) end
         if inc.name == "hill_moved" and match.hill then
             match.hill.moved(inc.value)
         elseif inc.name == "checkpoint_reached" and match.race then

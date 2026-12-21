@@ -110,6 +110,10 @@ A map pack from the hub plays through four of these: MJOLNIRCore, MJOLNIRLevelLo
 and MJOLNIRHud, which the launcher installs with it.
 
 ### MJOLNIRLobby
+Choose [**SPLIT SCREEN**](docs/split_screen.md) on the main menu for a private two-player match
+on one PC. Pick two controllers or a keyboard and mouse plus one controller, choose a layout,
+then select **ADD PLAYER 2**. The lobby opens so you can choose a map and game type.
+
 Adds MULTIPLAYER to the main menu, on MJOLNIR's own cooked screens (the game's own widgets are the
 fallback when the UI container is missing). HOST GAME picks a classic map, a game type and its
 settings, and starts it for the fireteam the way the campaign
@@ -134,6 +138,9 @@ switches the simulation to its Megalo engine for multiplayer maps. See
 [`docs/ce_map_conversion.md`](docs/ce_map_conversion.md).
 
 ### MJOLNIRHud
+In [split screen](docs/split_screen.md) each player has their own score, feed, objective markers,
+medal callouts and respawn timer. Both players share the full-screen scoreboard.
+
 The multiplayer HUD for the classic maps: an animated kill feed with the game's weapon icons,
 medals, score bars, the respawn countdown, name tags over teammates, and a scoreboard while Tab is
 held. Match chat opens on T (all) and Y (team); a line starting with `/` is a command, and `/help`

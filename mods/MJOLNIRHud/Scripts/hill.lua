@@ -322,7 +322,14 @@ local function build(pc)
     t:SetShadowOffset({ X = 1.5, Y = 1.5 })
     t:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.9 })
     w:AddToViewport(41)
-    w:SetAnchorsInViewport({ Minimum = { X = 0.5, Y = 0.135 }, Maximum = { X = 0.5, Y = 0.135 } })
+    local box = Hill.bounds and Hill.bounds(pc)
+    local x, y = 0.5, 0.135
+    if box then
+        x, y = box.x + x * box.width, box.y + y * box.height
+        w:SetOwningPlayer(pc)
+        w:SetRenderScale({ X = 0.8, Y = 0.8 })
+    end
+    w:SetAnchorsInViewport({ Minimum = { X = x, Y = y }, Maximum = { X = x, Y = y } })
     w:SetAlignmentInViewport({ X = 0.5, Y = 0 })
     return w, t
 end
@@ -352,7 +359,7 @@ function Hill.field(name)
     --- when it cannot be made, so the caller keeps the distance in its line.
     function self.mark(pc, spot, holder, icon, words, now)
         if not Hill.Waypoint then return false end
-        self.marker = self.marker or Hill.Waypoint.new(Hill.log)
+        self.marker = self.marker or Hill.Waypoint.new(Hill.log, Hill.bounds and Hill.bounds(pc))
         local colours = COLOURS[holder] or COLOURS.empty
         return self.marker.point(pc, spot, colours.para, icon, words, holder == "contested", now)
     end
@@ -429,7 +436,7 @@ function Hill.field(name)
     --- moved: the map change that frees them also ends this object's match, and
     --- a new spot only re-places them.
     function self.draw(world, now, key, spot)
-        if not ready(world, now) then return end
+        if self.screenOnly or not ready(world, now) then return end
         if self.drawn == key and
            (not self.holographic or (self.anchor and self.anchor:IsValid())) then return end
         local plane = loadAsset(PLANE)
@@ -531,7 +538,7 @@ function Hill.field(name)
     --- The beacon alone, standing `up` cm above `at` (a moving spot: X, Y, Z),
     --- no wall.
     function self.pillar(world, now, at, up)
-        if not ready(world, now) then return end
+        if self.screenOnly or not ready(world, now) then return end
         if not (self.beacon and self.beacon:IsValid()) then
             local cylinder = loadAsset(CYLINDER)
             if not cylinder then return noDrawing(now) end
