@@ -29,6 +29,8 @@ Use the matching positions on other layouts.
 
 Start with **View** held, tap one direction, then release the buttons.
 Release View before using the D-pad for a normal game action.
+The [match reference card](multiplayer_hud.md#match-shortcuts) shows
+where each shortcut sits on the D-pad.
 
 | Action | Controller | Keyboard and mouse |
 | --- | --- | --- |
