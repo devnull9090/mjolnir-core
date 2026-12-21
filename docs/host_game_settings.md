@@ -173,11 +173,12 @@ need a re-cook:
 - right: CE's help box for the highlighted row: its label, value and what
   it does.
 
-GAME SETTINGS sits in the lobby menu under GAME TYPE (host only). The lobby
-card lists the settings away from their defaults under the game type, for
-the host and every client. Only settings that work are shown; nothing is
-greyed out "coming soon". Presets (Snipers, Rockets, Elimination ...) wait
-for the settings they need.
+The host opens **Game Settings** from the center card below **Map** and
+**Game Type**. From **Start Game**, use **Right → Right → Down** on the
+D-pad or arrow keys, then **A** or **Enter**. You can also click the card.
+The card shows everyone which rules differ from their defaults. Older UI
+packages keep a button on the left if the card is unavailable. See the
+[illustrated setup guide](controller_support.md#set-up-a-custom-game).
 
 ### Getting a choice into every simulation (built)
 

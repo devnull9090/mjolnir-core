@@ -2,6 +2,29 @@
 
 **Status**: Implemented across `blam-sim` (`crates/blam-sim/src/theater/` including `film.rs`, `stream.rs`, and `runner.rs`), `blam-cli` (`sim replay synth/inspect/pack/play`), `native/theater/mjolnir_theater.dll` (RFC 1952 gzip, reversible `g_game_systems` auto-record/finalization hooks `0x83a648` -> `0x4d7570` & `0x83a650` -> `0x4d9150`, and simulation-thread `c_saved_film_director` vtable hook `0x882028` -> `0x38ded0` calling `0x219b90`), `mods/MJOLNIRTheater` (with `class_lifetime.lua` pinning & live-recording HUD suppression), `mods/MJOLNIRLobby`, UE 5.5 Widget Blueprints (`WBP_MJOLNIRTheater` + Post-Game `ReplayBar` compiled via `build_mjolnir_ui.py`), `hub` (`migrations/0031_match_replays.sql` + `/matches/replays` API + match badges/card), `apps/launcher` (`mjolnir://replay/<id>`, `ReplayModal`, `%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave` scanner, and the [Theater library and manual sharing flow](../apps/launcher/README.md#theater)), and CI / signed release workflows. Verified live in Halo Campaign Evolved CU4 on Blood Gulch: `g_game_systems` hooks armed, live match `.temp` finalized cleanly into `.film` on `LeaveGame`, native C11 gzip compressed `377,824` B to `21,813` B, `WBP_MJOLNIRTheater` & `WBP_MJOLNIRPostGame` `ReplayBar` rendered cleanly at 4K with `/Engine/Transient` class pinning, and offline `blam-sim` `--verify-determinism` replayed both the live capture (`5,273` ticks, `10` weapon shots) and 7 multi-player CU4 captures up to `86,859` ticks `[traced, data, live]`; multi-client live Hub WinHTTP upload still awaits multi-PC playtest verification `[inferred]`.
 
+## In-game saved films
+
+MJOLNIRLobby 0.50.1 and MJOLNIRTheater 0.4.1 list both raw films and
+CU5 archives. Theater checks `PersistentDownloadDir\SavedFilms` and
+`BlamData\autosave` under the active and default save folders, including
+the packaged Xbox location. The selected profile takes precedence for
+matching filenames. Other profiles remain available in the launcher.
+
+The launcher and the native DLL share the `mjolnir-film` crate. Refresh
+reads the archive directory and one block per film. Play and Share require
+a complete inner BLF with a valid end marker. The simulation opens a
+temporary raw film. The browser, bookmark reader and upload receipt use
+the original path. Automatic match attachment still selects raw autosaves.
+
+For a CU5 archive, **Play Film** checks the engine’s saved-film player
+before starting travel. If it needs enabling, the browser changes the
+in-memory setting for that replay and restores it when the launch fails
+or you return to the menu. Browsing and sharing leave the setting alone.
+
+Build the DLL with `native/theater/build.ps1` using x64 MSVC and stable
+Rust. Run `python native/theater/test_archives.py` on Windows to exercise
+the DLL with isolated save folders, incomplete films and cancellation.
+
 ## Playback from the launcher
 
 Launcher 0.30.0 indexes raw `.film` files and CU5 `.filmhce` archives

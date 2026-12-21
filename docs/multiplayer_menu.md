@@ -105,22 +105,18 @@ into `pakchunk984-MJOLNIRUI`
 hides the main menu beneath, and Back (Escape, B) pops them
 (`bIsBackHandler`).
 
-- **The lobby:** the players (the frontend's player states), START GAME,
-  INVITE FRIENDS, CHANGE MAP, GAME TYPE (opens the current map's mode
-  picker), GAME SETTINGS (host only, since mods-v0.16.0;
-  [host_game_settings.md](host_game_settings.md)), PRIVATE / PUBLIC GAME,
-  the game's SHARE LINK or a private game's JOIN CODE (MJOLNIRLobby 0.38.0;
-  [multiplayer_servers.md](multiplayer_servers.md)),
-  MAX PLAYERS (2 to 16, host only;
-  [fireteam_join_and_cap.md](fireteam_join_and_cap.md)), FIND GAMES and BACK,
-  and a card with what the game will be. Since mods-v0.39.0 (with CE
-  runtime 1.16.0's UI container) the card is two tiles, the map (its
-  screenshot, name, game and players) and the game type (its icon, name and
-  format), over the game settings away from the defaults in two columns of
-  at most five lines, the last saying how many more. The tiles and the
-  settings are buttons for the host, with the events of CHANGE MAP, GAME
-  TYPE and GAME SETTINGS; a fireteam client's are HitTestInvisible. An older
-  UI container keeps the one-column card with each part's description.
+- **The lobby** keeps Start Game, Invite / Split Screen, privacy,
+  [Share Link or Join Code](multiplayer_servers.md),
+  [Max Players](fireteam_join_and_cap.md), Find Games, Theater and Back
+  on the left. The roster is on the right. Choices depend on your role
+  and whether you are playing split screen.
+- **Match setup** lives in the center. From Start Game, press **Right** for
+  Map, **Right** again for Game Type and **Down** for
+  [Game Settings](host_game_settings.md). Press **A** or **Enter**, or click
+  the card. The host can edit the choices marked **Change**. Guests can
+  read them. Older UI packages keep a button on the left for any missing
+  card. The settings summary shows up to five rows in two columns.
+- **Community links** appear above the roster.
   JOIN THE DISCORD, beside the MJOLNIR CORE emblem at the top right, opens
   MJOLNIR's Discord invite (`KismetSystemLibrary:LaunchURL`: the browser, or
   the Discord app, opens beside the game) and writes the link in the footer.

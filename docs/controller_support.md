@@ -7,8 +7,9 @@ hold **Tab** for scores and press **T** to chat.
 ## Set up a controller
 
 Use a matched set of MJOLNIR mods. This guide covers **Core 1.2.0**,
-**Lobby 0.50.0**, **HUD 0.35.0** and **Level Loader 0.28.0**. Keep the
-Lobby DLL and the MJOLNIR UI package installed. Older sets, including
+**Lobby 0.50.1**, **HUD 0.35.0**, **Theater 0.4.1** and **Level Loader 0.28.0**.
+Keep the matching Lobby and Theater DLLs and the MJOLNIR UI package
+installed. Older sets, including
 Code Mods 0.77.0, lack some of these shortcuts.
 
 1. Connect your controller. Custom menus and the on-screen keyboard use
@@ -84,10 +85,32 @@ movement keys and hold **LS** or **Shift** to brake under the canopy.
 | Open a lobby player card | Focus a player and press A or X | Enter, F1, click or right-click the player |
 | Edit a search, join code or report | Y, or A on the field | Focus the field and type or paste |
 
+### Set up a custom game
+
+As host, start on **Start Game** and use the D-pad or arrow keys.
+Press **Right** for **Map**, **Right** again for **Game Type**, then
+**Down** for **Game Settings**. Press **A** or **Enter** to open the cyan
+card, or click it. **Left** from Map or Game Settings returns to the
+action list. Guests can read the host’s choices.
+
+![Multiplayer with Game Settings highlighted in cyan below the Map and Game Type cards. Theater and Back are on the left.](images/controller-lobby.jpg)
+
 In **Game Settings**, move up or down a row, choose the left or right
-arrow, then press **A** or **Enter** to change the value. On a player
-card, **B** closes the card even when the selected button says **Move**.
-Use the labeled button to change teams.
+arrow, then press **A** or **Enter** to change the value. Press **B** or
+**Esc** to return to the lobby.
+
+![Game Settings with a category list on the left, adjustable rules in the center and help on the right.](images/controller-settings.jpg)
+
+On a player card, **B** closes the card even when the selected button
+says **Move**. Use the labeled button to change teams.
+
+### Browse recordings
+
+Open [Multiplayer → Theater](theater_guide.md) and use **LB/RB** or
+**Page Up/Down** to move between films, actions and filters. Select a
+row before choosing **Play Film**. **Y** opens search. If a film is
+missing, clear the search, choose **All Films**, then **Refresh**.
+Use **Older Films** and **Newer Films** when the list spans two pages.
 
 ### Typing on a controller
 
