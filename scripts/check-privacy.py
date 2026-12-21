@@ -228,18 +228,54 @@ def package_parts(ext, data):
             yield "installed", payload([seven, "x", "-so", "-bd", "-bsp0", path])
 
 
-def msi_for_review(data):
-    # Signed WixUIWixca from WiX 3.14 includes its own generic build agent
-    # paths. Only that exact, reviewed UI library can use the exception.
-    # Check any other byte, including the uncompressed cabinet, normally.
-    digest = "7f47d98ab25cfea9b3a2e898c3376cc9ba1cd893b4948b0c27caa530fd0e34cc"
-    size = 135440
+def mask_pinned_msi_stream(data, size, digest):
+    # MSI is a compound file. A FAT sector can sit between two pieces of
+    # the same DLL. Follow bounded, regular sectors and verify the entire
+    # stream before masking any bytes. Leave padding and other streams alone.
+    if len(data) < 512 or not data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+        return data
+    shift = int.from_bytes(data[30:32], "little")
+    if shift not in (9, 12):
+        return data
+    width = 1 << shift
+    count = len(data) // width - 1
+
+    def u32(pos):
+        return int.from_bytes(data[pos:pos + 4], "little")
+
     for marker in re.finditer(rb"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff", data):
-        a = marker.start()
-        b = a + size
-        if hashlib.sha256(data[a:b]).hexdigest() == digest:
-            return data[:a] + data[b:]
+        if marker.start() % width:
+            continue
+        sector = marker.start() // width - 1
+        remaining = size
+        candidate = hashlib.sha256()
+        spans = {}
+        while 0 <= sector < count and remaining and sector not in spans:
+            index, offset = divmod(sector, width // 4)
+            if index >= min(109, u32(44)):
+                break
+            table = u32(76 + 4 * index)
+            if table >= count:
+                break
+            start = (sector + 1) * width
+            n = min(remaining, width)
+            candidate.update(data[start:start + n])
+            spans[sector] = (start, n)
+            remaining -= n
+            sector = u32((table + 1) * width + 4 * offset)
+        if not remaining and sector == 0xfffffffe and candidate.hexdigest() == digest:
+            masked = bytearray(data)
+            for start, n in spans.values():
+                masked[start:start + n] = b" " * n
+            return bytes(masked)
     return data
+
+
+def msi_for_review(data):
+    # Signed WixUIWixca from WiX 3.14 includes generic build agent paths.
+    # Only this exact, reviewed library qualifies for the exception.
+    return mask_pinned_msi_stream(
+        data, 135440, "7f47d98ab25cfea9b3a2e898c3376cc9ba1cd893b4948b0c27caa530fd0e34cc")
 
 
 class Audit:

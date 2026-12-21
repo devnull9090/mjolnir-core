@@ -1,5 +1,6 @@
 import contextlib
 import gzip
+import hashlib
 import io
 from pathlib import Path
 import runpy
@@ -95,6 +96,30 @@ class PublicationTests(unittest.TestCase):
         self.assertIsNotNone(meta(png + b"\0\0\0\0iTXt\0\0\0\0" + end, ".png"))
         self.assertIsNotNone(meta(b"\xff\xd8\xff\xfe\0\x06text\xff\xd9", ".jpg"))
         self.assertIsNotNone(meta(b"author\0string\0\4\0\0\0text", ".exr"))
+
+    def test_msi_requires_the_full_pinned_stream_and_keeps_neighboring_bytes(self):
+        mask = guard["mask_pinned_msi_stream"]
+        image = bytearray(512 * 5)
+        image[:8] = bytes.fromhex("d0cf11e0a1b11ae1")
+        image[30:32] = (9).to_bytes(2, "little")
+        image[44:48] = (1).to_bytes(4, "little")
+        image[76:80] = (1).to_bytes(4, "little")
+        image[1024:1028] = (2).to_bytes(4, "little")
+        image[1032:1036] = (0xfffffffe).to_bytes(4, "little")
+        stream = bytes.fromhex("4d5a90000300000004000000ffff") + b"a" * 650
+        image[512:1024] = stream[:512]
+        image[1536:1536 + len(stream) - 512] = stream[512:]
+        image[1720:1720 + len(LOCAL)] = LOCAL.encode()
+        digest = hashlib.sha256(stream).hexdigest()
+        masked = mask(bytes(image), len(stream), digest)
+        self.assertEqual(masked[512:1024], b" " * 512)
+        self.assertEqual(masked[1024:1536], image[1024:1536])
+        self.assertEqual(masked[1536 + len(stream) - 512:], image[1536 + len(stream) - 512:])
+        self.assertEqual(inspect_bytes(masked, "item", True), "profile path")
+        for offset in (520, 1540, 1032, 1024, 76, 44, 30):
+            altered = bytearray(image)
+            altered[offset] ^= 1
+            self.assertEqual(mask(bytes(altered), len(stream), digest), altered)
 
     def test_archive_owner_and_mode(self):
         pack = runpy.run_path(str(HERE / "portable-tar.py"))
