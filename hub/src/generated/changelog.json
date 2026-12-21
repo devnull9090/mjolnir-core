@@ -41,6 +41,49 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.77.0",
+      "tag": "mods-v0.77.0",
+      "title": "Play Firefight together in split screen",
+      "date": "2026-12-21",
+      "summary": "Choose Update all in the launcher, then add Player 2 from the new MJOLNIR panel to play Firefight or classic Multiplayer on one PC.",
+      "body": "### Added\n\n- **Local Firefight.** Highlight **Firefight**, open **Split Screen** and choose **Add Player 2**. When the panel shows **2/2**, choose **Firefight → Create Match → Settings → Serverless**, then **Play**. Try Gruntpocalypse on Zero Four. You share lives with your teammate. Serverless matches do not award challenge progress.\n- **MJOLNIR panel.** Click the bottom-right panel, press **Ctrl+M**, or press **D-pad Right** from Firefight or Multiplayer. Select the heading to collapse it. Mod Settings lets you change menu sounds and motion for the session.\n- Mods can [add their own actions](https://mjolnircore.com/docs/guides/mod-menu) to the panel. Map Select and MJOLNIR Theater appear there when installed and playing solo.\n\n### Changed\n\n- Adding a guest keeps your selected mode in focus. Choose **Multiplayer** to start a classic match. **Ctrl+Y** and **Ctrl+U** still add and remove Player 2. [See the two-player guide](https://mjolnircore.com/docs/guides/split-screen) for controls and layouts.\n\n### Fixed\n\n- Both players now spawn as teammates when starting Firefight directly. You can skip the earlier Slayer workaround for a black second screen.\n- **Keyboard + Pad** keeps the keyboard and mouse on Player 1 and gives the controller to Player 2. With **Two Controllers**, the host can start the match with **A** in the local lobby.\n- In side-by-side Firefight, each player's reticle and ammunition display now fit their own view.\n\n### Known issues\n\n- Testing covered two virtual Xbox controllers and a keyboard and mouse with one virtual controller. Physical controllers still need a playtest.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Local Firefight. Highlight Firefight, open Split Screen and choose Add Player 2. When the panel shows 2/2, choose Firefight → Create Match → Settings → Serverless, then Play. Try Gruntpocalypse on Zero Four. You share lives with your teammate. Serverless matches do not award challenge progress.",
+            "MJOLNIR panel. Click the bottom-right panel, press Ctrl+M, or press D-pad Right from Firefight or Multiplayer. Select the heading to collapse it. Mod Settings lets you change menu sounds and motion for the session.",
+            "Mods can add their own actions to the panel. Map Select and MJOLNIR Theater appear there when installed and playing solo."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Adding a guest keeps your selected mode in focus. Choose Multiplayer to start a classic match. Ctrl+Y and Ctrl+U still add and remove Player 2. See the two-player guide for controls and layouts."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Both players now spawn as teammates when starting Firefight directly. You can skip the earlier Slayer workaround for a black second screen.",
+            "Keyboard + Pad keeps the keyboard and mouse on Player 1 and gives the controller to Player 2. With Two Controllers, the host can start the match with A in the local lobby.",
+            "In side-by-side Firefight, each player's reticle and ammunition display now fit their own view."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Testing covered two virtual Xbox controllers and a keyboard and mouse with one virtual controller. Physical controllers still need a playtest."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.77.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.77.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.77.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.76.0",
       "tag": "mods-v0.76.0",
       "title": "Play a cutscene as your own Spartan",
