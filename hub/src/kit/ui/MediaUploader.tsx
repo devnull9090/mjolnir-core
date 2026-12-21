@@ -153,6 +153,10 @@ export function MediaUploader({
 
       {files.length > 0 && (
         <>
+          <p className="text-sm text-[var(--mj-text-muted)]">
+            Check for private chat, names, notifications and voices before uploading.
+            Metadata checks can’t see the picture or hear the audio.
+          </p>
           <ul className="space-y-2">
             {files.map((item) => (
               <StagedFileRow

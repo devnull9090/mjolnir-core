@@ -104,10 +104,24 @@ manifest and the baked containers, in exactly the format the hub validates
 ([the spec](mjolnir_format.md)). Anyone can install that file's published version through
 the launcher's **Browse Hub** page.
 
-One honest caveat: a baked container includes data derived from the game's own tags.
-Share your mod through the hub or with people who own the game — and the recipe files
-themselves (`mod.json`, `edits.json`) are always safe to share anywhere, which is one
-reason they exist.
+A baked container includes data derived from the game's own tags. Share it through
+the Hub or with people who own the game. If you share a recipe separately, check
+`mod.json` and `edits.json` for local paths, personal names and notes first.
+
+### Before you upload
+
+- Import from a project folder and use relative paths. Clear author fields and
+  private notes in your editor, then export a fresh copy. Renaming the archive
+  leaves the metadata inside it unchanged.
+- Review screenshots at full size and listen to recordings. Crop out chat, file
+  paths and notifications. Remove private conversations before uploading.
+- Keep crash dumps, debug files and logs out of your release. Check the title,
+  description and change notes for anything you want to keep private.
+
+The Hub removes supported screenshot metadata and checks uploads for local paths
+and account information. It cannot tell whose face or voice appears in a clip.
+If the privacy check stops a release, fix the source and rebuild with the current
+editor. The Hub checks the new signed archive before publishing it.
 
 ## 5. Publish to the hub
 

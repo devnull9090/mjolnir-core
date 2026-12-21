@@ -499,8 +499,8 @@ jobs:
           wrangler r2 object put "$BASE/$VER/checksums.txt" --file="dist/checksums-${GITHUB_REF_NAME}.txt" --remote
           wrangler r2 object put "$BASE/$VER/manifest.json" --file=dist/manifest.json --remote
           wrangler r2 object put "$BASE/$VER/manifest.json.sig" --file=dist/manifest.json.sig --remote
-          wrangler r2 object put "$BASE/latest/manifest.json" --file=dist/manifest.json --remote
-          wrangler r2 object put "$BASE/latest/manifest.json.sig" --file=dist/manifest.json.sig --remote
+          wrangler r2 object put "$BASE/latest/manifest.json" --file=dist/manifest.json --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/manifest.json.sig" --file=dist/manifest.json.sig --remote --cache-control "public, max-age=60"
           echo "Uploaded mods $VER"
 
       # Give each mod its hub page. The endpoint re-verifies the signature

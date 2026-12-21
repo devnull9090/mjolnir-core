@@ -478,12 +478,12 @@ jobs:
 
           # Stable names under latest/, so a download link on the site does not
           # need editing every release.
-          wrangler r2 object put "$BASE/latest/mjolnir-windows-x64.zip"      --file="artifacts/mjolnir-$VER-windows-x64.zip" --remote
-          wrangler r2 object put "$BASE/latest/mjolnir-linux-x64.tar.gz"     --file="artifacts/mjolnir-$VER-linux-x64.tar.gz" --remote
-          wrangler r2 object put "$BASE/latest/mjolnir-macos-universal.tar.gz" --file="artifacts/mjolnir-$VER-macos-universal.tar.gz" --remote
-          wrangler r2 object put "$BASE/latest/mjolnir-amd64.deb"            --file="artifacts/$DEB" --remote
-          wrangler r2 object put "$BASE/latest/mjolnir-x86_64.rpm"           --file="artifacts/$RPM" --remote
-          wrangler r2 object put "$BASE/latest/checksums.txt" --file="artifacts/checksums-${TAG}.txt" --remote
+          wrangler r2 object put "$BASE/latest/mjolnir-windows-x64.zip"      --file="artifacts/mjolnir-$VER-windows-x64.zip" --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/mjolnir-linux-x64.tar.gz"     --file="artifacts/mjolnir-$VER-linux-x64.tar.gz" --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/mjolnir-macos-universal.tar.gz" --file="artifacts/mjolnir-$VER-macos-universal.tar.gz" --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/mjolnir-amd64.deb"            --file="artifacts/$DEB" --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/mjolnir-x86_64.rpm"           --file="artifacts/$RPM" --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/checksums.txt" --file="artifacts/checksums-${TAG}.txt" --remote --cache-control "public, max-age=60"
           echo "Uploaded cli $VER"
 
       # Scoop reads manifests straight out of a git repository, so the bucket is

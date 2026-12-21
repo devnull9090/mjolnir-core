@@ -246,9 +246,9 @@ jobs:
 
           # Artifact before manifest, so `latest` never advertises a file that
           # is not uploaded yet.
-          wrangler r2 object put "$BASE/latest/runtime.zip"       --file=dist/runtime.zip --remote
-          wrangler r2 object put "$BASE/latest/manifest.json"     --file=dist/manifest.json --remote
-          wrangler r2 object put "$BASE/latest/manifest.json.sig" --file=dist/manifest.json.sig --remote
+          wrangler r2 object put "$BASE/latest/runtime.zip"       --file=dist/runtime.zip --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/manifest.json"     --file=dist/manifest.json --remote --cache-control "public, max-age=60"
+          wrangler r2 object put "$BASE/latest/manifest.json.sig" --file=dist/manifest.json.sig --remote --cache-control "public, max-age=60"
           echo "Uploaded runtime $VER"
 
       - name: Post release notification to Discord

@@ -196,24 +196,24 @@ jobs:
           # Versioned copy first: the manifest points at it, so it must exist
           # before `latest/manifest.json` starts advertising it.
           wrangler r2 object put "$base/$ver/mjolnir-tag-editor.exe" --file="${{ steps.artifacts.outputs.exe_path }}" --remote
-          wrangler r2 object put "$base/latest/mjolnir-tag-editor.exe" --file="${{ steps.artifacts.outputs.exe_path }}" --remote
+          wrangler r2 object put "$base/latest/mjolnir-tag-editor.exe" --file="${{ steps.artifacts.outputs.exe_path }}" --remote --cache-control "public, max-age=60"
 
           if ("${{ steps.artifacts.outputs.msi_path }}" -ne "") {
             wrangler r2 object put "$base/$ver/${{ steps.artifacts.outputs.msi_name }}" --file="${{ steps.artifacts.outputs.msi_path }}" --remote
-            wrangler r2 object put "$base/latest/MJOLNIR-Tag-Editor-latest.msi" --file="${{ steps.artifacts.outputs.msi_path }}" --remote
+            wrangler r2 object put "$base/latest/MJOLNIR-Tag-Editor-latest.msi" --file="${{ steps.artifacts.outputs.msi_path }}" --remote --cache-control "public, max-age=60"
           }
           if ("${{ steps.artifacts.outputs.nsis_path }}" -ne "") {
             wrangler r2 object put "$base/$ver/${{ steps.artifacts.outputs.nsis_name }}" --file="${{ steps.artifacts.outputs.nsis_path }}" --remote
-            wrangler r2 object put "$base/latest/MJOLNIR-Tag-Editor-latest-setup.exe" --file="${{ steps.artifacts.outputs.nsis_path }}" --remote
+            wrangler r2 object put "$base/latest/MJOLNIR-Tag-Editor-latest-setup.exe" --file="${{ steps.artifacts.outputs.nsis_path }}" --remote --cache-control "public, max-age=60"
           }
 
           wrangler r2 object put "$base/$ver/checksums.txt" --file="${{ steps.artifacts.outputs.checksum_file }}" --remote
-          wrangler r2 object put "$base/latest/checksums.txt" --file="${{ steps.artifacts.outputs.checksum_file }}" --remote
+          wrangler r2 object put "$base/latest/checksums.txt" --file="${{ steps.artifacts.outputs.checksum_file }}" --remote --cache-control "public, max-age=60"
 
           # Published last: this is what makes the new version live for every
           # launcher, so nothing advertises a build that is not uploaded yet.
           wrangler r2 object put "$base/$ver/manifest.json" --file="manifest.json" --remote
-          wrangler r2 object put "$base/latest/manifest.json" --file="manifest.json" --remote
+          wrangler r2 object put "$base/latest/manifest.json" --file="manifest.json" --remote --cache-control "public, max-age=60"
 
           Write-Host "Uploaded tag-editor $ver to releases.mjolnircore.com"
 

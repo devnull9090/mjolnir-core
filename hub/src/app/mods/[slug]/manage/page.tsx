@@ -278,6 +278,16 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
         <section>
           <h2 className="text-sm font-bold uppercase text-text-dim mb-3">Releases</h2>
 
+          {denied === null && (
+            <p className="mb-4 text-sm text-text-muted">
+              Clear personal paths and author notes before you export. If a privacy check
+              stops a release, fix the source and rebuild the archive.{" "}
+              <Link href="/docs/guides/making-your-first-mod#before-you-upload" className="text-gold hover:underline">
+                Upload checklist
+              </Link>
+            </p>
+          )}
+
           {denied === 401 && (
             <p className="text-sm text-text-muted">
               <a href={`/api/v1/auth/discord?next=/mods/${slug}/manage`} className="text-gold hover:underline">
