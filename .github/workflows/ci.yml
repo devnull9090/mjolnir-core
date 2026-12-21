@@ -380,6 +380,8 @@ jobs:
 
       - name: Test the weekly update tool
         run: python -m unittest discover -s tools/weekly -p test_weekly_update.py
+      - name: Signal Studio staging and export tests
+        run: python -m unittest discover -s examples/director/test -p test_studio.py
       - name: CE script translator tests
         run: python -m unittest discover -s tools/ce_scripts -p test_ce_translate.py
       - name: Custom vehicle physics tests
