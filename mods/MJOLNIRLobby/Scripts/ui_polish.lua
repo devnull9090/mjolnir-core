@@ -98,7 +98,7 @@ function M.cueForEvent(event)
         return "Primary"
     end
     if event == "back" or event == "lobby" or event == "cancel" or event == "report_cancel"
-        or event == "search_clear" or event == "pcard_close" then
+        or event == "search_clear" or event == "pcard_close" or event == "pcard_dismiss" then
         return "Back"
     end
     if event:find("^vote:") then
@@ -941,12 +941,15 @@ function M.new(deps)
         return false
     end
 
-    local function armBackSound()
+    local function bindEscape()
         if backKeyBound or deps.noKeyBind then return backKeyBound end
         local reg = deps.registerKeyBind or RegisterKeyBind
         if type(reg) ~= "function" then return false end
         local key = (Key and Key.ESCAPE) or 0x1B
         local ok = pcall(reg, key, {}, function()
+            -- Inline panels play their own cue on dismissal. Leave the
+            -- parent screen armed for the next CommonUI Back.
+            if deps.escape and deps.escape() then return end
             if type(ExecuteInGameThread) == "function" then
                 ExecuteInGameThread(function() pcall(self.onEscapeKey) end)
             else
@@ -974,7 +977,7 @@ function M.new(deps)
         local again = adopted[key] ~= nil
         adopted[key] = t
         backScreen = key
-        armBackSound()
+        bindEscape()
         if again then return end
         self.layout(screen, kind)
         self.applyFonts(screen, kind)

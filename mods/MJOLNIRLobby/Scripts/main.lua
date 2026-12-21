@@ -65,6 +65,7 @@ UI.polish = UI.guarded((function(ok, m)
         navigate = function(screen, kind)
             if UI.navigation then UI.navigation.adopt(screen, kind) end
         end,
+        escape = function() return UI.navigation and UI.navigation.escape() end,
         log = UI.log,
     }) or nil
 end)(pcall(dofile, MOD_DIR .. "\\Scripts\\ui_polish.lua")))
