@@ -76,6 +76,7 @@ jobs:
           lua5.4 tools/tests/test_theater_browser.lua
           lua5.4 tools/tests/test_launcher_replay.lua
           lua5.4 tools/tests/test_player_card.lua
+          lua5.4 tools/tests/test_map_progress.lua
           lua5.4 tools/tests/test_team_picker.lua
           lua5.4 tools/tests/test_flycam_shots.lua
           lua5.4 tools/tests/test_signal.lua

@@ -148,6 +148,7 @@ function M.new(deps)
 
     local self = {}
     local slots = {}          -- "Group:index" -> { name, hubName, userId, reports, group, isLocal, isHost }
+    local bars, barScreen = {} -- overlay addresses by slot, only for the current lobby
     local hovered = nil       -- "Group:index" or nil
     local active = nil        -- { player, banArmed, status, loading, stats }
     local report = nil        -- { player, reason, sending, done, status }
@@ -344,11 +345,30 @@ function M.new(deps)
         if hovered and not slots[hovered] then hovered = nil end
         local s = lobby()
         if not valid(s) then return end
+        if deps.progress and barScreen ~= s:GetAddress() then
+            bars, barScreen = {}, s:GetAddress()
+        end
         for key, member in pairs(slots) do
             local group, idx = key:match("^([^:]+):(%d+)$")
             if group and idx then
                 local badge = member.guest and "P2" or member.isHost and "HOST" or (member.isLocal and "YOU" or "")
-                setText(s[group .. "PlayerBadge" .. idx], badge)
+                local text = s[group .. "PlayerBadge" .. idx]
+                local download = deps.progress and not member.guest and member.download
+                if download then badge = deps.progress.label(download) end
+                setText(text, badge)
+                if (download or bars[key]) and bars[key] ~= false and valid(text) then
+                    local ok, layer = pcall(function()
+                        local button = s[group .. "PlayerBtn" .. idx]
+                        if valid(button) then return deps.progress.paint(s, button, text, download, bars[key]) end
+                    end)
+                    if ok then bars[key] = layer
+                    else
+                        -- Older menu builds can still display the label. Don't
+                        -- retry a failing widget operation on every refresh.
+                        log("download bar: " .. tostring(layer))
+                        bars[key] = false
+                    end
+                end
             end
         end
     end
