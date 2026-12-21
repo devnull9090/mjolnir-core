@@ -116,7 +116,7 @@ mod actions and settings. Click it, press **Ctrl+M**, or press **Right** from
 pick your controls and layout, and select **Add Player 2**. With **2/2** showing,
 choose **Multiplayer** for a classic match or **Firefight → Create Match → Settings →
 Serverless** for [local Firefight](docs/split_screen.md#play-local-firefight).
-The panel requires Lobby 0.49.0. See the guide for the older Code Mods 0.75.0 flow.
+The panel requires Lobby 0.49.0. See the guide for the Code Mods 0.75.0 and 0.76.0 steps.
 
 Adds MULTIPLAYER to the main menu, on MJOLNIR's own cooked screens (the game's own widgets are the
 fallback when the UI container is missing). HOST GAME picks a classic map, a game type and its

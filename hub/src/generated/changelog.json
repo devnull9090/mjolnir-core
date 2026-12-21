@@ -39,6 +39,28 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.76.0",
+      "tag": "mods-v0.76.0",
+      "title": "Play a cutscene as your own Spartan",
+      "date": "2026-12-21",
+      "summary": "Try Signal in a private Blood Gulch match. Watch your Spartan meet a survey drone, take control and walk up to it to start the closing shot.",
+      "body": "### Added\n\n- **MJOLNIRSignal.** Install this optional mod with [Signal Scenes](https://mjolnircore.com/mods/signal-scenes), MJOLNIRFlyCam 1.4 or later and MJOLNIRLobby. Equip your armor and host private free-for-all Slayer alone. Stand on open ground and press **Ctrl+F10** for a white drone or **Shift+F10** for amber.\n- **Two editable takes.** The [Signal Workshop](https://mjolnircore.com/docs/guides/signal-workshop) includes a UE 5.5 project, both in-game recordings and instructions for rehearsing a shot. You can play the published scenes without installing Unreal Engine.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "MJOLNIRSignal. Install this optional mod with Signal Scenes, MJOLNIRFlyCam 1.4 or later and MJOLNIRLobby. Equip your armor and host private free-for-all Slayer alone. Stand on open ground and press Ctrl+F10 for a white drone or Shift+F10 for amber.",
+            "Two editable takes. The Signal Workshop includes a UE 5.5 project, both in-game recordings and instructions for rehearsing a shot. You can play the published scenes without installing Unreal Engine."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.76.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.76.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.76.0"
+    },
+    {
       "product": "cli",
       "productName": "MJOLNIR CLI",
       "version": "0.16.0",
