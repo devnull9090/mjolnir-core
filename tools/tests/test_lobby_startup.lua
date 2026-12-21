@@ -18,6 +18,7 @@ local UI = {
     log = function() end,
     valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
     playerController = function() return pc end,
+    localPlayers = function() return { { PlayerController = pc } } end,
     liveWidget = function(name, predicate)
         local w = widgets[name]
         return w and predicate(w) and w or nil
@@ -32,6 +33,7 @@ local Modes = dofile("mods/MJOLNIRLobby/Scripts/modes.lua")
 Modes.writeChoice = function(_, code, id) writes.match_variant = code .. " " .. id end
 local modules = {
     ui = UI,
+    splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
     modes = Modes,
     presence = { init = function() end, registerModes = function() end },
     class_lifetime = { new = function() return function() end end },

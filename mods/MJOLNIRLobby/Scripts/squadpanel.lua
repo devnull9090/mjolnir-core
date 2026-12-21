@@ -124,10 +124,31 @@ local function addBlankRow(list, vm)
     ours[addressOf(item)] = true
 end
 
+-- The online invite panel belongs to the layout behind the local setup
+-- screen. Leave it alone in ADD PLAYERS, where online invites are useful.
+-- Back can close setup without going through one of our buttons, so use
+-- the existing panel refresh to restore the same widget's visibility.
+local hidden
+function SquadPanel.hideInvites(screen)
+    local widget = widgetAndModel()
+    if not widget or not valid(screen) then return end
+    local id = addressOf(widget)
+    local visibility = hidden and hidden.id == id and hidden.visibility or widget:GetVisibility()
+    hidden = { screen = screen, id = id, visibility = visibility }
+    widget:SetVisibility(1)
+end
+
 --- Bring the panel up to date with the game state, for a fireteam of `size`.
 function SquadPanel.refresh(size)
     local widget, vm = widgetAndModel()
     if not (widget and valid(vm)) then return end
+    if hidden then
+        if hidden.id == addressOf(widget) then
+            if valid(hidden.screen) and hidden.screen:IsActivated() then return end
+            if widget:GetVisibility() == 1 then widget:SetVisibility(hidden.visibility) end
+        end
+        hidden = nil
+    end
     local list = widget.SquadListView
     if not valid(list) then return end
     local everyone = players(widget)
@@ -154,7 +175,7 @@ function SquadPanel.refresh(size)
             rows[#rows + 1] = row
         end
     end
-    local shown, shownName, blanks, stale, ourBlanks, template, platform = {}, {}, 0, {}, {}, nil, nil
+    local shown, shownName, blanks, stale, removeBlanks, template, platform = {}, {}, 0, {}, {}, nil, nil
     for _, row in ipairs(rows) do
         if row.kind == ROW_PLAYER and not row.mine then
             if row.key then shown[row.key] = true end
@@ -172,7 +193,7 @@ function SquadPanel.refresh(size)
             end
         elseif row.kind == ROW_BLANK then
             blanks = blanks + 1
-            if row.mine then ourBlanks[#ourBlanks + 1] = row.item end
+            if row.mine or #everyone >= size then removeBlanks[#removeBlanks + 1] = row.item end
         end
     end
 
@@ -185,10 +206,10 @@ function SquadPanel.refresh(size)
         list:RemoveItem(item)
         ours[addressOf(item)] = nil
     end
-    -- INVITE + stays last: ours comes out before new player rows go in, and
-    -- whenever the fireteam is full.
+    -- INVITE + stays last. The game's own four-seat list can have blank
+    -- invite rows even when a two-seat local party is full.
     if #missing > 0 or #everyone >= size then
-        for _, item in ipairs(ourBlanks) do
+        for _, item in ipairs(removeBlanks) do
             list:RemoveItem(item)
             ours[addressOf(item)] = nil
             blanks = blanks - 1

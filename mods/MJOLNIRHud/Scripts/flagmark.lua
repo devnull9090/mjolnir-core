@@ -71,10 +71,13 @@ local watchingFP, newFP = false, false
 -- Keep the game's own weapon icon material, tint and layout. Watch the HUD
 -- as it is created. Finding all weapon widgets mid-pickup cost 25 ms on CU5.
 local hud, watchingHud
-function FlagMark.watchHud()
+function FlagMark.watchHud(onHud)
     if watchingHud then return end
     watchingHud = pcall(NotifyOnNewObject, "/Game/UI/Hud/WBP_HUD_Main.WBP_HUD_Main_C",
-        function(widget) hud = widget end)
+        function(widget)
+            hud = widget
+            if onHud then onHud(widget) end
+        end)
 end
 
 local function valid(obj) return obj and obj:IsValid() end

@@ -521,10 +521,21 @@ lua tools/tests/test_flag_marker.lua
 lua tools/tests/test_oddball_grip.lua
 ```
 
+## Two local players
+
+[Split screen](split_screen.md) has one match tally. Each controller owns
+a separate feed widget anchored to its half of the viewport. Each player
+gets their own scores, feed highlights, medal callouts, objective directions
+and respawn timer. Tab and the controller View button open a shared scoreboard.
+
+`Scripts/split_hud.lua` matches the second local controller to the simulation
+roster when CU5 leaves its player index at -1. It also checks the native HUD
+transform in side-by-side play so the reticle stays centered in each view.
+`tools/tests/test_multiplayer_ui.lua` covers both layouts, including a guest
+whose simulation seat differs from their controller ID.
+
 ## Not done yet
 
-- Split screen: the widgets go on the whole viewport, not on each player's
-  half.
 - The scoreboard's own fonts (only the feed, callouts, score bars and chat
   use the game's).
 - On the [CU5 Chill Out host](firefight_hud.md#check-for-duplicate-medals),

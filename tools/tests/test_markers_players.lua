@@ -126,4 +126,34 @@ local free = { mode={ family="oddball", teams=false }, players={ [0]={team="Red"
 objectives.tick(free, 0, nil, false, 0)
 eq(free.grip.team, nil, "free-for-all keeps the equipped armour")
 
+-- The two cameras must never alternately move the same waypoint. Both
+-- receive hill changes, while only the first marker draws the world mesh.
+do
+    local reads, frames = 0, {}
+    local hill = { new = function()
+        local m = { tick = function() end, hide = function() end }
+        m.start = function()
+            reads = reads + 1
+            m.hills, m.live = { {}, {} }, 1
+            return 2
+        end
+        m.frame = function(pc) frames[pc.Player.ControllerId] = m end
+        m.moved = function(index) m.live = index + 1 end
+        return m
+    end }
+    local pair = dofile("mods/MJOLNIRHud/Scripts/markers.lua").new({ Hill = hill, log = function() end })
+    local playing = { mode = { family = "king" }, players = {}, second = { index = 5, bounds = { [0] = "top", [1] = "bottom" } } }
+    local function pc(id) return { Player = { ControllerId = id }, IsLocalController = function() return true end } end
+    local a, b = pc(0), pc(1)
+    pair.tick(playing, 0, a, false, 0, "BGL", b)
+    eq(reads, 1); eq(playing.hill.hills, playing.second.hill.hills)
+    eq(playing.second.hill.screenOnly, true)
+    eq(hill.bounds(a), "top"); eq(hill.bounds(b), "bottom")
+    pair.incident(playing, { name = "hill_moved", value = 1 }, 0)
+    pair.frame(playing, b, 1); pair.frame(playing, a, 1)
+    eq(frames[0], playing.hill); eq(frames[1], playing.second.hill)
+    eq(frames[0].live, 2); eq(frames[1].live, 2)
+    pair.hide(playing)
+end
+
 print("ok")

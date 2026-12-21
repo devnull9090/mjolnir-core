@@ -299,6 +299,13 @@ local function writeTeamGame(teams)
 end
 
 dofile(MOD_DIR .. "\\Scripts\\campaign_launch.lua")(UI)
+do
+    local split = dofile(MOD_DIR .. "\\Scripts\\splitscreen.lua")
+    local root = MODS_DIR:match("^(.*)\\[^\\]*$") or MODS_DIR
+    UI.split = split.new(UI, Net, Games, split.options(Json,
+        readFile(root .. "\\mjolnir-settings\\MJOLNIRLobby.json"),
+        readFile(MODS_DIR .. "\\mods.txt"), fileExists(MODS_DIR .. "\\SplitScreenMod\\enabled.txt")))
+end
 
 local function startGame(map, mode)
     if not UI.startupReady() then
@@ -310,6 +317,8 @@ local function startGame(map, mode)
             .. (rem and (" (" .. tostring(rem) .. " remaining)") or "")
             .. " — wait for Loading Shaders to finish before starting a match"
     end
+    local blocked = UI.split.startError(mode)
+    if blocked then return false, blocked end
     local pc = UI.playerController()
     local helpers = StaticFindObject(HELPERS)
     local table_ = StaticFindObject(SCENARIOS)
@@ -371,9 +380,9 @@ local function startGame(map, mode)
     -- the start reached the host's own variant and nobody else's (#471).
     pcall(Net.toClients, "starting", map.code, (MapLive.release(map.code) or {}).id or "", mode.id, settings,
         UI.teams and UI.teams.encoded() or "")
-    -- Online through the start, even alone: the game can go public later.
-    -- FORGE is never public, and stays as shipped.
-    Games.hosting(not mode.forge)
+    -- Ordinary hosts can go public later. Forge and split screen stay local.
+    Games.hosting(not mode.forge and not UI.split.active())
+    UI.split.starting()
     UI.beginCampaignCountdown(launch)
     log(string.format("starting %s (%s): countdown", map.code, mode.id))
     Games.changed()
@@ -1377,6 +1386,7 @@ local function rosterPlayers()
     local roster = {}
     pcall(function()
         local players = UI.playerController():GetWorld().GameState.PlayerArray
+        local guest = UI.split.guestState()
         players:ForEach(function(_, element)
             local ps = element:get()
             local okN, name = pcall(function() return ps:GetPlayerName():ToString() end)
@@ -1386,7 +1396,7 @@ local function rosterPlayers()
                 local okT, team = pcall(function()
                     return ps:GetPawn().BlamGameTeam:GetGameTeamString():ToString():match("EBlamMultiplayerTeam::(%a+)")
                 end)
-                roster[#roster + 1] = { name = name,
+                roster[#roster + 1] = { name = name, guest = guest ~= nil and UI.addressOf(ps) == guest,
                     team = okT and (team == "Red" or team == "Blue") and team or "Unassigned" }
             end
         end)
@@ -1498,10 +1508,15 @@ local function drawLobby()
     -- A fireteam client sees the host's choice; only the host changes it or
     -- starts the game.
     local host = Net.isHost()
+    local split = host and UI.split.active()
+    local setup = host and UI.split.options.enabled and (split or #roster == 1)
+    setText(Lobby.InviteLabel, split and "SPLIT SCREEN" or setup and "INVITE / SPLIT SCREEN" or "INVITE FRIENDS")
+    setShown(Lobby.Invite, not split or setup)
+    setText(Lobby.SubTitle, split and "LOCAL SPLIT SCREEN  /  MJOLNIR" or "CUSTOM GAME  /  MJOLNIR")
     -- The lobby's teams (team_picker.lua, #516): the host's list follows the
     -- fireteam; a client shows the one its host sent. A host from before
     -- them sends none, and its players wait for the game's assignment.
-    local picker = teams and UI.teams and UI.teams.active(host)
+    local picker = teams and not split and UI.teams and UI.teams.active(host)
     if host and UI.teams then
         local names = {}
         for _, player in ipairs(roster) do names[#names + 1] = player.name end
@@ -1512,7 +1527,9 @@ local function drawLobby()
     -- The player card is in UI containers built with MJOLNIRLobby 0.37.0 or
     -- later: an older one has nothing to open, so it is not offered.
     local card = Pick.has(Lobby, "PlayerCard")
-    setText(Lobby.TeamHint, (picker and (card and "Click your name to change team. The host can move any player."
+    setText(Lobby.TeamHint, split and not UI.split.managed() and "Two local players"
+        or split and (UI.split.options.keyboard and "P1   Keyboard and mouse\nP2   Controller 1"
+            or "P1   Controller 1\nP2   Controller 2") or (picker and (card and "Click your name to change team. The host can move any player."
                 or "The match starts on these teams.")
             or (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves."))
         .. (card and "  Right-click a player for profile." or ""))
@@ -1529,7 +1546,8 @@ local function drawLobby()
     setShown(Lobby.Discord, true)
     setText(Lobby.DiscordLink, (Pick.DISCORD:gsub("^https://", "")))
     pcall(function() Lobby.Start:SetIsEnabled(host and map ~= nil and mode ~= nil) end)
-    for _, key in ipairs({ "Start", "ChangeMap", "GameType", "Listing" }) do setShown(Lobby[key], host) end
+    for _, key in ipairs({ "Start", "ChangeMap", "GameType" }) do setShown(Lobby[key], host) end
+    setShown(Lobby.Listing, host and not split)
     -- A fireteam client without the host's map: START becomes its download.
     local fetch = not host and map and (map.missing or map.update)
     setText(Lobby.StartLabel, fetch and (map.update and "UPDATE MAP" or "DOWNLOAD MAP") or "START GAME")
@@ -1543,7 +1561,7 @@ local function drawLobby()
     if Pick.share then Pick.share.drawLobby() end
     -- MAX PLAYERS: a runtime pack from before it has no such row, and the
     -- fireteam stays at FIRETEAM_SIZE.
-    setShown(Lobby.MaxPlayersRow, host)
+    setShown(Lobby.MaxPlayersRow, host and not split)
     setText(Lobby.MaxPlayersValue, tostring(Game.maxPlayers))
     pcall(function() Lobby.MaxPlayersDown:SetIsEnabled(Game.maxPlayers > minPlayers(#roster)) end)
     pcall(function() Lobby.MaxPlayersUp:SetIsEnabled(Game.maxPlayers < FIRETEAM_SIZE) end)
@@ -1558,9 +1576,9 @@ local function drawLobby()
         setText(Lobby.Rules, #rules > 0 and table.concat(rules, "\n") or "")
         setShown(Lobby.RulesBox, #rules > 0)
     end
-    setShown(Lobby.FindGames, hasFindGames())
-    setShown(Lobby.Theater, Pick.theater.availableFn())
-    local status = host and Games.status() or MODES.missingNote()
+    setShown(Lobby.FindGames, not split and hasFindGames())
+    setShown(Lobby.Theater, not split and Pick.theater.availableFn())
+    local status = split and UI.splitMenu.status() or host and Games.status() or MODES.missingNote()
     -- A fireteam client that cannot play the host's map yet: what START
     -- (DOWNLOAD MAP or UPDATE MAP) does about it.
     if fetch then
@@ -1589,19 +1607,21 @@ local function drawLobby()
         return UI.valid(pc) and pc.PlayerState:GetPlayerName():ToString() or nil
     end)
     local mine = okMine and mineName or nil
-    if UI.teams then UI.teams.apply(mine, UI.teams.active(host)) end
+    if UI.teams then UI.teams.apply(mine, not split and UI.teams.active(host)) end
     local cardSlots = {}
     for _, group in ipairs({ "FFA", "Red", "Blue", "Unassigned" }) do
         local members = {}
         for _, player in ipairs(roster) do
-            local playerGroup = picker and UI.teams.group(player.name) or player.team
+            local playerGroup = split and (player.guest and "Blue" or "Red")
+                or picker and UI.teams.group(player.name) or player.team
             if (not teams and group == "FFA") or (teams and playerGroup == group) then
                 -- The hub account, once known (docs/player_identity.md).
-                local hub = Identity.lookup(player.name)
+                local hub = not player.guest and Identity.lookup(player.name)
                 local isLocal = mine ~= nil and player.name == mine
                 members[#members + 1] = {
                     name = hub and hub.name or player.name,
                     rawName = player.name,
+                    guest = player.guest,
                     id = hub and hub.id,
                     reports = hub and hub.reports or 0,
                     isLocal = isLocal,
@@ -1623,6 +1643,7 @@ local function drawLobby()
                     userId = member.id,
                     reports = member.reports,
                     group = group,
+                    guest = member.guest,
                     isLocal = member.isLocal,
                     isHost = member.isHost,
                 }
@@ -2551,6 +2572,11 @@ function pickUpJoin(hookEvents)
     local raw = readFile(PENDING_JOIN)
     if not raw then return end
     os.remove(PENDING_JOIN)
+    if UI.split.active() then
+        log("join link: " .. UI.split.onlineBlock())
+        setText(Lobby and Lobby.Status, UI.split.onlineBlock())
+        return
+    end
     local fields = {}
     for k, v in raw:gmatch("([%w_]+)=([^\r\n]*)") do fields[k] = v end
     local lobby, at = fields.lobby, tonumber(fields.at)
@@ -2678,7 +2704,13 @@ Pick.find = { note = findNote, show = showGame, join = joinGame }
 end
 
 local LOBBY_EVENTS = {
-    invite = openFriends,
+    invite = function()
+        if Net.isHost() and UI.split.options.enabled and (UI.split.active() or #rosterPlayers() == 1) then
+            UI.splitMenu.open(true)
+        elseif not UI.split.active() then
+            openFriends()
+        end
+    end,
     -- The browser (or the Discord app, which takes the link) opens beside
     -- the game; the footer gives the link for a PC that has neither.
     discord = function()
@@ -2724,10 +2756,10 @@ local LOBBY_EVENTS = {
         Pick.gameType.open()
     end,
     theater = function()
-        if Pick.theater.open then Pick.theater.open() end
+        if not UI.split.active() and Pick.theater.open then Pick.theater.open() end
     end,
     listing = function()
-        if not Net.isHost() then return end
+        if not Net.isHost() or UI.split.active() then return end
         Games.setPublic(not Games.isPublic())
         drawLobby()
     end,
@@ -2738,23 +2770,23 @@ local LOBBY_EVENTS = {
     -- MAX PLAYERS: - and + step it; the row's middle steps up, and wraps
     -- from the most to the fewest.
     maxdown = function()
-        if not Net.isHost() then return end
+        if not Net.isHost() or UI.split.active() then return end
         setMaxPlayers(Game.maxPlayers - 1, #rosterPlayers())
         drawLobby()
     end,
     maxup = function()
-        if not Net.isHost() then return end
+        if not Net.isHost() or UI.split.active() then return end
         setMaxPlayers(Game.maxPlayers + 1, #rosterPlayers())
         drawLobby()
     end,
     maxplayers = function()
-        if not Net.isHost() then return end
+        if not Net.isHost() or UI.split.active() then return end
         local present = #rosterPlayers()
         setMaxPlayers(Game.maxPlayers >= FIRETEAM_SIZE and minPlayers(present) or Game.maxPlayers + 1, present)
         drawLobby()
     end,
     findgames = function()
-        if hasFindGames() then openFindGames() end
+        if not UI.split.active() and hasFindGames() then openFindGames() end
     end,
     gamesettings = function() openSettings() end,
     back = function()
@@ -2943,6 +2975,7 @@ local function onSettingsEvent(event)
 end
 
 Pick.theater.launchMap = function(code)
+    if UI.split.active() then return false, "Remove Player 2 before starting Theater." end
     if not UI.startupReady() then
         return false, "finish title-screen sign-in before starting Theater"
     end
@@ -3149,11 +3182,16 @@ local function adoptLobby(screen)
         Lobby.Status:SetColorAndOpacity({ SpecifiedColor = { R = 0.46, G = 0.61, B = 0.70, A = 1 }, ColorUseRule = 0 })
     end)
     local host = Net.isHost()
+    listingStatus = nil
     if host then
         if not (Game.map and Game.mode) then Game.map, Game.mode = defaultGame() end
         -- Public unless the host chose otherwise this launch (games.lua).
-        Games.defaultPublic()
-        setText(Lobby.Status, "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY")
+        if UI.split.active() then
+            setText(Lobby.Status, UI.splitMenu.status())
+        else
+            Games.defaultPublic()
+            setText(Lobby.Status, "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY")
+        end
     else
         -- A fireteam client: the host's map and game type arrive as
         -- "lobby" messages (After a match, below).
@@ -3403,9 +3441,11 @@ function UI.syncMainMenuShaderLock(menu)
         UI.applyShaderLockStyle(entry.button.widget, wantStyle)
     end
     pcall(function() UI.applyShaderLockStyle(menu.MultiplayerButton, wantStyle) end)
+    UI.splitMenu.style(wantStyle)
     if Pick.theater and Pick.theater.entry and Pick.theater.entry.button
         and UI.valid(Pick.theater.entry.button.widget) then
         UI.applyShaderLockStyle(Pick.theater.entry.button.widget, wantStyle)
+        setShown(Pick.theater.entry.button.widget, not UI.split.active())
     end
 end
 
@@ -3680,8 +3720,9 @@ local function readResults()
             local p = { name = f[2], score = f[3], kills = f[4], deaths = f[5],
                 team = f[6] ~= "-" and f[6] or nil, you = f[7] == "1",
                 userId = f[8] and f[8]:match("^%x[%x%-]+$") or nil, hubName = f[9] ~= "" and f[9] ~= "-" and f[9] or nil,
-                reports = tonumber(f[10] or "") }
-            local known = not p.userId and Identity.lookup(p.name)
+                reports = tonumber(f[10] or ""), seat = f[11] }
+            if p.seat == "P1" or p.seat == "P2" then r.split = true else p.seat = nil end
+            local known = p.seat ~= "P2" and not p.userId and Identity.lookup(p.name)
             if known then p.userId, p.hubName, p.reports = known.id, known.name, known.reports end
             r.players[#r.players + 1] = p
         elseif f[1] == "medals" and #r.players > 0 then
@@ -3880,7 +3921,7 @@ end
 
 local function broadcastVote()
     local v = Post and Post.vote
-    if not (v and v.host) then return end
+    if not (v and v.host) or v.split then return end
     -- The sixth field: the chosen map's index in the host's campaign list,
     -- which every client's must match for the map to start (MapLive.follow).
     local chosen = v.chosen and v.options[v.chosen]
@@ -3921,6 +3962,11 @@ local function drawResults()
         return
     end
     setText(s.Winner, string.upper(UI.playerText.display(r.winner or "")))
+    if r.split then
+        setText(s.SubTitle, "LOCAL SPLIT SCREEN  /  MJOLNIR")
+        setText(s.HintAct0, "SELECT")
+        setText(s.ResultsHint, "P1 AND P2   /   LOCAL MULTIPLAYER")
+    end
     local summary = (r.modeTitle or "") .. "   /   " .. string.upper(r.title or r.code or "")
     if #r.teams > 0 then
         local totals = {}
@@ -3969,10 +4015,10 @@ local function drawResults()
             -- with an account (docs/player_identity.md). A screen from an
             -- older UI container has neither.
             if not Report.showAvatar(s["Avatar" .. i], p and p.userId) then Post.resultsRetry = os.clock() + 2 end
-            local reportable = p and not p.you and p.userId ~= nil
+            local reportable = p and not p.seat and not p.you and p.userId ~= nil
             Post.rowPlayers[i] = reportable and p or nil
             pcall(function() s["RowButton" .. i]:SetIsEnabled(reportable and true or false) end)
-            setText(s["Marker" .. i], p and p.you and "YOU" or "")
+            setText(s["Marker" .. i], p and (p.seat or (p.you and "YOU")) or "")
             setText(s["Score" .. i], p and p.score or (item.total and tostring(item.total) or ""))
             setText(s["Kills" .. i], p and p.kills or "")
             setText(s["Deaths" .. i], p and p.deaths or "")
@@ -4018,7 +4064,7 @@ local function drawVote()
         if v.leftAt and not v.held then left = left - (os.clock() - v.leftAt) end
         left = math.max(0, left)
     end
-    local countdown = v and v.options and not v.chosen and math.ceil(left) or nil
+    local countdown = v and not v.split and v.options and not v.chosen and math.ceil(left) or nil
     -- The countdown on its own, each tick: the seconds and the bar (gold for
     -- the last five, grey while a report holds the vote).
     local function clock()
@@ -4097,12 +4143,13 @@ local function drawVote()
                 setText(s["VoteMode" .. i], typeName)
                 setShown(s["VoteEmblemSize" .. i], Pick.gameType.showIcon(s["VoteModeIcon" .. i], mode))
                 -- The pill: why this option stands out, if it does.
-                local tag = (chosen and "NEXT GAME") or (o.again and "PLAY AGAIN") or (missing and "DOWNLOAD") or nil
+                local tag = (chosen and "NEXT GAME") or (v.split and mine and "SELECTED")
+                    or (o.again and "PLAY AGAIN") or (missing and "DOWNLOAD") or nil
                 setText(s["VoteTagText" .. i], tag)
                 pcall(function()
                     s["VoteTag" .. i]:SetVisibility(tag and 3 or 1) -- HitTestInvisible, Collapsed
                     s["VoteTag" .. i]:SetBrushColor(tag == "DOWNLOAD" and ACCENT or GOLD)
-                    s["VoteMine" .. i]:SetVisibility(mine and 3 or 1)
+                    s["VoteMine" .. i]:SetVisibility(mine and not v.split and 3 or 1)
                     s["VoteShareSize" .. i]:SetWidthOverride(voted > 0 and math.floor(SHARE * c / voted) or 0)
                     -- A gold ring round the winner, a blue one round your
                     -- vote. Once the vote is decided the others fade, and
@@ -4127,7 +4174,12 @@ local function drawVote()
     end
     local players = math.max(#rosterPlayers(), voted)
     local next_ = v.chosen and v.options[v.chosen]
-    if tiles then
+    if v.split then
+        setText(s.VoteTimer, next_ and "STARTING GAME" or "CHOOSE A GAME")
+        setText(s.VoteTally, "LOCAL MULTIPLAYER  /  2 PLAYERS")
+        setShown(s.VoteClockSize, false)
+        setShown(s.VoteBarSize, false)
+    elseif tiles then
         local timer = v.held and "VOTING PAUSED" or "CAST YOUR VOTE"
         if next_ then
             local _, title, typeName = optionLabel(next_)
@@ -4143,7 +4195,8 @@ local function drawVote()
         setText(s.VoteTimer, "VOTING PAUSED  /  A PLAYER IS FILING A REPORT")
     end
     clock()
-    setText(s.VoteHint, host and "START NOW plays the leading game. LOBBY lets you pick by hand." or
+    setText(s.VoteHint, v.split and "START NOW plays your selection. LOBBY lets you change settings." or
+        host and "START NOW plays the leading game. LOBBY lets you pick by hand." or
         "Vote for the next game. The host starts it when voting ends.")
     pcall(function()
         s.Start:SetIsEnabled(v.chosen == nil)
@@ -4158,7 +4211,7 @@ local function drawVote()
         setText(s.Status, "STARTING THE NEXT GAME   /   THE FIRETEAM TRAVELS TOGETHER")
     else
         -- The tiles' header counts the votes itself.
-        setText(s.Status, tiles and "" or string.format("%d OF %d VOTED", voted, players))
+        setText(s.Status, (tiles or v.split) and "" or string.format("%d OF %d VOTED", voted, players))
     end
     if tiles then return end
     -- The leading game's screenshot (the chosen one once the vote ends).
@@ -4370,7 +4423,7 @@ local function hookPostGame()
                         Pick.openSite(Post and Post.screen, "post-game")
                     elseif index and v and not v.chosen and v.options[index + 1] then
                         v.mine = index + 1
-                        Net.toHost("ballot", v.id, index + 1)
+                        if not v.split then Net.toHost("ballot", v.id, index + 1) end
                         drawPostGame()
                     elseif event == "start" and v and v.host then
                         v.left = 0
@@ -4462,7 +4515,7 @@ local function decide()
     for i, c in ipairs(counts(v)) do
         if c > best then pick, best = i, c end
     end
-    pick = pick or (v.options[2] and 2 or 1)
+    pick = v.split and v.mine or pick or (v.options[2] and 2 or 1)
     v.chosen = pick
     broadcastVote()
     drawPostGame()
@@ -4555,8 +4608,12 @@ local function hostPostGame()
     Post = { results = r }
     local options = voteOptions(r)
     if #options > 0 then
+        -- The two local players choose together. No countdown, no automatic
+        -- rotation, and START NOW defaults to a rematch.
+        local split = UI.split.active()
         Post.vote = { id = tostring(r.endedAt) .. "-" .. tostring(math.random(1000, 9999)), options = options,
-            ballots = {}, host = true, left = VOTE_SECONDS, endsAt = os.clock() + VOTE_SECONDS }
+            ballots = {}, host = true, split = split, mine = split and 1 or nil,
+            left = VOTE_SECONDS, endsAt = os.clock() + VOTE_SECONDS }
     end
     local screen, reason = openPostGame()
     if not screen then
@@ -4739,21 +4796,23 @@ local function postTick()
             -- chosen game that could not start, with why on the lobby's
             -- status line (decide).
             local failed = Post.failed
-            Net.toClients("cancel", v.id)
+            if not v.split then Net.toClients("cancel", v.id) end
             closePostGame()
             Post = { dismissed = v.id }
             openLobby()
             if failed and alive(Lobby) then setText(Lobby.Status, failed) end
             return
         end
-        if not v.chosen then
+        if v.split then
+            if not v.chosen and v.left == 0 then decide() end
+        elseif not v.chosen then
             local t = os.clock()
             Report.hold(v, t - (v.lastTick or t))
             v.lastTick = t
             v.left = v.endsAt - t
             if v.left <= 0 then decide() end
         end
-        if os.clock() >= nextVoteBroadcast then
+        if not v.split and os.clock() >= nextVoteBroadcast then
             nextVoteBroadcast = os.clock() + 1
             broadcastVote()
         end
@@ -4960,13 +5019,15 @@ end
 function UI.applyTeam(force)
     if not UI.teams then return end
     local ok, mine = pcall(function() return UI.playerController().PlayerState:GetPlayerName():ToString() end)
-    UI.teams.apply(ok and mine or nil, UI.teams.active(Net.isHost()), force)
+    -- A desired team is per machine. Asking for Red here puts *both*
+    -- controllers on Red. With no request the two local seats alternate.
+    UI.teams.apply(ok and mine or nil, not UI.split.active() and UI.teams.active(Net.isHost()), force)
 end
 
 --- This machine's player changes team in the lobby (the card's JOIN): the
 --- host moves itself, a client asks the host. true when done or asked.
 function UI.joinTeam(team)
-    if not UI.teams then return false end
+    if not UI.teams or UI.split.active() then return false end
     if not Net.isHost() then
         Net.toHost("team", team)
         return true
@@ -4977,7 +5038,7 @@ end
 
 --- The host puts `name` on `team` (0 red, 1 blue) and tells the fireteam.
 function UI.moveTeam(name, team)
-    if not (UI.teams and Net.isHost() and Game.mode and Game.mode.teams) then return false end
+    if UI.split.active() or not (UI.teams and Net.isHost() and Game.mode and Game.mode.teams) then return false end
     if UI.teams.choose(name, team) then
         log(string.format("teams: %s is on %s", tostring(name), team == 1 and "blue" or "red"))
         if alive(Lobby) then drawLobby() end
@@ -5039,12 +5100,14 @@ end
 --- client has none to hold), held at the host's MAX PLAYERS.
 local function holdFireteamSize()
     local session = UI.playerController():GetWorld().AuthorityGameMode.GameSession
-    if session:IsValid() and session.MaxPlayers ~= Game.maxPlayers then session.MaxPlayers = Game.maxPlayers end
+    local size = UI.split.active() and 2 or Game.maxPlayers
+    if session:IsValid() and session.MaxPlayers ~= size then session.MaxPlayers = size end
 end
 
 --- The FIRETEAM panel's size: the host's MAX PLAYERS; a client does not know
 --- its host's, so it shows the ceiling.
 local function fireteamSize()
+    if UI.split.active() then return 2 end
     return Net.isHost() and Game.maxPlayers or FIRETEAM_SIZE
 end
 
@@ -5098,7 +5161,9 @@ local function watchMainMenu()
             -- after is wrong.
             local watched, notWatched = pcall(Live.watchStranded)
             if not watched then log("stranded watch: " .. tostring(notWatched)) end
-            if not inFrontend() then
+            local frontend = inFrontend()
+            UI.split.sync(frontend)
+            if not frontend then
                 pcall(Live.logPings)
                 return
             end
@@ -5150,6 +5215,7 @@ local function watchMainMenu()
                             pcall(hostPostGame)
                             if not nativeEntry(liveMainMenu()) then injectMainMenu() end
                             Pick.theater.injectMainMenu()
+                            UI.splitMenu.inject(liveMainMenu())
                             UI.syncMainMenuShaderLock(liveMainMenu())
                         end)
                     end)
@@ -5161,6 +5227,7 @@ local function watchMainMenu()
                     log("MULTIPLAYER is on the main menu (its own button)")
                 end
                 Pick.theater.injectMainMenu(menu)
+                UI.splitMenu.inject(menu)
                 UI.syncMainMenuShaderLock(menu)
                 return
             end
@@ -5175,6 +5242,7 @@ local function watchMainMenu()
                 injectMainMenu()
             end
             Pick.theater.injectMainMenu(menu)
+            UI.splitMenu.inject(menu)
             UI.syncMainMenuShaderLock(menu)
         end)
         if not ok then log("main menu watch: " .. tostring(err)) end
@@ -5298,7 +5366,7 @@ Pick.playerCard = UI.guarded((function(ok, m)
         -- A team game's lobby with a list (#516): the player's team there.
         teamOf = function(name)
             local mode = Game.mode
-            return mode and mode.teams and UI.teams and UI.teams.active(Net.isHost()) and UI.teams.group(name)
+            return mode and mode.teams and not UI.split.active() and UI.teams and UI.teams.active(Net.isHost()) and UI.teams.group(name)
                 or nil
         end,
         joinTeam = function(team) return UI.joinTeam(team) end,
@@ -5490,7 +5558,7 @@ openHostMenu = function()
     -- PUBLIC / PRIVATE mid-match (not FORGE, which is never public): the
     -- listing follows at once, and so does whether anyone new can join.
     local listing = nil
-    if not (Game.mode and Game.mode.forge) then
+    if not (Game.mode and Game.mode.forge) and not UI.split.active() then
         local public = Games.isPublic()
         listing = { label = public and "MAKE PRIVATE" or "MAKE PUBLIC",
             description = (public and "Take this match out of FIND GAMES. Everyone here stays; nobody new can join."
@@ -5716,6 +5784,7 @@ local function autoState(extra)
         status = tostring(Games.status() or ""),
         name = tostring(localName() or ""),
         players = #rosterPlayers(),
+        local_players = UI.split.count(),
     }
     for k, v in pairs(extra or {}) do fields[k] = v end
     autoWrite(fields)
@@ -5783,7 +5852,7 @@ local AUTO = {
         Game.map, Game.mode = map, mode
         saveGame()
         -- A development PC hosts private unless told `public` (games.lua, Games.dev).
-        local private = args[3] == "private" or (Games.dev and args[3] ~= "public")
+        local private = UI.split.active() or args[3] == "private" or (Games.dev and args[3] ~= "public")
         Live.quitAt = nil
         Games.setPublic(not private)
         local ok, why = startGame(map, mode)
@@ -5863,6 +5932,12 @@ local AUTO = {
 
 local function initialize()
     UI.init(MOD_DIR)
+    UI.splitMenu = dofile(MOD_DIR .. "\\Scripts\\split_menu.lua")(UI, UI.split, {
+        inFrontend = inFrontend, mainMenu = liveMainMenu, alive = alive, lobby = function() return Lobby end,
+        openLobby = openLobby, refreshLobby = refreshLobby, invite = openFriends, hideInvites = SquadPanel.hideInvites,
+        cardOpen = function() return Pick.playerCard and Pick.playerCard.isOpen() end,
+        note = function(text) if alive(Lobby) then setText(Lobby.Status, text) end end,
+    })
     -- First: the main menu pushes the lobby without us, and if anything
     -- below fails, a lobby nobody watches for shows with dead buttons.
     watchNewLobbies()
@@ -6101,7 +6176,8 @@ local function initialize()
     Outdated.init({ json = Json, ui = UI, log = log, nativeDir = MOD_DIR .. "\\native\\", games = Games })
     -- No joining or public listing while the mod check finds mods or has
     -- not answered (outdated.lua).
-    Games.gate = Outdated.mpBlock
+    Games.gate = function() return UI.split.onlineBlock() or Outdated.mpBlock() end
+    Games.localOnly = UI.split.active
     math.randomseed(os.time())
     watchMainMenu()
     watchPostGame()

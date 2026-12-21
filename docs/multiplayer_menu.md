@@ -1,5 +1,9 @@
 # The multiplayer menu (MJOLNIRLobby)
 
+Two people on one PC can start from **SPLIT SCREEN** on the main menu or
+**INVITE / SPLIT SCREEN** in a solo lobby. The [local play guide](split_screen.md)
+covers controller assignments, screen layouts, setup and the two-player limit.
+
 **Status:** 2026-10-01; updated 2026-10-24. MULTIPLAYER on the main menu
 opens MJOLNIR's own lobby, map select and game type screens ("Our own
 screens" below). The lobby and map selection were verified in game on CU4:
