@@ -1,15 +1,10 @@
-<# Build and run the portable team picker tests: teams kept at the start, the desired team sent, the message table found (#516). #>
+<# Build and run the lobby team and local controller routing tests. #>
 param([string]$VcVars)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $objDir = Join-Path $here "obj\teams-test"
 New-Item -ItemType Directory -Force $objDir | Out-Null
-$src = Join-Path $here "test_teams.c"
-$exe = Join-Path $objDir "test_teams.exe"
-$compile = "cl /nologo /std:c11 /O2 /W4 /WX /MD `"$src`" /Fo`"$objDir\\`" /Fe:`"$exe`" /link /NOLOGO /Brepro"
-if (-not $VcVars -and (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-    cmd /c $compile
-} else {
+if ($VcVars -or -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     if (-not $VcVars) {
         $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
         if (Test-Path $vswhere) {
@@ -18,8 +13,13 @@ if (-not $VcVars -and (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
         }
     }
     if (-not $VcVars -or -not (Test-Path $VcVars)) { throw "MSVC x64 toolset not found" }
-    cmd /c "`"$VcVars`" >nul && $compile"
 }
-if ($LASTEXITCODE -ne 0) { throw "Teams test build failed" }
-& $exe
-if ($LASTEXITCODE -ne 0) { throw "Teams tests failed" }
+foreach ($suite in "teams", "split_pad") {
+    $src = Join-Path $here "test_$suite.c"
+    $exe = Join-Path $objDir "test_$suite.exe"
+    $compile = "cl /nologo /std:c11 /O2 /W4 /WX /MD `"$src`" /Fo`"$objDir\\`" /Fe:`"$exe`" /link /NOLOGO /Brepro"
+    if ($VcVars) { cmd /c "`"$VcVars`" >nul && $compile" } else { cmd /c $compile }
+    if ($LASTEXITCODE -ne 0) { throw "$suite test build failed" }
+    & $exe
+    if ($LASTEXITCODE -ne 0) { throw "$suite tests failed" }
+}

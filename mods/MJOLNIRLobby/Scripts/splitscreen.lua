@@ -49,21 +49,26 @@ function Split.new(ui, net, games, options)
         countdown = os.clock()
     end
 
+    local function route(on)
+        if not on and not saved.routed then return true end
+        local ok, why = games.splitPad(on)
+        if not ok then
+            ui.log("split screen: " .. tostring(why or "controller routing unavailable"))
+            return false, "Keyboard + gamepad is unavailable. Update MJOLNIR or use two controllers."
+        end
+        saved.routed = on
+        return true
+    end
+
     local function restore()
         if not saved then return end
+        route(false)
         local maps = StaticFindObject(MAPS)
         if not ui.valid(maps) then return end
         maps.bOffsetPlayerGamepadIds = saved.offset
         maps.TwoPlayerSplitscreenLayout = saved.layout
         maps.bUseSplitscreen = saved.split
         saved = nil
-    end
-
-    -- Called from the existing main-menu watch. If the game itself signed
-    -- a guest out, release our settings once the menu is back, never in travel.
-    function self.sync(frontend)
-        if not frontend then countdown = nil
-        elseif saved and not changing and self.count() == 1 then restore() end
     end
 
     local function ready()
@@ -94,6 +99,19 @@ function Split.new(ui, net, games, options)
         if ok then return size end
     end
 
+    -- The existing watch also runs in a match. Renew the controller route
+    -- only for our two local seats. Pause it through travel, and restore
+    -- viewport settings only once the menu confirms the guest is gone.
+    function self.sync(frontend)
+        if not frontend then countdown = nil end
+        if not saved or changing then return end
+        if frontend and self.count() == 1 then return restore() end
+        if saved.owned and options.keyboard then
+            local pc = guest(ui.localPlayers())
+            route(pc ~= nil and net.isHost() and partySize(pc) == 2)
+        end
+    end
+
     function self.startError(mode)
         local n = self.count()
         if n > 2 then return "Only two local players can start a match. Remove the extra players first." end
@@ -113,8 +131,8 @@ function Split.new(ui, net, games, options)
     end
 
     local function configure(maps)
-        -- "Skip Assigning Gamepad to Player 1": true reserves player 1
-        -- for keyboard and mouse. With two pads, pad 1 must stay on ID 0.
+        -- Unreal menus use the viewport offset. The simulation reads a
+        -- separate copy of controller 1, handled by route().
         maps.bUseSplitscreen = true
         maps.bOffsetPlayerGamepadIds = options.keyboard
         maps.TwoPlayerSplitscreenLayout = options.vertical and 1 or 0
@@ -151,6 +169,10 @@ function Split.new(ui, net, games, options)
         if not ui.valid(maps) then return false, "Split-screen settings are unavailable in this build." end
         saved = { host = ui.addressOf(players[1]), split = maps.bUseSplitscreen,
             offset = maps.bOffsetPlayerGamepadIds, layout = maps.TwoPlayerSplitscreenLayout }
+        if options.keyboard then
+            local ok, note = route(true)
+            if not ok then return false, note end
+        end
         configure(maps)
         local created = gameplay:CreatePlayer(host, 1, true)
         local pc = guest(ui.localPlayers())
@@ -176,6 +198,7 @@ function Split.new(ui, net, games, options)
         if saved and self.count() == 1 then
             pcall(restore)
         elseif saved and add and not saved.private then
+            if not saved.owned then route(false) end
             -- Withdraw the listing and join code even if UE created a player
             -- but returned an invalid controller. Leave the lobby private.
             games.setPublic(false)
@@ -194,6 +217,10 @@ function Split.new(ui, net, games, options)
         if self.active() and not self.managed() then return false, "Another mod controls Player 2." end
         local maps = saved and StaticFindObject(MAPS)
         if saved and not ui.valid(maps) then return false, "Split-screen settings are unavailable in this build." end
+        if saved and key == "keyboard" then
+            local ok, note = route(not options.keyboard)
+            if not ok then return false, note end
+        end
         options[key] = not options[key]
         if maps then configure(maps) end
         return true

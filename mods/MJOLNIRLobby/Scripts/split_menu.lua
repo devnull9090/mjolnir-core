@@ -33,12 +33,85 @@ return function(ui, split, env)
             .. (opts.keyboard and "   /   Keyboard and mouse" or "   /   Controller 1")
             .. (opts.vertical and "\nP2   /   RIGHT" or "\nP2   /   BOTTOM")
             .. (opts.keyboard and "   /   Controller 1" or "   /   Controller 2")
-            .. "\n\nSelect the controls or layout to change them.\n\nConnect controllers before you start.\nLocal matches are private."
+            .. "\n\nSelect the controls or layout to change them.\nConnect controllers before you start.\nLocal matches are private."
+            .. "\n\nFor local Firefight, go back from the lobby.\nChoose Firefight, Create Match, then Serverless."
             .. (shortcut or "")
     end
 
     local function menuLabel()
         return split.active() and "SPLIT SCREEN  2/2" or "SPLIT SCREEN"
+    end
+
+    -- In the cooked lobby CU5 moves keyboard focus with the D-pad but
+    -- leaves the buttons unlit and consumes Accept. Use the mouse actions
+    -- for this screen only. CommonUI already handles Back and the setup.
+    local watching, lastScreen, lastKey
+    local actions = {
+        Start = "start", Invite = "invite", ChangeMap = "changemap", GameType = "gametype",
+        GameSettings = "gamesettings", Back = "back",
+        MapTile = "changemap", ModeTile = "gametype", RulesButton = "gamesettings",
+    }
+    local function highlight(button, on)
+        if not ui.valid(button) then return end
+        button:SetColorAndOpacity({ R = on and 0.1 or 1, G = 1, B = 1, A = 1 })
+        button:SetRenderTranslation({ X = on and 16 or 0, Y = 0 })
+    end
+
+    function self.watchLobby(screen)
+        if watching == screen or not split.managed() or not env.alive(screen) then return end
+        watching = screen
+        local id = ui.addressOf(screen)
+        local focus, wasDown, pressed
+        local resume = id == lastScreen and lastKey or "Start"
+        local function sample()
+            if not split.managed() or not env.alive(screen) or not screen:IsVisible() then return end
+            local current
+            local card = env.cardOpen()
+            -- Closing a setup screen can leave the lobby without a focused
+            -- child. Restore it once on return, never during navigation.
+            if resume and not card and not screen:HasFocusedDescendants() then
+                local button = screen[resume]
+                if ui.valid(button) and button:IsVisible() and button:GetIsEnabled() then button:SetFocus() end
+            end
+            resume = nil
+            if not card and screen:HasFocusedDescendants() then
+                for key in pairs(actions) do
+                    local button = screen[key]
+                    if ui.valid(button) and button:HasKeyboardFocus() and button:IsVisible()
+                        and button:GetIsEnabled() then current = key break end
+                end
+            end
+            if current ~= focus then
+                if focus then highlight(screen[focus], false) end
+                if current then
+                    highlight(screen[current], true)
+                    lastScreen, lastKey = id, current
+                end
+                focus, pressed = current, nil
+            end
+            local down = env.accept(opts.keyboard)
+            -- Ignore an input held when entering this screen, and cancel
+            -- on focus change, a native button press or a disconnected pad.
+            if down == nil or not focus or screen[focus]:IsPressed() then
+                pressed = nil
+            elseif down and wasDown == false then
+                pressed = true
+            elseif not down and pressed then
+                pressed = nil
+                screen:MJ_Event(actions[focus])
+            end
+            wasDown = down
+            return true
+        end
+        local function tick()
+            if watching ~= screen then return end
+            local ok, more = pcall(sample)
+            if ok and more then return ExecuteInGameThreadWithDelay(32, tick) end
+            watching = nil
+            if focus and ui.valid(screen) then pcall(highlight, screen[focus], false) end
+            if not ok then ui.log("split screen lobby: " .. tostring(more)) end
+        end
+        ExecuteInGameThreadWithDelay(32, tick)
     end
 
     local function refresh()

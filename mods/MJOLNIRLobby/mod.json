@@ -1,5 +1,5 @@
 {
-  "version": "0.48.0",
+  "version": "0.48.1",
   "summary": "Host custom games, play two-player split screen, choose maps and rules, download missing maps and share match stats on Discord.",
   "category": "multiplayer",
   "settings": [

@@ -36,6 +36,14 @@
 #define TEAMS_CONFIG_DESIRED_CU5 0x7e
 #define TEAMS_FIELD_DESIRED 0x10
 
+/* Firefight uses teams for co-op. Its player list already has everyone on
+   the same team. Do not split it even when the last lobby started CTF.
+   A classic match may still have a free-for-all variant at publish time. */
+static int teams_competitive(int engine, int lobby, int teams_flag) {
+    if (engine == 4) return 0; /* Survival */
+    return lobby >= 0 ? lobby : (teams_flag & 1);
+}
+
 /* A desired team as our game types know it: 0 red, 1 blue, -1 for any other
    value (0xff is "none"; every team game type here has two teams, and a
    player on any other team ends the game at once as a draw, #229). */
