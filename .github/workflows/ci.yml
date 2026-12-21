@@ -63,6 +63,7 @@ jobs:
           lua5.4 tools/tests/test_player_card.lua
           lua5.4 tools/tests/test_team_picker.lua
           lua5.4 tools/tests/test_flycam_shots.lua
+          lua5.4 tools/tests/test_signal.lua
           lua5.4 tools/tests/test_lobby_startup.lua
           lua5.4 tools/tests/test_splitscreen.lua
           lua5.4 tools/tests/test_title_skip.lua
