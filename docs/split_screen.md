@@ -5,8 +5,8 @@ Play against each other in a [private classic match](#play-classic-multiplayer)
 or fight together in [Serverless Firefight](#play-local-firefight) on CU5.
 Both players share one game installation and account.
 
-**Check your version first.** The steps below use the preview with
-**MJOLNIRLobby 0.49.0** and **MJOLNIRHud 0.34.1**. If you have Code Mods
+**Check your version first.** These steps use [Code Mods 0.77.0](https://mjolnircore.com/changelog/mods/0.77.0)
+with **MJOLNIRLobby 0.49.0** and **MJOLNIRHud 0.34.1**. If you have Code Mods
 **0.75.0 or 0.76.0**, use the [older setup](#playing-on-code-mods-0750-and-0760)
 for two controllers and the extra step needed to start Firefight.
 
