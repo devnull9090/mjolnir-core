@@ -114,13 +114,19 @@ local function across(ui, entries, entry, step)
     end
 end
 
+local function named(ui, entries, key)
+    for _, entry in ipairs(entries) do
+        if entry.spec.key == key and available(ui, entry) then return entry end
+    end
+end
+
 local function link(ui, state, entry)
     local before = neighbor(ui, state.entries, entry, -1)
     local after = neighbor(ui, state.entries, entry, 1)
     state.targets = { up = before, down = after }
     if not (before and after) then return end
     -- Up/down visit every enabled row, even when a refreshed list is
-    -- empty. Retain Slate's geometric left/right within the real layout.
+    -- empty. Leave other directions to Slate unless we have a specific target.
     local button = entry.widget
     button:SetNavigationRuleExplicit(2, before.widget)
     button:SetNavigationRuleExplicit(3, after.widget)
@@ -128,9 +134,21 @@ local function link(ui, state, entry)
         state.targets.left, state.targets.right = before, after
         for _, dir in ipairs({ 0, 5 }) do button:SetNavigationRuleExplicit(dir, before.widget) end
         for _, dir in ipairs({ 1, 4 }) do button:SetNavigationRuleExplicit(dir, after.widget) end
-    elseif entry.spec.column then
-        local left = across(ui, state.entries, entry, -1)
-        local right = across(ui, state.entries, entry, 1)
+    elseif entry.spec.column or state.page == "lobby" then
+        local left, right
+        if entry.spec.column or entry.spec.parent == "MaxPlayersRow" or entry.spec.parent == "ShareRow" then
+            left = across(ui, state.entries, entry, -1)
+            right = across(ui, state.entries, entry, 1)
+        elseif entry.spec.section == 1 then
+            state.lastAction = entry.spec.key
+            right = named(ui, state.entries, "MapTile")
+        elseif entry.spec.key == "ModeTile" then
+            left = named(ui, state.entries, "MapTile")
+        elseif entry.spec.key == "MapTile" or entry.spec.key == "RulesButton" then
+            left = named(ui, state.entries, state.lastAction) or named(ui, state.entries, "Start")
+                or named(ui, state.entries, "Invite")
+            if entry.spec.key == "MapTile" then right = named(ui, state.entries, "ModeTile") end
+        end
         state.targets.left, state.targets.right = left, right
         if left then button:SetNavigationRuleExplicit(0, left.widget) end
         if right then button:SetNavigationRuleExplicit(1, right.widget) end
@@ -208,9 +226,7 @@ function Nav.new(ui, pages, input, keyboard, controls)
     end
 
     local function byName(key)
-        for _, entry in ipairs(state.entries) do
-            if entry.spec.key == key and available(ui, entry) then return entry end
-        end
+        return named(ui, state.entries, key)
     end
 
     local function current(now)

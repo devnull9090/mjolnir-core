@@ -1544,9 +1544,7 @@ local function drawLobby()
         .. (card and "  Select a player to open their profile." or ""))
     -- The card's tiles open their pickers for the host and only show for a
     -- fireteam client (HitTestInvisible); CHANGE marks the ones that open.
-    for _, key in ipairs({ "MapTile", "ModeTile", "RulesButton" }) do
-        pcall(function() Lobby[key]:SetVisibility(host and 0 or 3) end)
-    end
+    UI.polish.lobbyChoices(Lobby, host, hasGameSettings())
     setShown(Lobby.MapTileChange, host)
     setShown(Lobby.ModeTileChange, host)
     setShown(Lobby.RulesChange, host and hasGameSettings())
@@ -1555,7 +1553,7 @@ local function drawLobby()
     setShown(Lobby.Discord, true)
     setText(Lobby.DiscordLink, (Pick.DISCORD:gsub("^https://", "")))
     pcall(function() Lobby.Start:SetIsEnabled(host and map ~= nil and mode ~= nil) end)
-    for _, key in ipairs({ "Start", "ChangeMap", "GameType" }) do setShown(Lobby[key], host) end
+    setShown(Lobby.Start, host)
     setShown(Lobby.Listing, host and not split)
     -- A fireteam client without the host's map: START becomes its download.
     local fetch = not host and map and (map.missing or map.update)
@@ -1576,7 +1574,6 @@ local function drawLobby()
     pcall(function() Lobby.MaxPlayersUp:SetIsEnabled(Game.maxPlayers < FIRETEAM_SIZE) end)
     -- GAME SETTINGS (host only), and the rules away from the defaults on the
     -- card for everyone: a client's come from the host's lobby message.
-    setShown(Lobby.GameSettings, host and hasGameSettings())
     local modeId = mode and mode.id
     local rules = host and Settings.changes(modeId) or Settings.describe(clientRules, modeId)
     if Pick.has(Lobby, "RulesGrid") then
@@ -1838,7 +1835,7 @@ Pick.gameType = dofile(MOD_DIR .. "\\Scripts\\gametype.lua").new({
     focusLobby = function()
         if alive(Lobby) then
             drawLobby()
-            pcall(function() Lobby.GameType:SetFocus() end)
+            pcall(function() (Pick.has(Lobby, "ModeTile") and Lobby.ModeTile or Lobby.GameType):SetFocus() end)
         end
     end,
     note = function(message) if alive(Lobby) then setText(Lobby.Status, message) end end,
