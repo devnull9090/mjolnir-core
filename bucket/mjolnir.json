@@ -1,15 +1,15 @@
 {
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "Inspect and edit the Blam tag data inside an installed copy of Halo Campaign Evolved.",
   "homepage": "https://mjolnircore.com",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/devnull9090/mjolnir-core/releases/download/cli-v0.16.0/mjolnir-0.16.0-windows-x64.zip",
-      "hash": "1cf65dea81bdae135a595e6e9afbf455f621666fa04dffb6be982e4d1c9bca00"
+      "url": "https://github.com/devnull9090/mjolnir-core/releases/download/cli-v0.16.1/mjolnir-0.16.1-windows-x64.zip",
+      "hash": "f544c7a82632efbcfe5616ee5ffbe9658f8dff2d2218288c9e96944a8aa9380a"
     }
   },
-  "extract_dir": "mjolnir-0.16.0-windows-x64",
+  "extract_dir": "mjolnir-0.16.1-windows-x64",
   "bin": "mjolnir.exe",
   "checkver": {
     "github": "https://github.com/devnull9090/mjolnir-core",

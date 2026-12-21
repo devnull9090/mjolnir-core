@@ -4,16 +4,16 @@ class Mjolnir < Formula
   desc "Inspect and edit the Blam tag data inside an installed copy of Halo Campaign Evolved"
   homepage "https://mjolnircore.com"
   license "MIT"
-  version "0.16.0"
+  version "0.16.1"
 
   on_macos do
-    url "https://github.com/devnull9090/mjolnir-core/releases/download/cli-v0.16.0/mjolnir-0.16.0-macos-universal.tar.gz"
-    sha256 "f23ec40e2f4fd3dbc947a33ce2275df8211342d8b1e39e86c35dab2c57d2b574"
+    url "https://github.com/devnull9090/mjolnir-core/releases/download/cli-v0.16.1/mjolnir-0.16.1-macos-universal.tar.gz"
+    sha256 "9983d6447acb7fc540383664ed259db3fac40994d1b28cdb869da776225f1e24"
   end
 
   on_linux do
-    url "https://github.com/devnull9090/mjolnir-core/releases/download/cli-v0.16.0/mjolnir-0.16.0-linux-x64.tar.gz"
-    sha256 "c8343dd9e5c9b899aede7c8202aa35284c2ebb734e04e1598d9d0ab40567ef1a"
+    url "https://github.com/devnull9090/mjolnir-core/releases/download/cli-v0.16.1/mjolnir-0.16.1-linux-x64.tar.gz"
+    sha256 "dd01ca7c167b76e9d2408c2ebd58a464bb33e2c7d599c59917e972e0dce93158"
   end
 
   def install
