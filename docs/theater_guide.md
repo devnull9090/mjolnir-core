@@ -55,6 +55,15 @@ For an earlier recording or one in a different profile, use
 
 ## How automatic recording & compression work
 
+**Recordings stay on your PC by default.** The shared copy omits the recorder's computer
+and login details. Anyone can download a published film and see gameplay, player names,
+game identifiers and any included bookmarks. Review the recording and labels first.
+The launcher lets you leave out bookmarks. In the in-game browser, select **Share** a
+second time on the same recording within eight seconds to publish it.
+
+To share eligible public games automatically, enable **Auto-attach small replays to the Hub**
+in the Theater settings. After updating, choose this setting again if you want automatic sharing.
+
 Halo Reach's simulation engine (`HaloSimulation_tag_release.dll`) records deterministic simulation tick streams (`.film`) into `%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave` (or `%LOCALAPPDATA%\Meteorite\Saved__mj<N>\BlamData\autosave` for multi-instance profiles; `.temp`, `.film-unreal`, and `.bookmarks.json` sidecars are automatically ignored during scans) instead of video frames. Because `.film` files store player inputs and simulation deltas, compressing them with gzip shrinks multi-megabyte captures by **10×–26×** — for example, a 12-minute Blood Gulch match (`2.13 MiB` raw, `44,296` ticks) compresses `19.07×` to **`114.4 KiB`**, and a 24-minute Blood Gulch match (`8.12 MiB` raw, `86,859` ticks) compresses `26.64×` to **`312.2 KiB`**. When `auto_record_matches = true` (default), `mjolnir_theater.dll` reversibly hooks `g_game_systems` slots `dll+0x83a648` (`simulation_initialize_for_new_map` `0x4d7570`, guaranteeing `game_globals + 0x1db = 1` on Campaign, Firefight, Multiplayer, and Forge while `film_mode == 0`) and `dll+0x83a650` (`simulation_dispose_from_old_map` `0x4d9150`, finalizing `.temp` → `.film` cleanly across back-to-back matches).
 
 When a match ends (`game_over`), `MJOLNIRTheater` compresses the finalized film in the background with RFC 1952 gzip inside `mjolnir_theater.dll` and picks one of three upload tiers:
@@ -84,7 +93,7 @@ Playback speeds are 0.25×, 0.5×, 1×, 1.5×, 2× and 3×. The left stick stays
 
 To share, wait for the visible prompt, release the button, then repeat the shortcut within four seconds on the same device. The game checks that the same saved film is still playing. Let the prompt expire to cancel. An ordinary match, a paused menu or a FlyCam session cannot start a share with F7.
 
-You can customize `auto_record_matches`, `auto_upload_replays`, `auto_upload_max_mb` (up to 24 MiB), `bookmark_kills`, and `bookmark_preroll_secs` in **Launcher → Mods → MJOLNIRTheater → Settings**.
+You can customize `auto_record_matches`, `share_public_replays`, `auto_upload_max_mb` (up to 24 MiB), `bookmark_kills`, and `bookmark_preroll_secs` in **Launcher → Mods → MJOLNIRTheater → Settings**.
 
 ## Sharing large or private replays from Post-Game
 

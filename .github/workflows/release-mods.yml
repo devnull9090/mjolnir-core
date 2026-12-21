@@ -26,6 +26,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Use portable Rust source paths
+        run: python scripts/build-paths.py --ci
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
@@ -63,6 +68,13 @@ jobs:
       - name: Build mjolnir_theater.dll
         shell: pwsh
         run: .\native\theater\build.ps1
+
+      - name: Check native artifacts before upload
+        shell: pwsh
+        run: |
+          $dlls = @(Get-ChildItem mods -Recurse -Filter '*.dll' -File | ForEach-Object FullName)
+          if ($dlls.Count -eq 0) { throw "Missing native artifacts" }
+          python scripts/check-privacy.py --artifact @dlls
 
       - name: Record the hashes
         shell: pwsh
@@ -133,6 +145,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Use portable Rust source paths
+        run: python scripts/build-paths.py --ci
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -217,6 +234,9 @@ jobs:
           fi
           exit "$status"
 
+      - name: Check game type files
+        run: python scripts/check-privacy.py --artifact variants
+
       - uses: actions/upload-artifact@v4
         with:
           name: game_types
@@ -234,6 +254,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Check tracked release inputs
+        run: python scripts/check-privacy.py --tracked
 
       # Into the place the Lua mod loads it from, before the zips are cut, so
       # the mod's hash in the manifest covers the DLL.
@@ -393,7 +418,9 @@ jobs:
             dist/.entry-*.json > dist/manifest.json
           rm dist/.entry-*.json
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cat dist/manifest.json
+
+      - name: Check the packaged files
+        run: python scripts/check-privacy.py --artifact dist
 
       - name: Sign the manifest
         env:
@@ -495,6 +522,7 @@ jobs:
           exit 1
 
       - name: Post release notification to Discord
+        if: ${{ !contains(vars.QUIET_RELEASE_TAGS, format('|{0}|', github.ref_name)) }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           # Read from the environment and encoded by jq rather than pasted into

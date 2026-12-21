@@ -259,6 +259,11 @@ Get-ChildItem -Path $stagingDir -File -Recurse | Where-Object { $_.FullName -not
 $archive.Dispose()
 $zipStream.Close()
 
+python "$PSScriptRoot\check-privacy.py" --artifact $zipPath $manifestPath
+if ($LASTEXITCODE -ne 0) {
+    throw "Publication checks failed. Review the local package before sharing."
+}
+
 $zipSize = (Get-Item $zipPath).Length
 Write-Host "  Zip: $zipPath ($([math]::Round($zipSize / 1MB, 2)) MB)" -ForegroundColor Green
 

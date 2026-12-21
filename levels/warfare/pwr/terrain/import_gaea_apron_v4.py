@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import numpy as np
@@ -47,7 +48,8 @@ def main():
     shutil.copy2(args.build/'report.json',args.out/'build-report.json')
     manifest={'schema':'pwr-heightfield-v1','coordinates':'authoring_metres_z_up',
         'source_tool':'Gaea 2.3.1.0 Community','source_build_report':'build-report.json',
-        'source_graph':str(args.graph.resolve()),'source_graph_sha256':digest(args.graph),
+        'source_graph':Path(os.path.relpath(args.graph.resolve(),args.out.resolve())).as_posix(),
+        'source_graph_sha256':digest(args.graph),
         'source_r32_sha256':digest(args.out/'height.r32'),
         'normalization':'Native north-first R32 flipped to +Y rows; explicit datum plus graph height',
         'calibration':{'datum_m':args.datum,'height_range_m':height},

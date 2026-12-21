@@ -30,6 +30,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Check tracked release inputs
+        run: python scripts/check-privacy.py --tracked
 
       - uses: actions/setup-node@v4
         with:
@@ -164,6 +169,9 @@ jobs:
           cd ..
           jq '{schema_version, version, ue4ss_version, files: (.files | length)}' manifest.json
 
+      - name: Check all runtime files
+        run: python scripts/check-privacy.py --artifact stage manifest.json
+
       - name: Sign the manifest
         env:
           MODS_SIGNING_KEY: ${{ secrets.MODS_SIGNING_KEY }}
@@ -180,6 +188,9 @@ jobs:
           cp manifest.json manifest.json.sig dist/
           (cd dist && sha256sum runtime.zip manifest.json > "checksums-${GITHUB_REF_NAME}.txt")
           ls -la dist
+
+      - name: Check the packaged files
+        run: python scripts/check-privacy.py --artifact dist
 
       - name: GitHub release
         uses: softprops/action-gh-release@v2
@@ -241,6 +252,7 @@ jobs:
           echo "Uploaded runtime $VER"
 
       - name: Post release notification to Discord
+        if: ${{ !contains(vars.QUIET_RELEASE_TAGS, format('|{0}|', github.ref_name)) }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           # Read from the environment and encoded by jq rather than pasted into

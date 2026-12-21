@@ -42,6 +42,11 @@ jobs:
       publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Check tracked release inputs
+        run: python scripts/check-privacy.py --tracked
 
       - uses: actions/setup-node@v4
         with:
@@ -121,6 +126,11 @@ jobs:
             exe: mjolnir
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Use portable Rust source paths
+        run: python scripts/build-paths.py --ci
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -196,7 +206,13 @@ jobs:
 
       - name: Archive (tar.gz)
         if: runner.os != 'Windows'
-        run: tar -czf "$stage.tar.gz" "$stage"
+        run: python scripts/portable-tar.py "$stage"
+
+      - name: Check the release archive
+        shell: bash
+        run: |
+          if [[ -e "$stage.zip" ]]; then archive="$stage.zip"; else archive="$stage.tar.gz"; fi
+          python scripts/check-privacy.py --artifact "$archive"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -217,6 +233,10 @@ jobs:
     needs: [gate, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
       - uses: actions/download-artifact@v4
         with:
           name: mjolnir-linux-x64
@@ -235,7 +255,7 @@ jobs:
           set -euo pipefail
           VER="${{ needs.gate.outputs.version }}"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq rpm > /dev/null   # fpm shells out to rpmbuild
+          sudo apt-get install -y -qq rpm rpm2cpio > /dev/null   # fpm shells out to rpmbuild
           sudo gem install --no-document fpm > /dev/null
           fpm --version
 
@@ -248,7 +268,12 @@ jobs:
           install -m 0644 "$src/LICENSE" "$root/usr/share/doc/mjolnir/LICENSE"
 
           for type in deb rpm; do
+            extra=()
+            if [[ "$type" == rpm ]]; then
+              extra=(--rpm-rpmbuild-define "_buildhost builder")
+            fi
             fpm -s dir -t "$type" -C "$root" \
+              "${extra[@]}" \
               --name mjolnir \
               --version "$VER" \
               --architecture x86_64 \
@@ -260,6 +285,7 @@ jobs:
               --package "artifacts/" \
               .
           done
+          test "$(rpm -qp --queryformat '%{BUILDHOST}' artifacts/*.rpm)" = builder
           ls -la artifacts/
 
       # Unpack the .deb and run the binary out of the tree it installs. This is
@@ -280,6 +306,9 @@ jobs:
           # Run from an unrelated directory: the corpus must be found through
           # /usr/share/mjolnir, not through the working directory.
           "$GITHUB_WORKSPACE/verify/usr/bin/mjolnir" compile v.hsc
+
+      - name: Check Linux packages
+        run: python scripts/check-privacy.py --artifact artifacts
 
       - uses: actions/upload-artifact@v4
         with:
@@ -309,6 +338,9 @@ jobs:
       TAG: ${{ needs.gate.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
 
       - name: Mask sensitive values
         run: |
@@ -329,6 +361,12 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Recheck downloads before publication
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm2cpio > /dev/null
+          python scripts/check-privacy.py --artifact artifacts
 
       - name: Checksums
         id: checksums
@@ -548,6 +586,7 @@ jobs:
       # channel `scoop install` and `brew install` read, and that channel being
       # one release behind is not worth a red release.
       - name: Publish the Scoop manifest and Homebrew formula
+        if: ${{ !contains(vars.QUIET_RELEASE_TAGS, format('|{0}|', github.ref_name)) }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -614,6 +653,7 @@ jobs:
           fi
 
       - name: Post release notification to Discord
+        if: ${{ !contains(vars.QUIET_RELEASE_TAGS, format('|{0}|', github.ref_name)) }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           # Read from the environment and encoded by jq rather than pasted into
@@ -665,6 +705,7 @@ jobs:
   # secrets context, so the value is lifted to a job-level env var first.
 
   winget:
+    if: ${{ !contains(vars.QUIET_RELEASE_TAGS, format('|{0}|', github.ref_name)) }}
     name: WinGet
     needs: [gate, publish]
     runs-on: ubuntu-latest
@@ -686,6 +727,7 @@ jobs:
         run: echo "WINGET_TOKEN is not set; skipping. See packaging/README.md."
 
   chocolatey:
+    if: ${{ !contains(vars.QUIET_RELEASE_TAGS, format('|{0}|', github.ref_name)) }}
     name: Chocolatey
     needs: [gate, publish]
     runs-on: windows-latest

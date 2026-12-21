@@ -43,8 +43,8 @@ Ask me these in one message, then wait for my answers:
 
 ## Where things are
 
-- **Repository** (a git worktree of `devnull9090/mjolnir-core`):
-  `C:\haloce\.claude\worktrees\remastered-maps-stutter-diagnosis-1a468e`
+- Start in a worktree of `devnull9090/mjolnir-core`. Run
+  `git rev-parse --show-toplevel` to find its root.
 - **Branch to start from:** `work/foliage-bake-a63bc3` (open PR #208). It
   holds the latest pipeline, including the foliage bake and the tree
   recipes. Make your own branch from it: `work/pipeline-test-map`.

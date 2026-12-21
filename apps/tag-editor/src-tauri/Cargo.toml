@@ -1,6 +1,6 @@
 [package]
 name = "mjolnir-tag-editor"
-version = "0.26.0"
+version = "0.26.1"
 description = "MJOLNIR Tag Editor — Guerilla-style tag browser for Halo Campaign Evolved"
 authors = ["devnull9090"]
 edition = "2021"
@@ -58,6 +58,7 @@ blam-viewport = { path = "../../../crates/blam-viewport" }
 mjolnir-sign = { path = "../../../crates/mjolnir-sign" }
 ue-asset = { path = "../../../crates/ue-asset" }
 ue-iostore = { path = "../../../crates/ue-iostore" }
+mjolnir-privacy = { path = "../../../crates/mjolnir-privacy" }
 ue-texture = { path = "../../../crates/ue-texture" }
 png = "0.17"
 getrandom = "0.3"

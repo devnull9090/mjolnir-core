@@ -7,6 +7,7 @@ later against the frozen gameplay contract, not baked into the geomorphology.
 from pathlib import Path
 import argparse
 import json
+import os
 import itertools
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -106,7 +107,8 @@ def main():
     tab = terrain["GraphTabs"]["$values"][0]
     tab.update(ZoomFactor=.4)
     tab["ViewportLocation"].update(X=25300, Y=24700)
-    asset["BuildDefinition"].update(Destination=str(destination), Resolution=1024, BakeResolution=1024)
+    asset["BuildDefinition"].update(Destination=Path(os.path.relpath(destination, HERE)).as_posix(),
+                                    Resolution=1024, BakeResolution=1024)
     asset["State"].update(SelectedNode=200, PreviewResolution=512)
     doc["Metadata"].update(Name="PWR native Gaea watershed v5", Description=__doc__.strip())
     path = HERE / ("pwr_world_native_" + args.variant + ".terrain")

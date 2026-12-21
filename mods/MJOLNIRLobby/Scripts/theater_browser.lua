@@ -711,6 +711,7 @@ function M.create(deps)
 
     function ctrl.close()
         local s = ctrl.screen
+        ctrl.shareConfirm = nil
         ctrl.screen = nil
         ctrl.uploading = false
         if ui.valid(s) then
@@ -743,6 +744,7 @@ function M.create(deps)
 
     function ctrl.handleEvent(event)
         if not ui.valid(ctrl.screen) then return end
+        if event ~= "share" then ctrl.shareConfirm = nil end
         local s = ctrl.screen
 
         if event == "back" then
@@ -844,6 +846,14 @@ function M.create(deps)
                 return
             end
             if ctrl.uploading then return end
+            local now = os.time()
+            local prior = ctrl.shareConfirm
+            if not prior or prior.path ~= f.path or now < prior.at or now - prior.at > 8 then
+                ctrl.shareConfirm = { path = f.path, at = now }
+                setNotice("PUBLIC DOWNLOAD WITH PLAYER NAMES AND IDS. SELECT SHARE AGAIN TO CONFIRM.", GOLD)
+                return
+            end
+            ctrl.shareConfirm = nil
             ctrl.uploading = true
             setNotice("COMPRESSING & UPLOADING TO MJOLNIR HUB...", ACCENT)
             drawInspector(f)

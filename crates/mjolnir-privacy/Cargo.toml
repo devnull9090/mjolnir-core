@@ -1,0 +1,11 @@
+[package]
+name = "mjolnir-privacy"
+description = "Shared preflight checks for public MJOLNIR assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+regex = "1"
+serde_json.workspace = true

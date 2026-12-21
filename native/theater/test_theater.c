@@ -60,6 +60,10 @@ int main(void) {
 
     /* 5. Size-tiered Hub upload policy */
     MjolnirReplayPolicy policy = mjolnir_replay_default_policy();
+    assert(!policy.auto_upload_enabled);
+    assert(mjolnir_replay_evaluate_upload(512000ULL, 60000u, 1, &policy)
+           == MJOLNIR_REPLAY_TIER_OPTIONAL_MANUAL_SHARE);
+    policy.auto_upload_enabled = 1;
     assert(mjolnir_replay_evaluate_upload(0ULL, 60000u, 1, &policy) == MJOLNIR_REPLAY_TIER_EMPTY);
     assert(mjolnir_replay_evaluate_upload(MJOLNIR_REPLAY_DEFAULT_AUTO_MAX_BYTES, 60000u, 1, &policy)
            == MJOLNIR_REPLAY_TIER_AUTO_UPLOAD);

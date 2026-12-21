@@ -240,6 +240,10 @@ pub fn write_archive(
         members.push(("docs/README.md".into(), bytes));
     }
 
+    for (name, bytes) in &members {
+        mjolnir_privacy::validate(name, bytes)?;
+    }
+
     let signature = match signer {
         Some(s) => Some(s.identity.sign_members(
             &meta.slug,
@@ -251,6 +255,9 @@ pub fn write_archive(
         None => None,
     };
 
+    if let Some(envelope) = &signature {
+        mjolnir_privacy::validate(mjolnir_sign::SIGNATURE_MEMBER, envelope.as_bytes())?;
+    }
     let file = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()

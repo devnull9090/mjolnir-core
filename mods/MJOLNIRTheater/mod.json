@@ -1,6 +1,6 @@
 {
-  "version": "0.4.1",
-  "summary": "Theater & Match Replays: record matches via Blam's built-in Saved Film stack, bookmark kills and medals, scrub/seek replays, and attach replays to the MJOLNIR Hub (auto-attaching small films, optional share for larger ones).",
+  "version": "0.4.2",
+  "summary": "Record matches locally, bookmark kills and medals, watch saved films and choose which replays to share on the Hub.",
   "category": "multiplayer",
   "settings": [
     {
@@ -12,12 +12,12 @@
       "default": true
     },
     {
-      "key": "auto_upload_replays",
+      "key": "share_public_replays",
       "type": "boolean",
       "label": "Auto-attach small replays to the Hub",
-      "description": "Automatically attach compressed public match replays at match end when under the auto-upload size limit.",
+      "description": "Let anyone download eligible public matches, including player names, game identifiers and bookmarks. Leave this off to review recordings before sharing.",
       "section": "Hub Replays",
-      "default": true
+      "default": false
     },
     {
       "key": "auto_upload_max_mb",

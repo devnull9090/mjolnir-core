@@ -363,6 +363,9 @@ is statically linked, so it runs on any distribution. Building it yourself is
 
 ## Development
 
+Before your first push or release, [check files for private information](scripts/PUBLISHING.md).
+The guide covers local Git checks, build paths and preparing community uploads.
+
 ### After a Game Update
 
 The game updates without asking, and two things break quietly when it does: the AOB signatures

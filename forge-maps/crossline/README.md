@@ -107,7 +107,7 @@ README:
 
 ```powershell
 python tools/forge/build_maps.py --only crossline `
-  --paks C:/path/to/combined-paks --runtime '^1.17.0'
+  --paks ./combined-paks --runtime '^1.17.0'
 ```
 
 Use the runtime range actually tested. The builder checks exact palettes,

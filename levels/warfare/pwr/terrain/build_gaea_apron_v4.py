@@ -7,6 +7,7 @@ ridge supplies the drainage. The exact gameplay seam is joined downstream.
 """
 from pathlib import Path
 import json
+import os
 from build_gaea_v5 import ROOT,HERE,node,obj
 
 def main():
@@ -58,7 +59,8 @@ def main():
         nodes[str(ident)]=value
     terrain['Nodes']=nodes;terrain.update(Width=8000.,Height=1100.,Ratio=1100/8000)
     tab=terrain['GraphTabs']['$values'][0];tab.update(ZoomFactor=.35);tab['ViewportLocation'].update(X=25400,Y=24700)
-    asset['BuildDefinition'].update(Destination=str(output),Resolution=1024,BakeResolution=1024)
+    asset['BuildDefinition'].update(Destination=Path(os.path.relpath(output,HERE)).as_posix(),
+                                    Resolution=1024,BakeResolution=1024)
     asset['State'].update(SelectedNode=370,PreviewResolution=512)
     doc['Metadata'].update(Name='PWR independent Alpine backdrop v4',Description=__doc__.strip())
     target=HERE/'pwr_apron_native_v4.terrain';target.write_text(json.dumps(doc,indent=2)+'\n')

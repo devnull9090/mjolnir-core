@@ -103,7 +103,7 @@ From the repository root:
 ```powershell
 python forge-packs/roadworks/generate.py
 python forge-packs/roadworks/validate.py
-& 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' --background --factory-startup --python forge-packs/roadworks/build_blender.py -- --render
+blender --background --factory-startup --python forge-packs/roadworks/build_blender.py -- --render
 ```
 
 The checked-in `generate.py`, `catalog.json` and `source/geometry.json` are the

@@ -163,7 +163,7 @@ static inline int32_t mjolnir_theater_next_camera_mode(int32_t current_mode) {
 
 static inline MjolnirReplayPolicy mjolnir_replay_default_policy(void) {
     MjolnirReplayPolicy p;
-    p.auto_upload_enabled = 1;
+    p.auto_upload_enabled = 0;
     p.auto_upload_max_bytes = MJOLNIR_REPLAY_DEFAULT_AUTO_MAX_BYTES;
     p.max_upload_bytes = MJOLNIR_REPLAY_MAX_HUB_BYTES;
     p.min_auto_duration_ms = MJOLNIR_REPLAY_MIN_AUTO_DURATION_MS;

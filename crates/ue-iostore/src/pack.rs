@@ -677,6 +677,41 @@ mod tests {
     }
 
     #[test]
+    fn public_container_keeps_the_original_game_data() {
+        let built = build(
+            &template(),
+            42,
+            &[Entry {
+                id: id(1),
+                data: vec![71; 81920],
+                meta: vec![0; 24],
+            }],
+        );
+        let check = crate::share::inspectable;
+        let size = built.ucas.len();
+        assert!(check(&built.utoc, &built.ucas, size).unwrap().is_none());
+        assert!(check(&built.utoc, &built.ucas, size - 1).is_err());
+        assert!(check(&built.utoc, &built.ucas[..size - 1], size).is_err());
+
+        let mut toc = Toc::parse(&built.utoc).unwrap();
+        toc.flags |= crate::FLAG_COMPRESSED;
+        toc.methods.push("Oodle".into());
+        let raw = check(&toc.write(), &built.ucas, size).unwrap().unwrap();
+        assert_eq!(raw.ucas, built.ucas);
+        assert!(check(&raw.utoc, &raw.ucas, size).unwrap().is_none());
+        let result = Toc::parse(&raw.utoc).unwrap();
+        assert_eq!(result.chunk_ids, toc.chunk_ids);
+        assert_eq!(result.flags, crate::FLAG_INDEXED);
+        assert!(result.methods.is_empty());
+
+        toc.blocks[0].method_index = 2;
+        assert!(check(&toc.write(), &built.ucas, size).is_err());
+        let mut invalid = built.utoc;
+        invalid[36..44].fill(255);
+        assert!(check(&invalid, &built.ucas, size).is_err());
+    }
+
+    #[test]
     fn block_data_is_sixteen_byte_aligned() {
         // The reader reads each block padded up to 16 bytes, so the padding has
         // to exist or the last block runs off the end of the file.

@@ -160,7 +160,7 @@ Create a read-only Paks view containing the game, the tested CE runtime, and
 the required packs' newly built `.utoc`/`.ucas` files. Then run:
 
 ```powershell
-python tools/forge/build_maps.py --paks C:/path/to/combined-paks --runtime '^1.17.0' --only crossline
+python tools/forge/build_maps.py --paks ./combined-paks --runtime '^1.17.0' --only crossline
 ```
 
 Use the runtime range actually tested for the release. Optional arguments:

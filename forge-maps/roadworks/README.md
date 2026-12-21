@@ -69,7 +69,7 @@ containers from both built packs:
 
 ```powershell
 python tools/forge/build_maps.py --only roadworks `
-  --paks C:/path/to/combined-paks --runtime '^1.17.0'
+  --paks ./combined-paks --runtime '^1.17.0'
 ```
 
 The builder defaults Roadworks and Crossline to version 0.2.0; Forge Canvas

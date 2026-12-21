@@ -73,7 +73,7 @@ From the repository root:
 ```powershell
 python forge-packs/foundry-wide/generate.py
 python forge-packs/foundry-wide/validate.py
-& 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' --background --factory-startup --python forge-packs/foundry-wide/build_blender.py -- --render
+blender --background --factory-startup --python forge-packs/foundry-wide/build_blender.py -- --render
 ```
 
 The generator reads the committed original [Foundry source](../foundry/source/geometry.json) and pins its canonical JSON SHA-256. The pin ignores newline formatting while detecting semantic source changes. Provenance and the exact `[2, 2, 1]` transform are recorded in [source/geometry.json](source/geometry.json). It never calls Foundry's source writer or rewrites the original pack.

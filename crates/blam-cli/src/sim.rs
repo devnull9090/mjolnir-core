@@ -168,7 +168,7 @@ pub enum ReplayCommand {
     Inspect {
         /// Path to a `.film` or `.film.gz` saved film.
         input: PathBuf,
-        /// Override automatic Hub upload limit in MiB (default: 4.0 MiB).
+        /// Evaluate automatic sharing with this size limit in MiB. Defaults to manual sharing.
         #[arg(long)]
         auto_limit_mb: Option<f64>,
         /// Match duration in ms used for minimum-duration policy check (default: 60000).
@@ -203,7 +203,7 @@ pub enum ReplayCommand {
         /// Optional JSON file containing bookmarks (`ReplayBookmarkSet` or `[ReplayBookmark]`).
         #[arg(long)]
         bookmarks: Option<PathBuf>,
-        /// Override automatic Hub upload limit in MiB (default: 4.0 MiB).
+        /// Evaluate automatic sharing with this size limit in MiB. Defaults to manual sharing.
         #[arg(long)]
         auto_limit_mb: Option<f64>,
         /// Treat as a private match (always optional manual share).
@@ -890,6 +890,7 @@ fn policy_from_auto_limit(auto_limit_mb: Option<f64>) -> Result<ReplayUploadPoli
             bail!("--auto-limit-mb must be finite and >= 0.0");
         }
         policy.auto_upload_max_bytes = (mb * 1024.0 * 1024.0).round() as u64;
+        policy.auto_upload_enabled = mb > 0.0;
     }
     Ok(policy)
 }
@@ -1102,7 +1103,10 @@ pub fn pack_replay_file(
     out_path: &Path,
     opts: ReplayPackOptions,
 ) -> Result<ReplayPackReport> {
-    let (raw, compressed) = read_film_raw_and_compressed(input)?;
+    let (mut raw, _) = read_film_raw_and_compressed(input)?;
+    mjolnir_film::prepare_share(&mut raw).map_err(anyhow::Error::msg)?;
+    // Always create a fresh gzip header without an original filename or comment.
+    let compressed = gzip_compress(&raw)?;
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -1147,11 +1151,7 @@ pub fn pack_replay_file(
         Vec::new()
     };
 
-    let film_name = input
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("match.film")
-        .to_string();
+    let film_name = format!("replay-{}.film", &sha256[..12]);
     let host_match_id = opts
         .host_match_id
         .unwrap_or_else(|| sha256[..32].to_string());
@@ -3750,7 +3750,14 @@ mod tests {
 
         // 4. mjolnir sim replay inspect & pack (auto-attach vs optional-share)
         let film_path = dir.join("bloodgulch.film");
-        let mut fake_film = vec![0x41u8; blam_sim::theater::SAVED_FILM_HEADER_BYTES + 4096];
+        let mut fake_film = vec![0u8; blam_sim::theater::SAVED_FILM_HEADER_BYTES + 4096];
+        fake_film[..4].copy_from_slice(b"_blf");
+        fake_film[0x30..0x34].copy_from_slice(b"chdr");
+        fake_film[0x340..0x344].copy_from_slice(b"flmh");
+        fake_film[0x3d4..0x3df].copy_from_slice(b"workstation");
+        fake_film[0x1f9a8..0x1f9ac].copy_from_slice(b"flmd");
+        fake_film[0x1f9ac..0x1f9b0].copy_from_slice(&32u32.to_le_bytes());
+        fake_film[0x1f9cc..0x1f9d0].copy_from_slice(b"_eof");
         fake_film[0x20..0x30].copy_from_slice(blam_sim::theater::SAVED_FILM_MAGIC);
         std::fs::write(&film_path, &fake_film).unwrap();
 
@@ -3771,8 +3778,11 @@ mod tests {
         .unwrap();
         assert!(packed.header.magic_found);
         assert!(packed.compressed_bytes < packed.raw_bytes);
-        assert_eq!(packed.decision, ReplayUploadDecision::AutoUpload);
-        assert_eq!(packed.hub_announce["auto_uploaded"], true);
+        assert!(matches!(packed.decision, ReplayUploadDecision::OptionalManualShare { .. }));
+        assert_eq!(packed.hub_announce["auto_uploaded"], false);
+        let (packed_raw, _) = read_film_raw_and_compressed(&gz_path).unwrap();
+        assert_eq!(&packed_raw[0x3d4..0x3df], &[0; 11]);
+        assert_eq!(std::fs::read(&film_path).unwrap(), fake_film);
 
         let inspected = inspect_replay_file(
             &gz_path,

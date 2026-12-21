@@ -108,7 +108,8 @@ export default function ShareFilm({ name, profile, onShared, onClose }: {
           </div>
           <p>
             Publishing as <strong className="text-text-primary">{user?.display_name ?? user?.username}</strong> makes this recording public on the Hub for up to 90 days.
-            Anyone can download it. It can include player names, account IDs and activity from private matches.
+            The launcher removes the recorder’s computer and login details from the shared copy.
+            Anyone can download it, including player names, game and account IDs and activity from private matches.
           </p>
           {preview.bookmarks.length > 0 && (
             <div>

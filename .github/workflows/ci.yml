@@ -234,6 +234,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Use portable Rust source paths
+        run: python scripts/build-paths.py --ci
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
@@ -327,6 +332,13 @@ jobs:
         shell: pwsh
         run: .\native\include\test-mod-settings.ps1
 
+      - name: Check native artifacts before upload
+        shell: pwsh
+        run: |
+          $dlls = @(Get-ChildItem mods -Recurse -Filter '*.dll' -File | ForEach-Object FullName)
+          if ($dlls.Count -eq 0) { throw "Missing native artifacts" }
+          python scripts/check-privacy.py --artifact @dlls
+
       - uses: actions/upload-artifact@v4
         with:
           name: mjolnir_blam_console
@@ -380,6 +392,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Test publication checks
+        run: python -m unittest discover -s scripts -p 'test_privacy.py'
+
+      - name: Check tracked files and incoming history
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/check-privacy.py --tracked --base "$BASE_REVISION"
 
       - name: Check required files exist
         run: |

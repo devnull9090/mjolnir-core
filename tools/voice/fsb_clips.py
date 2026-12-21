@@ -72,7 +72,7 @@ def main():
     ap.add_argument("bank")
     ap.add_argument("--match", default="")
     ap.add_argument("--out")
-    ap.add_argument("--vgmstream", default=r"D:\hce-voice\tools\vgmstream\vgmstream-cli.exe")
+    ap.add_argument("--vgmstream", default=os.getenv("MJ_VGMSTREAM", "vgmstream-cli"))
     ap.add_argument("--min-seconds", type=float, default=0.6)
     a = ap.parse_args()
     names = paths(a.bank)

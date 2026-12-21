@@ -26,7 +26,7 @@ local hasControls, Controls = pcall(dofile, MODS_ROOT .. "\\MJOLNIRCore\\Scripts
 if not hasControls then Controls = nil end
 local SETTINGS, _, _ = ModSettings.load("MJOLNIRTheater", {
     auto_record_matches = true,
-    auto_upload_replays = true,
+    share_public_replays = false,
     auto_upload_max_mb = 4,
     bookmark_kills = true,
     bookmark_preroll_secs = 3,
@@ -293,5 +293,5 @@ if LoopAsync then
 end
 
 log("loaded (auto_record=" .. tostring(SETTINGS.auto_record_matches)
-    .. ", auto_upload=" .. tostring(SETTINGS.auto_upload_replays)
+    .. ", auto_upload=" .. tostring(SETTINGS.share_public_replays)
     .. ", auto_limit_mb=" .. tostring(SETTINGS.auto_upload_max_mb) .. ")")

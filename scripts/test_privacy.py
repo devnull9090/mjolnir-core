@@ -1,0 +1,132 @@
+import contextlib
+import gzip
+import io
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+
+HERE = Path(__file__).resolve().parent
+GUARD = HERE / "check-privacy.py"
+guard = runpy.run_path(str(GUARD))
+Audit = guard["Audit"]
+inspect_bytes = guard["inspect_bytes"]
+ACCOUNT = "sample-profile"
+LOCAL = "\\".join(("D:", "Users", ACCOUNT, "capture.wav"))
+
+
+class PublicationTests(unittest.TestCase):
+    def test_absolute_paths_and_account_fields(self):
+        for value in (
+            LOCAL, LOCAL.replace("\\", "\\\\"), LOCAL.replace("\\", r"\u005c"),
+            LOCAL.replace("\\", "%255C"), "/".join(("", "home", ACCOUNT, "source.wav")),
+            "/".join(("", "Users", ACCOUNT, "Documents")),
+            "\\".join(("\\", "server", "media", "clips")),
+            "@".join(("", "x64", ACCOUNT, "computer")), "DESKTOP-" + "1234567",
+            '"discord_id": "' + "9" * 18 + '"',
+        ):
+            for encoding in ("utf8", "utf-16-le", "utf-16-be"):
+                with self.subTest(encoding=encoding, example=value):
+                    self.assertIsNotNone(inspect_bytes(b"\0" + value.encode(encoding), "item"))
+
+    def test_workshop_and_game_paths(self):
+        for value in (b"/Game/_Prototyping/Users/Artist/example",
+                      b'"RelativeFilename" : "../../../../SourceArt/Shot.fbx"',
+                      b"https://example.org/dev/builds/project"):
+            self.assertIsNone(inspect_bytes(value, "x.uasset", False, True))
+        for value in (b"MovieSceneMetaData_Author",
+                      b'"LastSavedBy": "example"', b'"RelativeFilename":"external/asset"'):
+            self.assertEqual(inspect_bytes(value, "x.uasset", False, True), "editor metadata")
+
+    def test_crossing_scan_windows(self):
+        size = guard["WINDOW"]
+        for encoding in ("utf8", "utf-16-be"):
+            raw = b"\0" * (size - 5) + LOCAL.encode(encoding)
+            self.assertEqual(inspect_bytes(raw, ""), "profile path")
+
+    def test_unsupported_data_and_archived_paths_are_private(self):
+        audit = Audit()
+        log = io.StringIO()
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("collection.json.gz", gzip.compress(LOCAL.encode()))
+        with contextlib.redirect_stderr(log):
+            audit.check(ACCOUNT + ".zip", raw.getvalue(), True)
+            audit.check(ACCOUNT + ".dmp", b"private", True)
+        self.assertEqual(audit.failures, 2)
+        self.assertNotIn(ACCOUNT, log.getvalue())
+        self.assertNotIn("collection.json", log.getvalue())
+        with self.assertRaises(zipfile.BadZipFile):
+            audit.check("invalid.zip", b"\x00", True)
+        with self.assertRaises(ValueError):
+            audit.check("invalid.blend", b"\x00", True)
+
+    def test_image_metadata_and_bytes_after_image(self):
+        png = b"\x89PNG\r\n\x1a\n"
+        end = b"\x00" * 4 + b"IEND" + b"\xaeB\x60\x82"
+        meta = guard["image_metadata"]
+        self.assertIsNotNone(meta(png + end + b"tail", ".png"))
+        self.assertIsNotNone(meta(png + b"\0\0\0\0iTXt\0\0\0\0" + end, ".png"))
+        self.assertIsNotNone(meta(b"\xff\xd8\xff\xfe\0\x06text\xff\xd9", ".jpg"))
+        self.assertIsNotNone(meta(b"author\0string\0\4\0\0\0text", ".exr"))
+
+    def test_archive_owner_and_mode(self):
+        pack = runpy.run_path(str(HERE / "portable-tar.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "cli"
+            stage.mkdir()
+            binary = stage / "tool"
+            binary.write_bytes(b"data")
+            binary.chmod(0o755)
+            pack["write"](stage)
+            with tarfile.open(str(stage) + ".tar.gz") as package:
+                entry = package.getmember("cli/tool")
+                self.assertEqual((entry.uname, entry.gname, entry.uid, entry.gid), ("", "", 0, 0))
+                if sys.platform != "win32":
+                    self.assertTrue(entry.mode & 0o111)
+                self.assertEqual(package.extractfile(entry).read(), b"data")
+
+    def test_temporary_exposure_inside_a_push_and_staged_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Example",
+                                                "-c", "user.email=noreply@example.org",
+                                                *args], cwd=tmp, stderr=subprocess.DEVNULL).decode().strip()
+
+            def verify(*args):
+                return subprocess.run([sys.executable, str(GUARD), "--root", tmp, *args],
+                                      capture_output=True, text=True)
+
+            git("init", "-q")
+            git("commit", "--allow-empty", "-qm", "Base")
+            base = git("rev-parse", "HEAD")
+            path = Path(tmp) / "film.txt"
+            path.write_bytes(LOCAL.encode())
+            git("add", "film.txt")
+            path.write_bytes(b"clean")
+            self.assertEqual(verify("--tracked").returncode, 0)
+            self.assertEqual(verify("--staged").returncode, 1)
+            git("commit", "-qm", "First")
+            git("add", "film.txt")
+            git("commit", "-qm", "Second")
+            self.assertEqual(verify("--staged").returncode, 0)
+            checked = verify("--tracked", "--base", base)
+            self.assertEqual(checked.returncode, 1)
+            self.assertIn("profile path", checked.stderr)
+            self.assertNotIn(ACCOUNT, checked.stderr)
+            tip = git("rev-parse", "HEAD")
+            hook = subprocess.run([sys.executable, str(GUARD), "--root", tmp, "--pre-push"],
+                                  input=f"HEAD {tip} refs/heads/test {base}\n",
+                                  capture_output=True, text=True)
+            self.assertEqual(hook.returncode, 1)
+            self.assertIn("profile path", hook.stderr)
+            self.assertNotIn(ACCOUNT, hook.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

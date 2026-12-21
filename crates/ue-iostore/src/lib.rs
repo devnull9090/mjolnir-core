@@ -22,6 +22,7 @@ pub mod pack;
 pub mod pak;
 pub mod paks;
 pub mod shader_library;
+pub mod share;
 pub mod toc;
 
 pub const TOC_MAGIC: &[u8; 16] = b"-==--==--==--==-";

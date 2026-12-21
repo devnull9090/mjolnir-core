@@ -39,6 +39,79 @@
   ],
   "releases": [
     {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
+      "version": "0.16.1",
+      "tag": "cli-v0.16.1",
+      "title": "Check community packages before sharing",
+      "date": "2026-12-21",
+      "summary": "The CLI checks packages before signing, makes cooked maps easier to inspect and clears local recording details from shared replays.",
+      "body": "### Changed\n\n- Map packages keep their original game data and use ZIP compression so the Hub can check the contents.\n- Replay exports remove recorder details. Automatic sharing requires an explicit size limit.\n- To use an audio decoder outside your system PATH, set MJ_VGMSTREAM to the vgmstream-cli executable.\n\n### Security\n\n- Packaging stops when the CLI detects private metadata. The error explains the category without repeating personal information.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Map packages keep their original game data and use ZIP compression so the Hub can check the contents.",
+            "Replay exports remove recorder details. Automatic sharing requires an explicit size limit.",
+            "To use an audio decoder outside your system PATH, set MJVGMSTREAM to the vgmstream-cli executable."
+          ]
+        },
+        {
+          "heading": "Security",
+          "items": [
+            "Packaging stops when the CLI detects private metadata. The error explains the category without repeating personal information."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.16.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.16.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.16.1"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.30.1",
+      "tag": "launcher-v0.30.1",
+      "title": "Review replays before sharing",
+      "date": "2026-12-21",
+      "summary": "The launcher removes local recording details from shared copies and shows what other players can see before you upload a replay.",
+      "body": "### Changed\n\n- The share confirmation explains that player names, game identifiers and bookmarks travel with the film.\n- Your original replay stays on your computer unchanged.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "The share confirmation explains that player names, game identifiers and bookmarks travel with the film.",
+            "Your original replay stays on your computer unchanged."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.30.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.30.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.30.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.78.1",
+      "tag": "mods-v0.78.1",
+      "title": "Choose which replays to share",
+      "date": "2026-12-21",
+      "summary": "Theater saves recordings locally by default, asks before you share and removes local recorder details from the public copy.",
+      "body": "### Changed\n\n- Confirm a share from the replay browser or during playback. Other players can see player names, game identifiers and bookmarks.\n- To share eligible public matches automatically, turn on **Auto-attach small replays to the Hub** in Theater settings. Check this setting again after updating.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Confirm a share from the replay browser or during playback. Other players can see player names, game identifiers and bookmarks.",
+            "To share eligible public matches automatically, turn on Auto-attach small replays to the Hub in Theater settings. Check this setting again after updating."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.78.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.78.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.78.1"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.78.0",
@@ -146,6 +219,27 @@
       "path": "/changelog/mods/0.76.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.76.0.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.76.0"
+    },
+    {
+      "product": "tag-editor",
+      "productName": "MJOLNIR Tag Editor",
+      "version": "0.26.1",
+      "tag": "tag-editor-v0.26.1",
+      "title": "Check mod packages before signing",
+      "date": "2026-12-21",
+      "summary": "The tag editor checks for personal information while packaging a mod and tells you when a file needs attention before sharing.",
+      "body": "### Security\n\n- A package with detected private metadata stops before signing. The message identifies the type of information without displaying its contents.",
+      "sections": [
+        {
+          "heading": "Security",
+          "items": [
+            "A package with detected private metadata stops before signing. The message identifies the type of information without displaying its contents."
+          ]
+        }
+      ],
+      "path": "/changelog/tag-editor/0.26.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.26.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.26.1"
     },
     {
       "product": "cli",

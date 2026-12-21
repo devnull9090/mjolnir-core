@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     is_strict_film_name, parse_film_header_meta, read_uploaded_url, replay_url, selected_dirs,
-    sidecar, validate_film_name, validate_replay_id, write_atomic, FilmHeaderMeta, ReplayBookmark,
+    sidecar, validate_replay_id, write_atomic, FilmHeaderMeta, ReplayBookmark,
     MAX_COMPRESSED_REPLAY_BYTES, MAX_DECOMPRESSED_REPLAY_BYTES,
 };
 use crate::hub;
@@ -149,16 +149,8 @@ fn prepare(dirs: &[PathBuf], name: &str) -> Result<Prepared, String> {
     }
     check_complete(&mut file, &prefix, raw_bytes)?;
     let host_match_id = hex::encode(Sha256::digest(&prefix))[..32].to_owned();
-    // The Hub accepts the inner BLF, never the UE metadata wrapper.
-    let raw_name = if super::archive::packed(name) {
-        &name[..name.len() - 3]
-    } else {
-        name
-    };
-    let film_name = validate_film_name(raw_name)
-        .ok()
-        .filter(|s| s == raw_name)
-        .unwrap_or_else(|| format!("replay-{}.film", &host_match_id[..12]));
+    mjolnir_film::scrub_share_header(&mut prefix)?;
+    let film_name = format!("replay-{}.film", &host_match_id[..12]);
     let mut map_code = header
         .map_code
         .as_deref()
@@ -177,8 +169,10 @@ fn prepare(dirs: &[PathBuf], name: &str) -> Result<Prepared, String> {
 
     // Compress directly from the file. Even a very large incompressible
     // film can't make the launcher allocate its entire raw length.
-    file.rewind().map_err(|e| e.to_string())?;
-    let mut gzip = GzEncoder::new((&mut file).take(raw_bytes), Compression::default());
+    file.seek(std::io::SeekFrom::Start(prefix.len() as u64))
+        .map_err(|e| e.to_string())?;
+    let clean = prefix.as_slice().chain(&mut file).take(raw_bytes);
+    let mut gzip = GzEncoder::new(clean, Compression::default());
     let mut payload = Vec::new();
     (&mut gzip)
         .take(MAX_COMPRESSED_REPLAY_BYTES + 1)

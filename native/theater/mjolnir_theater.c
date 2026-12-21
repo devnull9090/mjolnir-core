@@ -1127,7 +1127,8 @@ static void load_settings(void) {
         MjolnirModSettings cfg;
         if (mjolnir_settings_load_file(&cfg, cfg_path)) {
             auto_rec = mjolnir_settings_get_bool(&cfg, "auto_record_matches", 1);
-            pol.auto_upload_enabled = mjolnir_settings_get_bool(&cfg, "auto_upload_replays", 1);
+            /* Older settings could contain a saved default. Require an explicit opt-in. */
+            pol.auto_upload_enabled = mjolnir_settings_get_bool(&cfg, "share_public_replays", 0);
             double mb = mjolnir_settings_get_number(&cfg, "auto_upload_max_mb", 4.0);
             if (mb >= 0.0 && mb <= 24.0) {
                 pol.auto_upload_max_bytes = (uint64_t)(mb * 1024.0 * 1024.0);
@@ -1865,7 +1866,6 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
     uint64_t raw_bytes = 0;
     uint8_t *raw_buf = NULL;
     char raw_name[128];
-    snprintf(raw_name, sizeof(raw_name), "%s", mjolnir_theater_basename(job->file_path));
     if (mjolnir_theater_is_archive(job->file_path)) {
         raw_buf = unpack_film_archive(f, job->file_path, &raw_bytes);
         fclose(f);
@@ -1873,8 +1873,6 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
             set_upload_status(NULL, "error:invalid_archive", NULL, NULL);
             goto finish;
         }
-        /* Send the inner film only. Sidecars stay beside the archive. */
-        raw_name[strlen(raw_name) - 3u] = '\0';
     } else {
         fseek(f, 0, SEEK_END);
         long fsz = ftell(f);
@@ -1934,15 +1932,16 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
         }
     }
     if (job->tick_rate == 0u) job->tick_rate = 60u;
-    if (strlen(raw_name) > 120u ||
-        strspn(raw_name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != strlen(raw_name)) {
-        snprintf(raw_name, sizeof(raw_name), "replay-%.12s.film", job->match_id);
+    snprintf(raw_name, sizeof(raw_name), "replay-%.12s.film", job->match_id);
+    if (!mjolnir_film_prepare_share(raw_buf, (size_t)raw_bytes)) {
+        free(raw_buf);
+        set_upload_status(NULL, "error:unsupported_recording", NULL, NULL);
+        goto finish;
     }
 
     uint8_t *buf = raw_buf;
     uint64_t bytes_len = raw_bytes;
-    int already_gz = (raw_bytes >= 2u && raw_buf[0] == 0x1fu && raw_buf[1] == 0x8bu);
-    if (!already_gz) {
+    {
         uint8_t *gz_buf = NULL;
         size_t gz_len = 0u;
         if (!mjolnir_gzip_compress(raw_buf, (size_t)raw_bytes, &gz_buf, &gz_len)) {

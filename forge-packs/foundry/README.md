@@ -92,7 +92,7 @@ From the repository root, using normal Python and Blender 5.2 LTS:
 ```powershell
 python forge-packs/foundry/generate.py
 python forge-packs/foundry/validate.py
-& 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' `
+blender `
   --background --factory-startup `
   --python forge-packs/foundry/build_blender.py -- --render
 ```
@@ -203,7 +203,7 @@ downloadable map. Its `checks` list describes traversal and save/reload tests.
 
 ```powershell
 python forge-packs/foundry/generate_demo.py
-& 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' `
+blender `
   --background --factory-startup --python forge-packs/foundry/build_demo.py
 ```
 

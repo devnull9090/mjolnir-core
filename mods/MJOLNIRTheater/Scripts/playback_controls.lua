@@ -67,7 +67,7 @@ function Playback.new(d)
             return
         end
         armed = nil
-        local message = (pad and "VIEW + X" or "F7") .. " AGAIN TO SHARE THIS FILM TO HUB"
+        local message = (pad and "VIEW + X" or "F7") .. " AGAIN TO SHARE PUBLICLY WITH PLAYER NAMES AND IDS"
         if hud.toast(message, 4) then armed = { path = path, pad = pad, expires = now + 4 } end
     end
 

@@ -93,7 +93,9 @@ fn each_save_folder_keeps_its_own_recording_and_bookmarks() {
 fn local_review_preserves_native_identity_and_both_film_layouts() {
     let dir = sample();
     for cu5 in [false, true] {
-        let raw = film(cu5);
+        let mut raw = film(cu5);
+        let stamp = if cu5 { 0x2a4 } else { 0x3d4 };
+        raw[stamp..stamp + 11].copy_from_slice(b"workstation");
         fs::write(dir.path().join(NAME), &raw).unwrap();
         let prepared = review(&dir);
         let p = prepared.preview;
@@ -115,7 +117,8 @@ fn local_review_preserves_native_identity_and_both_film_layouts() {
         GzDecoder::new(&prepared.payload[..])
             .read_to_end(&mut decoded)
             .unwrap();
-        assert_eq!(decoded, raw);
+        assert_eq!(decoded, film(cu5));
+        assert_eq!(fs::read(dir.path().join(NAME)).unwrap(), raw);
         assert!(!dir.path().join(MARKER).exists());
     }
 }
@@ -245,7 +248,7 @@ fn manual_share_sends_only_the_reviewed_bytes_and_chosen_bookmarks() {
         let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(body["auto_uploaded"], false);
         assert_eq!(body["encoding"], "gzip");
-        assert_eq!(body["film_name"], NAME);
+        assert_eq!(body["film_name"], format!("replay-{}.film", &body["host_match_id"].as_str().unwrap()[..12]));
         assert!(body.get("path").is_none() && body.get("ticket").is_none());
         assert_eq!(
             body["bookmarks"].as_array().unwrap().len(),
@@ -298,7 +301,7 @@ fn archived_films_review_only_the_inner_game_film() {
     let path = tmp.path().join("archive.filmhce");
     fs::write(&path, &saved).unwrap();
     let reviewed = prepare(&[tmp.path().to_owned()], "archive.filmhce").unwrap();
-    assert_eq!(reviewed.preview.film_name, "archive.film");
+    assert!(reviewed.preview.film_name.starts_with("replay-"));
     assert_eq!(reviewed.source_bytes, saved.len() as u64);
     assert_eq!(reviewed.preview.raw_bytes, raw.len() as u64);
     let mut content = Vec::new();

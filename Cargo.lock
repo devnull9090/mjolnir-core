@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "blam-cli"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "anyhow",
  "blam-cache",
@@ -216,6 +216,8 @@ dependencies = [
  "clap",
  "exr",
  "flate2",
+ "mjolnir-film",
+ "mjolnir-privacy",
  "mjolnir-sign",
  "semver",
  "serde",
@@ -1055,6 +1057,14 @@ name = "mjolnir-mglo-cabi"
 version = "0.1.0"
 dependencies = [
  "blam-megalo",
+]
+
+[[package]]
+name = "mjolnir-privacy"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

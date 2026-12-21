@@ -160,11 +160,7 @@ fn wav(pcm: &[i16], rate: u32, channels: u16) -> Vec<u8> {
     out
 }
 
-/// Where tools/voice/fsb_clips.py looks for vgmstream by default.
-const VOICE_TOOLS_VGMSTREAM: &str = r"D:\hce-voice\tools\vgmstream\vgmstream-cli.exe";
-
-/// The vgmstream command line program: `MJ_VGMSTREAM`, else on the PATH,
-/// else where the voice tools keep it.
+/// Use the configured decoder or look it up on PATH, as the voice tools do.
 fn vgmstream() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("MJ_VGMSTREAM").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
@@ -172,7 +168,6 @@ fn vgmstream() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "vgmstream-cli.exe" } else { "vgmstream-cli" };
     std::env::var_os("PATH")
         .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(exe)).find(|p| p.is_file()))
-        .or_else(|| Some(PathBuf::from(VOICE_TOOLS_VGMSTREAM)).filter(|p| cfg!(windows) && p.is_file()))
 }
 
 /// One bank: its file and index.

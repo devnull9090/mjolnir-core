@@ -19,6 +19,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Check tracked release inputs
+        run: python scripts/check-privacy.py --tracked
+      - name: Use portable Rust source paths
+        run: python scripts/build-paths.py --ci
 
       - name: Mask sensitive values
         run: |
@@ -48,6 +55,7 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
+          key: portable-build-v1
           workspaces: apps/tag-editor/src-tauri -> target
 
       - name: Install frontend dependencies
@@ -78,6 +86,12 @@ jobs:
           releaseBody: "See release notes below for download links and SHA-256 checksums."
           releaseDraft: true
           prerelease: false
+
+      - name: Check the app and unpack the installers for review
+        shell: pwsh
+        run: |
+          $release = "apps/tag-editor/src-tauri/target/release"
+          python scripts/check-privacy.py --artifact apps/tag-editor/dist "$release/mjolnir-tag-editor.exe" "$release/bundle"
 
       - name: Collect artifacts and write the tool manifest
         id: artifacts
@@ -204,6 +218,7 @@ jobs:
           Write-Host "Uploaded tag-editor $ver to releases.mjolnircore.com"
 
       - name: Post release notification to Discord
+        if: ${{ !contains(vars.QUIET_RELEASE_TAGS, format('|{0}|', github.ref_name)) }}
         shell: pwsh
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}

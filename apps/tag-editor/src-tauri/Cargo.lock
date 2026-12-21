@@ -385,10 +385,13 @@ name = "blam-cache"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "lewton",
  "png 0.17.16",
+ "serde",
  "serde_json",
  "texture2ddecoder",
  "thiserror 2.0.19",
+ "ww2ogg",
 ]
 
 [[package]]
@@ -475,6 +478,7 @@ dependencies = [
 name = "blam-tag"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "blam-defs",
  "serde",
  "thiserror 2.0.19",
@@ -2725,6 +2729,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mjolnir-privacy"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "mjolnir-sign"
 version = "0.1.0"
 dependencies = [
@@ -2738,7 +2750,7 @@ dependencies = [
 
 [[package]]
 name = "mjolnir-tag-editor"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "base64 0.22.1",
  "blam-cache",
@@ -2756,6 +2768,7 @@ dependencies = [
  "getrandom 0.3.4",
  "humantime",
  "lewton",
+ "mjolnir-privacy",
  "mjolnir-sign",
  "png 0.17.16",
  "reqwest 0.12.28",

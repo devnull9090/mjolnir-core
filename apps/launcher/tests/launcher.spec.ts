@@ -413,13 +413,14 @@ test("moving a mod requires seeing its neighbors, configurable scripts are easy 
   await button(page, "Settings").click();
   await expect(page.getByLabel("Configure mod")).toHaveValue("MJOLNIRTheater");
   await expect(page.getByRole("switch", {name:"Record matches automatically"})).toBeChecked();
+  await expect(page.getByRole("switch", {name:"Auto-attach small replays to the Hub"})).not.toBeChecked();
   await snapshot(page, "Mod settings");
   await nav(page, "Theater").click();
   await button(page, "Recording settings").click();
   await page.getByRole("switch", {name:"Bookmark kills and multikills"}).click();
   await button(page, "Save settings").click();
   expect((await calls(page, "save_mod_settings"))[0].args).toMatchObject({
-    modId: "MJOLNIRTheater", values: { bookmark_kills: false, auto_upload_replays: false },
+    modId: "MJOLNIRTheater", values: { bookmark_kills: false, share_public_replays: false },
   });
 });
 

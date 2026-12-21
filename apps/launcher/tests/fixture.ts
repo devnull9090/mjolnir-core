@@ -61,10 +61,10 @@ mockIPC(async (cmd, raw) => {
   const args = raw as Record<string, string>;
   calls.push({ cmd, args });
   switch (cmd) {
-    case "plugin:app|version": return "0.30.0";
+    case "plugin:app|version": return "0.30.1";
     case "hub_state": return library;
     case "get_settings": return { launch_method: "exe", show_ue4ss_console: false, skip_intro: true, custom_exe_path: null, install_path: null };
-    case "get_build_info": return { launcher_version: "0.30.0", game_found: installed, install_source: "auto",
+    case "get_build_info": return { launcher_version: "0.30.1", game_found: installed, install_source: "auto",
       install_path: "C:\\Games\\Halo", ue4ss_installed: true, mods_count: 3, mods_path: "C:\\Games\\Halo\\Mods" };
     case "hub_check_updates": return params.has("updates") ? entries.slice(0, 2).map((m) => ({
       ...m, latest_version: "1.1", installed_version: "1.0", latest_release_id: "v2", channel: "stable", repair: null,
@@ -90,9 +90,9 @@ mockIPC(async (cmd, raw) => {
     }));
     case "get_mod_settings":
     case "save_mod_settings": {
-      const defaults = { auto_record_matches: true, auto_upload_replays: false, bookmark_kills: true };
+      const defaults = { auto_record_matches: true, share_public_replays: false, bookmark_kills: true };
       const labels = ["Record matches automatically", "Auto-attach small replays to the Hub", "Bookmark kills and multikills"];
-      const schema = Object.keys(defaults).map((key, i) => ({ key, type: "boolean", label: labels[i], default: true }));
+      const schema = Object.entries(defaults).map(([key, value], i) => ({ key, type: "boolean", label: labels[i], default: value }));
       return { schema, values: args.values || defaults, defaults, mod_id: args.modId, file_path: "settings.json" };
     }
     case "get_install_status": return {

@@ -114,6 +114,41 @@ pub fn header(file: &mut File) -> Result<(Vec<u8>, u64), String> {
     Ok((data, len))
 }
 
+/// Clear the recorder's workstation stamp in an upload copy. CU4 and CU5
+/// both place it 0x94 bytes into flmh. Never search and replace text in
+/// simulation data, change the file length or edit the local recording.
+pub fn scrub_share_header(prefix: &mut [u8]) -> Result<(), String> {
+    let (header, data) = if prefix.get(0x210..0x214) == Some(b"flmh") {
+        (0x210, 0x1f1f0)
+    } else if prefix.get(0x340..0x344) == Some(b"flmh") {
+        (0x340, 0x1f9a8)
+    } else {
+        return Err(BAD.into());
+    };
+    if !prefix.starts_with(b"_blf")
+        || prefix.get(0x30..0x34) != Some(b"chdr")
+        || prefix.get(data..data + 4) != Some(b"flmd")
+        || prefix[data - 44..data].iter().any(|&b| b != 0)
+    {
+        return Err("Cannot prepare this film format for sharing.".into());
+    }
+    let stamp = &mut prefix[header + 0x94..header + 0xd4];
+    if stamp.last() != Some(&0) {
+        return Err("Unsupported recorder metadata. Keep this recording local.".into());
+    }
+    stamp.fill(0);
+    Ok(())
+}
+
+/// Validate the complete buffer before preparing the public copy.
+pub fn prepare_share(bytes: &mut [u8]) -> Result<(), String> {
+    if bytes.len() as u64 > MAX_DECOMPRESSED_REPLAY_BYTES {
+        return Err(BAD.into());
+    }
+    check_complete(&mut std::io::Cursor::new(&*bytes), bytes, bytes.len() as u64)?;
+    scrub_share_header(bytes)
+}
+
 pub fn check_complete(
     file: &mut (impl Read + Seek),
     prefix: &[u8],
@@ -152,6 +187,18 @@ pub fn check_complete(
 mod native {
     use super::*;
     use std::os::windows::io::{BorrowedHandle, RawHandle};
+
+    /// # Safety
+    /// The caller owns a writable upload buffer of length `length`.
+    #[no_mangle]
+    pub unsafe extern "C" fn mjolnir_film_prepare_share(dest: *mut u8, length: usize) -> i32 {
+        if dest.is_null() || length as u64 > MAX_DECOMPRESSED_REPLAY_BYTES {
+            return 0;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts_mut(dest, length) };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare_share(bytes).is_ok()))
+            .unwrap_or(false) as i32
+    }
 
     /// Returns the total BLF size, or zero for an invalid recording. The
     /// browser only asks for the first block. Play and Share need a complete

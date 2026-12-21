@@ -377,7 +377,7 @@ pub struct ReplayUploadPolicy {
 impl Default for ReplayUploadPolicy {
     fn default() -> Self {
         Self {
-            auto_upload_enabled: true,
+            auto_upload_enabled: false,
             auto_upload_max_bytes: DEFAULT_AUTO_UPLOAD_MAX_BYTES,
             max_upload_bytes: MAX_HUB_REPLAY_BYTES,
             min_auto_duration_ms: MIN_AUTO_UPLOAD_DURATION_MS,
@@ -582,7 +582,9 @@ mod replay_policy_tests {
 
     #[test]
     fn upload_policy_tiers_and_edges() {
-        let policy = ReplayUploadPolicy::default();
+        let mut policy = ReplayUploadPolicy::default();
+        assert!(!evaluate_replay_upload_policy(512_000, 60_000, true, &policy).should_auto_upload());
+        policy.auto_upload_enabled = true;
 
         assert_eq!(
             evaluate_replay_upload_policy(0, 60_000, true, &policy),

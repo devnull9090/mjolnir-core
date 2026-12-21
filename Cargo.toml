@@ -18,6 +18,7 @@ members = [
     "crates/blam-cache",
     "crates/mjolnir-sign",
     "crates/mjolnir-film",
+    "crates/mjolnir-privacy",
     "crates/mjolnir-mglo-cabi",
     "crates/mjolnir-sim-cabi",
     "crates/blam-cli",

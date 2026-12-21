@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -64,7 +65,7 @@ def make():
         if key == "Bindings":
             automation[key]["$values"] = []
     file_node, erosion = nodes["755"], nodes["701"]
-    file_node.update(FileName=str(SEED), RelativePath=False, IsRGB=False, Name="Approved World Height Seed")
+    file_node.update(FileName=SEED.name, RelativePath=True, IsRGB=False, Name="Approved World Height Seed")
     # Exact modifier schema copied from the bundled
     # Structure - Side Carved Mountains.terrain, node154/modifier$id53.
     # Factor is deliberately small to soften RGB8 height terraces without
@@ -86,7 +87,8 @@ def make():
         # GaeaRaw is the observed enum value in the official project. Root
         # selects Float Raw32 in the UI and calibrates that exported format;
         # inventing an enum string here would make deserialization fragile.
-        node.update(Name=name, Format="GaeaRaw", Location="Explicit", OutputPath=str(OUTPUT / (name + ".graw")))
+        relative = Path(os.path.relpath(OUTPUT, HERE))
+        node.update(Name=name, Format="GaeaRaw", Location="Explicit", OutputPath=(relative / (name + ".graw")).as_posix())
         node["SaveDefinition"].update(Filename=name, IsEnabled=True)
     terrain.update(Width=2000.0, Height=400.0, Ratio=0.2)
     description = ("PWR approved world reference v1, height seed v2. File + restrained native Erosion2; "
@@ -95,10 +97,11 @@ def make():
         "see reference/LICENSE.Gaea2Houdini.")
     terrain["Metadata"].update(Name="PWR World Watershed Refinement", Description=description)
     document["Metadata"].update(Name="PWR World Watershed Refinement", Description=description)
-    asset["BuildDefinition"].update(Type="Standard", Destination=str(OUTPUT), Resolution=1024,
+    asset["BuildDefinition"].update(Type="Standard", Destination=Path(os.path.relpath(OUTPUT, HERE)).as_posix(), Resolution=1024,
         BakeResolution=1024, BucketResolution=1024, PostBuildScript="")
     asset["State"].update(PreviewResolution=512, BakeResolution=1024, SelectedNode=701)
     verify(document)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
     PROJECT.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     receipt = {
         "schema": "pwr-gaea-project-v1", "project": PROJECT.name,
@@ -109,7 +112,7 @@ def make():
         "required_credit": "Terrains powered by QuadSpinner Gaea.",
         "seed": SEED.name, "seed_exists_at_authoring": SEED.exists(),
         "width_m": 2000, "height_scale_m": 400, "resolution": 1024,
-        "output_directory": str(OUTPUT), "configured_format": "GaeaRaw",
+        "output_directory": OUTPUT.relative_to(ROOT).as_posix(), "configured_format": "GaeaRaw",
         "requested_final_format": "float32_raw_le, selected and calibrated in Gaea UI",
         "state": "authored; awaiting Gaea UI open/build/export validation",
         "earlier_terrain_seed_v1": "EXPERIMENTAL, superseded by approved world reference",

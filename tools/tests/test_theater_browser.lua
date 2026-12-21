@@ -277,6 +277,24 @@ eq(ctrl.selected, ctrl.films[46], "back to the last recording on the newer page"
 eq(focus, ctrl.screen.FilmRow45)
 eq(scrolled, focus)
 eq(#commands, prior, "page changes cannot arm playback or sharing")
+os.time = function() return time end
+ctrl.handleEvent("share")
+eq(#commands, prior, "first request only displays the disclosure")
+time = time + 9
+ctrl.handleEvent("share")
+eq(#commands, prior, "confirmation expires")
+ctrl.selected = ctrl.films[2]
+ctrl.handleEvent("share")
+eq(#commands, prior, "changing recordings requires a new confirmation")
+local delay = _G.ExecuteInGameThreadWithDelay
+_G.ExecuteInGameThreadWithDelay = function(ms, fn)
+    eq(ms, 400)
+    eq(type(fn), "function")
+end
+ctrl.handleEvent("share")
+_G.ExecuteInGameThreadWithDelay = delay
+eq(#commands, prior + 1, "second request shares the selected recording")
+os.time = realTime
 io.open, os.remove = original, remove
 
 print("test_theater_browser: all assertions passed")

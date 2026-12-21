@@ -5,6 +5,7 @@
 /* Linked from crates/mjolnir-film. The borrowed file is rewound in Rust
    and must be closed by the caller after decoding. */
 extern size_t mjolnir_film_decode(void *handle, uint8_t *dest, size_t capacity, int first_only);
+extern int mjolnir_film_prepare_share(uint8_t *dest, size_t length);
 
 static size_t read_film_archive(FILE *file, uint8_t *dest, size_t capacity, int first_only) {
     intptr_t handle = _get_osfhandle(_fileno(file));

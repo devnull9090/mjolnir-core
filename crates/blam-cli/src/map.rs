@@ -633,6 +633,31 @@ pub(crate) fn write_archive(
     signing: &Signing,
     out: &Path,
 ) -> Result<()> {
+    // Store inspectable IoStore blocks. ZIP still compresses them for transfer.
+    const LIMIT: usize = 2 * 1024 * 1024 * 1024;
+    let mut remaining = LIMIT;
+    for i in 0..members.len() {
+        if let Some(stem) = members[i].0.strip_suffix(".utoc") {
+            let paired = format!("{stem}.ucas");
+            let j = members.iter().position(|(name, _)| name == &paired)
+                .context("Missing IoStore data file")?;
+            if let Some(pair) = ue_iostore::share::inspectable(&members[i].1, &members[j].1, remaining)
+                .map_err(anyhow::Error::msg)?
+            {
+                members[i].1 = pair.utoc;
+                members[j].1 = pair.ucas;
+            }
+            remaining = remaining.checked_sub(members[j].1.len()).context("Archive too large")?;
+        }
+    }
+    let mut total_bytes = 0usize;
+    for (name, data) in &members {
+        total_bytes = total_bytes.checked_add(data.len()).context("Archive too large")?;
+        if total_bytes > LIMIT {
+            bail!("The unpacked archive exceeds the Hub size limit");
+        }
+        mjolnir_privacy::validate(name, data).map_err(anyhow::Error::msg)?;
+    }
     // Never package a `.mglo` the simulation could not decode safely: the file
     // loader runs its unbounded decoder, so a crafted variant distributed in a
     // map or runtime pack would overrun it on every client that installs it
@@ -664,6 +689,8 @@ pub(crate) fn write_archive(
         let envelope = identity
             .sign_members(slug, version, None, &signed_at_now(), &refs)
             .map_err(|e| anyhow::anyhow!("signing: {e}"))?;
+        mjolnir_privacy::validate(mjolnir_sign::SIGNATURE_MEMBER, envelope.as_bytes())
+            .map_err(anyhow::Error::msg)?;
         println!("  signed   key {}", identity.fingerprint());
         members.push((
             mjolnir_sign::SIGNATURE_MEMBER.to_string(),
