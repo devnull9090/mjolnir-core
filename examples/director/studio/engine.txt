@@ -1,0 +1,6 @@
+[/Script/EngineSettings.GameMapsSettings]
+EditorStartupMap=/Game/MJOLNIR/Director/Preview.Preview
+GameDefaultMap=/Game/MJOLNIR/Director/Preview.Preview
+
+[/Script/Engine.AudioSettings]
+DefaultAudioCompressionType=ADPCM

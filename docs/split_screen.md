@@ -6,8 +6,8 @@ or fight together in [Serverless Firefight](#play-local-firefight) on CU5.
 Both players share one game installation and account.
 
 **Check your version first.** The steps below use the preview with
-**MJOLNIRLobby 0.49.0** and **MJOLNIRHud 0.34.1**. If you have the released
-**Code Mods 0.75.0**, use the [0.75.0 instructions](#playing-on-code-mods-0750)
+**MJOLNIRLobby 0.49.0** and **MJOLNIRHud 0.34.1**. If you have Code Mods
+**0.75.0 or 0.76.0**, use the [older setup](#playing-on-code-mods-0750-and-0760)
 for two controllers and the extra step needed to start Firefight.
 
 ## Start a match
@@ -54,17 +54,17 @@ player could move, aim and fire independently.
 
 1. With Lobby 0.49.0, [add Player 2](#set-up-split-screen) and choose
    **Firefight → Create Match**. If you added Player 2 in the classic lobby,
-   use **Back** to return to the main menu first. On Code Mods 0.75.0,
-   [start with Slayer](#playing-on-code-mods-0750).
+   use **Back** to return to the main menu first. On Code Mods 0.75.0 or
+   0.76.0, [start with Slayer](#playing-on-code-mods-0750-and-0760).
 2. Pick a mode and map, then choose **Settings → Serverless**. Try
    **Gruntpocalypse** on **Zero Four**. Serverless games do not award
    challenge progress.
 3. Choose **Play**. After the opening sequence, both players spawn as
    teammates with their own views and a shared pool of lives.
 
-## Playing on Code Mods 0.75.0
+## Playing on Code Mods 0.75.0 and 0.76.0
 
-This release includes Lobby 0.48.0 and HUD 0.34.0. Install a classic map
+Both releases include Lobby 0.48.0 and HUD 0.34.0. Install a classic map
 such as **Blood Gulch** for either mode. Use **two controllers** and
 **Top and Bottom**. A single controller in the first Windows slot can
 move Player 1 alongside the keyboard, and the side-by-side Firefight HUD
@@ -79,8 +79,8 @@ can be misaligned.
    players spawn, pause and choose **End Game**. Keep Player 2 connected,
    return to the main menu without restarting and choose **Firefight →
    Create Match**. Select **Settings → Serverless**, then **Play**. We
-   verified this sequence with Blood Gulch followed by Gruntpocalypse on
-   Zero Four.
+   verified this sequence on 0.75.0 with Blood Gulch followed by
+   Gruntpocalypse on Zero Four.
 
 ## Return to one player
 
