@@ -286,6 +286,13 @@ function Map.new(deps)
         self.next = t + .2
         local w = ensure()
         if not w then return end
+        local pad = deps.gamepad and deps.gamepad() or false
+        if not self.drawn or self.pad ~= pad then
+            self.pad = pad
+            if w.CloseHint then
+                text(w.CloseHint, pad and "VIEW + UP   CLOSE     VIEW + DOWN   ZOOM" or "[ M ]  CLOSE MAP     [ N ]  ZOOM")
+            end
+        end
         local s
         if deps.pump then deps.pump(); s=Map.parse(deps.read()) end
         local accepted = match.warfare and match.warfare.snapshot

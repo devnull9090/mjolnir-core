@@ -22,6 +22,8 @@ local NATIVE_DIR = MOD_DIR .. "\\native"
 local ModSettings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
 local ClassLifetime = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua")
 local Hud = dofile(MOD_DIR .. "\\Scripts\\hud.lua")
+local hasControls, Controls = pcall(dofile, MODS_ROOT .. "\\MJOLNIRCore\\Scripts\\Controls.lua")
+if not hasControls then Controls = nil end
 local SETTINGS, _, _ = ModSettings.load("MJOLNIRTheater", {
     auto_record_matches = true,
     auto_upload_replays = true,
@@ -101,8 +103,8 @@ local State = {
     lastGameType = "slayer",
     lastFilmPath = nil,
     lastIsPublic = false,
-    speedIndex = 3, -- 1.0x in SPEED_STEPS
-    cameraIndex = 1, -- FirstPerson
+    speedIndex = 3,
+    cameraIndex = 1,
     hudVisible = true,
     pauseMenuOpen = false,
     playbackActive = false,
@@ -115,16 +117,13 @@ local State = {
 
 Hud.init({
     log = log,
-    pc = function() return FindFirstOf and FindFirstOf("PlayerController") or nil end,
+    pc = Controls and Controls.player or function() return require("UEHelpers").GetPlayerController() end,
     retainClass = ClassLifetime.new({ "WBP_MJOLNIRTheater" }, log),
 })
 
 if SETTINGS.auto_record_matches then
     sendCmd("record_start")
 end
-
-local SPEED_STEPS = { 0.25, 0.5, 1.0, 1.5, 2.0, 3.0 }
-local CAMERA_MODES = { 3, 0, 1, 2 } -- FirstPerson, Following, Orbiting, Flying
 
 local function readCurrentMatchContext()
     local matchId = readFile(HUD_DIR .. "\\match_current.txt")
@@ -217,89 +216,18 @@ end
 local PAUSE_MENU = "/Game/UI/InGame/PauseMenu/WBP_PauseMenu.WBP_PauseMenu_C"
 local pauseMenuHooked = false
 local nextPauseTry = 0
-local function syncPauseVisibility()
-    if not ExecuteInGameThread then return end
-    ExecuteInGameThread(function()
-        local st = Hud.parseStatusJson(readFile(NATIVE_DIR .. "\\theater_status.json"))
-        local effective = Hud.getPreview() or st
-        if effective then
-            Hud.render(effective, State.totalTicks, State.hudVisible and not State.pauseMenuOpen)
-        end
-    end)
-end
+local playback = dofile(MOD_DIR .. "\\Scripts\\playback_controls.lua").new({
+    state = State, controls = Controls, hud = Hud, mods = MODS_ROOT, send = sendCmd, log = log,
+    film = function() return trimLine(readFile(NATIVE_DIR .. "\\last_film.txt")) end,
+})
+playback.bind()
 
 local function tryHookPauseMenu()
     if pauseMenuHooked or not RegisterHook or os.clock() < nextPauseTry then return end
     nextPauseTry = os.clock() + 1
-    local okA = pcall(RegisterHook, PAUSE_MENU .. ":BP_OnActivated", function()
-        State.pauseMenuOpen = true
-        syncPauseVisibility()
-    end)
-    local okD = pcall(RegisterHook, PAUSE_MENU .. ":BP_OnDeactivated", function()
-        State.pauseMenuOpen = false
-        syncPauseVisibility()
-    end)
+    local okA = pcall(RegisterHook, PAUSE_MENU .. ":BP_OnActivated", function() playback.pauseMenu(true) end)
+    local okD = pcall(RegisterHook, PAUSE_MENU .. ":BP_OnDeactivated", function() playback.pauseMenu(false) end)
     pauseMenuHooked = okA and okD
-end
-
--- Keyboard playback & manual replay share shortcuts when RegisterKeyBind is present
-if RegisterKeyBind and Key then
-    pcall(RegisterKeyBind, Key.OPEN_BRACKET or 0xDB, function()
-        if not State.playbackActive then return end
-        sendCmd("prev_bookmark")
-    end)
-    pcall(RegisterKeyBind, Key.CLOSE_BRACKET or 0xDD, function()
-        if not State.playbackActive then return end
-        sendCmd("next_bookmark")
-    end)
-    local function stepSpeed(delta)
-        if not State.playbackActive then return end
-        State.speedIndex = math.max(1, math.min(#SPEED_STEPS, State.speedIndex + delta))
-        sendCmd(string.format("speed %.2f", SPEED_STEPS[State.speedIndex]))
-    end
-    pcall(RegisterKeyBind, 0xBD, function() stepSpeed(-1) end)
-    pcall(RegisterKeyBind, 0xBB, function() stepSpeed(1) end)
-    if Key.SUBTRACT and Key.SUBTRACT ~= 0xBD then
-        pcall(RegisterKeyBind, Key.SUBTRACT, function() stepSpeed(-1) end)
-    end
-    if Key.ADD and Key.ADD ~= 0xBB then
-        pcall(RegisterKeyBind, Key.ADD, function() stepSpeed(1) end)
-    end
-    pcall(RegisterKeyBind, Key.P or 0x50, function()
-        if not State.playbackActive then return end
-        sendCmd("pause")
-    end)
-    pcall(RegisterKeyBind, Key.SPACE_BAR or 0x20, function()
-        if not State.playbackActive then return end
-        sendCmd("pause")
-    end)
-    pcall(RegisterKeyBind, Key.F6 or 0x75, function()
-        if not State.playbackActive then return end
-        State.cameraIndex = (State.cameraIndex % #CAMERA_MODES) + 1
-        local mode = CAMERA_MODES[State.cameraIndex]
-        sendCmd(string.format("camera %d", mode))
-        Hud.toast("CAMERA: " .. Hud.cameraLabel(mode), 2.0)
-    end)
-    pcall(RegisterKeyBind, Key.F7 or 0x76, function()
-        local matchId = readCurrentMatchContext()
-        matchId = matchId or State.lastMatchId
-        if State.playbackActive and not matchId then
-            local filmPath = resolveFilmPath()
-            if filmPath and filmPath ~= "AUTO" then
-                Hud.toast("SHARING SAVED FILM TO HUB...", 3.0)
-                sendCmd(string.format('share_film "%s"', filmPath:gsub('"', "")))
-                return
-            end
-        end
-        Hud.toast("UPLOADING REPLAY TO HUB...", 3.0)
-        triggerPostMatchEvaluation(true)
-    end)
-    pcall(RegisterKeyBind, Key.H or 0x48, function()
-        if not State.playbackActive then return end
-        State.hudVisible = not State.hudVisible
-        local st = Hud.parseStatusJson(readFile(NATIVE_DIR .. "\\theater_status.json"))
-        if st then Hud.render(st, State.totalTicks, State.hudVisible and not State.pauseMenuOpen) end
-    end)
 end
 
 if LoopAsync then
@@ -309,7 +237,7 @@ if LoopAsync then
         local shareReqPath = NATIVE_DIR .. "\\share_request.txt"
         if readFile(shareReqPath) then
             pcall(os.remove, shareReqPath)
-            Hud.toast("SHARING REPLAY TO HUB...", 3.0)
+            log("sharing requested by the post-game screen")
             triggerPostMatchEvaluation(true)
         end
         if Native.mjolnir_theater_poll_status then
@@ -317,10 +245,6 @@ if LoopAsync then
         end
         local st = Hud.parseStatusJson(readFile(NATIVE_DIR .. "\\theater_status.json"))
         if st then
-            State.playbackActive = Hud.shouldShow(st, true)
-            if not State.playbackActive then
-                State.pauseMenuOpen = false
-            end
             if (tonumber(st.total_ticks) or 0) > 0 then
                 State.totalTicks = tonumber(st.total_ticks)
             end
@@ -337,26 +261,32 @@ if LoopAsync then
                     triggerPostMatchEvaluation(false, durMs)
                 end
             end
-            if st.upload_state ~= State.lastUploadNotice then
-                State.lastUploadNotice = st.upload_state
-                if st.upload_state == "uploaded" or st.upload_state == "already_uploaded" then
-                    Hud.toast("REPLAY ATTACHED TO HUB MATCH PAGE", 3.5)
-                elseif st.upload_state == "ready_for_optional_share" then
-                    Hud.toast("REPLAY SAVED LOCALLY - PRESS F7 TO SHARE", 4.0)
-                elseif type(st.upload_state) == "string" and st.upload_state:find("^error:", 1) then
-                    Hud.toast("HUB SHARE FAILED: " .. string.upper(st.upload_state:sub(7)), 4.0)
-                end
-            end
             if ExecuteInGameThread then
                 ExecuteInGameThread(function()
+                    playback.update(st)
                     local effective = Hud.getPreview() or st
                     local wantVisible = State.hudVisible and not State.pauseMenuOpen
-                    if not Hud.render(effective, State.totalTicks, wantVisible)
+                    if not Hud.render(effective, State.totalTicks, wantVisible, State.pad)
                         and Hud.shouldShow(effective, wantVisible) then
                         log(Hud.buildFallbackLine(effective, State.totalTicks))
                     end
+                    if st.upload_state ~= State.lastUploadNotice then
+                        State.lastUploadNotice = st.upload_state
+                        if st.upload_state == "uploaded" or st.upload_state == "already_uploaded" then
+                            Hud.toast("REPLAY ATTACHED TO HUB MATCH PAGE", 3.5)
+                        elseif st.upload_state == "ready_for_optional_share" then
+                            Hud.toast("REPLAY SAVED LOCALLY  /  SHARE IN THEATER", 4)
+                        elseif type(st.upload_state) == "string" and st.upload_state:find("^error:", 1) then
+                            Hud.toast("HUB SHARE FAILED  " .. string.upper(st.upload_state:sub(7)), 4)
+                        end
+                    end
                 end)
             end
+        elseif State.playbackActive and ExecuteInGameThread then
+            ExecuteInGameThread(function()
+                playback.update(nil)
+                Hud.render({}, 0, false)
+            end)
         end
         return false
     end)

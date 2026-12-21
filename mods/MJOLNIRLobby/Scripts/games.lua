@@ -120,9 +120,9 @@ function Games.splitAccept(keyboard)
     if fn then return fn(keyboard) end
 end
 
-function Games.menuBack(keyboard)
+function Games.menuBack(keyboard, managed)
     local fn = export("mjolnir_menu_back")
-    if fn then return fn(keyboard) end
+    if fn then return fn(keyboard, managed) end
 end
 
 --- Whether a world joined under way is held: mjolnir_jip_held, or

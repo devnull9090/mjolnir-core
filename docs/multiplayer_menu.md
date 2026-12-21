@@ -88,6 +88,14 @@ three unchanged. The menu therefore skips that popup.
 
 ## Our own screens
 
+Use the D-pad, left stick or arrow keys to move focus. **A** or **Enter**
+selects and **B** or **Esc** goes back. **LB/RB** or **Page Up/Down**
+jumps between sections. Use **X** or **F1** on a roster player to open
+their card. Press **Y** to type a search, join code or report with the
+[on-screen keyboard](controller_audit.md#typing-on-a-controller). **RB**
+keeps the text and **B** restores the original. Mouse clicks and physical
+typing still use the existing widgets.
+
 `WBP_MJOLNIRLobby`, `WBP_MJOLNIRMapSelect` and
 `WBP_MJOLNIRGameTypeSelect` are MJOLNIR's own Widget Blueprints, cooked
 into `pakchunk984-MJOLNIRUI`

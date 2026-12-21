@@ -1483,9 +1483,9 @@ function Menu.new(opts)
         local header = "FORGE INSPECTOR  —  " .. modeBadge
         local tabStr = table.concat(tabs, "  ")
         local footerSpecs = {
-            { action = "ui_nav",      text = "ROW" },
-            { action = "ui_adjust",   text = "VALUE" },
+            { action = "ui_move",     text = "ROW / VALUE" },
             { action = "ui_tabs",     text = "TAB" },
+            { action = "ui_alt",      text = "CREATE" },
             { action = "ui_confirm",  text = "APPLY" },
             { action = "ui_cancel",   text = "CLOSE" },
         }

@@ -8535,36 +8535,8 @@ __declspec(dllexport) int mjolnir_split_pad(void *L) {
     return why ? 2 : 1;
 }
 
-/* Only while a menu we own has focus. CU5 consumes Accept on plain lobby
-   buttons and has no Back action on the main screen. CommonUI continues
-   to handle navigation and activation of the corner's CommonButtons. */
-static int menu_key(void *L, int back) {
-    lc_frame f;
-    if (!lc_begin(&f, L)) return 0;
-    int keyboard = lc_take_bool(&f, 1);
-    DWORD pid = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-    if (pid != GetCurrentProcessId()) {
-        lc_end(&f);
-        return 0;
-    }
-    int down = (GetKeyState(back ? VK_ESCAPE : VK_RETURN) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000);
-    if (!keyboard) {
-        XINPUT_STATE pad;
-        if (XInputGetState(0, &pad) == ERROR_SUCCESS) {
-            down = down || (pad.Gamepad.wButtons & (back ? XINPUT_GAMEPAD_B : XINPUT_GAMEPAD_A));
-        } else if (!back) {
-            lc_end(&f);
-            return 0;
-        }
-    }
-    lc_push_bool(&f, down);
-    lc_end(&f);
-    return 1;
-}
 
-__declspec(dllexport) int mjolnir_split_accept(void *L) { return menu_key(L, 0); }
-__declspec(dllexport) int mjolnir_menu_back(void *L) { return menu_key(L, 1); }
+#include "menu_input.h"
 
 /* Lua: mjolnir_jip_held() -> whether a joined world is held (held_flag). */
 __declspec(dllexport) int mjolnir_jip_held(void *L) {

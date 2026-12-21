@@ -128,6 +128,10 @@ end
 local function finish(s, phase, reason)
     if s ~= active then return last end
     active = nil  -- invalidate queued callbacks, even when the next run starts immediately
+    if Signal.controls then
+        Signal.controls.feature("cutscene", false)
+        Signal.controls.feature("signalLive", false)
+    end
     local errors = {}
     local function attempt(fn)
         local ok, why = pcall(fn)
@@ -199,6 +203,7 @@ local function film(s, phase, shot, reason)
     if valid(s.pc.MyHUD) then assert(s.pc.MyHUD.bShowHUD, "enable the HUD first") end
     cue.hide()
     s.hint = "Enable FlyCam 1.4 or later"
+    if Signal.controls then Signal.controls.feature("cutscene", true) end
     runCommand(s, "mjolnir_camera body show")
     runCommand(s, "mjolnir_camera on")
     s.locked = true
@@ -235,6 +240,7 @@ local function advance(s, reason)
     end
     s.playing.player:Stop()
     unlock(s)
+    if Signal.controls then Signal.controls.feature("cutscene", false) end
     s.playing = s.idle
     s.idle.player:PlayLooping(-1)
     change(s, "gameplay", reason .. " / walk to the drone")
@@ -275,7 +281,7 @@ local function tick(s)
             s.lastDistance = decimetres
         end
         if d > radius then s.armed = true end
-        if s.armed and d <= radius and dz <= vertical then
+        if s.armed and d <= radius and dz <= vertical and not (Signal.controls and Signal.controls.owner()) then
             film(s, "outro", s.outro, string.format("entered radius at %.1f cm", d))
         end
         return
@@ -379,6 +385,7 @@ function Signal.play(mods, variant, take)
     if take ~= "a" and take ~= "b" then return "choose take a or b" end
     local s = { actors = {}, cues = {}, mods = mods, phase = "starting", amber = variant == "amber", take = take }
     active = s
+    if Signal.controls then Signal.controls.feature("signalLive", true) end
     local ok, err = pcall(function()
         s.engine = requireObject(FindFirstOf("GameEngine"), "engine")
         s.pc = requireObject(controller(s.engine), "local controller")

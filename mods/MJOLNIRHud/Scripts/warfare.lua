@@ -279,7 +279,7 @@ function Warfare.describe(s, me, jump)
     if stage == 1 then return "INSERTION  /  BOARDING YOUR TEAM'S PELICAN" .. opens end
     if stage == 2 then return "INSERTION  /  " .. jump .. " TO JUMP" .. opens end
     if stage == 7 then return "INSERTION  /  EXITING PELICAN" .. opens end
-    if stage == 3 then return "FREEFALL  /  SPACE TO DEPLOY PARACHUTE" .. opens end
+    if stage == 3 then return "FREEFALL  /  " .. jump .. " TO DEPLOY PARACHUTE" .. opens end
     if stage == 4 then return "PARACHUTE DEPLOYED  /  STEER TOWARD A CAPTURE SITE" .. opens end
     if stage == 6 then return "DEPLOYMENT UNAVAILABLE  /  RESPAWN AT YOUR HOME BASE" end
     if s.phase == 1 then return "ZONES OPEN IN " .. clock(left or 0) .. "  /  PREPARE TO CAPTURE A, B AND C" end
@@ -620,7 +620,8 @@ function Warfare.new(deps)
                 local watched = self.spectate and self.spectate.watching()
                 local who = watched and match.players[watched] and match.players[watched].name
                 if text and watched then text = text .. "  /  WATCHING " .. string.upper(who or "A TEAMMATE") end
-                if text then line.say(text .. "   /   M: MAP") else line.hideLine() end
+                local mapHint = deps.gamepad and deps.gamepad() and "VIEW + UP" or "M"
+                if text then line.say(text .. "   /   " .. mapHint .. ": MAP") else line.hideLine() end
             end
             -- A zone's first draw spawns its wall and traces the ground under
             -- each panel; all three at once held the launch tick ~25 ms (GTX

@@ -15,9 +15,8 @@
 ---
 --- Why a loop: the panel's sliders send no events Lua can take (a cooked
 --- binding passes no value), so they are read 10 times a second, and only
---- while the panel is open; shut, the loop sleeps a second at a time and
---- does nothing. A read allocates nothing; text is made only when a level
---- changes.
+--- while the panel is open. Sample buttons faster to catch a short tap.
+--- The loop stops on close and on travel.
 local Mixer = {}
 
 Mixer.CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRSoundMixer.WBP_MJOLNIRSoundMixer_C"
@@ -27,7 +26,7 @@ Mixer.DB_MAX = 12
 Mixer.MUTE = -99
 Mixer.MASTER = "*"
 Mixer.OPEN_MS = 100
-Mixer.SHUT_MS = 1000
+Mixer.INPUT_MS = 30
 Mixer.HEARD_S = 0.5
 Mixer.ZORDER = 60
 
@@ -92,6 +91,15 @@ function Mixer.new(d)
         factors = {}, heardAt = -100, hooked = false }
 
     local localAppData = os.getenv("LOCALAPPDATA")
+    local controls, buttons
+    if d.mods then
+        local ok, module = pcall(dofile, d.mods .. "/MJOLNIRCore/Scripts/Controls.lua")
+        if ok and module.menu then
+            controls, buttons = module, module.menu(d.mods)
+            controls.feature("mixer", buttons ~= nil)
+            controls.onPause(function(on) self.paused = on end)
+        end
+    end
 
     local function filePath(map)
         if not (localAppData and map) then return nil end
@@ -266,7 +274,7 @@ function Mixer.new(d)
         -- The old world's panel is gone with it: a handle kept across the
         -- travel may point at freed memory, so it is dropped unread.
         if self.open then input(false) end
-        self.open, self.w, self.rows = false, nil, {}
+        self.open, self.w, self.anchor, self.rows = false, nil, nil, {}
         save()
         self.map, self.items, self.page, self.factors = map, {}, 1, {}
         load(map)
@@ -322,6 +330,10 @@ function Mixer.new(d)
             w:SetVisibility(COLLAPSED)
         end)
         self.w = w
+        if buttons then
+            local made, anchor = pcall(controls.focusAnchor, w)
+            if made then self.anchor = anchor end
+        end
         self.rows = {}
         for i = 0, Mixer.ROWS - 1 do
             local slider = w["Row" .. i .. "Slider"]
@@ -334,6 +346,20 @@ function Mixer.new(d)
 
     local function pages()
         return math.max(1, math.ceil(#items() / Mixer.ROWS))
+    end
+
+    local function hint()
+        local action = self.pad and "LB/RB  PAGE     X  RESET ALL     B  DONE" or "PGUP/PGDN  PAGE     F1  RESET ALL     ESC  DONE"
+        if self.confirm then action = self.confirm.pad and "PRESS X AGAIN TO RESET ALL" or "PRESS F1 AGAIN TO RESET ALL" end
+        setText(self.w.Hint, "\u{25CF}  AUDIBLE     UP/DOWN  SOUND     LEFT/RIGHT  LEVEL     " .. action)
+    end
+
+    local function selectRow(i)
+        local was = self.rows[self.index]
+        if was and was.item then setText(was.name, was.item.name) end
+        self.index = i
+        local row = self.rows[i]
+        if row and row.item then setText(row.name, ">  " .. row.item.name) end
     end
 
     --- The rows of this page.
@@ -365,76 +391,77 @@ function Mixer.new(d)
             w.Prev:SetIsEnabled(self.page > 1)
             w.Next:SetIsEnabled(self.page < pages())
         end)
-        setText(w.Hint, "\u{25CF} marks what you can hear from where you stand. Slide a sound to the left end to "
-            .. "mute it. DONE, or /sounds again, closes this.")
+        if buttons then
+            self.confirm = nil
+            selectRow(1)
+            hint()
+        else
+            setText(w.Hint, "\u{25CF} marks what you can hear. Slide left to mute. DONE closes the mixer.")
+        end
         self.heardAt = -100
     end
 
     input = function(on)
+        if controls then controls.capture("mixer", on) end
+        if buttons then buttons:reset() end
+        self.pump = nil
         local pc = d.getPlayerController()
-        if not pc then return end
-        pcall(function()
+        if not pc or self.paused then return false end
+        return pcall(function()
             local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
             if on then
-                wbl:SetInputMode_UIOnlyEx(pc, self.w, 0, true)
+                self.previousCursor = pc.bShowMouseCursor == true
+                wbl:SetInputMode_UIOnlyEx(pc, self.anchor or self.w.Done, 0, true)
             else
                 wbl:SetInputMode_GameOnly(pc, true)
             end
-            pc.bShowMouseCursor = on
+            pc.bShowMouseCursor = on or self.previousCursor == true
         end)
     end
 
     function self.show()
         sync()
+        if self.open or self.paused or (controls and controls.owner()) then return end
         if not d.Current.level then
             d.Log("sound mix: no level loaded")
             return
         end
         local w = widget()
         if not w then return end
+        if buttons then
+            self.route = controls.route(d.split())
+            self.pad = self.route ~= 2 and buttons:isPad(d.getPlayerController())
+        end
         fill()
         pcall(function() w:SetVisibility(VISIBLE) end)
-        input(true)
+        if not input(true) then
+            input(false)
+            pcall(function() w:SetVisibility(COLLAPSED) end)
+            d.Log("sound mix: could not take menu focus")
+            return
+        end
         self.open = true
+        self.nextSliders = 0
+        local function pump()
+            if self.pump ~= pump then return end
+            local ok, wait = pcall(self.tick, os.clock())
+            if not ok then
+                d.Log("sound mix: " .. tostring(wait))
+                self.close()
+            elseif self.open and self.pump == pump then
+                ExecuteInGameThreadWithDelay(wait, pump)
+            end
+        end
+        self.pump = pump
+        pump()
         d.Log(string.format("sound mix: open, %d sound(s)", #items() - 1))
     end
 
-    function self.close()
-        if self.w and self.w:IsValid() then pcall(function() self.w:SetVisibility(COLLAPSED) end) end
-        if self.open then input(false) end
-        self.open = false
-        save()
-    end
-
-    function self.toggle()
-        if self.open then self.close() else self.show() end
-    end
-
-    onEvent = function(event)
-        if event == "done" then
-            self.close()
-        elseif event == "prev" or event == "next" then
-            self.page = self.page + (event == "next" and 1 or -1)
-            fill()
-        elseif event == "reset" then
-            self.levels, self.factors, self.dirty = {}, {}, true
-            d.applyMix()
-            fill()
-        end
-    end
-
-    --- While open: read the sliders, apply what moved, mark what is heard.
-    --- Returns the wait in ms.
-    function self.tick(now)
-        sync()
-        if not self.open then return Mixer.SHUT_MS end
-        if not (self.w and self.w:IsValid()) then
-            self.open = false
-            input(false)
-            return Mixer.SHUT_MS
-        end
+    -- Drain a final mouse drag before paging or hiding. Changing devices
+    -- within the read interval must not discard the last slider value.
+    local function readLevels()
         local moved = false
-        for _, row in ipairs(self.rows) do
+        for i, row in ipairs(self.rows) do
             local it = row.item
             if it then
                 local ok, v = pcall(row.getValue, row.slider)
@@ -445,14 +472,112 @@ function Mixer.new(d)
                         self.levels[it.key] = db
                         setText(row.value, words(db))
                         moved = true
+                        if buttons and self.index ~= i then selectRow(i) end
                     end
                 end
             end
         end
         if moved then
             self.factors, self.dirty = {}, true
+            if self.confirm then self.confirm = nil; hint() end
             d.applyMix()
         end
+    end
+
+    function self.close()
+        if self.w and self.w:IsValid() then
+            if self.open then pcall(readLevels) end
+            pcall(function() self.w:SetVisibility(COLLAPSED) end)
+        end
+        if self.open then input(false) end
+        self.open = false
+        save()
+    end
+
+    function self.toggle()
+        if self.open then self.close() else self.show() end
+    end
+
+    onEvent = function(event)
+        if not self.open then return end
+        if event == "done" then
+            self.close()
+        elseif event == "prev" or event == "next" then
+            readLevels()
+            self.page = self.page + (event == "next" and 1 or -1)
+            fill()
+        elseif event == "reset" then
+            self.levels, self.factors, self.dirty = {}, {}, true
+            d.applyMix()
+            fill()
+        end
+        if self.open and self.anchor then self.anchor:SetFocus() end
+    end
+
+    -- The original cooked sliders are not focusable. Drive SetValue and
+    -- let the same readback as a mouse drag update and save the mix.
+    local function navigate(now)
+        if not buttons:poll(now, self.route) then
+            if self.confirm then self.confirm = nil; hint() end
+            return
+        end
+        if now >= (self.nextDevice or 0) then
+            buttons:isPad(d.getPlayerController())
+            self.nextDevice = now + .2
+        end
+        local pad = self.route ~= 2 and buttons.gamepad == true
+        if self.pad ~= pad then
+            self.pad, self.confirm = pad, nil
+            hint()
+        end
+        if buttons:pressed("b") then return self.close() end
+        local move = buttons.move
+        if move and self.anchor and not self.anchor:HasKeyboardFocus() then self.anchor:SetFocus() end
+        if self.confirm and (move or now > self.confirm.expires or buttons.changed) then
+            self.confirm = nil
+            hint()
+        end
+        if buttons:pressed("x") then
+            local fromPad = buttons:padPressed("x")
+            if self.confirm and self.confirm.pad == fromPad then return onEvent("reset") end
+            self.confirm = { expires = now + 2, pad = fromPad }
+            return hint()
+        end
+        if buttons:pressed("lb") and self.page > 1 then return onEvent("prev") end
+        if buttons:pressed("rb") and self.page < pages() then return onEvent("next") end
+        if move == "up" or move == "down" then
+            local count = math.min(Mixer.ROWS, #self.items - (self.page - 1) * Mixer.ROWS)
+            selectRow((self.index - 1 + (move == "down" and 1 or -1)) % count + 1)
+        elseif move then
+            local row = self.rows[self.index]
+            local db = fromSlider(row.getValue(row.slider))
+            if move == "left" then
+                db = db <= Mixer.DB_MIN and Mixer.MUTE or db - 1
+            else
+                db = math.max(Mixer.DB_MIN, math.min(Mixer.DB_MAX, db + 1))
+            end
+            row.slider:SetValue(toSlider(db))
+            self.nextSliders = 0
+        end
+    end
+
+    --- While open: read the sliders, apply what moved, mark what is heard.
+    --- Returns the wait in ms.
+    function self.tick(now)
+        sync()
+        if not self.open then return end
+        if not (self.w and self.w:IsValid()) then
+            self.open = false
+            input(false)
+            save()
+            return
+        end
+        if self.paused then return self.close() end
+        if buttons then navigate(now) end
+        if not self.open then return end
+        if now < self.nextSliders then return Mixer.INPUT_MS end
+        self.nextSliders = now + Mixer.OPEN_MS / 1000
+        readLevels()
         if now - self.heardAt >= Mixer.HEARD_S then
             self.heardAt = now
             local cam = d.getCamera()
@@ -466,7 +591,7 @@ function Mixer.new(d)
                 end
             end
         end
-        return Mixer.OPEN_MS
+        return buttons and Mixer.INPUT_MS or Mixer.OPEN_MS
     end
 
     return self

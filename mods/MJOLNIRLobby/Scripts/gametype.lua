@@ -156,7 +156,7 @@ function M.new(deps)
         pcall(function() screen.Select:SetIsEnabled(selected ~= nil and deps.isHost()) end)
         text(screen.SelectLabel, selected and "SELECT " .. selected.name or "SELECT")
         text(screen.Status, (split and "Pick a game type on the left and a variant on the right, then SELECT. "
-            or "Choose a game type, click it again for its variants, then SELECT. ")
+            or "Choose a game type, choose it again for its variants, then SELECT. ")
             .. "BACK keeps your current game type.")
         if split then drawVariants(screen, chosenTile(), selected, currentId) end
         preview(hovered or selected)

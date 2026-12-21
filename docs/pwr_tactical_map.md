@@ -1,11 +1,13 @@
 # Pelican Warfare tactical overview
 
-Press **M** during Pelican Warfare to open or close the north-up map. It shows
+Press **M** or hold **View** and press **D-pad Up** during Pelican Warfare
+to open or close the north-up map. It shows
 your heading, living teammates, available and friendly occupied Warthogs,
 Scorpions and Banshees, the friendly Pelican, both bases, and capture sites A–C
 with their current owners. The side panel shows the control score and legend.
 The map remains a read-only overlay; movement and the match continue.
-Press **N** while it is open to cycle the full overview, 2× and 4× views.
+Press **N** or **View + D-pad Down** while it is open to cycle the full overview, 2× and 4× views.
+With the map closed that controller shortcut opens the [sound mixer](sound_mixer.md).
 Zoomed views follow your position; map edges are clamped to the actual terrain.
 
 Chat, chat rules, pause menus and a hidden HUD suppress the map. It closes on

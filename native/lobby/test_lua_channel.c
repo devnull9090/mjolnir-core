@@ -240,6 +240,8 @@ static void test_tables(void) {
     fake_free(L);
 }
 
+#include "test_menu_input.h"
+
 #define BIND(name) (*(FARPROC *)&name = GetProcAddress(fake, #name), name != NULL)
 
 int main(int argc, char **argv) {
@@ -272,6 +274,7 @@ int main(int argc, char **argv) {
     test_wrong_types();
     test_strings();
     test_tables();
+    test_menu_input();
     /* Every lc_begin had its lc_end (the fake's own helpers build and drop
        their own Lua objects too). */
     CHECK(fake_constructed() > 0 && fake_constructed() == fake_destroyed());

@@ -256,6 +256,7 @@ local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
     warfareStage = function(index, stage) if WarfareJump.stage then WarfareJump.stage(index, stage) end end,
     warfareSite = function(i, owner, previous, site) if WarfareSites.changed then WarfareSites.changed(i, owner, previous, site) end end,
     flightBlocked = function() return Chat.inputActive() or (Tactical and Tactical.open) end,
+    gamepad = function() return Chat.controls and Chat.controls.pad end,
     -- The snapshot straight from the lobby DLL (lua_channel.h); the file only
     -- for an older DLL. Opening the file right after the DLL rewrote it waited
     -- ~5 ms on Windows Defender's scan, ~50 ms of each second at the HUD's
@@ -1594,15 +1595,25 @@ end
 --- `mjolnir_scoreboard on` keeps the board up (two-PC tests, screenshots).
 local BoardPin = { on = false }
 
+function BoardPin.sample(t)
+    if not (Match and Chat.controls) or t < (BoardPin.next or 0) then return end
+    BoardPin.next = t + .025
+    local pad = Chat.controls.pad
+    Chat.controls.frame(t, playerController(), Match, Tactical)
+    if pad ~= Chat.controls.pad then boardDirty = true end
+end
+
 local function boardHeld(pc)
     if BoardPin.on then return true end
-    if not pc then return false end
-    local held = false
-    for _, key in ipairs({ "Tab", "Gamepad_Special_Left" }) do
-        local ok, down = pcall(function() return pc:IsInputKeyDown({ KeyName = FName(key) }) end)
-        if ok and down then held = true end
+    if not pc or Chat.inputActive() or (Tactical and Tactical.open) or (Chat.controls and Chat.controls.used) then
+        return false
     end
-    return held
+    BoardPin.tab = BoardPin.tab or { KeyName = FName("Tab") }
+    BoardPin.view = BoardPin.view or { KeyName = FName("Gamepad_Special_Left") }
+    local ok, down = pcall(pc.IsInputKeyDown, pc, BoardPin.tab)
+    if ok and down then return true end
+    ok, down = pcall(pc.IsInputKeyDown, pc, BoardPin.view)
+    return ok and down
 end
 
 --- The compact strip and its portrait ship together. Older UI containers
@@ -1783,6 +1794,7 @@ local function drawBoard()
         setText(Board.BoardHint, "RETURNING TO THE LOBBY")
     else
         setText(Board.Title, mode.title)
+        if Chat.controls then setText(Board.BoardHint, Chat.controls.hint(Match, BoardPin.guest)) end
         setText(Board.Subtitle, string.upper(Match.title or Match.code) .. "   /   " ..
             string.format("FIRST TO %d %s", mode.toWin, string.upper(mode.unit)))
     end
@@ -2438,6 +2450,7 @@ local function ensureFrameHook()
         if WarfareSites.frame then pcall(WarfareSites.frame, t) end
         if t - FrameHook.last < 0.004 or FrameHook.errors >= 10 then return end
         FrameHook.last = t
+        if Match then pcall(BoardPin.sample, t) end
         local okA, err = pcall(animate, t)
         if okA and Match then okA, err = pcall(Chat.frame, t) end
         if not okA then
@@ -2764,6 +2777,7 @@ local function tick()
     -- Before the drain: the host's log is recording by the first incident.
     logSafely("tick", matchLogTick, pc)
     Steps.mark("match log")
+    pcall(BoardPin.sample, now())
     local okChat, errChat = pcall(Chat.tick, Match)
     if not okChat then Log("chat: " .. tostring(errChat)) end
     Steps.mark("chat")
@@ -2804,7 +2818,9 @@ local function tick()
     end
     Steps.mark("respawn and clock")
     local held = boardHeld(pc) or Match.over ~= nil
-    if not held and guest then held = boardHeld(guest) end
+    local guestHeld = not held and guest ~= nil and boardHeld(guest) or false
+    if guestHeld ~= BoardPin.guest then BoardPin.guest, boardDirty = guestHeld, true end
+    held = held or guestHeld
     if Match.travelAt and now() >= Match.travelAt then
         Match.travelAt = nil
         Log("final standings shown: taking the fireteam back to the lobby")
@@ -3059,6 +3075,7 @@ Chat.init({
     createWidget = createWidget,
     font = Icons.font,
     match = function() return Match ~= nil end,
+    split = function() return Match and Match.second ~= nil end,
     isHost = function() return Match ~= nil and Match.host == true end,
     teams = function() return Match ~= nil and Match.mode.teams == true end,
     localTeam = function()
@@ -3126,6 +3143,7 @@ do
     local pump = package.loadlib(nativeDir .. "\\mjolnir_lobby.dll", "mjolnir_warfare_map_pump")
     Tactical = TacticalMap.new({
         now=now, log=Log, createWidget=createWidget,
+        gamepad=function() return Chat.controls and Chat.controls.pad end,
         displayName=PlayerText.display,
         match=function() return Match end,
         hidden=function() return HudHidden end,

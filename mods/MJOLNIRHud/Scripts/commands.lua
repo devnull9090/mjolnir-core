@@ -162,7 +162,7 @@ end
 
 --- The lines /help shows `isHost`.
 function Commands.helpLines(isHost)
-    local out = { "Commands (Tab completes):" }
+    local out = { "Commands (Tab or LB completes)" }
     for _, c in ipairs(Commands.visible(isHost)) do
         out[#out + 1] = "/" .. c.name .. (c.args and (" " .. c.args) or "") .. "  " .. c.help
     end

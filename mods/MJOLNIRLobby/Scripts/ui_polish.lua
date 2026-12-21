@@ -928,6 +928,7 @@ function M.new(deps)
     function self.adopt(screen, classPath)
         if not valid(screen) then return end
         local kind = M.screenKind(classPath)
+        if deps.navigate then deps.navigate(screen, kind) end
         local key = screenKey(screen)
         local t = now()
         -- The lobby is adopted by whoever pushed it, by adoptLobby and by the

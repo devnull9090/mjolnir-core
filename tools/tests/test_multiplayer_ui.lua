@@ -91,6 +91,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         end, close = function() return true end }
     end
     local widgets, names, teams = {}, ui.names or { "Alpha", "Bravo", "Charlie" }, {}
+    local focused
     local classPins = {}
     local transient = { IsValid = function() return true end,
         GetFullName = function() return "Package /Engine/Transient" end }
@@ -135,6 +136,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             GetDynamicMaterial = function(self) return self.mid end,
             SetFont = function(self, f) self.font = f end,
             GetText = function(self) return { ToString = function() return self.text or "" end } end,
+            HasKeyboardFocus = function(self) return self == focused end,
+            SetFocus = function(self) focused = self end,
             SetPadding = function() end, AddToViewport = function() end },
             { __index = function(t, k) local child = block(); rawset(t, k, child); return child end })
     end
@@ -336,8 +339,11 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                     end,
                     ExecuteConsoleCommand = function(_, _, command) commands[#commands + 1] = command end }
             end
-            return { SetInputMode_UIOnlyEx = function(_, _, focus) modes[#modes + 1] = focus and "ui" or "ui-nofocus" end,
-                SetInputMode_GameOnly = function() modes[#modes + 1] = "game" end,
+            return { SetInputMode_UIOnlyEx = function(_, _, focus)
+                    focused = focus
+                    modes[#modes + 1] = focus and "ui" or "ui-nofocus"
+                end,
+                SetInputMode_GameOnly = function() focused = nil; modes[#modes + 1] = "game" end,
                 Create = function(_, _, cls)
                 local w = block()
                 rawset(w, "classPath", type(cls) == "table" and rawget(cls, "path") or nil)

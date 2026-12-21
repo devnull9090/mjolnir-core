@@ -114,6 +114,7 @@ typedef struct {
     int input_mode;         /* FORGE_INPUT_KBM or FORGE_INPUT_GAMEPAD */
     int preset;             /* FORGE_PAD_HYBRID or FORGE_PAD_REACH */
     int connected;
+    int wait_neutral;       /* View chord, focus loss, reconnect or another overlay */
     uint16_t prev_buttons;
     int prev_lt, prev_rt;
     uint64_t a_down_ms;
@@ -121,6 +122,7 @@ typedef struct {
     int a_pressed_in_world; /* guards against A-release firing after closing a menu */
     int a_with_lb;          /* latches LB state when A is pressed for Reach Classic LB+A Drop Fixed */
     int ui_was_captured;
+    uint64_t opening_until; /* block world actions until Lua acknowledges a menu request */
     uint8_t repeat_dir;     /* 0 none, 1 up, 2 down, 3 left, 4 right */
     uint64_t repeat_next_ms;
 } forge_gamepad_t;
@@ -168,10 +170,18 @@ static const char *forge_ui_event_name(uint8_t ev) {
     }
 }
 
-static void forge_gamepad_init(forge_gamepad_t *g) {
+/* Keep the editor preference, discard any incomplete tap/hold. */
+static void forge_gamepad_reset(forge_gamepad_t *g) {
+    int preset = g->preset;
     memset(g, 0, sizeof *g);
+    g->preset = preset;
     g->input_mode = FORGE_INPUT_KBM;
+    g->wait_neutral = 1;
+}
+
+static void forge_gamepad_init(forge_gamepad_t *g) {
     g->preset = FORGE_PAD_HYBRID;
+    forge_gamepad_reset(g);
 }
 
 static float forge_pad_axis(int16_t raw, float deadzone) {
@@ -198,15 +208,7 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
                                forge_pad_out_t *out) {
     memset(out, 0, sizeof *out);
     if (!raw || !raw->connected) {
-        g->connected = 0;
-        g->prev_buttons = 0;
-        g->prev_lt = 0;
-        g->prev_rt = 0;
-        g->repeat_dir = 0;
-        g->a_pressed_in_world = 0;
-        g->a_with_lb = 0;
-        g->lb_down_ms = 0;
-        g->ui_was_captured = 0;
+        forge_gamepad_reset(g);
         return;
     }
     g->connected = 1;
@@ -225,6 +227,28 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
     float ly = forge_pad_axis(raw->ly, FG_STICK_DEADZONE);
     float rx = forge_pad_axis(raw->rx, FG_STICK_DEADZONE);
     float ry = forge_pad_axis(raw->ry, FG_STICK_DEADZONE);
+
+    /* View belongs to the scoreboard and its shortcuts. In particular
+       View+Down must never delete an object, even if View comes up first.
+       A new device or return from another screen also starts unarmed. */
+    if (btns & (FG_BTN_BACK | FG_BTN_START)) {
+        forge_gamepad_reset(g);
+        g->connected = 1;
+        g->input_mode = FORGE_INPUT_GAMEPAD;
+        return;
+    }
+    if (g->opening_until) {
+        if (!ui_captured && now_ms < g->opening_until) return;
+        g->opening_until = 0;
+    }
+    if (g->wait_neutral) {
+        if (!btns && raw->lt < FG_TRIG_OFF && raw->rt < FG_TRIG_OFF &&
+            (!ui_captured || (fabsf(lx) < FG_NAV_STICK_ON && fabsf(ly) < FG_NAV_STICK_ON))) {
+            g->wait_neutral = 0;
+            g->ui_was_captured = ui_captured;
+        }
+        return;
+    }
 
     /* Any deliberate controller activity switches live prompts to Gamepad mode. */
     if (btns != 0 || lt || rt || fabsf(lx) > 0.1f || fabsf(ly) > 0.1f || fabsf(rx) > 0.1f || fabsf(ry) > 0.1f) {
@@ -259,14 +283,21 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
             forge_pad_emit_ui(out, dir == 1 ? FUI_UP : dir == 2 ? FUI_DOWN : dir == 3 ? FUI_LEFT : FUI_RIGHT);
         }
 
-        if (pressed & FG_BTN_A) forge_pad_emit_ui(out, FUI_CONFIRM);
-        if (pressed & FG_BTN_B) forge_pad_emit_ui(out, FUI_BACK);
-        if (pressed & FG_BTN_LB) forge_pad_emit_ui(out, FUI_PREV_TAB);
-        if (pressed & FG_BTN_RB) forge_pad_emit_ui(out, FUI_NEXT_TAB);
-        if (pressed & FG_BTN_X) forge_pad_emit_ui(out, FUI_SECONDARY);
-        if (pressed & FG_BTN_Y) forge_pad_emit_ui(out, FUI_TERTIARY);
-        if (lt_pressed) forge_pad_emit_ui(out, FUI_PAGE_UP);
-        if (rt_pressed) forge_pad_emit_ui(out, FUI_PAGE_DOWN);
+        /* One deliberate choice per sample. A + X must never count
+           as both presses of a destructive confirmation. Back wins,
+           and moving to a row does not also activate that new row. */
+        if (pressed & FG_BTN_B) {
+            out->ui_event_count = 0;
+            forge_pad_emit_ui(out, FUI_BACK);
+        } else if (!out->ui_event_count) {
+            if (pressed & FG_BTN_LB) forge_pad_emit_ui(out, FUI_PREV_TAB);
+            else if (pressed & FG_BTN_RB) forge_pad_emit_ui(out, FUI_NEXT_TAB);
+            else if (lt_pressed) forge_pad_emit_ui(out, FUI_PAGE_UP);
+            else if (rt_pressed) forge_pad_emit_ui(out, FUI_PAGE_DOWN);
+            else if (pressed & FG_BTN_Y) forge_pad_emit_ui(out, FUI_TERTIARY);
+            else if (pressed & FG_BTN_A) forge_pad_emit_ui(out, FUI_CONFIRM);
+            else if (pressed & FG_BTN_X) forge_pad_emit_ui(out, FUI_SECONDARY);
+        }
 
         g->prev_buttons = btns;
         g->prev_lt = lt;
@@ -285,15 +316,31 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
     }
 
     /* ---- World gameplay (no Forge menu open) ---- */
+    /* Lua drains the event ring on a slower tick. A quick X then Y (or
+       both on one frame) must never delete the selected object while
+       the Inspector is opening. Recover if the overlay fails to mount. */
+    uint8_t open = FUI_NONE;
+    if (!editing) {
+        if (pressed & FG_BTN_DPAD_DOWN) open = FUI_OPEN_TOOLS;
+    } else if (!(holding && lt)) {
+        if (pressed & FG_BTN_X) open = holding || aiming ? FUI_TOGGLE_INSPECTOR : FUI_OPEN_TOOLS;
+        else if (g->preset == FORGE_PAD_REACH && (pressed & FG_BTN_B)) open = FUI_TOGGLE_CREATE;
+        else if (g->preset == FORGE_PAD_HYBRID && !holding && !aiming && (pressed & FG_BTN_Y))
+            open = FUI_TOGGLE_CREATE;
+    }
+    if (open) {
+        forge_pad_emit_ui(out, open);
+        forge_gamepad_reset(g);
+        g->input_mode = FORGE_INPUT_GAMEPAD;
+        g->connected = 1;
+        g->opening_until = now_ms + 750;
+        return;
+    }
     if (pressed & FG_BTN_DPAD_UP) {
         out->commands |= FGC_TOGGLE_MONITOR;
     }
 
     if (!editing) {
-        /* Spartan mode: D-Pad Down opens Forge Tools; everything else stays untouched. */
-        if (pressed & FG_BTN_DPAD_DOWN) {
-            forge_pad_emit_ui(out, FUI_OPEN_TOOLS);
-        }
         g->prev_buttons = btns;
         g->prev_lt = lt;
         g->prev_rt = rt;
@@ -353,7 +400,6 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
         if (pressed & FG_BTN_DPAD_RIGHT) out->commands |= FGC_ROTATE_RIGHT;
         if (pressed & FG_BTN_RIGHT_THUMB) out->commands |= FGC_RESET_ROTATION;
         if (pressed & FG_BTN_DPAD_DOWN) out->commands |= FGC_DELETE;
-        if (pressed & FG_BTN_X) forge_pad_emit_ui(out, FUI_TOGGLE_INSPECTOR);
 
         if (g->preset == FORGE_PAD_REACH) {
             if (pressed & FG_BTN_A) {
@@ -370,7 +416,6 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
             }
             if (rt_pressed) out->commands |= (btns & FG_BTN_LB) ? FGC_DROP_FIXED : FGC_GRAB;
             if (pressed & FG_BTN_Y) out->commands |= FGC_DELETE;
-            if (pressed & FG_BTN_B) forge_pad_emit_ui(out, FUI_TOGGLE_CREATE);
         } else {
             /* Hybrid preset */
             if (rt_pressed) out->commands |= (btns & FG_BTN_LB) ? FGC_DROP_FIXED : FGC_GRAB;
@@ -385,10 +430,6 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
         if (pressed & FG_BTN_DPAD_RIGHT) out->commands |= FGC_ROTATION_SNAP;
         if (pressed & FG_BTN_RIGHT_THUMB) out->commands |= FGC_TOGGLE_AXES;
         if (pressed & FG_BTN_DPAD_DOWN && aiming) out->commands |= FGC_DELETE;
-
-        if (pressed & FG_BTN_X) {
-            forge_pad_emit_ui(out, aiming ? FUI_TOGGLE_INSPECTOR : FUI_OPEN_TOOLS);
-        }
 
         if (aiming) {
             if (pressed & FG_BTN_RB) out->commands |= FGC_DUPLICATE;
@@ -408,15 +449,11 @@ static void forge_gamepad_step(forge_gamepad_t *g, const forge_pad_raw_t *raw,
                 }
             }
             if (rt_pressed && aiming) out->commands |= FGC_GRAB;
-            if (pressed & FG_BTN_B) forge_pad_emit_ui(out, FUI_TOGGLE_CREATE);
             if (pressed & FG_BTN_Y && aiming) out->commands |= FGC_DELETE;
         } else {
             /* Hybrid preset: RT only grabs when aiming; Y deletes when aiming else opens Create Browser. */
             if (rt_pressed && aiming) out->commands |= FGC_GRAB;
-            if (pressed & FG_BTN_Y) {
-                if (aiming) out->commands |= FGC_DELETE;
-                else forge_pad_emit_ui(out, FUI_TOGGLE_CREATE);
-            }
+            if (pressed & FG_BTN_Y && aiming) out->commands |= FGC_DELETE;
         }
     }
 

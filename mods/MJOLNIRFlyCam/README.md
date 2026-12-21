@@ -11,6 +11,32 @@ turns off.
 
 ## Controls
 
+Hold **View** and press and hold **RS** for half a second, press **F8**,
+or choose **Pause → MJOLNIR Tools → FlyCam** in a custom match. Release
+the buttons before flying. FlyCam requires a single local player because
+the input lock would stop both players in split screen.
+
+| Controller | In flight |
+| --- | --- |
+| Left stick / right stick | Fly and strafe / look |
+| LT / RT | Down / up |
+| LB / RB | Slow / fast |
+| D-pad Up / Down | Raise / lower base speed |
+| D-pad Left / Right | Fly to the previous / next shot |
+| Hold A / X | Zoom in / out |
+| LS / RS click | Snap to player / reset field of view and roll |
+| Y | Toggle HUD |
+| View | Show the shot list |
+| B | Exit FlyCam |
+
+With the shot list open, use D-pad Up/Down to move one slot and Left/Right
+to move ten. The selection wraps across all 99 slots. **A** jumps there,
+**Y** flies there and **X** saves the current view. Repeat **X** within
+three seconds to replace an occupied slot. **LB/RB** undoes or redoes a
+change. **B** or **View** closes the list and keeps you in flight.
+
+### Keyboard and mouse
+
 | Key | While FlyCam is on |
 | --- | --- |
 | **F8** | FlyCam on / off |
@@ -37,8 +63,8 @@ and stopping eases in and out over a fraction of a second.
 The shot list is a panel at the top left: the map, whether the player is
 locked, the camera's position, lens and speed, and a row for each number key
 showing which shots are saved (the one the camera sits at is highlighted;
-empty slots say which key saves them). It is off unless Tab is held or F6
-pins it, so it is never in a screenshot by accident. A short notice at the
+empty slots say which key saves them). Hold Tab or pin the list with F6
+or View. A short notice at the
 top of the screen confirms each save, overwrite, delete, undo and redo for a
 few seconds. Recalling a shot from the console (`mjolnir_camera go`) hides
 both.

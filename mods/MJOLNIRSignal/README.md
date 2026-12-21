@@ -10,10 +10,12 @@ With the game closed, use the current MJOLNIR Launcher. In **My Mods**, install 
 
 1. In modded mode, equip an outfit under **Profile → Customization → Armor**. Host **private free-for-all Slayer** on Blood Gulch alone, on foot. Team modes can supply their own uniform.
 2. Use the standard first-person camera with HUD on and FlyCam off. Leave five metres behind and to each side, and clear ground and sky ahead.
-3. Press **Ctrl+F10** for the white drone and take A, or **Shift+F10** for amber and take B. After six seconds, look for **Approach the drone**. Stop halfway or approach from the side. Get within **2.85 m** on the same level to trigger the five-second closing shot.
+3. In **Pause → MJOLNIR Tools**, choose **Play Signal** for the white drone and take A, or **Play Signal in Amber** for take B. The keyboard shortcuts are **Ctrl+F10** and **Shift+F10**. After six seconds, look for **Approach the drone**. Stop halfway or approach from the side. Get within **2.85 m** on the same level to trigger the five-second closing shot.
 4. Check that the HUD and movement return after **Relay launched**. To change the character, equip another outfit before starting a new match.
 
-The console accepts `mjolnir_signal play standard a`, `mjolnir_signal play standard b`, `mjolnir_signal play amber a` or `mjolnir_signal play amber b`. Close the console after starting. Use `mjolnir_signal status`, `mjolnir_signal skip` during a shot, or `mjolnir_signal stop` to cancel. Leave FlyCam's own shortcuts alone during a shot. If a camera remains active after stopping, press **F8** once. Signal leaves the FlyCam body preference on **show**.
+Use **Pause → MJOLNIR Tools → Skip Scene** during a shot or **Stop Signal** to cancel the run. Signal keeps manual camera controls off while it directs a scene.
+
+The console accepts `mjolnir_signal play standard a`, `mjolnir_signal play standard b`, `mjolnir_signal play amber a` or `mjolnir_signal play amber b`. Close the console after starting. Use `mjolnir_signal status`, `mjolnir_signal skip` during a shot, or `mjolnir_signal stop` to cancel. If a camera remains active after stopping, press **F8** once. Signal leaves the FlyCam body preference on **show**.
 
 ## Runtime
 

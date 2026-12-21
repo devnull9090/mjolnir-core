@@ -19,6 +19,11 @@
 
 local Palette = require("palette")
 local ModSettings = require("ModSettings")
+local hasControls, Controls = pcall(function()
+    local path = debug.getinfo(1, "S").source:match("^@(.+[\\/])")
+    return dofile(path .. "../../MJOLNIRCore/Scripts/Controls.lua")
+end)
+if not hasControls then Controls = nil end
 
 local MOD_ID = "MJOLNIRHudColor"
 
@@ -615,7 +620,9 @@ local function registerHooks()
         if Key and Key.F5 and RegisterKeyBind then
             RegisterKeyBind(Key.F5, {}, function()
                 ExecuteInGameThread(function()
-                    if settings.enable_hotkey then
+                    -- Forge owns F5 for Save Layout. The pause menu can
+                    -- still cycle colors there without saving a layout.
+                    if settings.enable_hotkey and not (Controls and (Controls.owner() or Controls.feature("editing"))) then
                         cyclePreset()
                     end
                 end)
@@ -651,6 +658,7 @@ local function registerHooks()
             ExecuteInGameThread(cyclePreset)
             return true
         end)
+        if Controls then Controls.feature("color", true) end
     end)
 end
 

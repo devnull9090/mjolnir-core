@@ -2152,10 +2152,18 @@ __declspec(dllexport) void mjolnir_theater_exec_cmd(void) {
             mjolnir_theater_bookmarks_push(&g_bookmarks, t_ms, tick, (int8_t)p_idx, kind, label);
             LeaveCriticalSection(&g_lock);
         }
-    } else if (strncmp(line, "share_film ", 11) == 0) {
+    } else if (strncmp(line, "share_film ", 11) == 0 || strncmp(line, "share_playing ", 14) == 0) {
+        int playback = strncmp(line, "share_playing ", 14) == 0;
         UploadJob *job = (UploadJob *)calloc(1, sizeof(UploadJob));
         if (job) {
-            if (parse_arg_path(line + 11, job->file_path, sizeof(job->file_path))) {
+            int ok = parse_arg_path(line + (playback ? 14 : 11), job->file_path, sizeof(job->file_path)) != NULL;
+            if (ok && playback) {
+                ensure_lock();
+                EnterCriticalSection(&g_lock);
+                ok = mjolnir_theater_matches_playing(g_play_state, g_play_path, job->file_path);
+                LeaveCriticalSection(&g_lock);
+            }
+            if (ok) {
                 job->manual_share = 1;
                 job->standalone_share = 1;
                 job->is_public = 1;

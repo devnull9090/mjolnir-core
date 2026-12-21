@@ -143,6 +143,7 @@ eq(Palette.paramsForMaterial("MI_KillMarker"), nil,
 -- 8. Drive the real event handlers with a single live text style. The launcher
 -- can change the preset before the next hook, independently of console choices.
 local hooks, spawns, commands = {}, {}, {}
+local binds, shared = {}, {}
 local preset, scans, searches = "default", 0, 0
 local style = {
     IsValid = function() return true end,
@@ -156,6 +157,10 @@ settings.load = function(_, defaults)
     return settings.merge(defaults, { preset = preset }), preset
 end
 local env = setmetatable({
+    ModRef = { GetSharedVariable = function(_, key) return shared[key] end,
+        SetSharedVariable = function(_, key, value) shared[key] = value end },
+    Key = { F5 = "F5" },
+    RegisterKeyBind = function(k, _, fn) binds[k] = fn end,
     require = function(name) return assert(({ palette = Palette, ModSettings = settings })[name]) end,
     print = function() end,
     ExecuteInGameThread = function(fn) fn() end,
@@ -168,6 +173,10 @@ local env = setmetatable({
     FindAllOf = function() searches = searches + 1; return {} end,
     ForEachUObject = function(fn) scans = scans + 1; fn(style) end,
 }, { __index = _G })
+env._G = env
+function env.dofile(path)
+    return assert(loadfile(path, "t", env))()
+end
 assert(loadfile("mods/MJOLNIRHudColor/Scripts/main.lua", "t", env))()
 local function choose(name) commands.mjolnir_hud_color(nil, {name}) end
 local function exerciseHud()
@@ -210,5 +219,20 @@ assert(style.Color.R ~= original.R, "a settings change on a swap still updates t
 preset = "default"
 hooks.ClientRestart()
 eq(style.Color.R, original.R, "launcher restores stock color")
+
+eq(shared["MJOLNIR.controls.color"], "1", "pause menu can discover the color action")
+shared["MJOLNIR.controls.owner"] = "chat"
+binds.F5()
+eq(style.Color.R, original.R, "typing keeps F5 from changing the HUD")
+shared["MJOLNIR.controls.owner"] = ""
+shared["MJOLNIR.controls.editing"] = "1"
+binds.F5()
+eq(style.Color.R, original.R, "F5 belongs to Forge Save Layout")
+assert(commands.mjolnir_hud_color_cycle())
+assert(style.Color.R ~= original.R, "pause action can still change color in Forge")
+choose("default")
+shared["MJOLNIR.controls.editing"] = ""
+binds.F5()
+assert(style.Color.R ~= original.R, "F5 works again when Forge releases it")
 
 print("test_hud_color: all assertions passed")
