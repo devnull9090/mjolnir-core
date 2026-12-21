@@ -55,7 +55,7 @@ local RULES = {
         .. "  -  No cheating, exploits or selling accounts.\n"
         .. "Trash talk about the game is fine. Taking it out on a person is not.",
     note = "Breaking the rules can get you reported, kicked by the host, and banned from public matches. "
-        .. "You can always leave chat closed: T opens it, and nothing you don't send is recorded.",
+        .. "You can leave chat closed. Nothing you don't send is recorded.",
 }
 local SHOWN, HIDDEN, COLLAPSED, VISIBLE = 3, 2, 1, 0
 local PASS = 4 -- SelfHitTestInvisible
@@ -219,6 +219,10 @@ end
 --- Flushing drops keys held as the mode changes: W held when T opened the
 --- box would otherwise walk on.
 local function typing(on, focus)
+    if Chat.controls then
+        if on then Chat.controls.begin(ctx.split and ctx.split()) else Chat.controls.finish() end
+    end
+    if not on and gameUI then return end -- the pause menu now owns focus
     local pc = ctx.pc()
     if not pc then return end
     pcall(function()
@@ -377,6 +381,18 @@ local function cursor(on)
 end
 
 local openBox -- below: agreeing opens the box the player asked for
+local lastHint
+local function updateHint(w, force)
+    local pad = Chat.controls and Chat.controls.available and Chat.controls.pad or false
+    if not force and pad == lastHint then return end
+    lastHint = pad
+    if rules.open then
+        setText(w.ChatRulesKeys, pad and "A  SELECT      B  NOT NOW" or "ENTER  SELECT      ESC  NOT NOW")
+    elseif open then
+        setText(w.ChatHint, pad and "D-PAD  MOVE      A  TYPE      RB  SEND      B  CANCEL"
+            or "ENTER  SEND      ESC  CANCEL      /  COMMANDS      TAB  COMPLETE")
+    end
+end
 
 local function hideRules()
     if not rules.open then return end
@@ -395,8 +411,9 @@ local function agree()
     end
     rules.agreed = true
     hideRules()
+    if Chat.controls then Chat.controls.finish() end
     ctx.log("chat: rules agreed")
-    openBox(channel, nil)
+    if not openBox(channel, nil) then typing(false) end
 end
 
 local function notNow()
@@ -424,14 +441,15 @@ local function showRules(w, channel)
     setText(w.ChatRulesList, RULES.list)
     setText(w.ChatRulesNote, RULES.note)
     setVisibility(w.ChatRules, VISIBLE)
-    -- The panel takes the keyboard (Enter agrees, Esc is not now) and shows
+    -- The panel takes the keyboard (Enter selects, Esc declines) and shows
     -- the mouse for its buttons; the viewport ignores both meanwhile.
     typing(true, w.ChatRulesAccept)
+    updateHint(w, true)
     cursor(true)
 end
 
 openBox = function(channel, key)
-    if open or rules.open or not ctx.match() or gameUI then return end
+    if Chat.inputActive() or not ctx.match() or ctx.hidden() then return end
     local w = ensureWidget()
     if not w then return end
     if not agreed() then
@@ -448,8 +466,10 @@ openBox = function(channel, key)
     setVisibility(w.ChatHint, SHOWN)
     pcall(function() w.ChatPanel:SetBrushColor({ R = 0.005, G = 0.018, B = 0.03, A = 0.55 }) end)
     typing(true, w.ChatInput)
+    updateHint(w, true)
     pcall(function() w.ChatInput:SetKeyboardFocus() end)
     dirty = true
+    return true
 end
 
 --- A line from someone on this machine, as the host takes it (`sender` is
@@ -735,17 +755,39 @@ function Chat.tick(match)
     end
     if not hinted and not match.second then
         hinted = true
-        push({ text = "Press T to chat" .. (ctx.teams() and ", Y for team chat" or ""), color = GREY, system = true })
+        local pad = Chat.controls and Chat.controls.available and Chat.controls.pad
+        local hint = pad and ("View + D-pad Left to chat" .. (ctx.teams() and ", Right for team chat" or ""))
+            or ("Press T to chat" .. (ctx.teams() and ", Y for team chat" or ""))
+        push({ text = hint, color = GREY, system = true })
     end
     ensureWidget()
     -- The pause menu came up over the box (ESC opens it too): the box goes.
-    if open and gameUI then close() end
-    if rules.open and gameUI then notNow() end
+    if gameUI or ctx.hidden() or not valid(W) then
+        if open then close() end
+        if rules.open then notNow() end
+    end
     if ctx.hidden() and valid(W) then setVisibility(W, COLLAPSED) elseif valid(W) then setVisibility(W, PASS) end
 end
 
 --- Each frame.
 function Chat.frame(t)
+    if Chat.controls and (open or rules.open) and valid(W) then
+        if gameUI or ctx.hidden() then
+            if rules.open then notNow() else close() end
+            return
+        end
+        local ok, action = pcall(Chat.controls.modal, t, W, rules.open)
+        if not ok then
+            ctx.log("chat controls: " .. tostring(action))
+            action = "cancel"
+        end
+        if action == "cancel" then
+            if rules.open then notNow() else close() end
+        elseif action == "agree" then agree()
+        elseif action == "done" then send()
+        elseif action == "complete" then complete() end
+        if open or rules.open then updateHint(W) end
+    end
     if open and valid(W) then
         local okT, s = pcall(function() return W.ChatInput:GetText():ToString() end)
         if okT and s then
@@ -789,6 +831,8 @@ function Chat.finish()
     end
     record, lines, inbox, says = nil, {}, {}, {}
     hinted = false
+    if Chat.controls then Chat.controls.reset() end
+    gameUI = false
     W, rowState = nil, {}
     dirty = true
 end
@@ -796,7 +840,7 @@ end
 -- Shared read-only input gate for noninteractive HUD overlays. M must remain
 -- ordinary text while chat/rules have focus, and must not open over pause UI.
 function Chat.inputActive()
-    return open ~= nil or rules.open == true or gameUI == true
+    return open ~= nil or rules.open == true or gameUI == true or (Chat.controls and Chat.controls.busy()) or false
 end
 
 --------------------------------------------------------------------------------
@@ -818,6 +862,19 @@ end
 --- queue, hidden, players, localIndex, console }.
 function Chat.init(deps)
     ctx = deps
+    -- Keep keyboard chat working through a partial Core/Lobby update.
+    local ok, why = pcall(function()
+        local mods = assert(deps.dir:match("^(.*)\\[^\\]*$"))
+        local core = mods .. "\\MJOLNIRCore\\Scripts\\"
+        local controls = dofile(core .. "Controls.lua")
+        local keyboard = dofile(core .. "PadKeyboard.lua")
+        local hud = dofile(deps.dir .. "\\Scripts\\hud_controls.lua")
+        Chat.controls = hud.new(controls, keyboard.new(), controls.menu(mods), {
+            blocked = Chat.inputActive, hidden = deps.hidden, maxBytes = Chat.MAX_BYTES,
+            chat = openBox, mixer = function() deps.console("mjolnir_sounds") end,
+        })
+    end)
+    if not ok then deps.log("controller chat unavailable: " .. tostring(why)) end
     local okC, loaded = pcall(dofile, deps.dir .. "\\Scripts\\commands.lua")
     if okC and type(loaded) == "table" then
         Commands = loaded
@@ -833,7 +890,15 @@ function Chat.init(deps)
         { Key.T, once("T", function() openBox("all", "t") end) },
         { Key.Y, once("Y", function() openBox("team", "y") end) },
         { Key.HOME, once("HOME", function() openBox("all", nil) end) },
-        { Key.RETURN, once("RETURN", function() if open then send() elseif rules.open then agree() end end) },
+        { Key.RETURN, once("RETURN", function()
+            if open then send()
+            elseif rules.open then
+                -- Losing focus (for example after Alt+Tab) isn't consent.
+                if W.ChatRulesDecline:HasKeyboardFocus() then notNow()
+                elseif W.ChatRulesAccept:HasKeyboardFocus() then agree()
+                else W.ChatRulesDecline:SetFocus() end
+            end
+        end) },
         { Key.ESCAPE, once("ESCAPE", function() if open then close() elseif rules.open then notNow() end end) },
         { Key.TAB, once("TAB", function() if open then complete() end end) },
     }

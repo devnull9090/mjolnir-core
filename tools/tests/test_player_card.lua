@@ -180,6 +180,8 @@ lobby.PlayerCardCloseLabel = fakeWidget()
 lobby.RedPlayerBadge0, lobby.BluePlayerBadge0 = fakeWidget(), fakeWidget()
 local hovering = false
 function lobby.PlayerCardClose:IsHovered() return hovering end
+local focused = false
+function lobby.PlayerCardClose:HasKeyboardFocus() return focused end
 local groups = { DevNull = "Red", SpartanTwo = "Blue" }
 local joined, moved, delayed = {}, {}, {}
 local teamCard = Card.new({
@@ -219,13 +221,22 @@ hovering = true
 check(teamCard.onEvent("pcard_close") == true, "the button's click handled")
 check(#moved == 1 and moved[1].name == "SpartanTwo" and moved[1].team == 0, "the button moves them to red")
 check(not teamCard.isOpen(), "and closes the card")
+teamCard.onEvent("roster_click:Blue:0")
+focused = true
+check(teamCard.onEvent("pcard_dismiss") and #moved == 1, "Back never moves, even over a focused MOVE")
+hovering = false
+teamCard.onEvent("roster_click:Blue:0")
+check(teamCard.onEvent("pcard_close") and #moved == 2, "native A or Enter activates focused MOVE")
+focused = false
+teamCard.onEvent("roster_click:Blue:0")
+check(teamCard.onEvent("pcard_activate_close") and #moved == 3, "sampled accept activates MOVE without mouse")
 
 isHost = false
 teamCard.onEvent("roster_click:Blue:0")
 check(lobby.PlayerCardCloseLabel.text == "CLOSE", "a client's card for another player keeps CLOSE")
 hovering = true
 teamCard.onEvent("pcard_close")
-check(#moved == 1, "and moves nobody")
+check(#moved == 3, "and moves nobody")
 groups = {}
 teamCard.onEvent("roster_click:Red:0")
 check(lobby.PlayerCardReport.vis == 1 and lobby.PlayerCardCloseLabel.text == "CLOSE", "no list: the card as before")

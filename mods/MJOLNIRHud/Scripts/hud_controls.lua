@@ -1,0 +1,131 @@
+-- View alone remains the normal hold-to-show scoreboard. Only the primary
+-- local player can start chat, open the shared map or edit local settings.
+-- Use the existing HUD frame, and only sample directions while View is held.
+local Hud = {}
+local function direction(pc, down)
+    if down(pc, "up") then return "up" end
+    if down(pc, "down") then return "down" end
+    if down(pc, "left") then return "left" end
+    if down(pc, "right") then return "right" end
+end
+
+function Hud.new(controls, keyboard, input, deps)
+    local self = { pad = false, used = false, available = input ~= nil }
+    local last, nextDevice = nil, 0
+    local device = controls.new()
+
+    function self.reset()
+        nextDevice, last, self.used = 0, nil, false
+        if input then input:reset() end
+    end
+
+    function self.hint(match, guest)
+        if guest then return "P2     RELEASE VIEW TO RETURN" end
+        if not self.pad then
+            local team = match.mode.teams and "     Y  TEAM" or ""
+            local map = match.variant == "warfare" and "     M  MAP" or ""
+            return "T  CHAT" .. team .. map .. "     RELEASE TAB TO RETURN"
+        end
+        if not input then return "RELEASE VIEW TO RETURN" end
+        local team = match.mode.teams and "   RIGHT  TEAM" or ""
+        local map = match.variant == "warfare" and "   UP  MAP" or ""
+        local mixer = controls.feature("mixer") and "   DOWN  MIXER" or ""
+        return "VIEW + D-PAD   /   LEFT  CHAT" .. team .. map .. mixer
+    end
+
+    function self.frame(t, pc, match, map)
+        if not pc then return end
+        if t >= nextDevice then
+            self.pad = device:isPad(pc)
+            nextDevice = t + .2
+        end
+        if not input or match.over or match.variant == "theater" then return end
+        if not controls.down(pc, "view") then
+            last, self.used = false, false
+            return
+        end
+        if deps.blocked() or deps.hidden() then
+            last = nil
+            return
+        end
+        -- The guest pad reports its own View in keyboard + pad games.
+        if match.second and controls.route(true) == 2 then return end
+        self.pad, device.gamepad = true, true
+        local dir = direction(pc, controls.down)
+        local pressed = dir and last == false
+        last = dir or false
+        if not pressed then return end
+        if dir == "up" and match.variant == "warfare" and map then
+            map.toggle()
+        elseif dir == "down" then
+            if map and map.open then map.cycleZoom()
+            elseif controls.feature("mixer") then deps.mixer()
+            else return end
+        elseif dir == "left" or dir == "right" then
+            if map and map.open then map.close() end
+            deps.chat(dir == "left" and "all" or "team")
+        else
+            return
+        end
+        self.used = true
+    end
+
+    -- InputMode_UIOnlyEx stops the game and the UE key state together.
+    -- Focused buttons can still deliver native clicks. Invoke the same
+    -- guarded handlers for a pad press the UI didn't handle.
+    function self.begin(split)
+        controls.capture("chat", true)
+        self.route = controls.route(split)
+        self.rulesFocus = nil
+        if self.route == 2 then self.pad = false end
+        if input then input:reset() end
+    end
+
+    function self.finish()
+        controls.capture("chat", false)
+        if keyboard then keyboard:hide() end
+        if input then input:reset() end
+    end
+
+    function self.busy()
+        return controls.owner() ~= nil
+    end
+
+    function self.modal(t, w, rules)
+        if not input or not input:poll(t, self.route) then return end
+        if input:padPressed("b") then return "cancel" end
+        if input.pad ~= 0 then self.pad = true end
+        if input.keys ~= 0 or self.route == 2 then self.pad = false end
+        if rules then
+            local yes, no = w.ChatRulesAccept, w.ChatRulesDecline
+            if input.move == "right" or input.move == "down" then no:SetFocus()
+            elseif input.move == "left" or input.move == "up" then yes:SetFocus() end
+            local focus = no:HasKeyboardFocus() and "cancel" or yes:HasKeyboardFocus() and "agree" or nil
+            if not focus and self.pad then
+                no:SetFocus()
+                input.accept = nil
+                return
+            end
+            if self.rulesFocus ~= focus then
+                self.rulesFocus = focus
+                local selected = { R = .22, G = 1, B = 1, A = 1 }
+                local normal = { R = 1, G = 1, B = 1, A = 1 }
+                yes:SetColorAndOpacity(focus == "agree" and selected or normal)
+                no:SetColorAndOpacity(focus == "cancel" and selected or normal)
+            end
+            local target = focus == "agree" and yes or no
+            if input:click(focus, focus and target:IsPressed()) then return focus end
+            return
+        end
+        if self.pad then
+            keyboard:show(w, true)
+            local box = w.ChatInput
+            local value, action = keyboard:edit(input, box:GetText():ToString(), deps.maxBytes)
+            if value then box:SetText(FText(value)) end
+            return action
+        end
+        keyboard:hide()
+    end
+    return self
+end
+return Hud

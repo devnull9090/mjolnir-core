@@ -67,7 +67,7 @@ function Hud.tierSummary(status)
     if up == "uploaded" or up == "already_uploaded" then
         return "AUTO-ATTACHED ON HUB", sizeText, "UPLOADED TO MATCH PAGE", GREEN
     elseif up == "ready_for_optional_share" or dec == "optional_manual_share" or dec == "too_short_for_auto" then
-        return "OPTIONAL SHARE (4-24 MIB)", sizeText, "PRESS F7 OR POST-GAME BUTTON TO SHARE", GOLD
+        return "OPTIONAL SHARE (4-24 MIB)", sizeText, "SHARE IN THEATER OR AFTER THE MATCH", GOLD
     elseif up == "local_only:too_large" or dec == "too_large_for_hub" then
         return "LOCAL ONLY (> 24 MIB)", sizeText, "KEPT IN BLAMDATA\\AUTOSAVE", GREY
     elseif dec == "auto_upload" then
@@ -282,6 +282,7 @@ function Hud.toast(message, seconds)
     if valid(W and W.ToastText) then
         setText(W.ToastText, string.upper(tostring(message)))
         setShown(W.Toast, true)
+        return true
     elseif ctx and ctx.log then
         ctx.log(tostring(message))
     end
@@ -360,7 +361,14 @@ local function acquireWidget()
     return true
 end
 
-function Hud.render(status, totalTicks, visible)
+local KEYBOARD = { "[", "]", "- / +", "P / SPACE", "F6", "F7", "H" }
+local PAD = { "LB", "RB", "↓ / ↑", "A", "Y", "VIEW + X", "X" }
+
+function Hud.controlKeys(pad)
+    return pad and PAD or KEYBOARD
+end
+
+function Hud.render(status, totalTicks, visible, pad)
     local effective = previewOverride or status
     if type(effective) ~= "table" then return false end
     local active = Hud.shouldShow(effective, visible)
@@ -374,6 +382,10 @@ function Hud.render(status, totalTicks, visible)
     status = effective
     setShown(W, true)
     setShown(W.Root, true)
+    for i, label in ipairs(Hud.controlKeys(pad)) do
+        setText(W["Control" .. (i - 1) .. "Key"], label)
+    end
+    setText(W.Control3Act, status.paused and "RESUME" or "PAUSE")
 
     local liveCam = tonumber(status.live_camera_mode)
     local camMode = (liveCam and liveCam >= 0) and liveCam or status.camera_mode

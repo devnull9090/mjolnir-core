@@ -1,0 +1,427 @@
+-- Exercise the real sampler, menu catalog and navigation loop with fake
+-- UMG focus. No Steam, account, network or player input is required.
+local root = "mods/MJOLNIRLobby/Scripts/"
+local Controls = dofile("mods/MJOLNIRCore/Scripts/Controls.lua")
+local pages = dofile(root .. "menu_actions.lua")
+local Nav = dofile(root .. "navigation.lua")
+local pad, keys, slot, keyboardOnly, route, pending, focused, top, popup = 0, 0, 0
+local events, warnings, checks = {}, {}, 0
+local now, clock = 0, os.clock
+os.clock = function() return now end
+local function eq(a, b, label)
+    checks = checks + 1
+    assert(a == b, (label or "value") .. ": " .. tostring(a) .. " ~= " .. tostring(b) .. " " .. table.concat(warnings))
+end
+local function widget(name)
+    local w = { key = name, visible = true, enabled = true, links = {} }
+    function w:IsVisible() return self.visible end
+    function w:GetVisibility() return self.mode or (self.visible and 0 or 1) end
+    function w:GetIsEnabled() return self.enabled end
+    function w:IsActivated() return self == top end
+    function w:IsPressed() return self.pressed end
+    function w:IsHovered() return false end
+    function w:GetParent() return self.parent end
+    function w:SetText(value) self.text = value end
+    function w:GetText() return {ToString = function() return self.text or "" end} end
+    function w:SetColorAndOpacity(tint) self.tint = tint.R end
+    function w:HasKeyboardFocus() return focused == self end
+    function w:HasFocusedDescendants() return false end
+    function w:SetFocus() focused = self end
+    function w:SetNavigationRuleExplicit(dir, target) self.links[dir] = target end
+    function w:ScrollWidgetIntoView(target) self.scrolled = target end
+    return w
+end
+local layout = { IsInViewport = function() return true end,
+    ContentStack = { GetActiveWidget = function() return top end, WidgetList = {} },
+    PopupsStack = { GetActiveWidget = function() return popup end } }
+local ui = {
+    layout = function() return layout end,
+    addressOf = function(w) return w end,
+    valid = function(w) return type(w) == "table" and not w.gone end,
+    playerController = function() end,
+    log = function(s) warnings[#warnings + 1] = s end,
+    split = { managed = function() return keyboardOnly ~= nil end, options = {} },
+}
+local input = Controls.new(function(r)
+    route = r
+    if slot == nil then return end
+    return pad, keys, slot
+end)
+FText = function(v) return v end
+ExecuteInGameThreadWithDelay = function(_, fn)
+    assert(not pending, "only one menu pump")
+    pending = fn
+end
+local keyboard = dofile("mods/MJOLNIRCore/Scripts/PadKeyboard.lua").new()
+function keyboard:show(_, _, above)
+    self.visible, self.above, focused = true, above, nil
+end
+local nav = Nav.new(ui, pages, input, keyboard)
+local function tick(p, k)
+    now = now + .04
+    pad, keys = p or 0, k or 0
+    local task = assert(pending, table.concat(warnings))
+    pending = nil
+    task()
+    eq(#warnings, 0, "navigation errors")
+end
+local function make(kind)
+    local s = widget(kind)
+    s.bIsBackHandler = true
+    local function add(page)
+        for _, group in ipairs(pages[page]) do
+            for _, spec in ipairs(group) do
+                s[spec.key] = widget(spec.key)
+                if spec.parent then s[spec.parent] = widget(spec.parent) end
+                if spec.scroll then s[spec.scroll] = widget(spec.scroll) end
+            end
+        end
+    end
+    add(kind)
+    if kind == "lobby" then
+        add("card")
+        s.PlayerCard = widget("PlayerCard")
+        s.PlayerCard.visible = false
+    end
+    if kind == "lobby" or kind == "postgame" then
+        add("report")
+        s.Report = widget("Report")
+        s.Report.visible = false
+    end
+    for i = 0, 2 do s["HintKey" .. i], s["HintAct" .. i] = widget(), widget() end
+    function s:MJ_Event(e)
+        if nav.event(self, e) then
+            events[#events + 1] = e
+            if e == "pcard_dismiss" then s.PlayerCard.visible = false end
+            if e == "report_cancel" then s.Report.visible = false end
+        end
+    end
+    return s
+end
+local function enter(s, button)
+    top, focused = s, button
+    nav.adopt(s, s.key)
+    nav.adopt(s, s.key)
+    tick()
+    tick()
+end
+local function activate(w, action)
+    w:SetFocus()
+    tick()
+    events = {}
+    tick(4096)
+    tick(4096)
+    tick()
+    eq(#events, 1, "once " .. w.key)
+    eq(events[1], action, "route " .. w.key)
+end
+local lobby = make("lobby")
+top = widget("transition")
+nav.adopt(lobby, "lobby")
+tick(4096)
+tick()
+tick()
+enter(lobby, lobby.Start)
+eq(lobby.Start.tint, .18, "focused button visible")
+eq(lobby.HintKey0.text, "ENTER")
+tick(2)
+tick()
+eq(focused, lobby.Start, "allow Slate time to navigate")
+tick()
+eq(focused, lobby.Invite, "D-pad fallback on a swallowed press")
+lobby.ChangeMap:SetFocus()
+tick(2)
+tick(2)
+tick(2)
+eq(focused, lobby.ChangeMap, "native move is not duplicated")
+for _ = 1, 11 do tick(2) end
+eq(focused, lobby.ChangeMap, "native move leaves repeats to Slate")
+tick()
+tick(0, 1)
+tick()
+tick()
+eq(focused, lobby.Invite, "keyboard fallback")
+tick(2)
+slot = nil
+tick()
+slot = 0
+tick()
+tick()
+eq(focused, lobby.Invite, "loss of focus cancels a pending move")
+activate(lobby.GameSettings, "gamesettings")
+activate(lobby.MaxPlayersUp, "maxup")
+activate(lobby.ShareShow, "share_show")
+activate(lobby.ChangeMap, "changemap")
+activate(lobby.FindGames, "findgames")
+activate(lobby.Theater, "theater")
+events = {}
+tick(4096)
+lobby.Listing:SetFocus()
+tick()
+eq(#events, 0, "focus changed during press")
+lobby.Listing.pressed = true
+tick(4096)
+lobby.Listing.pressed = false
+lobby:MJ_Event("listing")
+tick()
+eq(#events, 1, "native press does not also synthesize a click")
+tick(4096)
+lobby:MJ_Event("listing")
+tick()
+eq(#events, 2, "observed activation wins over the fallback")
+tick(4096)
+slot = -1
+tick()
+eq(#events, 2, "a disconnect is not a release")
+tick(0, 4096)
+tick()
+eq(#events, 3, "Enter works on a PC without a controller")
+slot = 0
+tick(4096)
+tick()
+eq(#events, 3, "held button on reconnect")
+tick(4096)
+popup = widget("popup")
+tick()
+popup = nil
+tick()
+eq(#events, 3, "native popup interrupts accept")
+tick(4096)
+layout.ContentStack.WidgetList = { lobby }
+top = widget("friends")
+tick()
+tick(4096)
+top = lobby
+tick()
+layout.ContentStack.WidgetList = {}
+eq(#events, 3, "no delayed click through a native submenu")
+tick(4096)
+slot = nil
+tick()
+slot = 0
+tick()
+eq(#events, 3, "focus loss interrupts accept")
+tick(4096)
+lobby.Listing.enabled = false
+tick()
+eq(#events, 3, "disabled at release")
+lobby.Start:SetFocus()
+tick()
+lobby.MapTile.mode = 3
+lobby.ModeTile.enabled = false
+tick(512)
+eq(focused, lobby.RulesButton, "next section skips host-only and disabled tiles")
+tick()
+lobby.FFAPlayerRow0.visible = false
+tick(512)
+eq(focused, lobby.FFAPlayerBtn1, "skips collapsed row")
+eq(lobby.RosterScroll.scrolled, focused)
+tick(16384)
+eq(events[#events], "roster_click:FFA:1", "profile from focused row")
+lobby.PlayerCard.visible = true
+tick()
+eq(focused, lobby.PlayerCardProfile)
+eq(lobby.bIsBackHandler, false, "don't pop lobby behind player card")
+activate(lobby.PlayerCardClose, "pcard_activate_close")
+lobby.Report.visible = true
+tick()
+tick()
+eq(nav.event(lobby, "pcard_kick"), false, "no card actions behind report")
+eq(nav.event(lobby, "start"), false, "no lobby actions behind report")
+activate(lobby.Reason6, "reason:6")
+tick(32768)
+eq(keyboard.above, true, "report keyboard leaves the multiline field visible")
+tick()
+tick(4096)
+tick()
+tick(0, 4096)
+eq(keyboard.visible, false, "keyboard Enter takes over a draft")
+eq(focused, lobby.ReportText)
+eq(lobby.ReportText.text, "q")
+eq(#events, 1, "handoff cannot send a report")
+tick()
+tick(8192)
+eq(events[#events], "report_cancel")
+lobby.PlayerCard.visible = false
+tick()
+eq(lobby.bIsBackHandler, true)
+eq(focused, lobby.FFAPlayerBtn1, "restore roster focus")
+lobby.PlayerCard.visible = true
+tick()
+tick()
+tick(8192)
+eq(events[#events], "pcard_dismiss", "Back never moves a player")
+tick(8192)
+eq(lobby.bIsBackHandler, false, "keep held B out of the parent screen")
+tick()
+eq(lobby.bIsBackHandler, true)
+keyboardOnly = true
+ui.split.options.keyboard = true
+tick()
+eq(route, 2)
+ui.split.options.keyboard = false
+tick()
+eq(route, 1)
+keyboardOnly = nil
+
+local map = make("mapselect")
+enter(map, map.Map0)
+activate(map.Map79, "map:79")
+eq(map.MapList.scrolled, map.Map79)
+activate(map.Mode1, "mode:1")
+activate(map.Variant3, "variant:3")
+activate(map.FilterInstalled, "filter:installed")
+tick(32768)
+eq(keyboard.visible, true)
+tick()
+tick(4096)
+eq(map.SearchBox.text, "q")
+tick()
+tick(8192)
+eq(map.SearchBox.text, "", "cancel restores the previous query")
+eq(map.bIsBackHandler, false, "keyboard back cannot pop the screen")
+tick(8192)
+eq(map.bIsBackHandler, false)
+tick()
+eq(map.bIsBackHandler, true)
+tick(32768)
+tick()
+tick(4096)
+tick()
+tick(512)
+eq(map.SearchBox.text, "q", "done keeps query without choosing a map")
+eq(keyboard.visible, false)
+tick()
+tick(32768)
+tick()
+tick(4096)
+slot = -1
+tick()
+eq(keyboard.visible, false)
+eq(focused, map.SearchBox, "unplug returns the query to keyboard editing")
+eq(map.SearchBox.text, "qq", "disconnect preserves draft")
+eq(map.bIsBackHandler, true)
+slot = 0
+tick()
+activate(map.Select, "select")
+local find = make("findgames")
+enter(find, find.Refresh)
+activate(find.HeadState, "sort:state")
+activate(find.FilterHave, "filter:have")
+activate(find.Game39, "game:39")
+activate(find.CodeShow, "code_show")
+activate(find.CodeJoin, "code_join")
+tick(32768)
+eq(keyboard.above, false)
+tick()
+tick(4096)
+find.CodeBox:SetFocus()
+tick()
+eq(keyboard.visible, false, "clicking a field returns editing to the mouse")
+eq(find.CodeBox.text, "q")
+eq(#events, 1, "handing off a join code must not join")
+local theater = make("theater")
+enter(theater, theater.PlayFilm)
+activate(theater.FilterBookmarked, "filter:bookmarked")
+activate(theater.FilmRow47, "film:47")
+activate(theater.PlayFilm, "play")
+tick(0, 65536)
+eq(focused, theater.ShareFilm, "F7 focuses the selected film's Share button")
+eq(#events, 1, "F7 alone cannot share")
+tick()
+local settings = make("settings")
+enter(settings, settings.Page0)
+tick(512)
+eq(focused, settings.Row0Pick, "section starts on a setting")
+eq(focused.links[0], settings.Row0Prev)
+eq(focused.links[1], settings.Row0Next)
+eq(focused.links[3], settings.Row1Pick, "down skips the arrows")
+tick()
+tick(8)
+tick()
+tick()
+eq(focused, settings.Row0Next, "right selects next value arrow")
+eq(events[#events], "hover:0", "show help for the focused row")
+settings.Row1.visible = false
+tick(2)
+tick()
+tick()
+eq(focused, settings.Row2Next, "down keeps column and skips newly hidden row")
+eq(events[#events], "hover:2")
+activate(settings.Row11Prev, "prev:11")
+activate(settings.Row11Next, "next:11")
+activate(settings.Page4, "page:4")
+local gameType = make("gametype")
+enter(gameType, gameType.Mode0)
+activate(gameType.Variant4, "variant:4")
+local download = make("download")
+enter(download, download.Download)
+activate(download.Cancel, "cancel")
+local post = make("postgame")
+enter(post, post.Vote0)
+activate(post.Vote3, "vote:3")
+activate(post.Tab1, "tab:1")
+tick(32 + 16384)
+eq(focused, post.ShareReplay, "View+X focuses the postgame Share button")
+eq(#events, 1, "no share on shortcut")
+tick()
+activate(post.RowButton17, "row:17")
+activate(post.ShareReplay, "share_replay")
+activate(post.Lobby, "lobby")
+top = lobby
+focused = nil
+tick()
+eq(focused, lobby.FFAPlayerBtn1, "return from pushed screens")
+
+-- Start at the initial focus and follow the same explicit links that
+-- Slate uses. Every generated target must be reachable without a mouse.
+local reached = 0
+local function traverse(screen, page)
+    local seen, start = {}, focused
+    local function visit()
+        assert(focused and screen[focused.key] == focused, "escaped " .. page)
+        seen[focused.key] = true
+    end
+    for _ = 1, 150 do
+        visit()
+        if page == "settings" and focused.key:match("^Row") then
+            local here = focused
+            for _ = 1, 3 do
+                assert(focused.links[1], "no right link"):SetFocus()
+                tick()
+                visit()
+            end
+            eq(focused, here, "right wraps the setting")
+        end
+        assert(focused.links[3], "no down link on " .. focused.key):SetFocus()
+        tick()
+        if focused == start then break end
+    end
+    eq(focused, start, "down wraps " .. page)
+    for _, group in ipairs(pages[page]) do
+        for _, spec in ipairs(group) do
+            eq(seen[spec.key], true, page .. " unreachable " .. spec.key)
+            reached = reached + 1
+        end
+    end
+end
+for _, page in ipairs({ "lobby", "mapselect", "settings", "findgames", "gametype", "download", "theater", "postgame" }) do
+    local screen = make(page)
+    enter(screen)
+    traverse(screen, page)
+    if screen.PlayerCard then
+        screen.PlayerCard.visible = true
+        tick()
+        traverse(screen, "card")
+    end
+    if screen.Report then
+        screen.Report.visible = true
+        tick()
+        traverse(screen, "report")
+    end
+end
+top = nil
+tick()
+eq(pending, nil, "no input polling during play")
+os.clock = clock
+print("menu navigation: " .. checks .. " checks passed, " .. reached .. " controls reached")

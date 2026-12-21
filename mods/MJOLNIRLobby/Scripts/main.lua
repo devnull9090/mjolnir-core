@@ -62,6 +62,9 @@ UI.polish = UI.guarded((function(ok, m)
     return ok and type(m) == "table" and m.new and m.new({
         valid = UI.valid,
         playerController = UI.playerController,
+        navigate = function(screen, kind)
+            if UI.navigation then UI.navigation.adopt(screen, kind) end
+        end,
         log = UI.log,
     }) or nil
 end)(pcall(dofile, MOD_DIR .. "\\Scripts\\ui_polish.lua")))
@@ -1211,6 +1214,7 @@ local function hook()
     Dl.hooked = pcall(RegisterHook, DL_CLASS .. ":MJ_Event", function(_, name)
         local okE, event = pcall(function() return name:get():ToString() end)
         if not okE then return end
+        if UI.navigation and not UI.navigation.event(Dl.screen, event) then return end
         ExecuteInGameThread(function()
             if UI.polish.onEvent(Dl.screen, event, "download") then return end
             local handler = EVENTS[event]
@@ -1477,7 +1481,7 @@ function Pick.caption(mode)
             more = more or (#tile.variants > 1 and MODES.position(tile, mode.id) ~= nil)
         end
     end
-    setText(Select.ModeFormat, Pick.format(mode) .. (more and "  /  CLICK AGAIN: NEXT VARIANT" or ""))
+    setText(Select.ModeFormat, Pick.format(mode) .. (more and "  /  SELECT AGAIN FOR NEXT VARIANT" or ""))
 end
 
 local function drawLobby()
@@ -1512,7 +1516,8 @@ local function drawLobby()
     -- starts the game.
     local host = Net.isHost()
     local split = host and UI.split.active()
-    if split then UI.splitMenu.watchLobby(Lobby) end
+    if UI.navigation then UI.navigation.adopt(Lobby, "lobby")
+    elseif split then UI.splitMenu.watchLobby(Lobby) end
     local setup = host and UI.split.options.enabled and (split or #roster == 1)
     setText(Lobby.InviteLabel, split and "SPLIT SCREEN" or setup and "INVITE / SPLIT SCREEN" or "INVITE FRIENDS")
     setShown(Lobby.Invite, not split or setup)
@@ -1533,10 +1538,10 @@ local function drawLobby()
     local card = Pick.has(Lobby, "PlayerCard")
     setText(Lobby.TeamHint, split and not UI.split.managed() and "Two local players"
         or split and (UI.split.options.keyboard and "P1   Keyboard and mouse\nP2   Controller 1"
-            or "P1   Controller 1\nP2   Controller 2") or (picker and (card and "Click your name to change team. The host can move any player."
+            or "P1   Controller 1\nP2   Controller 2") or (picker and (card and "Select your name to change team. The host can move any player."
                 or "The match starts on these teams.")
             or (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves."))
-        .. (card and "  Right-click a player for profile." or ""))
+        .. (card and "  Select a player to open their profile." or ""))
     -- The card's tiles open their pickers for the host and only show for a
     -- fireteam client (HitTestInvisible); CHANGE marks the ones that open.
     for _, key in ipairs({ "MapTile", "ModeTile", "RulesButton" }) do
@@ -1757,8 +1762,8 @@ local function drawSelect()
     if Pick.has(Select, "SearchBox") then
         setShown(Select.SearchClear, Pick.query ~= "")
         setText(Select.Status, (Pick.query ~= "" and Pick.map)
-            and ("ENTER SELECTS " .. titleOf(Pick.map))
-            or "TYPE TO SEARCH   /   ENTER OR DOUBLE-CLICK TO SELECT")
+            and ("SELECT TO USE " .. titleOf(Pick.map))
+            or "SEARCH BY NAME   /   CHOOSE A MAP, THEN SELECT")
     end
     showDetails(Pick.map)
 end
@@ -3141,7 +3146,8 @@ local function hookScreenEvents()
                     if okS and UI.valid(screen) then Lobby = screen end
                 end
                 local source
-                if spec[2] == "gametype" then pcall(function() source = self:get() end) end
+                pcall(function() source = self:get() end)
+                if UI.navigation and not UI.navigation.event(source, event) then return end
                 -- Off the click: pushing and popping screens inside the
                 -- button's own handler is not safe.
                 ExecuteInGameThread(function()
@@ -4360,6 +4366,7 @@ local function hookPostGame()
         RegisterHook(POSTGAME_CLASS .. ":MJ_Event", function(_, name)
             local okE, event = pcall(function() return name:get():ToString() end)
             if not okE then return end
+            if UI.navigation and not UI.navigation.event(Post and Post.screen, event) then return end
             ExecuteInGameThread(function()
                 local okH, err = pcall(function()
                     if UI.polish.onEvent(Post and Post.screen, event, "postgame") then return end
@@ -5573,6 +5580,10 @@ local function fixPauseMenu(menu)
     if title then pcall(function() menu.HeaderText:SetText(FText(title)) end) end
     pcall(function() hostLayout = menu:GetOuter():GetOuter() end)
     pcall(function() menu.RestartMissionButton:SetVisibility(1) end)
+    if UI.pauseTools then
+        local added, why = pcall(UI.pauseTools.adopt, menu)
+        if not added then log("pause tools: " .. tostring(why)) end
+    end
     if not Net.isHost() then
         pcall(function() menu.ReloadCheckpointButton:SetVisibility(1) end)
         return
@@ -5864,6 +5875,27 @@ local AUTO = {
 
 local function initialize()
     UI.init(MOD_DIR)
+    -- With an older Core or Lobby DLL, keep the shipped mouse actions
+    -- and the original split lobby fallback during the update.
+    local okNav, nav = pcall(function()
+        local core = MODS_DIR .. "\\MJOLNIRCore\\Scripts\\"
+        local controls = dofile(core .. "Controls.lua")
+        UI.pauseTools = dofile(MOD_DIR .. "\\Scripts\\pause_tools.lua").new(UI, controls, {
+            match = inMultiplayerMatch,
+            privateSolo = function()
+                return Game.mode and Game.mode.id == "slayer" and Net.isHost() and not Games.isPublic() and #rosterPlayers() == 1
+            end,
+            run = function(pc, cmd)
+                StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(pc:GetWorld(), cmd, pc)
+            end,
+        })
+        local input = controls.menu(MODS_DIR)
+        if input then
+            return dofile(MOD_DIR .. "\\Scripts\\navigation.lua").new(UI,
+                dofile(MOD_DIR .. "\\Scripts\\menu_actions.lua"), input, dofile(core .. "PadKeyboard.lua").new(controls.focusAnchor), controls)
+        end
+    end)
+    if okNav then UI.navigation = nav else log("menu navigation unavailable: " .. tostring(nav)) end
     UI.splitMenu = dofile(MOD_DIR .. "\\Scripts\\split_menu.lua")(UI, UI.split, {
         accept = Games.splitAccept,
         inFrontend = inFrontend, alive = alive, lobby = function() return Lobby end,

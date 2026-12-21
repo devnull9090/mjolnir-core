@@ -6795,6 +6795,8 @@ local function watch()
     -- spawnSounds, syncVolumes and the one-shot modules multiply by it.
     Current.mix = dofile(MOD_DIR .. "\\Scripts\\mixer.lua").new({
         Log = Log, Current = Current, Json = Json, getWorld = getWorld, getPlayerController = getPlayerController,
+        mods = MOD_DIR .. "\\..",
+        split = function() return Engine and #Engine.GameViewport.GameInstance.LocalPlayers > 1 end,
         getCamera = function()
             local ok, cam = pcall(function() return getPlayerController().PlayerCameraManager:GetCameraLocation() end)
             return ok and cam or nil
@@ -7319,9 +7321,6 @@ local function watch()
         if dd then return dd.tick(os.clock()) end
         return 2000
     end, true)
-    -- The player's own sound levels (mixer.lua): reads its sliders only
-    -- while its panel is open.
-    every(1000, "sound mix", function() return Current.mix.tick(os.clock()) end, true)
 end
 
 --------------------------------------------------------------------------------

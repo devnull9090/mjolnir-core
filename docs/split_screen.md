@@ -126,5 +126,9 @@ If a guest came from another mod, remove them using that mod or restart.
 - Each classic match view has its own [HUD](multiplayer_hud.md#two-local-players). Hold
   **Tab** or **View** for the shared scoreboard. The [post-game screen](multiplayer_postgame.md)
   identifies each seat as P1 or P2. The guest has no separate hub profile.
+  Player 1 controls shared dialogs, chat and [HUD shortcuts](controller_audit.md).
+  With Keyboard + Pad, Player 2 keeps the controller. With two pads, losing
+  the first pad does not transfer shared actions to the second.
 - Split screen does not support Campaign co-op, Forge, Theater, three or
-  four local players, or a mix of local and online players.
+  four local players, or a mix of local and online players. FlyCam stays
+  off because its camera lock would also stop the guest.

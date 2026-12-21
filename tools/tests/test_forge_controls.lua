@@ -166,6 +166,7 @@ local function keyHarness(overrides, legacy)
         os = { clock = function() return time end },
         print = function(message) logs[#logs + 1] = message end,
         io = { open = function(path)
+            if path:match("forge_state%.txt$") then return { read = function() return "forge=1\nplayer=0\nediting=1\n" end, close = function() end } end
             if path:match("keys%.txt$") then return { read = function() return overrides or "" end, close = function() end } end
         end },
         RegisterKeyBind = function(key, _, callback) binds[key] = callback end,
@@ -187,6 +188,9 @@ local function keyHarness(overrides, legacy)
     delayed[5000]()
     eq(calls.open, 1)
     eq(#pumps, 1)
+    binds.V()
+    eq(calls.grab, nil, "before the first Forge state, global binds should be inert")
+    pumps[1]()
     return binds, calls, function(typing) time = time + 1; focused = typing end
 end
 local binds, calls, advance = keyHarness()

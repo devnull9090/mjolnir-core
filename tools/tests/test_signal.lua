@@ -64,8 +64,14 @@ local env = setmetatable({
     print = function() end,
 }, { __index = _G })
 local signal = assert(loadfile(folder .. "signal.lua", "t", env))()
+local flags = {}
+signal.controls = {
+    feature = function(name, value) flags[name] = value end,
+    owner = function() return nil end,
+}
 local function start()
     assert(signal.play("Mods/"):match("starting"))
+    assert(flags.signalLive and not flags.cutscene)
     tick({ get = function() return pc end })
 end
 assert(signal.play("Mods/", "unknown"):match("choose standard"))
@@ -75,13 +81,16 @@ start()
 assert(signal.play("Mods/"):match("already running"))
 local first = delayed
 signal.stop()
+assert(not flags.signalLive and not flags.cutscene)
 start()
 first()
 assert(signal.status():match("starting"), "stale callback cancelled the next run")
+assert(flags.signalLive)
 local function respond(lines)
     reply = lines
     delayed()
     assert(signal.status():find("error |", 1, true))
+    assert(not flags.signalLive and not flags.cutscene, "failed start left camera tools blocked")
 end
 respond({ "at=1000", "frontend=0", "world=BGL", "public=1", "players=1" })
 assert(hints[1] == "Host private Slayer alone")

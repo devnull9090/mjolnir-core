@@ -80,15 +80,17 @@ do
     eq(widget.Target2Key.text, "Y")
     eq(widget.PaletteSize.visibility, 3, "quick palette visible when browser closed")
     eq(widget.PalettePrev.visibility, 1, "quick palette LB/RB hidden in gamepad free flight")
-    eq(widget.PaletteHint0Act.text, "CREATE", "quick palette hint 0 action is CREATE")
+    eq(widget.PaletteHint0Act.text, "DELETE", "never invite Y to create while it deletes")
     eq(widget.PaletteHint1Act.text, "INSPECTOR", "quick palette hint 1 action is INSPECTOR")
-    contains(widget.PaletteTitle.text, "[LT+RS] ROTATE 3-AXIS")
+    contains(widget.PaletteTitle.text, "[Y] DELETE")
 
     -- Hybrid gamepad empty air -> Y is CREATE
     s.cursor = "ffffffff"; s.cursor_tag = nil
     eq(Hud.render(s, keys, "Crossline", { row }, row, false), true)
     eq(widget.Control5Key.text, "Y")
     eq(widget.Control5Act.text, "CREATE", "Hybrid empty air Y opens Create")
+    eq(widget.PaletteHint0Act.text, "CREATE")
+    eq(widget.PaletteHint1Act.text, "TOOLS")
 
     -- Reach Classic gamepad holding + browserOpen hides quick palette!
     s.pad_preset = "reach"
@@ -101,6 +103,16 @@ do
     eq(widget.Target0Key.text, "A")
     eq(widget.Target1Key.text, "LT+RS")
     eq(widget.PaletteSize.visibility, 1, "quick palette hidden when Object Browser open")
+    eq(Hud.render(s, keys, "Crossline", { row }, row, false), true)
+    contains(widget.PaletteTitle.text, "[LT+RS] ROTATE 3-AXIS")
+    contains(widget.PaletteTitle.text, "TURN 15°")
+    eq(widget.PaletteHint0Key.text, "B")
+    s.rotating = "1"
+    eq(Hud.render(s, keys, "Crossline", { row }, row, false), true)
+    eq(widget.PaletteHint1Act.text, "ROLL")
+    eq(widget.Target2Act.text, "RESET")
+    eq(widget.Control4Act.text, "DROP FIXED")
+    s.rotating = "0"
 
     -- Spartan mode gamepad prompts match real Spartan bindings (D-PAD ↑ Monitor, D-PAD ↓ Tools)
     s.editing = "0"
@@ -114,6 +126,7 @@ do
     -- Controller toast messages
     eq(Hud.notice("controller hybrid", "Obj"), "CONTROLLER  HYBRID")
     eq(Hud.notice("controller reach classic", "Obj"), "CONTROLLER  REACH CLASSIC")
+    contains(Hud.notice("reverted: saved layout moved to history", "Obj", keys, true), "TOOLS > LOAD LAYOUT")
 end
 
 -- 2. Revamped Inspector rich metadata (swatches, toggles, progress bars, pad_preset, gamepad confirm, audio).
@@ -142,6 +155,8 @@ do
     eq(view.inputBadge, "PAD · HYBRID")
     eq(view.targetKind, "holding")
     eq(view.footerPrompts[1].glyph.label, "D-PAD")
+    eq(view.footerPrompts[3].glyph.label, "Y")
+    eq(view.footerPrompts[5].glyph.label, "B", "five footer slots, keep Back visible")
     eq(view.footerPrompts[4].glyph.label, "A")
 
     -- Check swatch on team & color, toggleState on place_at_start, progress on respawn.
@@ -219,7 +234,7 @@ do
     local now = 10.0
     local binds, nativeCalls, async, queued = {}, {}, nil, {}
     local pendingUiEvents = {}
-    local captureCalls = {}
+    local captureCalls, shared, suspended, pause = {}, {}
     local stateText = "forge=1\nplayer=0\nediting=1\nheld=ffffffff\ncursor=10001\ncursor_tag=assault_rifle\nteam=neutral\nteam_id=8\nphysics=normal\nselected=0\npalette_version=1\ninput_mode=gamepad\npad_preset=hybrid\n"
     local paletteText = "0\t0\tweap\tassault_rifle\t1\t0\t8\t10\t\t0\t1\t0\t8\n0\t1\tweap\tshotgun\t1\t0\t4\t15\t\t0\t1\t0\t4\n"
     local testenv
@@ -232,6 +247,11 @@ do
             if path:match("forge_palette%.txt$") then return { read = function() return paletteText end, close = function() end } end
         end },
         RegisterKeyBind = function(key, _, cb) binds[key] = cb end,
+        RegisterHook = function(name, fn) if name:find("SetUIActive") then pause = fn end end,
+        ModRef = {
+            SetSharedVariable = function(_, name, value) shared[name] = value end,
+            GetSharedVariable = function(_, name) return shared[name] end,
+        },
         FindAllOf = function() return {} end,
         ExecuteInGameThread = function() error("must never allocate recurring ExecuteInGameThread closures") end,
         ExecuteInGameThreadWithDelay = function(d, cb) queued[d] = cb end,
@@ -246,7 +266,10 @@ do
                 end
             end
             if act == "set_ui_capture" then
-                return function(on) captureCalls[#captureCalls + 1] = on end
+                return function(on, blocked)
+                    captureCalls[#captureCalls + 1] = on
+                    suspended = blocked
+                end
             end
             return function(...) nativeCalls[#nativeCalls + 1] = { act = act, args = { ... } } end
         end },
@@ -259,6 +282,7 @@ do
         end,
     }, { __index = _G })
 
+    testenv._G = testenv
     local tickFn, lastDelay = nil, nil
     testenv.ExecuteInGameThreadWithDelay = function(d, cb)
         queued[d] = cb
@@ -278,6 +302,7 @@ do
     pendingUiEvents = { "toggle_create" }
     tickFn()
     eq(captureCalls[#captureCalls], true, "set_ui_capture(true) when Create Browser opens")
+    eq(shared["MJOLNIR.controls.owner"], "forge", "Forge takes focus")
     eq(lastDelay, 33, "active overlay switches cadence to 33ms")
 
     -- Controller Down moves to Shotgun (dllIndex 1), then A confirms atomic select_palette(1, true) & closes!
@@ -311,6 +336,8 @@ do
     -- Keyboard press notifies DLL of KB+M mode before dispatching command.
     now = now + 1
     binds.F1() -- opens Create Browser via keyboard
+    eq(captureCalls[#captureCalls], true, "do not wait one poll before blocking editor controls")
+    eq(shared["MJOLNIR.controls.owner"], "forge")
     local sawKbm = false
     for _, c in ipairs(nativeCalls) do if c.act == "notify_kbm" then sawKbm = true end end
     eq(sawKbm, true, "keyboard press calls notify_kbm")
@@ -320,8 +347,30 @@ do
     binds.M() -- switches from Create Browser to Inspector
     now = now + 1
     binds.END() -- closes Inspector
+    eq(captureCalls[#captureCalls], false, "release immediately on keyboard close")
     tickFn()
     eq(captureCalls[#captureCalls], false, "END releases UI capture")
+    eq(shared["MJOLNIR.controls.owner"], "", "release focus on close")
+    shared["MJOLNIR.controls.owner"] = "chat"
+    pendingUiEvents = { "toggle_inspector", "confirm" }
+    tickFn()
+    eq(suspended, true, "suspend native pad while chat is open")
+    now = now + 1
+    local count = #nativeCalls
+    binds.DEL()
+    eq(#nativeCalls, count, "no world action while typing")
+    shared["MJOLNIR.controls.owner"] = ""
+    tickFn()
+    eq(suspended, false, "chat closed")
+    eq(captureCalls[#captureCalls], false, "chat drained the pending inspector events")
+    pause(nil, { get = function() return true end })
+    eq(suspended, true, "pause suspends the native dispatcher before the next tick")
+    tickFn()
+    eq(suspended, true, "pause blocks controller")
+    binds.F1()
+    pause(nil, { get = function() return false end })
+    tickFn()
+    eq(captureCalls[#captureCalls], false, "pause blocks keyboard")
 end
 
 print("Forge gamepad UX & integration: " .. checks .. " checks passed")

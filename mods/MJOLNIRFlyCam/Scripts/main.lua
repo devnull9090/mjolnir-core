@@ -33,11 +33,16 @@ local bHUDVisible = true
 local scriptPath = (debug.getinfo(1, "S").source or ""):gsub("^@", "")
 local scriptDirectory = scriptPath:match("^(.*)[\\/][^\\/]+$") or "."
 local modDirectory = scriptDirectory:match("^(.*)[\\/]Scripts$") or scriptDirectory
-local Path = dofile(scriptDirectory .. "\\camera_path.lua")
-local Json = dofile(scriptDirectory .. "\\json.lua")
-local Shots = dofile(scriptDirectory .. "\\shots.lua").init(Json)
-local Flight = dofile(scriptDirectory .. "\\flight.lua")
-local Panel = dofile(scriptDirectory .. "\\panel.lua")
+local Path = dofile(scriptDirectory .. "/camera_path.lua")
+local Json = dofile(scriptDirectory .. "/json.lua")
+local Shots = dofile(scriptDirectory .. "/shots.lua").init(Json)
+local Flight = dofile(scriptDirectory .. "/flight.lua")
+local Panel = dofile(scriptDirectory .. "/panel.lua")
+local mods = modDirectory .. "/.."
+local hasControls, Controls = pcall(dofile, mods .. "/MJOLNIRCore/Scripts/Controls.lua")
+if not hasControls then Controls = nil end
+local Pad = Controls and dofile(scriptDirectory .. "/fly_input.lua").new(Controls, mods, Shots.MAX)
+local paused, cinematic = false, false
 local localAppData = os.getenv("LOCALAPPDATA")
 local SavedDirectory = localAppData and (localAppData .. "\\Meteorite\\Saved\\") or nil
 local PoseFile = SavedDirectory and (SavedDirectory .. "MJOLNIR_FlyCam_poses.txt") or nil
@@ -509,6 +514,7 @@ end
 local Overlay = { pinned = false, timer = 0, listTimer = 0, data = nil, err = nil, flash = nil, flashLeft = 0 }
 local UI = Panel.new(IsValid)
 local History = Shots.history()
+local LastShotN = nil
 
 local function OverlayHide()
     UI:hideCard()
@@ -546,6 +552,7 @@ local function OverlayModel()
         map = code, locked = Lock.locked, lockNote = Lock.state,
         cam = CamLoc, rot = CamRot, fov = CamFOV, speed = Speed,
         shots = shots, shotsError = Overlay.err, here = ShotHere(shots),
+        selected = Pad and Pad.pad and Pad.slot or nil, max = Shots.MAX,
         flash = Overlay.flashLeft > 0 and Overlay.flash or nil, canRedo = canRedo,
     }
 end
@@ -618,7 +625,8 @@ local function UndoShots(redo)
     Overlay.flash, Overlay.flashLeft = entry.n, 1.5
     local msg = (redo and "Redid: " or "Undid: ") .. entry.what
     Log(msg)
-    Toast(msg, redo and "Ctrl+Z to undo again" or "Ctrl+Y to redo", redo and "good" or "warn")
+    local again = Pad and Pad.pad and (redo and "LB to undo again" or "RB to redo")
+    Toast(msg, again or (redo and "Ctrl+Z to undo again" or "Ctrl+Y to redo"), redo and "good" or "warn")
     return true
 end
 
@@ -627,6 +635,12 @@ end
 --------------------------------------------------------------------------------
 
 local LoseCamera
+local function releaseInput()
+    if Controls then Controls.capture("flycam", false) end
+    if Pad then Pad.reset() end
+    Overlay.pinned = false
+    cinematic = false
+end
 
 local function ToggleHUD()
     if bEnabled and not OwnerStillLocal() then LoseCamera("local controller changed") end
@@ -642,6 +656,7 @@ LoseCamera = function(reason)
     local stillOwner = IsValid(owner) and IsLocal(owner) ~= false and
         ((localPc and Address(localPc) == address) or (not localPc and IsLocal(owner) == true))
     bEnabled = false
+    releaseInput()
     Playback = nil
     Lock.set(false)
     OverlayHide()
@@ -717,11 +732,15 @@ local function SnapToPlayer(PC)
 end
 
 --- Save the view as a shot. Returns ok, shot (or why), path, the shot it replaced.
-local function SaveShot(n, name)
+local function SaveShot(n, name, fromPad)
     local data, code, path = LoadShots()
     if not data then return false, code end
     local before = Shots.encode(data)
     local previous = (n and Shots.find(data, tostring(n))) or (name and Shots.find(data, name)) or nil
+    if fromPad and not Pad.confirm(os.clock(), code, previous and before) then
+        Toast("Replace " .. ShotLabel(previous) .. "?", "Press X again within 3 seconds", "warn")
+        return nil
+    end
     local shot, err = Shots.put(data, PoseShot(CurrentPose()), n, name)
     if not shot then return false, err end
     local what = previous and ("overwrite of " .. ShotLabel(previous)) or ("save of " .. ShotLabel(shot))
@@ -729,17 +748,14 @@ local function SaveShot(n, name)
     if not ok then return false, saveError end
     Overlay.flash, Overlay.flashLeft = shot.n, 1.5
     LastShotN = shot.n
-    if previous then
-        Toast("Overwrote " .. ShotLabel(previous), "Ctrl+Z to undo", "warn")
-    else
-        Toast("Saved " .. ShotLabel(shot), "Ctrl+Z to undo", "good")
-    end
+    local hint = fromPad and "LB to undo" or "Ctrl+Z to undo"
+    Toast(previous and ("Overwrote " .. ShotLabel(previous)) or ("Saved " .. ShotLabel(shot)), hint, previous and "warn" or "good")
     return true, shot, path, previous
 end
 
 local GotoShot -- defined after EnsureFlyCam
 local FlyStep -- defined after GotoShot
-local LastShotN = nil
+local PadAction, EnableFlyCam
 
 --------------------------------------------------------------------------------
 -- Per-tick update
@@ -769,7 +785,7 @@ local function AdjustSpeed(factor)
     Speed = Flight.clampSpeed(Speed * factor)
 end
 
-local function ManualTick(dt, PC)
+local function ManualTick(dt, PC, motion, action)
     -- Mouse look, slower when zoomed in so aim stays precise.
     if bMouseLookEnabled then
         pcall(function()
@@ -784,6 +800,14 @@ local function ManualTick(dt, PC)
                 Flight.normalizeRot(CamRot)
             end
         end)
+    end
+
+    if motion then
+        local scale = dt * CamFOV / 90
+        CamRot.Yaw = CamRot.Yaw + motion.yaw * scale
+        CamRot.Pitch = CamRot.Pitch + motion.pitch * scale
+        Flight.normalizeRot(CamRot)
+        CamFOV = Flight.clampFov(CamFOV * math.exp(ZoomRate * motion.zoom * dt))
     end
 
     local ctrl = IsDown(PC, "LeftControl") or IsDown(PC, "RightControl")
@@ -817,9 +841,9 @@ local function ManualTick(dt, PC)
     -- Field of view.
     if not ctrl and IsDown(PC, "Z") then CamFOV = Flight.clampFov(CamFOV * math.exp(-ZoomRate * dt)) end
     if IsDown(PC, "X") then CamFOV = Flight.clampFov(CamFOV * math.exp(ZoomRate * dt)) end
-    if Pressed(PC, "R") then CamFOV, CamRot.Roll = 90.0, 0.0 end
+    if Pressed(PC, "R") or action == "reset" then CamFOV, CamRot.Roll = 90.0, 0.0 end
 
-    if Pressed(PC, "NumPadFive") then
+    if Pressed(PC, "NumPadFive") or action == "snap" then
         SnapToPlayer(PC)
         Flight.stop(FlightState)
     else
@@ -829,8 +853,11 @@ local function ManualTick(dt, PC)
             up =(AnyDown(PC, KEYS_UP) and 1 or 0) - (AnyDown(PC, KEYS_DOWN) and 1 or 0),
         }
         local speed = Speed
-        if IsDown(PC, "LeftShift") or IsDown(PC, "RightShift") then speed = speed * Flight.BOOST end
-        if IsDown(PC, "LeftAlt") then speed = speed * Flight.SLOW end
+        if motion then
+            axes.fwd, axes.right, axes.up = axes.fwd + motion.fwd, axes.right + motion.right, axes.up + motion.up
+        end
+        if IsDown(PC, "LeftShift") or IsDown(PC, "RightShift") or (motion and motion.fast) then speed = speed * Flight.BOOST end
+        if IsDown(PC, "LeftAlt") or (motion and motion.slow) then speed = speed * Flight.SLOW end
         local move = Flight.step(FlightState, CamRot, axes, speed, dt)
         CamLoc.X = CamLoc.X + move.X
         CamLoc.Y = CamLoc.Y + move.Y
@@ -848,6 +875,23 @@ local function OnCameraTick(dt, PC)
     if not SpawnedCameraActor or not SpawnedCameraActor:IsValid() then
         LoseCamera("camera lost (level change?)")
         return
+    end
+    -- Signal borrows the camera and native input lock for its sequences.
+    -- Keep the heartbeat alive but never move it or offer shot controls.
+    if paused or cinematic then return end
+    local motion, action
+    if Pad then
+        local ok, axes, command = pcall(Pad.frame, PC, os.clock(), Overlay.pinned)
+        if ok then
+            motion, action = axes, command
+            if action then
+                PadAction(action)
+                if not bEnabled then return end
+            end
+        elseif not Pad.failed then
+            Pad.failed = true
+            Log("Controller input unavailable: " .. tostring(axes))
+        end
     end
 
     -- Playback follows the actual game tick delta, including a hitch, so a
@@ -878,7 +922,7 @@ local function OnCameraTick(dt, PC)
             end
         end
     else
-        ManualTick(dt, PC)
+        ManualTick(dt, PC, motion, action)
     end
 
     OverlayTick(dt, PC)
@@ -897,11 +941,21 @@ end
 local TickHookPath = "/Game/Blueprints/BP_MeteoritePlayerController.BP_MeteoritePlayerController_C:ReceiveTick"
 local HookedTickFn = nil -- the UFunction object we hooked; dies on level unload
 local TickErrorCount = 0
+local nextShortcut = 0
+
+-- Reuse the local controller's frame. Nothing is scheduled from a worker
+-- thread. The idle check reads one button at most every 80 ms.
+local function checkShortcut(now)
+    local pc, split = Controls.player()
+    if not pc or split or not IsValid(pc.Pawn) then Pad.start(nil) return end
+    if not Pad.start(pc, now, paused or Controls.owner() or Controls.feature("signalLive")) then return end
+    EnableFlyCam()
+end
 
 -- The hook is registered once per level and NEVER unregistered: tearing the
 -- trampoline out of a hot per-frame function while the game thread may be
 -- inside it raises STATUS_BAD_FUNCTION_TABLE (observed). When flycam is off
--- the callback is a single boolean check. A level change GCs the hooked
+-- the callback only watches the optional activation chord. A level change GCs the hooked
 -- function object; we detect that and register a fresh hook on the new one.
 local function EnsureTickHook()
     local fn = nil
@@ -917,7 +971,16 @@ local function EnsureTickHook()
 
     local ok, pre = pcall(function()
         return RegisterHook(TickHookPath, function(self, DeltaSeconds)
-            if not bEnabled then return end
+            if not bEnabled then
+                if Pad then
+                    local now = os.clock()
+                    if now >= nextShortcut then
+                        nextShortcut = now + .08
+                        pcall(checkShortcut, now)
+                    end
+                end
+                return
+            end
             if not IsValid(OwnerController) or not IsValid(SpawnedCameraActor) then
                 LoseCamera("owner or camera lost (level change?)")
                 return
@@ -959,8 +1022,18 @@ local function EnsureTickHook()
     return true
 end
 
-local function EnableFlyCam(blend)
+EnableFlyCam = function(blend)
     blend = blend or 0.2
+    if Controls and Controls.owner() then return end
+    -- The native lock clears every local user's gameplay input. This
+    -- applies to keyboard and console starts as well as the pad chord.
+    if Controls then
+        local _, paired = Controls.player()
+        if paired then
+            Log("Cannot enable FlyCam while Player 2 is connected.")
+            return
+        end
+    end
     local PC = GetPlayerController()
     if not PC or not PC:IsValid() then
         Log("Cannot enable: No valid PlayerController found.")
@@ -1045,10 +1118,19 @@ local function EnableFlyCam(blend)
     SetHUDVisible(false)
 
     bEnabled = true
+    if Pad then
+        cinematic = Controls.feature("cutscene")
+        Controls.capture("flycam", true)
+        Pad.reset()
+    end
     if Lock.set(true) then
         Log("FlyCam ENABLED, player locked. WASD fly, Space/E up, C/Q down, Shift boost, Alt slow.")
     else
         Log("FlyCam ENABLED, player NOT locked (" .. Lock.state .. "): WASD moves the player too; fly on the numpad.")
+    end
+    if Pad and not cinematic and (Pad.pad or Controls.new():isPad(PC)) then
+        Toast(Lock.locked and "FlyCam" or "Player not locked", "Sticks to fly and look   LT / RT down and up   View shots   B exit",
+            Lock.locked and "info" or "warn")
     end
     Log("Z/X zoom, R reset FOV, wheel speed, 1-0 go to shot, Ctrl+1-0 save shot, Tab/F6 shot list, F8 exit.")
 end
@@ -1059,6 +1141,7 @@ local function DisableFlyCam()
         return
     end
     bEnabled = false
+    releaseInput()
     Playback = nil
     Lock.set(false)
     OverlayHide()
@@ -1185,10 +1268,32 @@ FlyStep = function(step, fromConsole)
     local shot = Shots.neighbour(data, here, step)
     if not shot then
         Log("No shots saved for " .. data.map .. ".")
-        Toast("No shots saved yet", "Ctrl+1-0 saves one", "info")
+        Toast("No shots saved yet", Pad and Pad.pad and "View opens shots, X saves one" or "Ctrl+1-0 saves one", "info")
         return false
     end
     return FlyToShot(shot, nil, fromConsole)
+end
+
+PadAction = function(action)
+    Overlay.timer = 0
+    if action == "exit" then DisableFlyCam()
+    elseif action == "open" or action == "close" then ToggleOverlayPin()
+    elseif action == "hud" then ToggleHUD()
+    elseif action == "slower" then AdjustSpeed(1 / 1.25)
+    elseif action == "faster" then AdjustSpeed(1.25)
+    elseif action == "prev" or action == "next" then FlyStep(action == "prev" and -1 or 1)
+    elseif action == "undo" or action == "redo" then UndoShots(action == "redo")
+    elseif action == "save" then
+        local ok, why = SaveShot(Pad.slot, nil, true)
+        if ok == false then Log("Shot not saved: " .. tostring(why)); Toast("Shot not saved", "Check the shots file", "warn") end
+    elseif action == "go" or action == "fly" then
+        local ref = tostring(Pad.slot)
+        local data = LoadShots()
+        local shot = data and Shots.find(data, ref)
+        if not shot then Toast("Empty slot " .. ref, "X saves a shot", "info")
+        elseif action == "go" then GotoShot(ref, false)
+        else FlyToShot(shot, nil, false) end
+    end
 end
 
 --- Pose lookup for `play`: saved shots by number or name, then named poses.
@@ -1241,6 +1346,8 @@ local function CameraCommand(args)
         if not bEnabled then EnableFlyCam() else Log("FlyCam is already enabled.") end
     elseif command == "off" then
         if bEnabled then DisableFlyCam() else Playback = nil; Log("FlyCam is already disabled.") end
+    elseif command == "hud" then
+        ToggleHUD()
     elseif command == "where" then
         Log(string.format("%s cam %.4f %.4f %.4f | %.4f %.4f %.4f | FOV %.4f | speed %.0f | %s | %s",
             tostring(MapCode()), CamLoc.X, CamLoc.Y, CamLoc.Z, CamRot.Pitch, CamRot.Yaw, CamRot.Roll, CamFOV,
@@ -1412,7 +1519,16 @@ end
 -- a game thread that is itself waiting for that lock to run the tick hook.
 local function BindKey(key, fn)
     pcall(function()
-        RegisterKeyBind(key, {}, fn)
+        RegisterKeyBind(key, {}, function()
+            local owner = Controls and Controls.owner()
+            if paused or cinematic or (owner and owner ~= "flycam") or (Controls and Controls.feature("signalLive")) then return end
+            if not bEnabled then
+                if key ~= Key.F8 and key ~= Key.F7 then return end
+                local pc = EngineLocalController()
+                if pc and not IsValid(pc.Pawn) then return end
+            end
+            fn()
+        end)
     end)
 end
 
@@ -1431,6 +1547,21 @@ local function RegisterControls()
 
     Lock.load()
     if Lock.state ~= "ready" then Log("Input lock unavailable: " .. Lock.state) end
+    if Pad then
+        Controls.onPause(function(on)
+            paused = on
+            Pad.reset()
+            if on and bEnabled then OverlayHide(); UI:hideToast() end
+        end)
+        local function ready()
+            if bEnabled and not OwnerStillLocal() then LoseCamera("local controller changed") end
+            if IsValid(StaticFindObject(TickHookPath)) then EnsureTickHook() end
+        end
+        pcall(RegisterHook, "/Script/Engine.PlayerController:ClientRestart", function()
+            ExecuteInGameThreadWithDelay(100, ready)
+        end)
+        pcall(ready)
+    end
 
     local ok, err = LoadPoses(true)
     if not ok then Log("Saved poses were not loaded: " .. tostring(err)) end
@@ -1443,9 +1574,10 @@ local function RegisterControls()
             return true
         end)
         if not registered then Log("Could not register mjolnir_camera: " .. tostring(registerError)) end
+        if registered and Controls then Controls.feature("flycam", true) end
     end
 
-    Log("FlyCam Ready. Press F8 to toggle; WASD + mouse fly it, Tab shows saved shots.")
+    Log("FlyCam ready. F8 or hold View + RS to start. Tab or View shows saved shots.")
 end
 
 ExecuteInGameThreadWithDelay(2000, RegisterControls)

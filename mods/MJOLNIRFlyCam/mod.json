@@ -1,6 +1,6 @@
 {
-  "version": "1.4.1",
-  "summary": "Monitor-style WASD camera that locks the player in place, FOV zoom, numbered per-map camera shots with an on-demand shot panel and undo, timed camera paths, HUD toggle, and first-person model hiding.",
+  "version": "1.5.0",
+  "summary": "Fly with a controller or mouse and keyboard. Hold View and click the right stick for half a second, or press F8. Save per-map shots, undo changes, fly camera paths and hide the HUD. For a single local player.",
   "category": "camera",
   "slug": "mjolnir-flycam"
 }

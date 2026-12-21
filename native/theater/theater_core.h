@@ -362,6 +362,14 @@ static inline int mjolnir_theater_is_film_filename(const char *name) {
     return 0;
 }
 
+/* The playback shortcut confirms an exact path. A newly selected film,
+   a stale last recording, or a same-named file in another folder cannot
+   stand in for the film on screen. The browser has its own Share action. */
+static inline int mjolnir_theater_matches_playing(const char *state, const char *playing, const char *requested) {
+    return state && !strcmp(state, "playing") && playing && mjolnir_theater_is_film_filename(requested)
+        && !strcmp(playing, requested);
+}
+
 /**
  * Escapes `src` as JSON string contents (without outer quotes) into `dst`.
  * Always NUL-terminates `dst` when `dst_cap > 0` and returns the truncated length.

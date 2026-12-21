@@ -175,13 +175,15 @@ function M.new(deps)
         return valid(s) and (not deps.alive or deps.alive(s))
     end
 
-    --- Whether the mouse is over the card's CLOSE button: its click and the
-    --- backdrop's send the same event. A keyboard press reads false, so it
-    --- closes, as it always did.
-    local function closeHovered()
+    --- The cooked CLOSE button and backdrop share one click event. Slate
+    --- gives a clicked backdrop focus, while native Enter/A activates the
+    --- focused button even when the mouse is parked outside the card.
+    local function closeActivated()
         local s = lobby()
         if not valid(s) then return false end
-        local ok, over = pcall(function() return s.PlayerCardClose:IsHovered() end)
+        local ok, over = pcall(function()
+            return s.PlayerCardClose:IsHovered() or s.PlayerCardClose:HasKeyboardFocus()
+        end)
         return ok and over == true
     end
 
@@ -497,10 +499,11 @@ function M.new(deps)
             return true
         end
 
-        if event == "pcard_close" then
-            -- The backdrop sends this too: only a click on the button itself
-            -- (the mouse is over it) moves the player.
-            if active and active.teamAction == "move" and closeHovered() then
+        if event == "pcard_close" or event == "pcard_activate_close" or event == "pcard_dismiss" then
+            -- Back and backdrop clicks always dismiss. An explicit
+            -- activation on the focused MOVE button works without a mouse.
+            if active and active.teamAction == "move" and (event == "pcard_activate_close"
+                or (event == "pcard_close" and closeActivated())) then
                 local p, team = active.player, M.TEAM_NUMBERS[active.otherTeam]
                 local ok = deps.moveTeam and deps.moveTeam(p.name, team) or false
                 log(string.format("lobby card: %s %s to %s", ok and "moved" or "could not move", tostring(p.name),
@@ -548,7 +551,7 @@ function M.new(deps)
             if not (deps.isHost and deps.isHost()) or active.player.isLocal then return true end
             if not active.banArmed then
                 active.banArmed = true
-                active.status = "CLICK BAN AGAIN TO CONFIRM."
+                active.status = "SELECT BAN AGAIN TO CONFIRM."
                 drawCard()
                 return true
             end

@@ -99,6 +99,12 @@ int main(void) {
     assert(mjolnir_theater_is_film_filename(".film.gz") == 0);
     assert(mjolnir_theater_is_film_filename("") == 0);
     assert(mjolnir_theater_is_film_filename(NULL) == 0);
+    assert(mjolnir_theater_matches_playing("playing", "First/A.film", "First/A.film"));
+    assert(!mjolnir_theater_matches_playing("armed", "First/A.film", "First/A.film"));
+    assert(!mjolnir_theater_matches_playing("idle", "First/A.film", "First/A.film"));
+    assert(!mjolnir_theater_matches_playing("playing", "First/A.film", "Second/A.film"));
+    assert(!mjolnir_theater_matches_playing("playing", "", ""));
+    assert(!mjolnir_theater_matches_playing("playing", "x.temp", "x.temp"));
 
     /* 7. Cross-platform basename, camera mode validation & escaped JSON with bookmarks */
     assert(strcmp(mjolnir_theater_basename("C:\\SavedFilms\\match.film.gz"), "match.film.gz") == 0);
