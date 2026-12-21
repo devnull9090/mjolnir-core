@@ -382,9 +382,30 @@ check(vote.VoteBarSpark.vis == 1, "its spark is hidden")
 check(not q.busy() and #jobs == 0, "and the pump stops for as long as it is held")
 q.trackVote(vote, { active = true, left = 11, leftAt = clock2, total = 20, held = false, barWidth = 900 })
 check(q.busy() and #jobs == 1, "the release wakes it")
+-- Session preferences affect presentation only. Disabling motion must
+-- finish an in-flight transition without freezing the voting countdown.
+check(q.effect("sounds") and q.effect("motion"), "presentation defaults are on")
+local heard = #cues
+q.effect("sounds", false)
+check(not q.sound("Back") and #cues == heard, "silence MJOLNIR cues")
+q.effect("sounds", true)
+check(q.sound("Back") and #cues == heard + 1, "restore MJOLNIR cues")
+q.pulse(tiles.Vote0, 0.2)
+q.effect("motion", false)
+check(tiles.Vote0.sx == 1 and q.busy(), "settle the pose but keep the vote")
+clock2 = clock2 + 1
+table.remove(jobs, 1).fn()
+check(vote.VoteBarFillSize.width == 450, "voting still advances with motion off")
 q.trackVote(vote, nil)
 drain()
 check(not q.busy() and #jobs == 0, "a vote that ended leaves nothing running")
+q.previewPop(tiles.Vote0)
+q.pulse(tiles.Vote0)
+check(not q.busy(), "new decorative motion is suppressed")
+q.effect("motion", true)
+q.pulse(tiles.Vote0)
+check(q.busy(), "decorative motion can be restored")
+drain()
 
 -- A screen left by its own BACK is not what a later Escape backs out of.
 local escCues = {}

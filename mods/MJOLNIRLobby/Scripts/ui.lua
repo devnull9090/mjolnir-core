@@ -180,21 +180,14 @@ function UI.ensureClass(classPath)
     return nil
 end
 
-local function create(owner, classPath)
-    local cls = UI.ensureClass(classPath)
-    if not cls then return nil, "class not loaded: " .. classPath end
-    local widget = StaticFindObject(WIDGET_LIBRARY):Create(owner, cls, UI.playerController())
-    if not valid(widget) then return nil, "could not create " .. classPath end
-    return widget
-end
-
---- Bind each { widget, target } pair's click delegate through the native half.
-local function bindClicks(pairs_)
+--- The native helper accepts one request per line. Send a whole panel
+--- together so opening it never requires a file round trip per button.
+local function bindClicks(buttons)
     if not bind then return false, "native half not loaded" end
     local f = io.open(nativeDir .. "lobby_request.txt", "w")
     if not f then return false, "cannot write the request file" end
-    for _, p in ipairs(pairs_) do
-        f:write(string.format("%d OnButtonBaseClicked %d %s\n", addressOf(p[1]), addressOf(p[2]), CLICKER_FUNCTION))
+    for _, b in ipairs(buttons) do
+        f:write(string.format("%d OnButtonBaseClicked %d %s\n", addressOf(b.widget), b.id, CLICKER_FUNCTION))
     end
     f:close()
     bind()
@@ -202,11 +195,13 @@ local function bindClicks(pairs_)
     if not r then return false, "no reply from the native half" end
     local reply = r:read("*a")
     r:close()
-    local failures = {}
+    local failures, count = {}, 0
     for line in reply:gmatch("[^\n]+") do
         if not line:find("^ok ") then failures[#failures + 1] = line end
+        count = count + 1
     end
     if #failures > 0 then return false, table.concat(failures, "; ") end
+    if count ~= #buttons then return false, "incomplete button bindings" end
     return true
 end
 
@@ -225,7 +220,7 @@ local function hookClickers()
             -- (a player leaving), which clicked every armed button at once,
             -- END GAME and RETURN TO LOBBY included (two PCs, 2026-10-03).
             local okOn, on = pcall(function()
-                local b = entry.button
+                local b = entry.widget
                 return b:IsVisible() and (b:IsHovered() or b:HasAnyUserFocus() or b:HasFocusedDescendants())
             end)
             if not (okOn and on) then
@@ -243,25 +238,43 @@ local function hookClickers()
     if not ok then log("could not hook the clicker: " .. tostring(err)) end
 end
 
---- A button of the main menu's kind, with `fn` run on click.
---- `owner` is the screen or menu it belongs to.
-function UI.button(owner, label, fn)
-    local button, err = create(owner, BUTTON_CLASS)
-    if not button then return nil, err end
-    local clicker
-    clicker, err = create(owner, CLICKER_CLASS)
-    if not clicker then return nil, err end
+-- Class lookups walk the object table. Cache only the three validated
+-- factory handles, never a player controller across frontend travel.
+local buttonClass, clickerClass, library
+function UI.buttons(owner, specs)
+    if not valid(buttonClass) then buttonClass = UI.ensureClass(BUTTON_CLASS) end
+    if not valid(clickerClass) then clickerClass = UI.ensureClass(CLICKER_CLASS) end
+    if not valid(library) then library = StaticFindObject(WIDGET_LIBRARY) end
+    if not (buttonClass and clickerClass and valid(library)) then return nil, "button classes unavailable" end
+    local pc, buttons = UI.playerController(), {}
+    for i, spec in ipairs(specs) do
+        local button = library:Create(owner, buttonClass, pc)
+        local clicker = library:Create(owner, clickerClass, pc)
+        if not (valid(button) and valid(clicker)) then return nil, "could not create button" end
+        -- Parked inside the button: lives as long as it does, takes no space.
+        pcall(function() button.LeafNamedSlot:SetContent(clicker) end)
+        pcall(function() clicker:SetVisibility(COLLAPSED) end)
+        pcall(function() button.bInteractableWhenSelected = true end)
+        buttons[i] = { widget = button, clicker = clicker, name = nameOf(clicker), id = addressOf(clicker),
+            fn = spec.onClick, label = spec.label, armed = false }
+    end
     hookClickers()
-    local okBind, bindErr = bindClicks({ { button, clicker } })
+    local okBind, bindErr = bindClicks(buttons)
     if not okBind then return nil, bindErr end
-    -- Parked inside the button: lives as long as it does, takes no space.
-    pcall(function() button.LeafNamedSlot:SetContent(clicker) end)
-    pcall(function() clicker:SetVisibility(COLLAPSED) end)
-    pcall(function() button.bInteractableWhenSelected = true end)
-    local entry = { name = nameOf(clicker), fn = fn, armed = false, label = label, button = button }
-    clickers[addressOf(clicker)] = entry
-    ExecuteInGameThreadWithDelay(300, function() entry.armed = true end)
-    return { widget = button, clicker = clicker, label = label }
+    for _, b in ipairs(buttons) do clickers[b.id] = b end
+    ExecuteInGameThreadWithDelay(300, function()
+        for _, b in ipairs(buttons) do b.armed = true end
+    end)
+    return buttons
+end
+
+function UI.forgetButton(b)
+    if clickers[b.id] == b then clickers[b.id] = nil end
+end
+
+function UI.button(owner, label, fn)
+    local buttons, why = UI.buttons(owner, { { label = label, onClick = fn } })
+    return buttons and buttons[1], why
 end
 
 --- Label a button; a label set before the button is constructed is lost,

@@ -220,3 +220,9 @@ The main menu's MULTIPLAYER button is not one of ours: it is the shipped
 `WBP_MainMenu` with a button added, rewritten into chunk 985
 (`pakchunk985-MJOLNIRMENU_P`, `mjolnir ue menu-button`). MJOLNIRLobby injects
 a button only when that container is missing.
+
+The [MJOLNIR panel](mod_menu.md) lives in a separate child of the main
+menu's root Overlay. Lobby creates the UMG layout and CommonUI buttons at
+runtime, so adding a mod action needs no new cooked widget or menu chunk.
+The panel waits for the shader progress bar to clear. Its small fixed row
+pool is reused across pages and released when the main menu is replaced.

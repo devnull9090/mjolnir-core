@@ -138,47 +138,45 @@ eq(split.change(true), false); eq(routed, false)
 fail, opts.keyboard = nil, false
 
 -- UI actions and the familiar shortcuts share the same state and guards.
-local keys, opened, refreshed, record, appended = {}, 0, 0, nil, 0
+local keys, opened, refreshed, record, changed = {}, 0, 0, nil, 0
 Key = { Y = "Y", U = "U" }
 ModifierKey = { CONTROL = "Ctrl" }
 function IsKeyBindRegistered(key) return keys[key] ~= nil end
 function RegisterKeyBind(key, mods, callback) eq(mods[1], "Ctrl"); keys[key] = callback end
 function ExecuteInGameThread(fn) fn() end
 function ExecuteInGameThreadWithDelay(_, fn) fn() end
-local main = { active = true, MainButtonContainer = {
-    AddChildToButtonContainer = function() appended = appended + 1 end } }
+local main = { active = true }
 local lobby = { active = false }
 local env = {
     alive = function(o) return o and o.active end, inFrontend = function() return worldName == "Frontend" end,
-    lobby = function() return lobby end, mainMenu = function() return main end, cardOpen = function() return false end,
+    lobby = function() return lobby end, mainReady = function() return main.active end, cardOpen = function() return false end,
+    mainChanged = function() changed = changed + 1 end,
     refreshLobby = function() refreshed = refreshed + 1 end,
     hideInvites = function(screen) screen.localSetup = true end,
     openLobby = function() opened = opened + 1; lobby.active = true; main.active = false end, note = function() end,
 }
-ui.button = function() return { widget = { SetVisibility = function() end } } end
 ui.push = function(spec)
     record = { spec = spec, buttons = spec.buttons, screen = { active = true } }
     return record
 end
 ui.label = function(button, text) button.label = text end
 ui.describe = function(rec, text) rec.spec.description = text end
-ui.syncMainMenuShaderLock = function() end
 ui.pop = function(rec) rec.screen.active = false end
 opts.stock = true
 local stock = Menu(ui, split, env)
 eq(next(keys), nil); stock.open(false); eq(record.buttons[1].label, "BACK")
 opts.stock, opts.enabled = false, false
-Menu(ui, split, env).inject(main); eq(appended, 0); eq(next(keys), nil)
+Menu(ui, split, env); eq(next(keys), nil)
 opts.enabled = true
 local menu = Menu(ui, split, env)
-menu.inject(main); menu.inject(main); eq(appended, 1)
+eq(menu.inject, nil)
 menu.open(false)
 eq(record.screen.localSetup, true)
 assert(record.spec.description:find("Firefight, Create Match, then Serverless", 1, true))
 record.buttons[2].onClick(); record.buttons[3].onClick()
 eq(opts.vertical, true); eq(opts.keyboard, true); eq(maps.bUseSplitscreen, false)
 record.buttons[1].onClick()
-eq(opened, 1); eq(refreshed, 1); eq(maps.bUseSplitscreen, true)
+eq(opened, 0); eq(changed, 1); eq(main.active, true); eq(refreshed, 1); eq(maps.bUseSplitscreen, true)
 eq(maps.bOffsetPlayerGamepadIds, true); eq(maps.TwoPlayerSplitscreenLayout, 1)
 eq(routed, true)
 local before = beats
@@ -199,6 +197,7 @@ host = true; split.sync(false); eq(routed, true)
 
 -- Regular lobby buttons get focus from CommonUI, but don't receive Accept
 -- on CU5. Only a fresh host press and release on one button counts.
+main.active, lobby.active = false, true
 do
     local schedule = ExecuteInGameThreadWithDelay
     local pending, held, card, focus, hits = nil, true, false, "Start", {}
@@ -249,7 +248,8 @@ worldName = "Frontend"; keys.U(); eq(split.count(), 1); eq(routed, false)
 menu.open(true); eq(record.buttons[1].label, "INVITE FRIENDS")
 eq(record.screen.localSetup, nil)
 lobby.active = false -- the setup screen is now on top
-keys.Y(); eq(split.count(), 2); eq(opened, 1)
+keys.Y(); eq(split.count(), 2); eq(opened, 0)
+eq(changed, 1) -- lobby-originated actions never jump to the main menu
 localPlayers[2], states[2] = nil, nil
 split.sync(true); eq(split.active(), false); eq(maps.bUseSplitscreen, false)
 eq(routed, false)

@@ -546,6 +546,9 @@ function M.new(deps)
         fontCache[family] = f or false
         return f
     end
+    -- The runtime corner panel shares the cooked screens' font cache.
+    self.font = getFont
+    local effects = { sounds = true, motion = true }
 
     local function getSound(cue)
         local cached = soundCache[cue]
@@ -660,7 +663,7 @@ function M.new(deps)
 
     --- Play one of the game's native HaloAudioUISound cues via HaloUISoundBase:Play.
     function self.sound(cue)
-        if not cue then return false end
+        if not cue or not effects.sounds then return false end
         local t = now()
         if cue == "Hover" then
             if t - lastHoverAt < M.HOVER_DEBOUNCE then return false end
@@ -738,7 +741,7 @@ function M.new(deps)
 
     --- Entrance choreography for a newly pushed screen.
     function self.animateEnter(screen, kind)
-        if not valid(screen) then return end
+        if not effects.motion or not valid(screen) then return end
         -- Never drop widgets to opacity 0 unless the frame pump is confirmed armed.
         if not self.ensureFrameHook() then return end
         local t = now()
@@ -780,7 +783,7 @@ function M.new(deps)
     --- buttons (Lobby / Game Settings), gentle scale lift on centered action buttons
     --- so centered labels stay dead-center between their twin focus pips.
     function self.hoverButton(screen, key, entered, kind)
-        if not (valid(screen) and key) then return end
+        if not effects.motion or not (valid(screen) and key) then return end
         local sidebar = (kind == nil or kind == "lobby" or kind == "settings")
             and not key:find("^PlayerCard")
         if not sidebar then
@@ -825,7 +828,7 @@ function M.new(deps)
 
     --- Subtle settle transition when switching previewed map, mode, or tab.
     function self.previewPop(widget)
-        if not valid(widget) then return end
+        if not effects.motion or not valid(widget) then return end
         local t = now()
         local tr = {
             at = t, dur = M.PREVIEW_DURATION,
@@ -838,7 +841,7 @@ function M.new(deps)
 
     --- Quick tactile scale bounce (e.g. casting a map vote).
     function self.pulse(widget, amp)
-        if not valid(widget) then return end
+        if not effects.motion or not valid(widget) then return end
         local t = now()
         pcall(function() widget:SetRenderTransformPivot({ X = 0.5, Y = 0.5 }) end)
         setTrack(widget, "pulse", {
@@ -1065,12 +1068,22 @@ function M.new(deps)
         return next(tracks) ~= nil or (voteState ~= nil and not voteState.settled)
     end
 
-    local function settleAllTracks()
+    local function settleAllTracks(keepVote)
         for k, tr in pairs(tracks) do
             pcall(applyPose, tr, 1)
             tracks[k] = nil
         end
-        voteState = nil
+        if not keepVote then voteState = nil end
+    end
+
+    -- Session preferences. Never change the game's audio settings or the
+    -- launcher's files. The vote countdown is functional and always runs.
+    function self.effect(key, enabled)
+        if effects[key] ~= nil and type(enabled) == "boolean" then
+            effects[key] = enabled
+            if key == "motion" and not enabled then settleAllTracks(true) end
+        end
+        return effects[key]
     end
 
     local function stepPump()

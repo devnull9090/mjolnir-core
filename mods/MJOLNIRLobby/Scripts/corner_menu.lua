@@ -1,0 +1,250 @@
+-- A small panel attached to the main menu. All actions, including hotkeys,
+-- re-check the live menu, so a popup, travel or a different screen wins.
+local Corner = {}
+local PAGE_SIZE = 4
+
+function Corner.new(ui, viewClass, api, env)
+    local self = {}
+    local split, opts = ui.split, ui.split.options
+    local view, watching, failedMenu, gamepad
+    local page, number, folded = "menu", 1, false
+    local items, first, note, locked, shortcut = {}, 1
+
+    local function active()
+        return not locked and view and view:valid() and env.ready(view.menu)
+    end
+
+    local function reset()
+        page, number, note = "menu", 1, nil
+    end
+
+    local function row(id, label, value, primary)
+        return { id = id, label = label, value = value, primary = primary }
+    end
+
+    local function options(guest)
+        local entries = {}
+        if page == "settings" then
+            entries[1] = row("sounds", "MENU SOUNDS", ui.polish.effect("sounds") and "ON" or "OFF")
+            entries[2] = row("motion", "MENU MOTION", ui.polish.effect("motion") and "ON" or "OFF")
+        else
+            if opts.enabled then
+                entries[1] = row("split", "SPLIT SCREEN", guest and "2 / 2" or "1 / 2")
+            end
+            if not guest and env.theaterAvailable() then
+                entries[#entries + 1] = row("theater", "THEATER", ">")
+            end
+            entries[#entries + 1] = row("settings", "MOD SETTINGS", ">")
+        end
+        for _, mod in ipairs(api.list()) do
+            if mod.section == page or (mod.section == "solo" and page == "menu" and not guest) then
+                entries[#entries + 1] = row("mod:" .. mod.id, mod.label, ">")
+            end
+        end
+        return entries
+    end
+
+    local function compose()
+        local guest = split.active()
+        local backHint = gamepad and "[B] BACK" or "< BACK"
+        if page == "split" then
+            return {
+                row("back", "SPLIT SCREEN", backHint),
+                row("keyboard", "CONTROLS", opts.keyboard and "KEYBOARD + PAD" or "TWO CONTROLLERS"),
+                row("vertical", "LAYOUT", opts.vertical and "SIDE BY SIDE" or "TOP AND BOTTOM"),
+                guest and row("remove", "REMOVE PLAYER 2", gamepad and "[A]" or ui.splitMenu.shortcut(false))
+                    or row("add", "ADD PLAYER 2", gamepad and "[A]" or ui.splitMenu.shortcut(true), true),
+            }, guest and 2 or 4
+        end
+        local settings = page == "settings"
+        local hint = folded and guest and "2 / 2   " or gamepad and (folded and "EXPAND   " or "COLLAPSE   ")
+            or shortcut and "CTRL+M   " or ""
+        local rows = { settings and row("back", "MOD SETTINGS", backHint)
+            or row("fold", "MJOLNIR", hint .. (folded and "+" or "-")) }
+        if folded then return rows, 1 end
+        local entries = options(guest)
+        local pages = math.ceil(#entries / PAGE_SIZE)
+        number = math.min(number, pages)
+        for i = (number - 1) * PAGE_SIZE + 1, math.min(number * PAGE_SIZE, #entries) do
+            rows[#rows + 1] = entries[i]
+        end
+        if pages > 1 then rows[#rows + 1] = row("more", "NEXT PAGE", number .. " / " .. pages) end
+        return rows, 2
+    end
+
+    local function draw()
+        items, first = compose()
+        local message = note or (page == "settings" and "MJOLNIR menus   /   This session" or nil)
+        view:draw(items, message, first, env.multiplayer(view.menu))
+    end
+
+    local function back()
+        if page == "menu" then
+            note = nil
+            draw()
+            view:restore()
+        else
+            local from = page
+            reset()
+            draw()
+            for i, spec in ipairs(items) do
+                if spec.id == from then view:focus(i) break end
+            end
+        end
+        ui.polish.sound("Back")
+    end
+
+    -- Shortcut changes and the visible Add / Remove row land on the
+    -- selected mode. Never push the classic lobby over a Firefight choice.
+    function self.changed(errorText)
+        if not active() then return end
+        reset()
+        note = errorText
+        if note then folded = false end
+        draw()
+        if not note then view:restore() end
+    end
+
+    local function activate(owner, index)
+        if owner ~= view or not active() or not items[index] then return end
+        local id = items[index].id
+        if ui.shadersCompiling() then return end
+        note = nil
+        if id == "back" then return back() end
+        if id == "fold" then
+            folded = not folded
+            number = 1
+        elseif id == "more" then
+            number = number % math.ceil(#options(split.active()) / PAGE_SIZE) + 1
+        elseif id == "split" or id == "settings" then
+            if id == "split" and (opts.stock or (split.active() and not split.managed())) then
+                return ui.splitMenu.open(false)
+            end
+            page, number = id, 1
+        elseif id == "theater" then
+            if not split.active() and env.theaterAvailable() then
+                if env.theater() then return end
+                note = "Could not open Theater. Check the MJOLNIR Theater installation."
+            end
+        elseif id == "add" or id == "remove" then
+            local ok, why = ui.splitMenu.change(id == "add")
+            if ok then return self.changed() end
+            note = why
+        elseif id == "keyboard" or id == "vertical" then
+            local ok, why = split.toggle(id)
+            if not ok then note = why end
+        elseif id == "sounds" or id == "motion" then
+            ui.polish.effect(id, not ui.polish.effect(id))
+        elseif id:sub(1, 4) == "mod:" then
+            if api.request(id:sub(5), split.active()) then
+                reset()
+                draw()
+                view:restore()
+                return
+            end
+            note = "This mod action is no longer available."
+        end
+        draw()
+        for i, spec in ipairs(items) do
+            if spec.id == id and id ~= "more" and id ~= "fold" then view:focus(i) return end
+        end
+        view:focus(first)
+    end
+
+    -- CommonUI handles movement and accept. It forgets the selected
+    -- main button as soon as focus crosses to another group, and Back
+    -- is unbound on this screen. Only sample Back while the corner has
+    -- focus. No controller polling under another screen or during play.
+    local function watch()
+        if watching then return end
+        local owner, previous, focused = view, nil, false
+        api.host(true)
+        local function sample()
+            if not active() then return end
+            local pad = owner:gamepad()
+            if pad ~= gamepad then
+                gamepad = pad
+                draw()
+            end
+            if owner:hasFocus() then
+                local down = env.back(split.managed() and opts.keyboard)
+                if down and previous == false then back() end
+                previous, focused = down, true
+                return 32
+            end
+            owner:remember()
+            if focused and (page ~= "menu" or note) then reset() draw() end
+            previous, focused = nil, false
+            return 40
+        end
+        local function tick()
+            if watching ~= tick then return end
+            local ok, delay = pcall(sample)
+            if ok and delay then return ExecuteInGameThreadWithDelay(delay, tick) end
+            watching = nil
+            api.host(false)
+            if not ok then ui.log("corner focus: " .. tostring(delay)) end
+        end
+        watching = tick
+        tick()
+    end
+
+    -- Driven by the existing menu watch, activation and shader callbacks.
+    function self.sync(menu, compiling)
+        if not ui.valid(menu) or not env.ready(menu) then return end
+        -- The shader and install progress bar occupies this same corner.
+        -- Do not construct a panel over it, or leave an existing one active.
+        if compiling then
+            if not locked then
+                locked, watching = true, nil
+                api.host(false)
+                if view and view:valid() then view:show(false) end
+            end
+            return
+        end
+        if not view or not view:valid() or ui.addressOf(view.menu) ~= ui.addressOf(menu) then
+            if failedMenu and ui.valid(failedMenu) and ui.addressOf(menu) == ui.addressOf(failedMenu) then return end
+            if view then
+                view:release()
+                api.host(false)
+            end
+            watching, view = nil, nil
+            local ok, built = pcall(viewClass.new, ui, menu, activate)
+            if not ok then
+                failedMenu = menu
+                ui.log("corner menu unavailable: " .. tostring(built))
+                return
+            end
+            view, failedMenu = built, nil
+            ui.log("MJOLNIR corner attached")
+        end
+        if locked then view:show(true) end
+        locked = false
+        if not watching then
+            reset()
+            gamepad = view:gamepad()
+        end
+        draw()
+        watch()
+    end
+
+    local function toggle()
+        if not active() then return end
+        if view:hasFocus() then return back() end
+        view:remember()
+        folded = false
+        reset()
+        draw()
+        view:focus(first)
+    end
+    local ok, err = pcall(function()
+        local mods = { ModifierKey.CONTROL }
+        if IsKeyBindRegistered and IsKeyBindRegistered(Key.M, mods) then return end
+        RegisterKeyBind(Key.M, mods, function() ExecuteInGameThread(toggle) end)
+        shortcut = true
+    end)
+    if not ok then ui.log("corner shortcut: " .. tostring(err)) end
+    return self
+end
+
+return Corner
