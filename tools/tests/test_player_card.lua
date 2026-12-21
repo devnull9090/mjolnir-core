@@ -232,4 +232,10 @@ check(lobby.PlayerCardReport.vis == 1 and lobby.PlayerCardCloseLabel.text == "CL
 teamCard.close()
 isHost = true
 
+pc.setRoster({ ["FFA:1"] = { name = "Player 2", guest = true, group = "FFA" } })
+check(lobby.FFAPlayerBadge1.text == "P2", "the local second seat gets a P2 badge")
+local calls = #hubCalls
+pc.onEvent("roster_click:FFA:1")
+check(not pc.isOpen() and #hubCalls == calls, "no account fetch or moderation for a split-screen guest")
+
 print(string.format("Player card: %d checks passed", checks))

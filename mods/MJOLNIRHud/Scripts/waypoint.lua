@@ -185,11 +185,12 @@ local function text(canvas, tree, name, x, y, size)
 end
 
 --- `log(text)` reports a marker that cannot be made or has stopped working.
-function Waypoint.new(log)
+function Waypoint.new(log, bounds)
     local self = {}
     local widget, badge, icon, words, arrow, arrowImage
     local target, label, colour, iconName, pulse
     local width, height, sizeAt = 0, 0, 0
+    local originX, originY, screenHeight = 0, 0, 0
     local view, place = {}, {}
     local offsetX, offsetY = 0, 0
     local shownX, shownY, shownAngle, shownAlpha, shown, shownOver
@@ -230,6 +231,11 @@ function Waypoint.new(log)
             face.FontObject, face.TypefaceFontName, face.LetterSpacing = font, FName("Medium"), 67
         end
         w:AddToViewport(40)
+        if bounds then
+            w:SetOwningPlayer(pc)
+            w:SetRenderTransformPivot({ X = 0.5, Y = BADGE_Y / HEIGHT })
+            w:SetRenderScale({ X = 0.78, Y = 0.78 })
+        end
         w:SetDesiredSizeInViewport({ X = WIDTH, Y = HEIGHT })
         w:SetAlignmentInViewport({ X = 0.5, Y = BADGE_Y / HEIGHT })
         widget = w
@@ -250,6 +256,13 @@ function Waypoint.new(log)
         -- Both sizes come back in the first table.
         pc:GetViewportSize(emptied(SIZE), emptied(SIZE_Y))
         width, height = SIZE.SizeX or 0, SIZE.SizeY or 0
+        screenHeight = height
+        -- GetViewportSize reports the entire window on both controllers.
+        -- Project and clamp in this view, then add the origin exactly once.
+        if bounds then
+            originX, originY = bounds.x * width, bounds.y * height
+            width, height = bounds.width * width, bounds.height * height
+        end
     end
 
     --- Hide, never remove: RemoveFromParent hung the game once.
@@ -308,18 +321,18 @@ function Waypoint.new(log)
     -- game's 2160-high Slate space. Only touch the widget if it moved.
     function self.offset(x, y)
         if math.abs(x - offsetX) <= MOVE_PIXELS and math.abs(y - offsetY) <= MOVE_PIXELS then return end
-        widget:SetRenderTranslation({ X = x * 2160 / height, Y = y * 2160 / height })
+        widget:SetRenderTranslation({ X = x * 2160 / screenHeight, Y = y * 2160 / screenHeight })
         offsetX, offsetY = x, y
     end
 
     local function move(now)
-        local spot = Waypoint.project(view, target, width, height, width * MARGIN_X, height * MARGIN_Y,
+        local spot = Waypoint.project(view, target, width, height, width * (bounds and 0.08 or MARGIN_X), height * MARGIN_Y,
             place, height * MARGIN_BOTTOM)
         spot.at, spot.width, spot.height = now, width, height
         self.projected = spot
         if not shownX or math.abs(spot.x - shownX) > MOVE_PIXELS or math.abs(spot.y - shownY) > MOVE_PIXELS then
             shownX, shownY = spot.x, spot.y
-            widget:SetPositionInViewport({ X = spot.x, Y = spot.y }, true)
+            widget:SetPositionInViewport({ X = originX + spot.x, Y = originY + spot.y }, true)
         end
         local angle = spot.angle
         if angle ~= shownAngle and (not angle or not shownAngle or math.abs(angle - shownAngle) > 1) then

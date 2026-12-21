@@ -331,4 +331,32 @@ eq(Games.share().kind, nil, "and not once the host goes private")
 local asGuest = Games.invite(true)
 eq(asGuest, false, "a guest cannot make a join code")
 
+-- A local guest can arrive between selecting a network game and receiving
+-- the hub's reply. Never write the connection, advertise, or issue a code.
+do
+    isHost = true
+    advance(2)
+    local split, joined, why = false, nil, nil
+    Games.localOnly = function() return split end
+    Games.gate = function() if split then return "Local only" end end
+    Games.join({ id = "row-net" }, function(result, reason) joined, why = result, reason end)
+    local pending = latest("GET", "/lobbies/row-net/join")
+    split = true
+    respond(pending, 200, '{"connection_string":"unused"}')
+    eq(joined, false); eq(why, "Local only")
+    eq(requests["join_request.txt"], nil, "late reply ignored")
+    local previous = #sent
+    eq(Games.setPublic(true), false); eq(Games.invite(true), false)
+    eq(Games.share().kind, nil); eq(Games.presence(), nil)
+    eq(#sent, previous, "no public or private registration")
+    split = false
+    Games.setPublic(true)
+    split = true
+    advance(2)
+    eq(Games.isPublic(), false, "split screen withdraws a previously public choice")
+    eq(#sent, previous, "no registration on the next tick")
+    Games.gate, Games.localOnly = nil, nil
+    eq(Games.share().kind, "private")
+end
+
 print("games share: " .. checks .. " checks passed")

@@ -1,6 +1,6 @@
 {
-  "version": "0.33.1",
-  "summary": "The multiplayer HUD for classic CE maps with an animated feed, CU5 medal images, score bars, the respawn countdown and a scoreboard on Tab.",
+  "version": "0.34.0",
+  "summary": "The multiplayer HUD for classic CE maps with a feed, medals, scores and respawn countdowns for each local player and a shared scoreboard on Tab or View.",
   "category": "multiplayer",
   "settings": [
     {

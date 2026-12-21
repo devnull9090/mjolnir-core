@@ -54,6 +54,7 @@ local TacticalMap = dofile(MOD_DIR .. "\\Scripts\\tactical_map.lua")
 local Tactical
 local Bots = dofile(MOD_DIR .. "\\Scripts\\bots.lua")
 local Bipeds = dofile(MOD_DIR .. "\\Scripts\\bipeds.lua")
+local Split = dofile(MOD_DIR .. "\\Scripts\\split_hud.lua")
 local Roster = dofile(MOD_DIR .. "\\Scripts\\roster.lua")
 local Medals = dofile(MOD_DIR .. "\\Scripts\\medals.lua")
 HubNames.init({ modsDir = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR })
@@ -229,6 +230,7 @@ local VoiceIO = {
     end,
 }
 local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
+    onHud = Split.remember,
     Hill = dofile(MOD_DIR .. "\\Scripts\\hill.lua"),
     Waypoint = dofile(MOD_DIR .. "\\Scripts\\waypoint.lua"),
     Race = dofile(MOD_DIR .. "\\Scripts\\race.lua"),
@@ -380,18 +382,19 @@ function SetupBudget.take()
     return true
 end
 
-local function createWidget(path, zOrder)
+local function createWidget(path, zOrder, owner)
     if not SetupBudget.take() then return nil end
     Steps.mark("before a widget")
     local cls = loadClass(path)
     Steps.mark("widget class")
-    local pc = playerController()
+    local pc = owner or playerController()
     if not cls or not pc then return nil end
     local ok, w = pcall(function()
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
         local created = wbl:Create(pc, cls, pc)
         Steps.mark("widget create")
         created:AddToViewport(zOrder)
+        if owner then created:SetOwningPlayer(owner) end
         Steps.mark("widget to viewport")
         return created
     end)
@@ -607,20 +610,27 @@ end
 --- Player names, by absolute index, from the game state's player states
 --- (each BlamPlayerState's BlamPlayerStateComponent carries the index).
 local function refreshNames()
-    if Match and Match.leaving then return end
+    if not Match or Match.leaving then return end
     local pc = playerController()
     if not pc then return end
+    if Match.second then pcall(Split.fit, Match.second, pc, Feed) end
     pcall(function()
         -- A joining PlayerState can briefly claim a seat already in use
         -- (often index 0). Only unique assignments can settle a name. Keep
         -- the last confirmed owner on a conflict until the next refresh.
         local players = pc:GetWorld().GameState.PlayerArray
+        local guest
+        if Match.second then
+            local ok, address = pcall(Split.resolve, Match.second, Split.controller(Engine), PlayerRoster, LOCAL_PLAYER, Roster.SEATS)
+            if ok then guest = address end
+        end
         local states, addresses, positions = {}, {}, {}
         players:ForEach(function(_, element)
             local ps = element:get()
             local okI, index, address = pcall(function()
                 return ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex, ps:GetAddress()
             end)
+            if okI and guest and guest == address then index = Match.second.index end
             if okI and type(index) == "number" and index >= 0 and index < Roster.SEATS and index % 1 == 0 then
                 if address and address ~= 0 then positions[address] = index end
                 states[index] = states[index] == nil and ps or false
@@ -657,8 +667,10 @@ local function refreshNames()
                 -- The hub account MJOLNIRLobby resolved for that name, shown
                 -- in its place (docs/player_identity.md). p.name stays the
                 -- in-game name: seats, claims and bans are keyed by it.
-                local hub = HubNames.of(p.name)
+                local localGuest = guest and guest == addresses[index]
+                local hub = not localGuest and HubNames.of(p.name) or nil
                 p.display, p.userId, p.reports = hub and hub.name, hub and hub.id, hub and hub.reports
+                if localGuest and (not p.name or p.name:match("^%d+$")) then p.display = "Player 2" end
                 -- A spawn can precede our incident hook. Use the replicated
                 -- pawn when it exposes a team, and retry the incident's biped
                 -- while a new spawn is still acquiring its simulation team.
@@ -708,10 +720,10 @@ end
 
 --- A player's colour in the feed: the team's in team games, gold for the
 --- local player in free for all, the rest near white.
-local function nameColor(index)
+local function nameColor(index, viewer)
     local p = Match.players[index]
     if Match.mode.teams and p and p.team and TEAM_COLORS[p.team] then return TEAM_COLORS[p.team] end
-    if index == LOCAL_PLAYER then return YOU end
+    if index == viewer then return YOU end
     return FEED.name
 end
 
@@ -727,12 +739,12 @@ end
 
 --- A line in the feed (Scripts/feed.lua).
 local function feedPush(entry)
-    Rows.push(Match.feed, entry, now())
+    Split.push(Rows, Match, entry, now(), nameColor)
 end
 
 --- A line about one player: a glyph, the name, and what happened.
 local function lineFor(index, glyph, glyphColor, words, wordsColor)
-    return { glyph = glyph, glyphColor = glyphColor, lead = short(nameOf(index)), leadColor = nameColor(index),
+    return { glyph = glyph, glyphColor = glyphColor, leadIndex = index, lead = short(nameOf(index)), leadColor = nameColor(index, LOCAL_PLAYER),
         leadAvatar = avatarOf(index), tail = words, tailColor = wordsColor or FEED.words, accent = glyphColor, you = index == LOCAL_PLAYER }
 end
 
@@ -769,12 +781,12 @@ HANDLERS.kill = function(inc)
     stats(victim).lastLine = inc.at
     local shown = Icons.forKill(inc.damage, inc.modifier)
     feedPush({
-        lead = short(nameOf(killer)), leadColor = nameColor(killer), leadAvatar = avatarOf(killer),
+        leadIndex = killer, lead = short(nameOf(killer)), leadColor = nameColor(killer, LOCAL_PLAYER), leadAvatar = avatarOf(killer),
         weapon = shown.weapon, weaponGlyph = shown.glyph,
         mod = shown.mod, modColor = shown.mod == "Headshot" and FEED.headshot or nil,
-        tail = short(nameOf(victim)), tailColor = nameColor(victim), tailAvatar = avatarOf(victim),
+        tailIndex = victim, tail = short(nameOf(victim)), tailColor = nameColor(victim, LOCAL_PLAYER), tailAvatar = avatarOf(victim),
         note = betrayal and "BETRAYAL" or shown.note, noteColor = betrayal and FEED.kicked or FEED.words,
-        accent = nameColor(killer), you = killer == LOCAL_PLAYER or victim == LOCAL_PLAYER,
+        accent = nameColor(killer, LOCAL_PLAYER), you = killer == LOCAL_PLAYER or victim == LOCAL_PLAYER,
         label = Icons.label(Icons.damageType(inc.damage)),
     })
     boardDirty = true
@@ -805,6 +817,9 @@ function MedalBook.mergeMultikill(award, rank, t, personal)
         if row.multiPlayer == award.cause and row.personal == personal and t - row.at <= 0.35 and t < row.leaveAt then
             if rank > row.multiRank then
                 row.multiRank, row.tail, row.medal, row.fresh = rank, award.title, award.name, true
+                if row.mirror then
+                    row.mirror.tail, row.mirror.medal, row.mirror.fresh = row.tail, row.medal, true
+                end
                 if row.callout then
                     row.callout.title, row.callout.medal = string.upper(award.title), award.name
                     row.callout.fresh = true
@@ -819,28 +834,29 @@ end
 --- Draw only. The session token keeps a personal award and a nearby
 --- player multikill from upgrading one another. Credit stays in settle.
 function MedalBook.announce(awards, personal)
-    local callouts, t = {}, now()
+    local counts, t = {}, now()
     for _, a in ipairs(awards) do
         local colour = FEED[a.colour] or FEED.medal
         if type(a.cause) == "number" and a.cause >= 0 then
             local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
             if not rank or not MedalBook.mergeMultikill(a, rank, t, personal) then
                 local callout
-                if a.show ~= Medals.HIDDEN and a.cause == LOCAL_PLAYER and #callouts < 3 then
+                local view = Split.view(Match, LOCAL_PLAYER, a.cause)
+                if a.show ~= Medals.HIDDEN and view and (counts[view] or 0) < 3 then
                     callout = { title = string.upper(a.title), medal = a.name, glyph = a.glyph, color = colour }
-                    callouts[#callouts + 1] = callout
+                    counts[view] = (counts[view] or 0) + 1
+                    Anim.callout(view.anim, callout, t)
                 end
                 if a.show == Medals.FEED then
                     local row = lineFor(a.cause, a.glyph, colour, a.title, colour)
                     row.medal, row.personal = a.name, personal
                     if personal then row.lead, row.leadColor, row.leadAvatar = "You", YOU, nil end
                     if rank then row.multiPlayer, row.multiRank, row.callout = a.cause, rank, callout end
-                    Rows.push(Match.feed, row, t)
+                    Split.push(Rows, Match, row, t, nameColor)
                 end
             end
         end
     end
-    for _, c in ipairs(callouts) do Anim.callout(Match.anim, c, t) end
 end
 
 HANDLERS.death = function(inc)
@@ -850,24 +866,27 @@ HANDLERS.death = function(inc)
     -- Dead on the scoreboard until the next spawn (#249).
     stats(victim).dead = true
     Match.deaths[#Match.deaths + 1] = { victim = victim, cause = inc.cause, at = inc.at, damage = inc.damage }
-    if victim == LOCAL_PLAYER then
-        Match.dead = true
-        Match.respawnTicks = 0
-        Match.diedAt = inc.at
-        Match.lastRespawnTick = nil
+    local view = Split.view(Match, LOCAL_PLAYER, victim)
+    if view then
+        view.dead = true
+        view.respawnTicks = 0
+        view.diedAt = inc.at
+        view.lastRespawnTick = nil
     end
     boardDirty = true
 end
 
 HANDLERS.respawn_tick = function(inc)
-    if inc.cause ~= LOCAL_PLAYER then return end
-    Match.respawnTicks = (Match.respawnTicks or 0) + 1
-    Match.lastRespawnTick = inc.at
+    local view = Split.view(Match, LOCAL_PLAYER, inc.cause)
+    if not view then return end
+    view.respawnTicks = (view.respawnTicks or 0) + 1
+    view.lastRespawnTick = inc.at
 end
 
 HANDLERS.respawn_final_tick = function(inc)
-    if inc.cause ~= LOCAL_PLAYER then return end
-    Match.dead = false
+    local view = Split.view(Match, LOCAL_PLAYER, inc.cause)
+    if not view then return end
+    view.dead = false
 end
 
 --- The round clock (a time limit set in the host's game settings). The
@@ -910,7 +929,8 @@ HANDLERS.new_juggernaut = function(inc)
 end
 
 HANDLERS.player_spawn = function(inc)
-    if inc.cause == LOCAL_PLAYER then Match.dead = false end
+    local view = Split.view(Match, LOCAL_PLAYER, inc.cause)
+    if view then view.dead = false end
     if type(inc.cause) == "number" and inc.cause >= 0 then stats(inc.cause).dead = false end
     if inc.cause == LOCAL_PLAYER and not Match.clockEnd then
         clockFrom((Match.mode.timeLimit or 0) * 60 + CLOCK_LAG, inc.at)
@@ -1448,37 +1468,37 @@ end
 
 --- The respawn countdown: RESPAWN IN over the seconds left, each new number
 --- popping in; RESPAWNING before the first tick.
-local function drawRespawn()
-    if not (Feed and Feed:IsValid()) then return end
+function ScoreStrip.respawn(view, widget)
+    if not (widget and widget:IsValid()) then return end
     local t = now()
     -- A fireteam client does not always get the respawn's final tick or its
     -- spawn: the countdown stuck at "Respawn in 1" after the player was
     -- back (two PCs, 2026-10-02). The ticks are a second apart and the
     -- respawn takes five.
-    if Match.dead and ((Match.lastRespawnTick and t - Match.lastRespawnTick > 2.5) or
-            (Match.diedAt and t - Match.diedAt > 10)) then
-        Match.dead = false
+    if view.dead and ((view.lastRespawnTick and t - view.lastRespawnTick > 2.5) or
+            (view.diedAt and t - view.diedAt > 10)) then
+        view.dead = false
     end
     local count, label = "", ""
-    if Match.dead then
-        local ticks = Match.respawnTicks or 0
+    if view.dead then
+        local ticks = view.respawnTicks or 0
         if ticks > 0 then
             count, label = tostring(math.max(1, 4 - ticks)), "RESPAWN IN"
         else
             label = "RESPAWNING"
         end
     end
-    if count == Match.respawnShown and label == Match.respawnLabel then return end
-    Match.respawnShown, Match.respawnLabel = count, label
+    if count == view.respawnShown and label == view.respawnLabel then return end
+    view.respawnShown, view.respawnLabel = count, label
     if Match.legacyFeed then
         -- An older UI container: one line of text, as before.
-        setText(Feed.Respawn, label == "" and "" or (count == "" and "Respawning" or "Respawn in " .. count))
+        setText(widget.Respawn, label == "" and "" or (count == "" and "Respawning" or "Respawn in " .. count))
         return
     end
-    setVisible(Feed.RespawnBox, label ~= "")
-    setText(Feed.RespawnLabel, label)
-    setText(Feed.Respawn, count)
-    if count ~= "" then Anim.value(Match.anim, "Respawn", count, t) end
+    setVisible(widget.RespawnBox, label ~= "")
+    setText(widget.RespawnLabel, label)
+    setText(widget.Respawn, count)
+    if count ~= "" then Anim.value(view.anim, "Respawn", count, t) end
 end
 
 --- One frame of everything that moves: the feed's rows, the medal callout,
@@ -1501,36 +1521,64 @@ local function drawLegacy(t)
     end
 end
 
-local function animate(t)
-    if not (Match and Feed and Feed:IsValid()) then return end
-    if Match.legacyFeed then return drawLegacy(t) end
-    Rows.draw(Match.feed, Feed, t, Icons)
-    local a = Match.anim
+function ScoreStrip.animate(view, widget, t)
+    Rows.draw(view.feed, widget, t, Icons)
+    local a = view.anim
     local wasShowing = a.call ~= nil
     Anim.nextCall(a, t)
     local c, scale, alpha = Anim.callPose(a, t)
     if c then
         if c.fresh then
             c.fresh = false
-            setText(Feed.CalloutTitle, c.title)
-            setText(Feed.CalloutSub, c.sub or "")
-            setVisible(Feed.CalloutSub, (c.sub or "") ~= "")
+            setText(widget.CalloutTitle, c.title)
+            setText(widget.CalloutSub, c.sub or "")
+            setVisible(widget.CalloutSub, (c.sub or "") ~= "")
             pcall(function()
-                Feed.CalloutTitle:SetColorAndOpacity({ SpecifiedColor = c.color or WHITE, ColorUseRule = 0 })
-                local shown = Rows.badge(Feed.CalloutIcon, Icons, c, t)
-                Feed.CalloutIconBox:SetVisibility(shown and VISIBLE or COLLAPSED)
+                widget.CalloutTitle:SetColorAndOpacity({ SpecifiedColor = c.color or WHITE, ColorUseRule = 0 })
+                local shown = Rows.badge(widget.CalloutIcon, Icons, c, t)
+                widget.CalloutIconBox:SetVisibility(shown and VISIBLE or COLLAPSED)
             end)
-            setVisible(Feed.Callout, true)
+            setVisible(widget.Callout, true)
         elseif c.badgeWait then
-            Rows.finishBadge(Feed.CalloutIconBox, Feed.CalloutIcon, Icons, c, t)
+            Rows.finishBadge(widget.CalloutIconBox, widget.CalloutIcon, Icons, c, t)
         end
         pcall(function()
-            Feed.Callout:SetRenderScale({ X = scale, Y = scale })
-            Feed.Callout:SetRenderOpacity(alpha)
+            local zoom = Match.second and scale * 1.3 or scale
+            widget.Callout:SetRenderScale({ X = zoom, Y = zoom })
+            widget.Callout:SetRenderOpacity(alpha)
         end)
     elseif wasShowing then
-        setVisible(Feed.Callout, false)
+        setVisible(widget.Callout, false)
     end
+    local busy = Anim.busy(a, t)
+    if not (busy or a.wasBusy) then return end
+    a.wasBusy = busy
+    for _, side in ipairs({ "Left", "Right" }) do
+        local s = Anim.scale(a, side, t)
+        pcall(function()
+            local prefix = "Score" .. side
+            local width = view.scoreTrack * Anim.barAt(a, side, t)
+            widget[prefix .. "Fill"]:SetWidthOverride(width)
+            if view.visorMeter then
+                -- Keep the moving glint inside the angled caps. Let the
+                -- light take most of the pulse so the digits stay steady.
+                local fade = math.min(1, width / 8, (view.scoreTrack - width) / 8)
+                widget[prefix .. "Tip"]:SetRenderOpacity(fade * (0.64 + (s - 1)))
+                s = 1 + (s - 1) * 0.32
+            end
+            widget[prefix .. "Value"]:SetRenderScale({ X = s, Y = s })
+        end)
+    end
+    local s = Anim.scale(a, "Respawn", t)
+    pcall(function() widget.Respawn:SetRenderScale({ X = s, Y = s }) end)
+end
+
+local function animate(t)
+    if not (Match and Feed and Feed:IsValid()) then return end
+    if Match.legacyFeed then return drawLegacy(t) end
+    ScoreStrip.animate(Match, Feed, t)
+    local second = Match.second
+    if second and second.widget and second.widget:IsValid() then ScoreStrip.animate(second, second.widget, t) end
     if Match.boardOpenAt and boardShown and Board and Board:IsValid() then
         local bp = math.min(1, math.max(0, (t - Match.boardOpenAt) / 0.12))
         local e = 1 - (1 - bp) * (1 - bp) * (1 - bp)
@@ -1541,27 +1589,6 @@ local function animate(t)
         end)
         if bp >= 1 then Match.boardOpenAt = nil end
     end
-    local busy = Anim.busy(a, t)
-    if not (busy or a.wasBusy) then return end
-    a.wasBusy = busy
-    for _, side in ipairs({ "Left", "Right" }) do
-        local s = Anim.scale(a, side, t)
-        pcall(function()
-            local prefix = "Score" .. side
-            local width = Match.scoreTrack * Anim.barAt(a, side, t)
-            Feed[prefix .. "Fill"]:SetWidthOverride(width)
-            if Match.visorMeter then
-                -- Keep the moving glint inside the angled caps. Let the
-                -- light take most of the pulse so the digits stay steady.
-                local fade = math.min(1, width / 8, (Match.scoreTrack - width) / 8)
-                Feed[prefix .. "Tip"]:SetRenderOpacity(fade * (0.64 + (s - 1)))
-                s = 1 + (s - 1) * 0.32
-            end
-            Feed[prefix .. "Value"]:SetRenderScale({ X = s, Y = s })
-        end)
-    end
-    local s = Anim.scale(a, "Respawn", t)
-    pcall(function() Feed.Respawn:SetRenderScale({ X = s, Y = s }) end)
 end
 
 --- `mjolnir_scoreboard on` keeps the board up (two-PC tests, screenshots).
@@ -1569,6 +1596,7 @@ local BoardPin = { on = false }
 
 local function boardHeld(pc)
     if BoardPin.on then return true end
+    if not pc then return false end
     local held = false
     for _, key in ipairs({ "Tab", "Gamepad_Special_Left" }) do
         local ok, down = pcall(function() return pc:IsInputKeyDown({ KeyName = FName(key) }) end)
@@ -1579,61 +1607,61 @@ end
 
 --- The compact strip and its portrait ship together. Older UI containers
 --- can move their original bars above the build line without a new cook.
-function ScoreStrip.setup()
-    local ok, compact = pcall(function() return Feed.ScoreLeaderAvatarBox:IsValid() end)
-    Match.compactScore = ok and compact
-    local hasTip, tip = pcall(function() return Feed.ScoreLeftTip:IsValid() end)
-    Match.visorMeter = Match.compactScore and hasTip and tip
-    Match.scoreTrack = Match.visorMeter and ScoreStrip.track
-        or Match.compactScore and ScoreStrip.compactTrack or ScoreStrip.oldTrack
-    Match.markedGoal, Match.scoreInk = nil, nil
-    Match.leaderId, Match.leaderRetry = false, nil
+function ScoreStrip.setup(view, widget)
+    local ok, compact = pcall(function() return widget.ScoreLeaderAvatarBox:IsValid() end)
+    view.compactScore = ok and compact
+    local hasTip, tip = pcall(function() return widget.ScoreLeftTip:IsValid() end)
+    view.visorMeter = view.compactScore and hasTip and tip
+    view.scoreTrack = view.visorMeter and ScoreStrip.track
+        or view.compactScore and ScoreStrip.compactTrack or ScoreStrip.oldTrack
+    view.markedGoal, view.scoreInk = nil, nil
+    view.leaderId, view.leaderRetry = false, nil
     pcall(function()
-        local slot = Feed.MatchScore.Slot
-        if not Match.compactScore then
+        local slot = widget.MatchScore.Slot
+        if not view.compactScore then
             slot:SetAnchors({ Minimum = { X = 0.5, Y = 1 }, Maximum = { X = 0.5, Y = 1 } })
             slot:SetAlignment({ X = 0.5, Y = 1 })
         end
         -- Center the taller digits and rails between the visor seam and
         -- build line. Keep the earlier layouts at their original inset.
-        slot:SetPosition({ X = 0, Y = Match.visorMeter and -44 or -64 })
+        slot:SetPosition({ X = 0, Y = view.visorMeter and -44 or -64 })
     end)
-    setVisible(Feed.MatchScore, false)
-    Match.scoreVisible = false
+    setVisible(widget.MatchScore, false)
+    view.scoreVisible = false
 end
 
 --- Use the same ink as the live ammo counter, including a player's
 --- MJOLNIRHudColor preset. Copy only RGB, never change the shared style.
 --- The cooked cyan remains the fallback on builds without this class.
-function ScoreStrip.tint()
+function ScoreStrip.tint(view, widget)
     local style = Icons.load("/Game/UI/Hud/Shared/BP_Cradle_MainNumber_TextStyle.Default__BP_Cradle_MainNumber_TextStyle_C")
     if not style then return end
     local c = style.Color
     if not c or type(c.R) ~= "number" then return end
-    local last = Match.scoreInk
+    local last = view.scoreInk
     if last and last.R == c.R and last.G == c.G and last.B == c.B then return end
     local ink = { R = c.R, G = c.G, B = c.B, A = 1 }
     for _, name in ipairs({ "ScoreLeftValue", "ScoreRightValue", "ScoreTarget", "ScoreTargetLabel", "MatchClock" }) do
         local tint = name == "ScoreTargetLabel" and { R = ink.R, G = ink.G, B = ink.B, A = 0.84 } or ink
-        Feed[name]:SetColorAndOpacity({ SpecifiedColor = tint, ColorUseRule = 0 })
+        widget[name]:SetColorAndOpacity({ SpecifiedColor = tint, ColorUseRule = 0 })
     end
-    Match.scoreInk = ink
+    view.scoreInk = ink
 end
 
 --- Each division is a whole number of points. Three flags get one
 --- section each, fifty kills get five sections of ten. Skip fractional
 --- divisions for limits like seven. Reposition only when the goal changes.
-function ScoreStrip.divisions(goal)
-    if not Match.visorMeter or Match.markedGoal == goal then return end
-    Match.markedGoal = goal
+function ScoreStrip.divisions(view, widget, goal)
+    if not view.visorMeter or view.markedGoal == goal then return end
+    view.markedGoal = goal
     local count = 5
     while count > 1 and goal % count ~= 0 do count = count - 1 end
     for _, side in ipairs({ "Left", "Right" }) do
         for i = 1, 4 do
-            local tick = Feed["Score" .. side .. "Tick" .. i]
+            local tick = widget["Score" .. side .. "Tick" .. i]
             setVisible(tick, i < count)
             if i < count then
-                tick:SetRenderTranslation({ X = (i / count - 0.5) * Match.scoreTrack, Y = 0 })
+                tick:SetRenderTranslation({ X = (i / count - 0.5) * view.scoreTrack, Y = 0 })
             end
         end
     end
@@ -1650,98 +1678,98 @@ function ScoreStrip.loading()
     return w:IsValid() and w:IsInViewport() and w:IsVisible()
 end
 
-function ScoreStrip.visibility()
-    if Match.variant == "forge" or not (Feed and Feed:IsValid()) then return end
+function ScoreStrip.visibility(view, widget)
+    if Match.variant == "forge" or not (widget and widget:IsValid()) then return end
     if not Match.scoreReady then
         local ok, loading = pcall(ScoreStrip.loading)
         if ok and loading then return end
         Match.scoreReady = true
     end
     local show = not boardShown
-    if show ~= Match.scoreVisible then
-        Match.scoreVisible = show
-        setVisible(Feed.MatchScore, show)
+    if show ~= view.scoreVisible then
+        view.scoreVisible = show
+        setVisible(widget.MatchScore, show)
     end
 end
 
 --- Lobby can cache a picture after a lead change. The regular roster
 --- refresh retries it once a second, even if the score never changes.
-function ScoreStrip.avatar(index, t)
-    if not Match.compactScore then return end
+function ScoreStrip.avatar(view, widget, index, t)
+    if not view.compactScore then return end
     local p = Match.players[index]
     local id = p and not p.arriving and not p.bot and p.userId or nil
-    if id == Match.leaderId and (not Match.leaderRetry or t < Match.leaderRetry) then return end
+    if id == view.leaderId and (not view.leaderRetry or t < view.leaderRetry) then return end
     local tex = id and avatarOf(index)
-    local shown = tex and pcall(function() Feed.ScoreLeaderAvatar:SetBrushFromTexture(tex, false) end)
-    setVisible(Feed.ScoreLeaderAvatarBox, shown)
-    Match.leaderId = id
-    Match.leaderRetry = id and not shown and t + 1 or nil
+    local shown = tex and pcall(function() widget.ScoreLeaderAvatar:SetBrushFromTexture(tex, false) end)
+    setVisible(widget.ScoreLeaderAvatarBox, shown)
+    view.leaderId = id
+    view.leaderRetry = id and not shown and t + 1 or nil
 end
 
-function ScoreStrip.draw()
-    if not (Feed and Feed:IsValid()) then return end
+function ScoreStrip.draw(view, widget, player, opponent)
+    if not (widget and widget:IsValid()) then return end
     -- A FORGE game (MJOLNIRForge) keeps no score: no strip.
     if Match.variant == "forge" then
-        setVisible(Feed.MatchScore, false)
+        setVisible(widget.MatchScore, false)
         return
     end
-    local summary = Scoreboard.summary(Match, LOCAL_PLAYER)
-    setText(Feed.ScoreLeftLabel, summary.leftLabel)
+    local summary = Scoreboard.summary(Match, player, opponent)
+    setText(widget.ScoreLeftLabel, summary.leftLabel)
     -- Each bar fills toward the score to win; a new score eases in and its
     -- number pops (animate). The feed demo holds its own for a while.
     local t = now()
     local demo = Match.demoUntil and t < Match.demoUntil
     local goal = demo and Match.demoGoal or Match.mode.toWin
     local toWin = math.max(1, goal or 1)
-    setText(Feed.ScoreTarget, tostring(goal))
-    if Match.visorMeter then pcall(ScoreStrip.tint) end
-    ScoreStrip.divisions(toWin)
+    setText(widget.ScoreTarget, tostring(goal))
+    if view.visorMeter then pcall(ScoreStrip.tint, view, widget) end
+    ScoreStrip.divisions(view, widget, toWin)
     local leader = not demo and summary.leaderIndex or nil
     local p = Match.players[leader]
     -- A bot has no portrait. Its short roster name still identifies it.
-    local bot = Match.compactScore and p and p.bot and p.name
-    setText(Feed.ScoreRightLabel, bot and string.upper(bot) or summary.rightLabel)
-    ScoreStrip.avatar(leader, t)
+    local bot = view.compactScore and p and p.bot and p.name
+    setText(widget.ScoreRightLabel, bot and string.upper(bot) or summary.rightLabel)
+    ScoreStrip.avatar(view, widget, leader, t)
     if not demo then
-        setText(Feed.ScoreLeftValue, tostring(summary.left))
-        setText(Feed.ScoreRightValue, tostring(summary.right))
-        Anim.bar(Match.anim, "Left", (tonumber(summary.left) or 0) / toWin, t)
-        Anim.bar(Match.anim, "Right", (tonumber(summary.right) or 0) / toWin, t)
-        Anim.value(Match.anim, "Left", summary.left, t)
-        Anim.value(Match.anim, "Right", summary.right, t)
-        Match.anim.wasBusy = true
+        setText(widget.ScoreLeftValue, tostring(summary.left))
+        setText(widget.ScoreRightValue, tostring(summary.right))
+        Anim.bar(view.anim, "Left", (tonumber(summary.left) or 0) / toWin, t)
+        Anim.bar(view.anim, "Right", (tonumber(summary.right) or 0) / toWin, t)
+        Anim.value(view.anim, "Left", summary.left, t)
+        Anim.value(view.anim, "Right", summary.right, t)
+        view.anim.wasBusy = true
     end
     for _, side in ipairs({ "Left", "Right" }) do
         local team = summary[string.lower(side) .. "Team"]
         local color = TEAM_COLORS[team] or ScoreStrip.ffa[side]
-        local energy = Match.visorMeter and ScoreStrip.energy[team or side] or color
+        local energy = view.visorMeter and ScoreStrip.energy[team or side] or color
         pcall(function()
-            Feed["Score" .. side .. "Accent"]:SetBrushColor(energy)
-            Feed["Score" .. side .. "Label"]:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 })
+            widget["Score" .. side .. "Accent"]:SetBrushColor(energy)
+            widget["Score" .. side .. "Label"]:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 })
         end)
     end
 end
 
 --- The clock above the target, `M:SS`, redrawn only when it changes.
 --- Hidden without a time limit or in a UI container without MatchClock.
-local function drawClock()
-    if not (Feed and Feed:IsValid()) then return end
+function ScoreStrip.clock(view, widget)
+    if not (widget and widget:IsValid()) then return end
     local text = ""
     if Match.clockEnd and not Match.over then
         local left = math.max(0, math.ceil(Match.clockEnd - now()))
         text = string.format("%d:%02d", math.floor(left / 60), left % 60)
     end
-    if text == Match.clockText then return end
+    if text == view.clockText then return end
     -- The lower visor seam sits just above the digits. With a clock,
     -- line the time up with the scores and the target with the rails.
     local shown = text ~= ""
-    if Match.visorMeter and shown ~= (Match.clockText ~= nil and Match.clockText ~= "") then
-        Feed.MatchClock:SetRenderTranslation({ X = 0, Y = shown and 13 or 0 })
-        Feed.ScoreTargetLine:SetRenderTranslation({ X = 0, Y = shown and 18 or 0 })
+    if view.visorMeter and shown ~= (view.clockText ~= nil and view.clockText ~= "") then
+        widget.MatchClock:SetRenderTranslation({ X = 0, Y = shown and 13 or 0 })
+        widget.ScoreTargetLine:SetRenderTranslation({ X = 0, Y = shown and 18 or 0 })
     end
-    Match.clockText = text
-    setText(Feed.MatchClock, text)
-    setVisible(Feed.MatchClock, shown)
+    view.clockText = text
+    setText(widget.MatchClock, text)
+    setVisible(widget.MatchClock, shown)
 end
 
 local function drawBoard()
@@ -1773,7 +1801,7 @@ local function drawBoard()
             setVisible(row, true)
             local team = entry.team or (p and mode.teams and Scoreboard.team(p.team))
             local tint = TEAM_COLORS[team]
-            local you = p and p.index == LOCAL_PLAYER
+            local you = p and Split.view(Match, LOCAL_PLAYER, p.index)
             -- A team row says how many players it has in words: a bare
             -- number beside the scores read as one (#495).
             local name = p and (p.display or p.name or ("Player " .. tostring(p.index + 1))) or
@@ -1792,7 +1820,8 @@ local function drawBoard()
             -- Dead until the next spawn (#249); a player nothing was heard of
             -- yet (joined mid-match) counts as alive.
             local dead = p and p.dead
-            setText(Board["Marker" .. i], dead and "DEAD" or (you and "YOU" or ""))
+            local marker = you and (Match.second and (you == Match and "P1" or "P2") or "YOU") or ""
+            setText(Board["Marker" .. i], dead and "DEAD" or marker)
             setText(Board["Score" .. i], p and (mode.teamOnlyScore and "-" or tostring(score(p))) or (entry.total and tostring(entry.total) or ""))
             -- A team row: its players' totals, those who left included (#495).
             setText(Board["Kills" .. i], p and tostring(p.kills) or (entry.kills and tostring(entry.kills) or ""))
@@ -2091,6 +2120,12 @@ local function applyTag(entry)
         local player = okN and entry.name and tagPlayer(entry.name)
         local mine = Match.players[LOCAL_PLAYER] and Match.players[LOCAL_PLAYER].team
         show = player and mine ~= nil and player.team == mine
+        -- CU5 can give P1 ownership of a P1 tag drawn in P2's view.
+        -- A shared co-op name tag must be friendly to both local seats.
+        if show and Match.second then
+            local guest = Match.players[Match.second.index]
+            show = guest and guest.team == mine
+        end
         if show then
             local label = PlayerText.display(player.display or player.name)
             if current ~= label and pcall(function() tag.PlayerNameValue:SetText(FText(label)) end) then
@@ -2161,6 +2196,7 @@ local function startMatch(running, world)
         mode = modeFor(running.variant),
         players = {},
         feed = Rows.new(),
+        second = Split.new(Engine, Rows, Anim),
         pve = Pve.new(Settings.load("MJOLNIRHud", { pve_feed = "off" }).pve_feed),
         anim = Anim.new(),
         recent = {},
@@ -2295,7 +2331,9 @@ local function applyBoardFonts(w)
 end
 
 local function ensureWidgets()
-    if Feed and Feed:IsValid() and Board and Board:IsValid() then return end
+    local second = Match.second
+    if Feed and Feed:IsValid() and Board and Board:IsValid()
+        and (not second or (second.widget and second.widget:IsValid())) then return end
     if now() < nextWidgetTry then return end
     nextWidgetTry = now() + 1
     widgetTries = widgetTries + 1
@@ -2317,7 +2355,11 @@ local function ensureWidgets()
             if Match then
                 Match.feed = Rows.new()
                 Match.respawnShown, Match.respawnLabel, Match.clockText = nil, nil, nil
-                ScoreStrip.setup()
+                ScoreStrip.setup(Match, Feed)
+                if second then
+                    setVisible(Feed.Watermark, false)
+                    Split.place(second, Feed, false, Rows, Match.feed)
+                end
                 boardDirty = true
             end
         end
@@ -2334,8 +2376,26 @@ local function ensureWidgets()
         -- Made a tick after the feed (SetupBudget): ask again next tick.
         if not Board then nextWidgetTry = now() end
     end
-    if Feed and Board then
-        Log("kill feed and scoreboard up")
+    if second and not (second.widget and second.widget:IsValid()) then
+        local pc = Split.controller(Engine)
+        local widget = pc and createWidget(FEED_CLASS, 40, pc)
+        if widget then
+            second.widget = widget
+            applyFonts(widget)
+            setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+            if HudHidden then setVisible(widget, false) end
+            second.respawnShown, second.respawnLabel, second.clockText = nil, nil, nil
+            second.feed = Rows.new()
+            ScoreStrip.setup(second, widget)
+            Split.place(second, widget, true, Rows, second.feed)
+            boardDirty = true
+            Steps.mark("guest HUD")
+        elseif Board and widgetTries < 4 then
+            nextWidgetTry = now()
+        end
+    end
+    if Feed and Board and (not second or second.widget) then
+        Log(second and "both local HUDs and scoreboard up" or "kill feed and scoreboard up")
         Steps.mark("widgets up")
         refreshNames()
         Steps.mark("names for the board")
@@ -2416,6 +2476,8 @@ local function endMatch()
     Bots.stop()
     widgetTries = 0
     if Feed and Feed:IsValid() then setVisible(Feed, false) end
+    local guest = Match and Match.second and Match.second.widget
+    if guest and guest:IsValid() then setVisible(guest, false) end
     if Board and Board:IsValid() then setVisible(Board, false) end
     if Match then Markers.hide(Match) end
     SoftKillBanner.hide()
@@ -2652,7 +2714,8 @@ local function tick()
     Steps.mark("local player")
     pcall(findBipeds)
     Steps.mark("bipeds")
-    if Markers.tick(Match, now(), pc, HudHidden, LOCAL_PLAYER, code) then boardDirty = true end
+    local guest = Match.second and Split.controller(Engine)
+    if Markers.tick(Match, now(), pc, HudHidden, LOCAL_PLAYER, code, guest) then boardDirty = true end
     if SoftKillBanner and SoftKillBanner.tick then pcall(SoftKillBanner.tick, pc, HudHidden) end
     Steps.mark("markers")
     -- The host finds its fireteam's controllers once, then as they come; a
@@ -2728,10 +2791,16 @@ local function tick()
     Steps.mark("samples and presence")
     sweepTags()
     Steps.mark("name tags")
-    drawRespawn()
-    drawClock()
+    local second = Match.second
+    ScoreStrip.respawn(Match, Feed)
+    ScoreStrip.clock(Match, Feed)
+    if second then
+        ScoreStrip.respawn(second, second.widget)
+        ScoreStrip.clock(second, second.widget)
+    end
     Steps.mark("respawn and clock")
     local held = boardHeld(pc) or Match.over ~= nil
+    if not held and guest then held = boardHeld(guest) end
     if Match.travelAt and now() >= Match.travelAt then
         Match.travelAt = nil
         Log("final standings shown: taking the fireteam back to the lobby")
@@ -2747,20 +2816,23 @@ local function tick()
         end
         setVisible(Board, held and not HudHidden)
     end
-    ScoreStrip.visibility()
+    ScoreStrip.visibility(Match, Feed)
+    if second then ScoreStrip.visibility(second, second.widget) end
     -- The game's HUD hidden (MJOLNIRFlyCam's F7): ours goes with it, and
     -- comes back as it was.
     local hidden = not hudShown(pc)
     if hidden ~= HudHidden then
         HudHidden = hidden
         if Feed and Feed:IsValid() then setVisible(Feed, not hidden) end
+        if second and second.widget and second.widget:IsValid() then setVisible(second.widget, not hidden) end
         if Board and Board:IsValid() then setVisible(Board, boardShown and not hidden) end
         sweepTags(true)
     end
     Steps.mark("board state")
     if boardDirty then
         boardDirty = false
-        ScoreStrip.draw()
+        ScoreStrip.draw(Match, Feed, LOCAL_PLAYER, second and second.index)
+        if second then ScoreStrip.draw(second, second.widget, second.index, LOCAL_PLAYER) end
         if boardShown then drawBoard() end
         Steps.mark("board")
     end

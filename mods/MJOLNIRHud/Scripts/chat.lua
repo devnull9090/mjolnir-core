@@ -733,7 +733,7 @@ function Chat.tick(match)
             if l and l.text ~= "" then Chat.show(l) end
         end
     end
-    if not hinted then
+    if not hinted and not match.second then
         hinted = true
         push({ text = "Press T to chat" .. (ctx.teams() and ", Y for team chat" or ""), color = GREY, system = true })
     end

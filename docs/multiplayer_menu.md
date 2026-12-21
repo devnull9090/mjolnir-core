@@ -16,6 +16,10 @@ PUBLIC GAME, FIND GAMES and joins by connection string in mods-v0.11.0
 and FIND GAMES as a server browser in mods-v0.13.0 (PR #132)
 ([multiplayer_servers.md](multiplayer_servers.md)).
 
+Two people on one PC can start from **SPLIT SCREEN** on the main menu or
+**INVITE / SPLIT SCREEN** in a solo lobby. The [local play guide](split_screen.md)
+covers controller assignments, screen layouts, setup and the two-player limit.
+
 Code: `mods/MJOLNIRLobby` (Lua) and `native/lobby` (its native half,
 `mjolnir_lobby.dll`).
 

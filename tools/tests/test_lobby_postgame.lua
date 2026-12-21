@@ -112,6 +112,8 @@ Games.isPublic = function() return false end
 Games.status = function() return "" end
 local modules = {
     ui = UI, net = Net, maplive = MapLive, modes = Modes, games = Games,
+    splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
+    split_menu = function() return permissive() end,
     json = dofile("mods/MJOLNIRLobby/Scripts/json.lua"),
     player_text = dofile("mods/MJOLNIRLobby/Scripts/player_text.lua"),
     settings = setmetatable({ variantLine = function() return "" end }, getmetatable(permissive())),
@@ -908,5 +910,28 @@ do
     reset()
     options = voteOptions({ code = "BGL", variant = "slayer" })
     eq(#options > 1, true, "ordinary mode rotation is unchanged")
+end
+-- Both local players share one screen. No network ballots, no timeout,
+-- and a rematch unless the players explicitly select a different tile.
+do
+    reset()
+    host, worldName, Live.quitAt = true, "Frontend", nil
+    local previous = UI.split.active
+    UI.split.active = function() return true end
+    standings("BGL", "slayer", os.time() - 1)
+    results = results:gsub("\t1\n$", "\t1\t-\t-\t0\tP1\n") .. "player\tPlayer 2\t1\t1\t3\t-\t0\t-\t-\t0\tP2\n"
+    local round = readResults()
+    eq(round.split, true); eq(round.players[1].seat, "P1"); eq(round.players[2].seat, "P2")
+    hostPostGame()
+    local vote = post().vote
+    eq(vote.mine, 1); eq(vote.options[1].again, true)
+    vote.endsAt = os.clock() - 100
+    postTick()
+    eq(vote.chosen, nil); eq(#sent, 0)
+    vote.mine, vote.left = 2, 0
+    postTick()
+    eq(vote.chosen, 2); eq(#sent, 0)
+    UI.split.active = previous
+    reset()
 end
 print("Lobby after a match: " .. checks .. " checks passed")

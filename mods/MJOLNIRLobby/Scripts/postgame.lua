@@ -82,6 +82,32 @@ function M.medals(p, info)
     return out
 end
 
+-- The podium already shows each player's own awards. Share the named
+-- row in local play so even a medal earned only by the guest is visible.
+local function overviewMedals(r, info)
+    if not r.split then
+        for _, p in ipairs(r.players) do
+            if p.you then
+                local total = p.medalCount or 0
+                return M.medals(p, info), "YOUR MEDALS" .. (total > 0 and ("   /   " .. total) or "")
+            end
+        end
+        return {}, "YOUR MEDALS"
+    end
+    local totals, kinds = { P1 = 0, P2 = 0 }, {}
+    for _, p in ipairs(r.players) do
+        if totals[p.seat] then
+            totals[p.seat] = p.medalCount or 0
+            for _, m in ipairs(p.medals or {}) do
+                kinds[m.name] = (kinds[m.name] or 0) + m.count
+            end
+        end
+    end
+    local medals = {}
+    for name, count in pairs(kinds) do medals[#medals + 1] = { name = name, count = count } end
+    return M.medals({ medals = medals }, info), string.format("MEDALS   /   P1   %d     P2   %d", totals.P1, totals.P2)
+end
+
 local function number(v)
     return tonumber(v) or 0
 end
@@ -268,7 +294,8 @@ function M.new(deps)
             local p = top[k + 1]
             pcall(function() s["Pod" .. k]:SetVisibility(p and 3 or 2) end)
             if p then
-                deps.setText(s["PodPlace" .. k], places[k + 1] .. (p.you and "   /   YOU" or ""))
+                local seat = p.seat or (p.you and "YOU")
+                deps.setText(s["PodPlace" .. k], places[k + 1] .. (seat and "   /   " .. seat or ""))
                 deps.setText(s["PodName" .. k], deps.displayName(p.hubName or p.name))
                 deps.setText(s["PodScore" .. k], tostring(p.score or ""))
                 local kills, deaths = tonumber(p.kills) or 0, tonumber(p.deaths) or 0
@@ -279,11 +306,7 @@ function M.new(deps)
                 for j = 0, M.POD_MEDALS - 1 do medal(s, "PodMedal" .. k .. "_" .. j, medals[j + 1]) end
             end
         end
-        local you
-        for _, p in ipairs(r.players) do
-            if p.you then you = p end
-        end
-        local mine = M.medals(you, deps.info)
+        local mine, heading = overviewMedals(r, deps.info)
         for j = 0, M.MINE_MEDALS - 1 do
             local m = mine[j + 1]
             deps.setShown(s["MineCell" .. j], m ~= nil)
@@ -292,8 +315,7 @@ function M.new(deps)
         end
         -- The kinds past the row are a count on the heading: a line of
         -- their own under the medals pushes the bests off the page.
-        deps.setText(s.MineKicker, "YOUR MEDALS" .. (you and (you.medalCount or 0) > 0 and
-            ("   /   " .. tostring(you.medalCount)) or "") ..
+        deps.setText(s.MineKicker, heading ..
             (#mine > M.MINE_MEDALS and ("   /   +" .. tostring(#mine - M.MINE_MEDALS) .. " MORE") or ""))
         deps.setText(s.MineNote, #mine == 0 and "NONE THIS MATCH." or "")
         deps.setShown(s.MineNote, #mine == 0)

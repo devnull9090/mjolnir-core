@@ -1,0 +1,205 @@
+-- One guest on this PC. Unreal owns the views, input and travel. Work on the
+-- game thread, from the frontend only. A third local player can hang a match
+-- at spawn, and a guest added before a network join can strand the joiner.
+-- See docs/fireteam_join_and_cap.md.
+local Split = {}
+
+local MAPS = "/Script/EngineSettings.Default__GameMapsSettings"
+local GAMEPLAY = "/Script/Engine.Default__GameplayStatics"
+local ONLINE = "Remove Player 2 in SPLIT SCREEN before playing online."
+local STOCK = "Turn off UE4SS SplitScreenMod in mods.txt and restart to use MJOLNIR split screen."
+
+function Split.options(json, raw, mods, enabledFile)
+    local ok, data = pcall(json.decode, raw or "")
+    local v = ok and type(data) == "table" and type(data.values) == "table" and data.values or {}
+    local stock = enabledFile == true
+    for line in (mods or ""):gmatch("[^\r\n]+") do
+        if line:lower():match("^%s*splitscreenmod%s*:%s*1%f[%D]") then stock = true end
+    end
+    return {
+        enabled = v.split_input ~= "off", keyboard = v.split_input == "keyboard",
+        vertical = v.split_layout == "vertical", stock = stock,
+    }
+end
+
+function Split.new(ui, net, games, options)
+    local self = { options = options }
+    -- Never retain player controllers. CU5 replaces them (and sometimes
+    -- the guest LocalPlayer itself) between the menu and the map.
+    local saved, changing, countdown = nil, false, nil
+
+    function self.count()
+        local players = ui.localPlayers()
+        return players and #players or 0
+    end
+
+    function self.active()
+        return saved ~= nil or self.count() > 1
+    end
+
+    function self.onlineBlock()
+        if self.active() then return ONLINE end
+    end
+
+    function self.managed()
+        return saved and saved.owned == true or false
+    end
+
+    function self.starting()
+        countdown = os.clock()
+    end
+
+    local function restore()
+        if not saved then return end
+        local maps = StaticFindObject(MAPS)
+        if not ui.valid(maps) then return end
+        maps.bOffsetPlayerGamepadIds = saved.offset
+        maps.TwoPlayerSplitscreenLayout = saved.layout
+        maps.bUseSplitscreen = saved.split
+        saved = nil
+    end
+
+    -- Called from the existing main-menu watch. If the game itself signed
+    -- a guest out, release our settings once the menu is back, never in travel.
+    function self.sync(frontend)
+        if not frontend then countdown = nil
+        elseif saved and not changing and self.count() == 1 then restore() end
+    end
+
+    local function ready()
+        if not options.enabled then return "Split screen is off in MJOLNIRLobby settings." end
+        if options.stock then return STOCK end
+        local pc = ui.playerController()
+        if not ui.valid(pc) or pc:GetWorld():GetFName():ToString() ~= "Frontend" or not ui.startupReady() then
+            return "Finish signing in and return to the main menu first."
+        end
+        if countdown and os.clock() - countdown < 15 then return "Wait for the countdown to finish." end
+        if ui.shadersCompiling() then return "Wait for Loading Shaders to finish." end
+        if not net.isHost() then return "Leave the online fireteam before adding a local player." end
+    end
+
+    local function guest(players)
+        if not players or #players ~= 2 then return end
+        local first, second = players[1], players[2]
+        local host, pc = first.PlayerController, second.PlayerController
+        if not ui.valid(host) or not ui.valid(pc) or first.ControllerId ~= 0 or second.ControllerId ~= 1 then return end
+        local id, hostId, player = ui.addressOf(pc), ui.addressOf(host), ui.addressOf(second)
+        local owner = ui.addressOf(first)
+        if id and hostId and id ~= hostId and player and player ~= 0 and owner and owner ~= player
+            and pc:IsLocalController() and ui.addressOf(pc.Player) == player and ui.addressOf(host.Player) == owner then return pc end
+    end
+
+    local function partySize(pc)
+        local ok, size = pcall(function() return #pc:GetWorld().GameState.PlayerArray end)
+        if ok then return size end
+    end
+
+    function self.startError(mode)
+        local n = self.count()
+        if n > 2 then return "Only two local players can start a match. Remove the extra players first." end
+        if n == 2 or saved then
+            if mode.forge then return "Remove Player 2 before starting Forge." end
+            local pc = guest(ui.localPlayers())
+            if not pc or not ui.valid(pc.PlayerState) then return "Wait for both local players to reach the lobby." end
+            if not net.isHost() or partySize(pc) ~= 2 then
+                return "Split screen needs two local players and no online guests."
+            end
+        end
+    end
+
+    function self.guestState()
+        local pc = guest(ui.localPlayers())
+        if pc and ui.valid(pc.PlayerState) then return ui.addressOf(pc.PlayerState) end
+    end
+
+    local function configure(maps)
+        -- "Skip Assigning Gamepad to Player 1": true reserves player 1
+        -- for keyboard and mouse. With two pads, pad 1 must stay on ID 0.
+        maps.bUseSplitscreen = true
+        maps.bOffsetPlayerGamepadIds = options.keyboard
+        maps.TwoPlayerSplitscreenLayout = options.vertical and 1 or 0
+    end
+
+    local function change(add)
+        local why = ready()
+        if why then return false, why end
+        local players = ui.localPlayers()
+        if not players then return false, "Waiting for local players." end
+        local n = #players
+        local gameplay = StaticFindObject(GAMEPLAY)
+        if not ui.valid(gameplay) then return false, "Local players are unavailable in this build." end
+        if not add then
+            if not saved then return false, "MJOLNIR has no local guest to remove." end
+            local pc = guest(players)
+            if not pc or not saved.owned or ui.addressOf(players[1]) ~= saved.host then
+                return false, "Could not identify Player 2. No player was removed."
+            end
+            gameplay:RemovePlayer(pc, true)
+            if self.count() ~= 1 then return false, "Player 2 is still connected. Try again in the main menu." end
+            restore()
+            return true, "Player 2 left. The lobby is private."
+        end
+        if n > 1 or saved then return false, "There are already two local players." end
+        if n ~= 1 or players[1].ControllerId ~= 0 or not ui.addressOf(players[1]) then
+            return false, "Waiting for controller 1."
+        end
+        local host = players[1].PlayerController
+        if not ui.valid(host) or partySize(host) ~= 1 then
+            return false, "Start with an empty fireteam. Split screen is local only."
+        end
+        local maps = StaticFindObject(MAPS)
+        if not ui.valid(maps) then return false, "Split-screen settings are unavailable in this build." end
+        saved = { host = ui.addressOf(players[1]), split = maps.bUseSplitscreen,
+            offset = maps.bOffsetPlayerGamepadIds, layout = maps.TwoPlayerSplitscreenLayout }
+        configure(maps)
+        local created = gameplay:CreatePlayer(host, 1, true)
+        local pc = guest(ui.localPlayers())
+        if not (pc and ui.valid(created) and ui.addressOf(pc) == ui.addressOf(created)) then
+            return false, "Could not add Player 2. Check the controllers and try again at the main menu."
+        end
+        saved.owned = true
+        pcall(function()
+            local name = pc.PlayerState:GetPlayerName():ToString()
+            if name == "" or name:match("^%d+$") then
+                local label = host.PlayerState:GetPlayerName():ToString() == "Player 2" and "Guest 2" or "Player 2"
+                host:GetWorld().AuthorityGameMode:ChangeName(pc, label, true)
+            end
+        end)
+        return true, "Player 2 joined. Choose a map and game type in MULTIPLAYER."
+    end
+
+    function self.change(add)
+        if changing then return false, "Wait for the previous player change." end
+        changing = true
+        local ok, done, note = pcall(change, add)
+        changing = false
+        if saved and self.count() == 1 then
+            pcall(restore)
+        elseif saved and add and not saved.private then
+            -- Withdraw the listing and join code even if UE created a player
+            -- but returned an invalid controller. Leave the lobby private.
+            games.setPublic(false)
+            saved.private = true
+        end
+        if not ok then
+            ui.log("split screen: " .. tostring(done))
+            return false, "Could not change players. Return to the main menu and try again."
+        end
+        return done, note
+    end
+
+    function self.toggle(key)
+        local why = ready()
+        if why then return false, why end
+        if self.active() and not self.managed() then return false, "Another mod controls Player 2." end
+        local maps = saved and StaticFindObject(MAPS)
+        if saved and not ui.valid(maps) then return false, "Split-screen settings are unavailable in this build." end
+        options[key] = not options[key]
+        if maps then configure(maps) end
+        return true
+    end
+
+    return self
+end
+
+return Split
