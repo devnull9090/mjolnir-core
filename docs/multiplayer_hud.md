@@ -40,6 +40,18 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 The console opens on `~` only. `MJOLNIRConsoleEnabler` takes Tab out of
 `InputSettings.ConsoleKeys`, as Halo CE on PC had it.
 
+## Match shortcuts
+
+Hold **View** for scores, tap a direction, then release both buttons.
+Use Left for all chat, Right for team chat, Up for the Warfare map and
+Down for the mixer. When the map is open, Down zooms instead. In split
+screen both players can check scores. Player 1 controls the shared tools.
+
+![Hold View and tap the D-pad. The keyboard equivalents are Tab for scores, T or Home for all chat, Y for team chat, M for the Warfare map, N for zoom and /sounds in chat for the mixer.](images/controller-match.svg)
+
+See [Controller support and keyboard shortcuts](controller_support.md)
+for setup, text entry and a practice run in a private match.
+
 ## Slash commands
 
 `Scripts/commands.lua`. A chat line starting with `/` is a command: it is
