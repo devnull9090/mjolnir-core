@@ -104,6 +104,23 @@ arrow, then press **A** or **Enter** to change the value. Press **B** or
 On a player card, **B** closes the card even when the selected button
 says **Move**. Use the labeled button to change teams.
 
+### Follow a map download
+
+If the host picks a map you need, choose **Download Map** or **Update Map**.
+Once the transfer starts, select **Hide** with **A**, **Enter** or a click
+to return to the lobby. The download continues in the background.
+
+Your player row fills from left to right as the map downloads. The label
+shows the map code, percentage and estimated time left. If the file size
+is unknown, you'll see **Downloading** without a percentage. The estimate
+appears once the game can measure your speed. **Waiting** means progress
+has stopped updating. At 100%, give the game time to finish installing.
+You can still select the row to open the player card.
+
+![A player row filled almost two thirds of the way across, showing BGL downloading at 64% with 38 seconds left.](images/controller-download.jpg)
+
+*In-game example using simulated download progress.*
+
 ### Browse recordings
 
 Open [Multiplayer → Theater](theater_guide.md) and use **LB/RB** or

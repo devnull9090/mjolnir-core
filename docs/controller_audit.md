@@ -22,6 +22,11 @@ for reviewing the input changes before release.
 
 On Windows, `native/lobby/test-lua-channel.ps1` calls the production input exports with a stand-in UE4SS stack and simulated Windows devices. `native/forge/test-pack-bindings.ps1` runs the controller state machine. `native/theater/build.ps1` runs the replay core tests.
 
+`test_map_progress.lua` exercises the launcher progress file, size and
+speed changes, the roster fill and the fallback for older widgets.
+`test_lobby_postgame.lua` sends a guest's progress through the host to a
+second guest and checks that 100% still waits for installation.
+
 ### In-game checks on Steam CU5
 
 With a keyboard and mouse at 3840 × 2160, the lobby showed eight actions
@@ -38,6 +43,11 @@ Both screens kept the version information clear of the input hints. The
 Theater controls fit between the heading and film list with space on both
 sides. Escape from Theater returned to the lobby.
 
+Simulated progress on the live player button produced fills of 0, 606
+and 948 pixels at 0%, 64% and 100% in the 4K captures. At 64%, the player
+name and time estimate remained visible over the fill. Ending the test
+restored the host badge and removed the fill.
+
 These checks covered browsing and navigation. No film was played or
 shared in the game. The controller tests used simulated input.
 
@@ -48,6 +58,7 @@ and returning the film player to its previous setting.
 
 ### In-game verification still required
 
+- [ ] With a second PC, hide a live map download and compare the two roster rows. Open a player card during the transfer. Check that a stall clears the estimate and installation restores the usual badge.
 - [ ] On a physical controller, navigate from launch through setup, join by code, search and post-game without touching the mouse. Test the empty and full lists. Confirm that one tap moves one row and a hold repeats smoothly.
 - [ ] Switch between controller, keyboard and mouse on each screen. Check readable hints, focus outlines and the keyboard at 720p, 1080p, ultrawide and both split orientations.
 - [ ] Try both chat rules choices. Type, complete, cancel and send a private test message. Check that typing does not move, fire or operate the editor. Cancel a report without sending it.
