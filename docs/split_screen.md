@@ -1,10 +1,12 @@
 # Two-player split screen
 
-Play a private classic multiplayer match on one PC with MJOLNIRLobby and
-MJOLNIRHud. Use the normal MJOLNIR multiplayer installation with a supported
-map. This feature uses the game's own local players and controller routing.
-You do not need an extra UE4SS script, a second account or a second copy
-of the game.
+Play a private classic multiplayer match on one PC with two controllers
+or a keyboard, mouse and one controller. Choose a top-and-bottom or
+side-by-side layout for the two views.
+
+Use the MJOLNIR launcher to install a supported multiplayer map and update
+to **MJOLNIRLobby 0.48.0** and **MJOLNIRHud 0.34.0** or later. Both players
+use the same game installation and account. The controls are built in.
 
 ## Start a match
 
@@ -65,41 +67,3 @@ If a guest came from another mod, remove them using that mod or restart.
 - This feature covers classic multiplayer. Campaign co-op, Forge, Theater,
   three or four local players and a mix of local and online players are
   outside its scope.
-
-## Trying the local preview
-
-The development ZIP is an overlay for an existing CU5 MJOLNIR multiplayer
-installation. It contains the two mods' scripts and manifests. It relies on
-the native modules, maps and UI already installed by the launcher.
-
-1. Close the game and launcher. Find `ue4ss/Mods` under the game's binaries
-   folder. On Steam this is `Meteorite/Binaries/Win64/ue4ss/Mods`.
-2. Copy the entire `MJOLNIRLobby` and `MJOLNIRHud` folders to a backup
-   outside `Mods`. Keep your original files if you have local edits.
-3. Extract `MJOLNIR-split-screen-preview.zip` into `Mods`. Merge the folders
-   and replace the corresponding scripts and `mod.json` files. Keep the
-   existing native subfolders. Check for `MJOLNIRLobby/Scripts/splitscreen.lua`
-   and `MJOLNIRHud/Scripts/split_hud.lua`.
-4. Disable the stock workaround if you previously enabled it. Start MJOLNIR
-   and use **SPLIT SCREEN**.
-
-This local preview has no signed launcher release. An update or repair
-can replace it. To roll back, close the game and launcher, move both
-preview folders out of `Mods` and restore the two original folders.
-
-## Verification
-
-The implementation uses MJOLNIRLobby 0.48.0 and MJOLNIRHud 0.34.0.
-Run `lua tools/tests/test_splitscreen.lua` from the repository root for
-the setup flow, compatibility checks and cleanup. The multiplayer UI,
-player marker, lobby, player card and post-game tests cover the rest of
-the flow.
-
-The CU5 game checks covered two local seats, travel, independent views and
-respawns, opposing teams, objective markers, results, rematches, switching
-maps and returning to one player.
-
-The test PC had no physical gamepads. Before release, run both rows of the
-input table on hardware. Move, aim, fire, pause and open the scoreboard from
-each device. Confirm that gameplay input affects only the intended player.
-Repeat after a rematch, then remove Player 2 and verify single-player input.

@@ -1,9 +1,5 @@
 # The multiplayer menu (MJOLNIRLobby)
 
-Two people on one PC can start from **SPLIT SCREEN** on the main menu or
-**INVITE / SPLIT SCREEN** in a solo lobby. The [local play guide](split_screen.md)
-covers controller assignments, screen layouts, setup and the two-player limit.
-
 **Status:** 2026-10-01; updated 2026-10-24. MULTIPLAYER on the main menu
 opens MJOLNIR's own lobby, map select and game type screens ("Our own
 screens" below). The lobby and map selection were verified in game on CU4:
@@ -19,6 +15,10 @@ PUBLIC GAME, FIND GAMES and joins by connection string in mods-v0.11.0
 (PR #127), joins into a public match under way in mods-v0.12.0 (PR #130),
 and FIND GAMES as a server browser in mods-v0.13.0 (PR #132)
 ([multiplayer_servers.md](multiplayer_servers.md)).
+
+Two people on one PC can start from **SPLIT SCREEN** on the main menu or
+**INVITE / SPLIT SCREEN** in a solo lobby. The [local play guide](split_screen.md)
+covers controller assignments, screen layouts, setup and the two-player limit.
 
 Code: `mods/MJOLNIRLobby` (Lua) and `native/lobby` (its native half,
 `mjolnir_lobby.dll`).
