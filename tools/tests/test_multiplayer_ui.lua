@@ -111,6 +111,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             SetRenderOpacity = function(self, v) self.opacity = v end,
             SetRenderTranslation = function(self, v) self.translation = v end,
             SetRenderScale = function(self, v) self.scale = v end,
+            SetRenderTransformPivot = function(self, v) self.pivot = v end,
+            SetAnchorsInViewport = function(self, v) self.bounds = v end,
+            SetOwningPlayer = function(self, v) self.owner = v end,
+            GetOwningPlayer = function(self) return rawget(self, "owner") end,
             SetAnchors = function(self, v) self.anchors = v end,
             SetAlignment = function(self, v) self.alignment = v end,
             SetPosition = function(self, v) self.position = v end,
@@ -164,6 +168,15 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ServerExecRPC = function(_, msg) asked[#asked + 1] = msg end,
         PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.localSeat or 1 },
             GetPlayerName = function() return { ToString = function() return "Bravo" end } end } }
+    local locals = { { PlayerController = pc, ControllerId = 0 } }
+    if ui.split then
+        locals[2] = { ControllerId = 1, PlayerController = {
+            IsValid = function() return true end, IsLocalController = function() return true end,
+            IsInputKeyDown = function() return ui.guestHeld end,
+            PlayerState = { IsValid = function() return true end, GetAddress = function() return 1002 end,
+                BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = -1 } },
+        } }
+    end
     local env, bots
     -- The chat's key binds (Scripts/chat.lua), by key name.
     local binds = {}
@@ -194,6 +207,11 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         -- The HUD's own modules run in this environment too, as in the game.
         dofile = function(path)
             local module = assert(loadfile((path:gsub("\\", "/")), "t", env))()
+            if ui.split and path:match("roster%.lua$") then
+                module.new = function()
+                    return { read = function() return ui.roster end }
+                end
+            end
             if path:match("bots%.lua$") then bots = module end
             if path:match("ModSettings%.lua$") and ui.pve then
                 module.load = function(id, defaults)
@@ -258,7 +276,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             if class ~= "GameEngine" then return nil end
             return { IsValid = function() return true end,
                 GetOuter = function() return transient end,
-                GameViewport = { GameInstance = { LocalPlayers = { { PlayerController = pc } } } } }
+                GameViewport = { GameInstance = { LocalPlayers = locals } } }
         end,
         RegisterHook = function(path, fn) hooks[path] = fn end,
         RegisterConsoleCommandHandler = function(name, fn) hooks[name] = fn end,
@@ -266,6 +284,12 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            if ui.split and path:find("Default__GameMapsSettings", 1, true) then
+                return { IsValid = function() return true end, bUseSplitscreen = true, TwoPlayerSplitscreenLayout = ui.layout }
+            end
+            if ui.split and path:find("Default__WidgetLayoutLibrary", 1, true) then
+                return { GetViewportSize = function() return { X = 1920, Y = 1080 } end, GetViewportScale = function() return 0.5 end }
+            end
             if path == "/Script/BlamSynchronization.BlamObjectSynchronizationComponent" then return { sync = true } end
             if path:find("Default__BP_Cradle_MainNumber_TextStyle_C", 1, true) then
                 if not ui.ink then return nil end
@@ -364,12 +388,14 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
     scheduled()
     -- The feed and the board by their class: other parts of the HUD make
     -- widgets too, in an order that depends on the tick.
-    local function made(name)
+    if ui.split then poll(1.1) end
+    local function made(name, owner)
         for _, w in ipairs(widgets) do
-            if tostring(rawget(w, "classPath") or ""):find(name, 1, true) then return w end
+            if tostring(rawget(w, "classPath") or ""):find(name, 1, true) and (not owner or rawget(w, "owner") == owner) then return w end
         end
     end
     return { board = made("WBP_MJOLNIRScoreboard"), feed = made("WBP_MJOLNIRKillFeed"), teams = teams, incident = incident, poll = poll, burst = burst,
+        guest = ui.split and made("WBP_MJOLNIRKillFeed", locals[2].PlayerController),
         -- Time passes without a poll (the per-frame animation's view).
         wait = function(seconds) time = time + seconds end,
         hold = function(v) held = v; poll() end,
@@ -385,6 +411,58 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             return nil
         end }
 end
+
+-- CU5 gives Player 2 an invalid PlayerState index. The simulation's seat
+-- may have a different number than the controller. Never claim a remote
+-- player who happens to have the same user ID.
+for layout = 0, 1 do
+    local ui = { split = true, layout = layout, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0 }
+    local h = runHUD("slayer", false, nil, nil, nil, ui)
+    local a, b = h.feed, assert(h.guest)
+    eq(a.bounds.Minimum.X, 0); eq(a.bounds.Minimum.Y, 0)
+    eq(b.bounds.Maximum.X, 1); eq(b.bounds.Maximum.Y, 1)
+    eq(a.bounds.Maximum.X, layout == 1 and 0.5 or 1); eq(a.bounds.Maximum.Y, layout == 1 and 1 or 0.5)
+    eq(b.bounds.Minimum.X, layout == 1 and 0.5 or 0); eq(b.bounds.Minimum.Y, layout == 1 and 0 or 0.5)
+    ui.roster = { seats = { [3] = { here = false, user = 1 }, [0] = { here = true, user = 0 } } }
+    h.poll()
+    eq(h.board.PlayerCount.text, "1 PLAYER")
+    ui.roster.seats[5] = { here = true, user = 1 }
+    h.poll()
+    eq(h.board.PlayerCount.text, "2 PLAYERS")
+    eq(a.Design.width, layout == 1 and 2560 or 5120); eq(b.Design.height, layout == 1 and 2880 or 1440)
+    eq(a.ScoreLeftLabel.text, "P1"); eq(b.ScoreLeftLabel.text, "P2")
+    h.hold(false)
+    eq(a.MatchScore.visibility, 3); eq(b.MatchScore.visibility, 3)
+    h.burst({ { "multikill_x2", 5, 0, 0 }, { "Kill", 5, 0, 0 }, { "death", 5, 0, 0 } })
+    eq(a.ScoreLeftValue.text, "0"); eq(a.ScoreRightValue.text, "1")
+    eq(b.ScoreLeftValue.text, "1"); eq(b.ScoreRightValue.text, "0")
+    eq(b.CalloutTitle.text, "DOUBLE KILL"); eq(rawget(a.CalloutTitle, "text"), nil)
+    local foundKill = false
+    for i = 0, 3 do
+        if a["FeedTail" .. i].text == "Bravo" then
+            foundKill = true
+            eq(a["FeedLead" .. i].tint.SpecifiedColor.B, 1)
+            eq(a["FeedTail" .. i].tint.SpecifiedColor.B, 0.35)
+            eq(b["FeedLead" .. i].tint.SpecifiedColor.B, 0.35)
+            eq(b["FeedTail" .. i].tint.SpecifiedColor.B, 1)
+        end
+    end
+    assert(foundKill, "each local feed displays the kill from that player's perspective")
+    eq(a.RespawnBox.visibility, 3); eq(b.RespawnBox.visibility, 1)
+    h.incident("respawn_final_tick", 0, -1, 0)
+    h.burst({ { "death", -1, 5, 0 }, { "respawn_tick", 5, -1, 0 } })
+    eq(a.RespawnBox.visibility, 1); eq(b.RespawnBox.visibility, 3)
+    eq(b.Respawn.text, "3")
+    h.incident("player_spawn", 5, -1, 0)
+    eq(b.RespawnBox.visibility, 1)
+    ui.guestHeld = true
+    h.poll()
+    eq(h.board.visibility, 3); eq(a.MatchScore.visibility, 1); eq(b.MatchScore.visibility, 1)
+    eq(h.board.Name0.text, "Player 2"); eq(h.board.Marker0.text, "P2")
+    h.incident("round_over", -1, -1, 0)
+    assert(h.written():find("\tP2\n", 1, true)); assert(h.written():find("\tP1\n", 1, true))
+end
+print("Multiplayer UI: split-screen geometry, seats, scoring, medals, respawns and standings")
 
 -- Timed objectives display simulation totals, ignoring duplicate/older snapshots.
 for mode, event in pairs({ oddball = "ball_taken", koth = "hill_controlled", crazy_king = "hill_controlled",
@@ -723,6 +801,18 @@ do
     eq(tag.PlayerNameValue.text, "FireTeam ツ")
     team.poll()
     eq(tag.visibility, 4, "still a teammate on the next tag sweep")
+    -- The native co-op HUD can draw a tag for the host on the guest's
+    -- side with the host as the widget owner. Opponents stay hidden.
+    tag.PlayerNameValue.text = "Bravo"
+    local duel = runHUD("ctf", false, nil, nil, nil, {
+        split = true, layout = 1, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0, tags = { tag },
+        roster = { seats = { [0] = { user = 0, here = true }, [1] = { user = 1, here = true } } },
+    })
+    duel.teams[0], duel.teams[1] = "Red", "Blue"
+    duel.incident("player_spawn", 0, -1, 0)
+    duel.incident("player_spawn", 1, -1, 0)
+    duel.poll(1.1)
+    eq(tag.visibility, 1, "P2 never sees an opposing P1 through walls")
 end
 local joins = runHUD("slayer", false, nil, nil, "Charlie\t0000-c\tCharlie Hub\t0\n")
 joins.incident("player_joined", 2, -1, 0); joins.poll()

@@ -96,7 +96,7 @@ function Board.totals(match)
     return totals
 end
 
-function Board.summary(match, localPlayer)
+function Board.summary(match, localPlayer, opponent)
     local mine = match.players[localPlayer]
     if match.mode.teams then
         local totals = Board.totals(match)
@@ -108,8 +108,10 @@ function Board.summary(match, localPlayer)
     -- The board sorts ties for display, but a shared lead belongs to no
     -- single portrait. A suicide can leave even the highest score negative.
     local best, leader
+    local duel = opponent ~= nil and match.players[opponent] and not match.players[opponent].left
     for _, player in pairs(match.players) do
         if not player.left then
+            if player.index ~= localPlayer and player.index ~= opponent then duel = false end
             local score = Board.score(player, match.mode)
             if best == nil or score > best then
                 best, leader = score, player.index
@@ -117,6 +119,13 @@ function Board.summary(match, localPlayer)
                 leader = nil
             end
         end
+    end
+    -- In a local duel a leader bar can show the same player's score
+    -- twice. Both players need to see the other score, even in a tie.
+    if duel and mine then
+        local guest = match.second and match.second.index == localPlayer
+        return { left = Board.score(mine, match.mode), right = Board.score(match.players[opponent], match.mode),
+            leftLabel = guest and "P2" or "P1", rightLabel = guest and "P1" or "P2" }
     end
     return { left = mine and Board.score(mine, match.mode) or 0, right = best or 0,
         leaderIndex = best ~= 0 and leader or nil,
@@ -270,10 +279,11 @@ function Board.results(match, localPlayer, endedAt, matchId)
     for _, row in ipairs(Board.rows(match.players, match.mode, Board.totals(match))) do
         local p = row.player
         if p then
+            local seat = match.second and (p.index == localPlayer and "P1" or p.index == match.second.index and "P2")
             lines[#lines + 1] = table.concat({ "player", field(p.name or ("Player " .. tostring(p.index + 1))),
                 field(Board.score(p, match.mode)), field(p.kills), field(p.deaths),
                 field(match.mode.teams and Board.team(p.team) or "-"), p.index == localPlayer and "1" or "0",
-                field(p.userId or "-"), field(p.display or "-"), field(p.reports or 0) }, "\t")
+                field(p.userId or "-"), field(p.display or "-"), field(p.reports or 0), seat or nil }, "\t")
             local medals = Board.medals(p)
             if #medals > 0 then
                 local parts = { "medals" }

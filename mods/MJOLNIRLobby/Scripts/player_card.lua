@@ -345,7 +345,7 @@ function M.new(deps)
         for key, member in pairs(slots) do
             local group, idx = key:match("^([^:]+):(%d+)$")
             if group and idx then
-                local badge = member.isHost and "HOST" or (member.isLocal and "YOU" or "")
+                local badge = member.guest and "P2" or member.isHost and "HOST" or (member.isLocal and "YOU" or "")
                 setText(s[group .. "PlayerBadge" .. idx], badge)
             end
         end
@@ -353,6 +353,8 @@ function M.new(deps)
 
     function self.open(player)
         if not (lobbyAlive() and type(player) == "table") then return false end
+        -- A local guest has no hub profile or remote moderation actions.
+        if player.guest then return false end
         report = nil
         drawReport()
         active = { player = player, banArmed = false, status = nil, loading = false, stats = nil }

@@ -1,6 +1,6 @@
 {
-  "version": "0.47.0",
-  "summary": "Set up custom games, choose maps and rules, download missing maps and share match stats on Discord. Solo play and joining another PC work on CU5.",
+  "version": "0.48.0",
+  "summary": "Host custom games, play two-player split screen, choose maps and rules, download missing maps and share match stats on Discord.",
   "category": "multiplayer",
   "settings": [
     {
@@ -10,6 +10,31 @@
       "description": "Go from launch straight to the main menu without pressing a key at PRESS ENTER TO START. Sign-in prompts and errors still show.",
       "section": "Startup",
       "default": true
+    },
+    {
+      "key": "split_input",
+      "type": "select",
+      "section": "Split screen",
+      "label": "Local controls",
+      "description": "Choose the default controls for two players on this PC. Select SPLIT SCREEN in the main menu to add Player 2. Off hides the menu and disables the shortcuts.",
+      "default": "controllers",
+      "options": [
+        { "value": "controllers", "label": "Two controllers" },
+        { "value": "keyboard", "label": "Keyboard and mouse + one controller" },
+        { "value": "off", "label": "Off" }
+      ]
+    },
+    {
+      "key": "split_layout",
+      "type": "select",
+      "section": "Split screen",
+      "label": "Default layout",
+      "description": "Player 1 uses the top or left view. You can change this in SPLIT SCREEN before a match.",
+      "default": "horizontal",
+      "options": [
+        { "value": "horizontal", "label": "Top and bottom" },
+        { "value": "vertical", "label": "Side by side" }
+      ]
     }
   ]
 }

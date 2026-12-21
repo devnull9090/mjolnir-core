@@ -767,6 +767,10 @@ end
 --- Once a second: keep the registration in step with the host's choice.
 local function tick()
     local want = wanted()
+    if want and Games.localOnly and Games.localOnly() then
+        Games.setPublic(false)
+        return
+    end
     if not want then
         if Host.id then unlist("private") end
         return
@@ -791,7 +795,10 @@ local function tick()
 end
 
 function Games.isPublic() return Host.public end
-function Games.status() return Host.status end
+function Games.status()
+    if Games.localOnly and Games.localOnly() then return "LOCAL ONLY: two players on this PC" end
+    return Host.status
+end
 
 --- Whether the game has an online lobby now (asked afresh). RETURN TO
 --- LOBBY leaves a match without one the way SAVE AND EXIT does, which makes
@@ -881,6 +888,7 @@ end
 ---          (being made), "none" (a private host has not asked), or "failed"
 ---          (`why` says why)
 function Games.share()
+    if Games.localOnly and Games.localOnly() then return {} end
     if not Net.isHost() then
         -- A guest of a public game shares it too: the code its host sends
         -- with the public session, once the hub's list confirms the game.
@@ -1016,6 +1024,9 @@ function Games.join(lobby, done)
         finish(ok, why)
     end
     hub("GET", "/lobbies/" .. lobby.id .. "/join", nil, function(status, data)
+        -- Player 2 can join locally while the hub is answering.
+        local why = gated()
+        if why then return done(false, why) end
         if status ~= 200 or not (data and data.connection_string) then
             done(false, explain(status, data))
             return

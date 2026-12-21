@@ -6,6 +6,13 @@ game, and the host starts it. Nobody leaves the fireteam. The
 [CU5 review](cu5_multiplayer_ui.md) covers the native report and the
 remaining live checks.
 
+In [two-player split screen](split_screen.md) the results label each player
+**P1** or **P2**. Each podium card shows that player's medals. The row below
+combines both players' medals by type and shows a total for each player.
+The first choice is a rematch. Choose another map to change it, then select
+**START NOW** when both players are ready, or **LOBBY** to edit the settings.
+There is no vote or automatic countdown in local play.
+
 ## What the game does on its own, and why we don't use it
 
 - A Megalo variant's `EndRound` (action 21) with rounds left raises

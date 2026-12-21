@@ -116,6 +116,29 @@ rebuild(); SquadPanel.refresh(16); list:build()
 eq(list:names(), "host:" .. PLAYER .. ", venus:" .. PLAYER .. ", INVITE:" .. BLANK .. ", INVITE:" .. BLANK)
 eq(header.text, "Fireteam 2/16")
 
+-- The solo setup screen hides the online invite list. Back restores the
+-- previous visibility even if setup was reopened before the next poll.
+local setup = object({ active = true })
+function setup:IsActivated() return self.active end
+function widget:GetVisibility() return self.visibility end
+function widget:SetVisibility(v) self.visibility = v end
+widget.visibility = 4
+SquadPanel.hideInvites(setup)
+SquadPanel.refresh(16)
+eq(widget.visibility, 1)
+SquadPanel.hideInvites(setup)
+setup.active = false
+SquadPanel.refresh(16)
+eq(widget.visibility, 4)
+
+-- Local multiplayer fills the party at two, including when the game
+-- rebuilds all four native rows. Opening up again restores the invite.
+SquadPanel.refresh(2); list:build()
+eq(list:names(), "host:" .. PLAYER .. ", venus:" .. PLAYER)
+eq(header.text, "Fireteam 2/2")
+SquadPanel.refresh(16); list:build()
+eq(#list.items, 3); eq(list.items[3].built, BLANK)
+
 -- Four players: the slots are full, so one INVITE + is added.
 player("g1"); player("g2")
 rebuild(); SquadPanel.refresh(16); list:build()
