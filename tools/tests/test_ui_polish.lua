@@ -459,4 +459,26 @@ local before = #escCues
 clock2 = clock2 + 30
 check(e.onEscapeKey() == false and #escCues == before, "Escape after BACK closed the screen plays nothing")
 
+-- An inline dialog uses the same binding without consuming the parent cue.
+local boundEscape, nested = nil, true
+local inline = Polish.new({
+    clock = function() return clock2 end,
+    noFrameHook = true,
+    registerKeyBind = function(_, _, cb) boundEscape = cb end,
+    escape = function() return nested end,
+    loadAsset = function() return nil end,
+    playSound = function(cue) escCues[#escCues + 1] = cue return true end,
+})
+left.bIsActive = true
+inline.adopt(left, LOBBY_PATH)
+before = #escCues
+boundEscape()
+check(#escCues == before, "panel waits for validated dismissal before playing a cue")
+inline.onEvent(left, "pcard_dismiss", "lobby")
+check(#escCues == before + 1 and escCues[#escCues] == "Back", "one card dismissal cue")
+nested = false
+clock2 = clock2 + 1
+boundEscape()
+check(#escCues == before + 2 and escCues[#escCues] == "Back", "parent Escape remains armed")
+
 print(string.format("UI polish: %d checks passed", checks))

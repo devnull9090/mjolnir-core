@@ -159,9 +159,9 @@ end
 function Nav.new(ui, pages, input, keyboard, controls)
     local self, tracked = {}, {}
     local state, pumping, layout, transition
-    local enter, lastClick
+    local enter, escapeAt, lastClick
     local function reset()
-        enter = nil
+        enter, escapeAt = nil, nil
         input:reset()
     end
 
@@ -178,6 +178,16 @@ function Nav.new(ui, pages, input, keyboard, controls)
             end
         end)
     end
+
+    -- CommonUI owns ordinary Back. Only the inline panel that disabled
+    -- it can claim a short Escape. Never touch a widget in the key callback.
+    -- A page change, popup or loss of foreground clears the pending tap.
+    function self.escape()
+        if not state or not (state.modal or state.edit) then return false end
+        if input.slot ~= nil and not input:down("b") then escapeAt = os.clock() end
+        return true
+    end
+
     local function backHandler()
         -- CommonUI's default Back pops the entire screen. An inline
         -- report, player card or keyboard needs to go away first.
@@ -274,9 +284,9 @@ function Nav.new(ui, pages, input, keyboard, controls)
         focus((useKeyboard and byName(edit.name)) or byName(edit.returnTo) or neighbor(ui, state.entries, nil, 1))
     end
 
-    local function typeText()
+    local function typeText(back)
         local edit = state.edit
-        if input:pressed("b") then return finishEdit(true) end
+        if back then return finishEdit(true) end
         -- Hand a draft back to the normal text box on mouse focus,
         -- physical Enter or disconnect. Never submit it in the handoff.
         if input.slot == -1 or (input:pressed("a") and not input:padDown("a"))
@@ -339,7 +349,7 @@ function Nav.new(ui, pages, input, keyboard, controls)
     function self.event(screen, event)
         if not state or ui.addressOf(screen) ~= state.id then return true end
         if event:find("hover", 1, true) or event == "search" then return true end
-        input.accept, enter, lastClick = nil, nil, os.clock()
+        input.accept, enter, escapeAt, lastClick = nil, nil, nil, os.clock()
         if state.edit then return false end
         if state.page == "card" and not event:match("^pcard_") then return false end
         if state.page == "report" and not (event:match("^report_") or event:match("^reason:")) then return false end
@@ -393,9 +403,10 @@ function Nav.new(ui, pages, input, keyboard, controls)
         end
         local s = top
         local route = ui.split.managed() and (ui.split.options.keyboard and 2 or 1) or 0
-        if not input:poll(now, route) then enter = nil; return 80 end
+        if not input:poll(now, route) then enter, escapeAt = nil, nil; return 80 end
         local tap = enter
-        enter = nil
+        local back = input:pressed("b") or (escapeAt and not input.changed and not input:down("b") and now - escapeAt < .2)
+        enter, escapeAt = nil, nil
         if input.changed or input:down("a") or input:down("b") or input.move then tap = nil end
         if state.previousBack ~= nil then backHandler() end
         if not state.page or now >= state.readDevice then
@@ -406,14 +417,14 @@ function Nav.new(ui, pages, input, keyboard, controls)
                 if state.page then hints(ui, s, state.page, pad) end
             end
         end
-        if state.edit then typeText(); return 30 end
+        if state.edit then typeText(back); return 30 end
         local page = state.kind
         if page == "lobby" or page == "postgame" then
             if shown(ui, s, "Report") then page = "report"
             elseif page == "lobby" and shown(ui, s, "PlayerCard") then page = "card" end
         end
         if state.page ~= page then choosePage(page); return 30 end
-        if state.modal and input:pressed("b") then
+        if state.modal and back then
             s:MJ_Event(page == "card" and "pcard_dismiss" or "report_cancel")
             return 30
         end
