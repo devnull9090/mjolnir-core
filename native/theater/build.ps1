@@ -28,7 +28,8 @@ $target = Join-Path $repo "target"
 cargo build --locked --release -p mjolnir-film --features native --manifest-path "$repo\Cargo.toml" --target-dir "$target"
 if ($LASTEXITCODE -ne 0) { throw "mjolnir-film build failed" }
 $film = Join-Path $target "release\mjolnir_film.lib"
-$compileDll = "cl /nologo /std:c11 /O2 /W4 /WX /MD /LD `"$src`" /Fo`"$objDir\\`" /Fe:`"$dll`" `"$film`" winhttp.lib bcrypt.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib /link /NOLOGO /Brepro /IMPLIB:`"$objDir\mjolnir_theater.lib`""
+# Rust std uses WaitOnAddress and WakeByAddress* on newer MSVC toolchains.
+$compileDll = "cl /nologo /std:c11 /O2 /W4 /WX /MD /LD `"$src`" /Fo`"$objDir\\`" /Fe:`"$dll`" `"$film`" winhttp.lib bcrypt.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib synchronization.lib /link /NOLOGO /Brepro /IMPLIB:`"$objDir\mjolnir_theater.lib`""
 $compileTest = "cl /nologo /std:c11 /O2 /W4 /WX /MD `"$testSrc`" /Fo`"$objDir\\`" /Fe:`"$testExe`" /link /NOLOGO"
 
 if (-not $VcVars -and (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
