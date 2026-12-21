@@ -198,8 +198,20 @@ exe's; the Xbox app's CU4 exe has its own set (PR #179,
 - **The host picks a map a client lacks:**
   - The client's lobby offers the download once; after that, the lobby's
     START button reads **DOWNLOAD MAP**.
-  - The client reports `mapstate <code> prompt|download <pct>|ready|declined|error`
-    to the host.
+  - The client reports `mapstate <code> <stage> [percent] [seconds]` to the
+    host. Stages are `prompt`, `start`, `download`, `installing`, `ready`,
+    `declined` and `error`. Only `download` carries progress. The host
+    relays the active rows in the optional eighth field of `lobby`, keyed
+    by escaped PlayerState names. Earlier clients can omit the estimate,
+    and earlier hosts can omit the entire field.
+  - **Hide** leaves the install running. The local row reads
+    `MapLive.current()` even when the dialog is closed. The bar uses the
+    launcher's byte total or the matching release's listed size. A smoothed
+    transfer rate produces an estimate after two seconds. Five seconds
+    without progress clears the estimate. The host marks this in the
+    snapshot with a zero in the seconds field. Silent remote rows revert
+    to their usual badges after 20 seconds. Filling the bar never grants
+    readiness. The launcher and game must still verify and load the map.
   - While someone is deciding or downloading, the host's lobby footer says
     so. A first START warns; a second START within ten seconds starts
     without them.

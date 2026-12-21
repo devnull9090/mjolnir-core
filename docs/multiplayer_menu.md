@@ -127,9 +127,13 @@ hides the main menu beneath, and Back (Escape, B) pops them
   `find-games`, `post-game` or `map-download` (`Pick.openSite`; UE4SS.log
   records the link). The emblem's button is cooked HitTestInvisible and made
   clickable by `pushScreen`, so with an older MJOLNIRLobby it only shows.
-  A fireteam client without the host's map, or with another release of it,
+- **Map downloads and player rows**. A fireteam client without the host's map, or with another release of it,
   sees START GAME as DOWNLOAD MAP or UPDATE MAP (since mods-v0.20.0;
   [live_map_install.md](live_map_install.md)).
+  Choose **Hide** during a download to return to Multiplayer. The entire
+  player row fills as bytes arrive. The percentage needs a known file
+  size, and the time left needs a recent speed sample. Select the row as
+  usual to open the player's profile.
   - Team modes (CTF, Team Slayer and the other team game types) show
     separate Red/Blue roster sections, and the match starts on those teams
     (#516, MJOLNIRLobby 0.38.9). The host keeps the list: a newcomer joins
