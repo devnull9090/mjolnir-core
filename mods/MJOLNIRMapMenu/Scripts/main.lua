@@ -30,7 +30,7 @@
 --                               add a custom entry to the TEST MAPS page
 --   mjolnir_menu_list           list the entries currently in both pages
 
-local AUTO_REVEAL = true  -- reveal the debug panel automatically at the frontend
+local AUTO_REVEAL = true  -- legacy frontend without the MJOLNIR panel
 
 local CAMPAIGN_ASSETS = {
     first = "/Game/Blueprints/Campaign/DA_FirstPlayableCampaign.DA_FirstPlayableCampaign",
@@ -79,13 +79,13 @@ local function revealDebugPanel()
     return true
 end
 
-local function openMapSelect()
-    local menu = firstValid(FindAllOf("WBP_MainMenu_C"))
+local function openMapSelect(active)
+    local menu = active or firstValid(FindAllOf("WBP_MainMenu_C"))
     if not menu then
         log("no main menu on screen")
         return
     end
-    revealDebugPanel()
+    if not active then revealDebugPanel() end
     local ok, err = pcall(function()
         menu:BndEvt__WBP_MainMenu_DebugMenuButton_K2Node_ComponentBoundEvent_1_CommonButtonBaseClicked__DelegateSignature(
             menu.DebugMenuButton)
@@ -195,6 +195,42 @@ local function listEntries()
     end
 end
 
+-- The corner is optional and lives in a different UE4SS Lua state.
+-- Consume a plain action ID here. Only a real click costs a widget lookup.
+local function registerMenu()
+    local file = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("/", "\\")
+    local mods = file:match("^(.*)\\[^\\]+\\Scripts\\[^\\]+$")
+    if not mods then return end
+    local ok, api = pcall(dofile, mods .. "\\MJOLNIRLobby\\Scripts\\menu_api.lua")
+    local id = "MJOLNIRMapMenu.select"
+    if not ok or type(api) ~= "table" or not api.register(id, "MAP SELECT", "solo") then return end
+    local function requested()
+        local engine = FindFirstOf("GameEngine")
+        if not engine or not engine:IsValid() or #engine.GameViewport.GameInstance.LocalPlayers ~= 1 then return end
+        for _, menu in ipairs(FindAllOf("WBP_MainMenu_C") or {}) do
+            if menu:IsValid() and not menu:GetFName():ToString():find("^Default__")
+                and menu:IsActivated() and menu:IsVisible() then
+                local layout = menu:GetOuter():GetOuter()
+                local popup = layout.PopupsStack:GetActiveWidget()
+                if (not popup or not popup:IsValid())
+                    and layout.ContentStack:GetActiveWidget():GetAddress() == menu:GetAddress() then
+                    openMapSelect(menu)
+                end
+                return
+            end
+        end
+    end
+    local function poll()
+        if api.take(id) then
+            local opened, err = pcall(requested)
+            if not opened then log("Map Select: %s", tostring(err)) end
+        end
+        ExecuteInGameThreadWithDelay(api.visible() and 120 or 1000, poll)
+    end
+    poll()
+    return api
+end
+
 local function initialize()
     RegisterConsoleCommandHandler("mjolnir_menu_debug", function()
         revealDebugPanel()
@@ -215,15 +251,21 @@ local function initialize()
         return true
     end)
 
+    local api = registerMenu()
     if AUTO_REVEAL then
         -- The frontend menu is built a moment after the map finishes loading.
         -- ClientRestart also comes with every respawn in a match, where the
         -- menu lookup (a walk of every object, ~20 ms on a converted map)
         -- would only find nothing: the frontend's world alone looks.
         RegisterHook("/Script/Engine.PlayerController:ClientRestart", function(self)
-            local okW, world = pcall(function() return self:get():GetWorld():GetFName():ToString() end)
-            if okW and world ~= "Frontend" then return end
+            local okW, host = pcall(function()
+                local pc = self:get()
+                return pc:GetWorld():GetFName():ToString() == "Frontend"
+                    and pc:IsLocalController() and pc.Player.ControllerId == 0
+            end)
+            if not okW or not host then return end
             ExecuteInGameThreadWithDelay(3000, function()
+                if api and api.available() then return end
                 if FindAllOf("WBP_MainMenu_C") then revealDebugPanel() end
             end)
         end)

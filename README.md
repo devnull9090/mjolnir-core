@@ -110,9 +110,13 @@ A map pack from the hub plays through four of these: MJOLNIRCore, MJOLNIRLevelLo
 and MJOLNIRHud, which the launcher installs with it.
 
 ### MJOLNIRLobby
-Choose [**SPLIT SCREEN**](docs/split_screen.md) on the main menu for a private two-player match
-on one PC. Pick two controllers or a keyboard and mouse plus one controller, choose a layout,
-then select **ADD PLAYER 2**. The lobby opens so you can choose a map and game type.
+The [MJOLNIR panel](docs/mod_menu.md) at the bottom right of the main menu holds
+mod actions and settings. Click it, press **Ctrl+M**, or press **Right** from
+**Firefight** or **Multiplayer** on a controller. Choose [**Split Screen**](docs/split_screen.md),
+pick your controls and layout, and select **Add Player 2**. With **2/2** showing,
+choose **Multiplayer** for a classic match or **Firefight → Create Match → Settings →
+Serverless** for [local Firefight](docs/split_screen.md#play-local-firefight).
+The panel requires Lobby 0.49.0. See the guide for the Code Mods 0.75.0 and 0.76.0 steps.
 
 Adds MULTIPLAYER to the main menu, on MJOLNIR's own cooked screens (the game's own widgets are the
 fallback when the UI container is missing). HOST GAME picks a classic map, a game type and its
@@ -215,8 +219,9 @@ also written to a `ue4ss/MJOLNIR_*.txt` file.
 | `mjolnir_dump_state` | Snapshot live variant and Blam network component properties |
 
 ### MJOLNIRMapMenu
-Reveals the game's shipped debug map menu (Test options, DEBUG LEVEL SELECT) and adds custom
-worlds to its TEST MAPS page. `mjolnir_menu_debug` shows the panel, `mjolnir_menu_open` opens MAP
+Adds **Map Select** to the [MJOLNIR panel](docs/mod_menu.md) for one local player.
+It opens the game's debug map selector and adds custom worlds to its TEST MAPS page.
+`mjolnir_menu_debug` shows the Test options panel, `mjolnir_menu_open` opens MAP
 SELECT directly, `mjolnir_menu_add <scenario> [label]` adds an entry, and `mjolnir_menu_list`
 lists both pages.
 

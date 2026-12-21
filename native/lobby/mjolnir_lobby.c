@@ -22,6 +22,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <xinput.h>
+#pragma comment(lib, "xinput.lib")
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -34,6 +36,7 @@
 #include <io.h>
 #include <fcntl.h>
 #include "jip_core.h"
+#include "teams_core.h"
 
 typedef void *(__fastcall *fname_ctor_t)(void *self, const wchar_t *name, int find_type, void *unused);
 typedef void *(__fastcall *fweak_ctor_t)(void *self, const void *object);
@@ -4757,15 +4760,17 @@ static int inject_needed(void) {
    loads. */
 static int lobby_team_game(unsigned char *session) {
     if (!dir[0]) find_dir();
+    int lobby = -1;
     FILE *f = open_request("team_game.txt");
     if (f) {
         int c = fgetc(f);
         fclose(f);
-        if (c == '1') return 1;
-        if (c == '0') return 0;
+        if (c == '1' || c == '0') lobby = c - '0';
     }
     size_t gv_p = sim_session_gv_present_off(), gv_d = sim_session_gv_data_off(), gv_t = sim_session_gv_teams_off();
-    return session && session[gv_p] && (session[gv_d + gv_t] & 1);
+    if (!session || !session[gv_p]) return lobby == 1;
+    int engine = session[gv_d] | (session[gv_d + 1] << 8);
+    return teams_competitive(engine, lobby, session[gv_d + gv_t]);
 }
 
 /* A team game's two teams: red (0) or blue (1), whichever has fewer of the
@@ -5067,8 +5072,6 @@ static const char *hook_player_new_install(void) {
    matches (the next match's session took the new team), and a player kicked
    and joining again in progress (the smaller team, on both PCs, once the
    host's list followed its game). */
-#include "teams_core.h"
-
 static const unsigned char PROPS_REG[] = {0xC7, 0x80, 0x54, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0xC7, 0x80,
                                           0x58, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0x00,
                                           0x00, 0x00, 0x00, 0x48, 0x89, 0x88, 0x60, 0x07, 0x00, 0x00};
@@ -5222,7 +5225,7 @@ static void __fastcall teams_balance(unsigned char *entries, unsigned char *sess
             static DWORD last;
             if (GetTickCount() - last > 10000) {
                 last = GetTickCount();
-                fireteam_log("teams: players list published, teams off (variant present %d, flags %02x)",
+                fireteam_log("teams: players list published, balancing off (variant present %d, flags %02x)",
                              session[gv_p], session[gv_d + gv_t]);
             }
             return;
@@ -8504,6 +8507,64 @@ __declspec(dllexport) int mjolnir_team_want(void *L) {
     lc_end(&f);
     return 1;
 }
+
+/* Implemented by the lobby build of the local gameplay input reader. */
+const char *split_pad_enable(int on);
+
+/* Lua: mjolnir_split_pad(true) renews keyboard + controller routing for a
+   managed pair. A lone pad already in Windows' second slot needs no move. */
+__declspec(dllexport) int mjolnir_split_pad(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int on = lc_take_bool(&f, 1);
+    const char *why = NULL;
+    if (on && (!is_cu5_exe() || !is_cu5_sim())) {
+        why = "unsupported game build";
+        on = 0;
+    }
+    if (on) {
+        XINPUT_CAPABILITIES caps;
+        if (XInputGetCapabilities(0, 0, &caps) == ERROR_DEVICE_NOT_CONNECTED &&
+            XInputGetCapabilities(1, 0, &caps) == ERROR_SUCCESS) on = 0;
+    }
+    const char *error = split_pad_enable(on);
+    if (!why) why = error;
+    lc_push_bool(&f, !why);
+    if (why) lc_push_text(&f, why);
+    lc_end(&f);
+    return why ? 2 : 1;
+}
+
+/* Only while a menu we own has focus. CU5 consumes Accept on plain lobby
+   buttons and has no Back action on the main screen. CommonUI continues
+   to handle navigation and activation of the corner's CommonButtons. */
+static int menu_key(void *L, int back) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int keyboard = lc_take_bool(&f, 1);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (pid != GetCurrentProcessId()) {
+        lc_end(&f);
+        return 0;
+    }
+    int down = (GetKeyState(back ? VK_ESCAPE : VK_RETURN) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000);
+    if (!keyboard) {
+        XINPUT_STATE pad;
+        if (XInputGetState(0, &pad) == ERROR_SUCCESS) {
+            down = down || (pad.Gamepad.wButtons & (back ? XINPUT_GAMEPAD_B : XINPUT_GAMEPAD_A));
+        } else if (!back) {
+            lc_end(&f);
+            return 0;
+        }
+    }
+    lc_push_bool(&f, down);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_split_accept(void *L) { return menu_key(L, 0); }
+__declspec(dllexport) int mjolnir_menu_back(void *L) { return menu_key(L, 1); }
 
 /* Lua: mjolnir_jip_held() -> whether a joined world is held (held_flag). */
 __declspec(dllexport) int mjolnir_jip_held(void *L) {

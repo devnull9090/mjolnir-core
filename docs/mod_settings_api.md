@@ -5,6 +5,10 @@
 
 Instead of asking players to edit Lua files or remember console commands, any code mod can declare a `"settings"` array in its `mod.json`. The launcher automatically adds a **Settings** button to that mod's card in **My Mods**, renders all controls dynamically, validates every value, and writes a flat JSON file that both Lua mods and native C DLLs can read with zero external dependencies.
 
+For actions players can open from the game's main menu, use the
+[MJOLNIR panel API](mod_menu.md#add-an-action-from-a-lua-mod).
+Keep persistent defaults in the launcher settings described below.
+
 ![MJOLNIRHudColor settings panel open inside the MJOLNIR Launcher's My Mods view, showing the Theme preset dropdown, conditional Custom HUD color picker, toggle switches, and signed badge](images/mod-settings/my-mods-hud-color.png)
 
 ---

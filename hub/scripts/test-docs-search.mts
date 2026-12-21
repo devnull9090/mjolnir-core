@@ -45,6 +45,8 @@ const expectations: Array<[string, string, number]> = [
   ["crash report", "crash-reports", 3],
   ["discord rich presence", "discord-presence", 1],
   ["kill feed", "multiplayer-hud", 3],
+  ["split screen multiplayer", "split-screen", 1],
+  ["split screen firefight", "split-screen", 1],
   ["personal AI feed", "firefight-feed", 3],
   ["review Firefight match events", "firefight-match-review", 3],
   ["Firefight AI", "firefight-ai", 3],
