@@ -76,6 +76,43 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.75.0",
+      "tag": "mods-v0.75.0",
+      "title": "Play split screen with a friend on one PC",
+      "date": "2026-12-20",
+      "summary": "Choose Update all in the launcher, then open Split Screen for a private match with two controllers or a keyboard, mouse and one controller.",
+      "body": "### Added\n\n- **Two-player local multiplayer.** Connect your controllers and choose **SPLIT SCREEN** on the main menu or **INVITE / SPLIT SCREEN** in a solo lobby. Pick your controls and layout, then select **ADD PLAYER 2**. Choose a classic multiplayer map and game type, then press **START GAME**.\n- **Top and bottom or side by side.** Player 1 takes the top or left view. With one controller, choose **KEYBOARD + GAMEPAD** so Player 1 uses the keyboard and mouse and Player 2 gets the controller. Save your preferred controls and layout in the launcher's **MJOLNIRLobby** settings.\n- **A HUD for each player.** Track your own score, medal callouts, objective markers and respawn timer. Hold **Tab** or the **View** button on either controller to see the shared scoreboard.\n- **Rematch when you're ready.** The results screen waits for you. Choose **START NOW** to play again, pick a different map first to switch maps, or choose **LOBBY** to change the rules.\n\n### Changed\n\n- **Switching from the UE4SS workaround?** Disable the stock SplitScreenMod and restart the game to use the built-in menu. **Ctrl+Y** adds Player 2 and **Ctrl+U** removes them when those shortcuts are available. The [split-screen guide](https://mjolnircore.com/docs/guides/split-screen) covers the switch.\n- Split screen is limited to two people on one PC in classic multiplayer. Choose **REMOVE PLAYER 2** before playing online or using Forge or Theater. Your previous controller settings return and the lobby stays private.\n\n### Known issues\n\n- Both input options still need testing with physical controllers. If both devices move Player 1, check the controls in **SPLIT SCREEN** and make sure the game recognizes each controller separately.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Two-player local multiplayer. Connect your controllers and choose SPLIT SCREEN on the main menu or INVITE / SPLIT SCREEN in a solo lobby. Pick your controls and layout, then select ADD PLAYER 2. Choose a classic multiplayer map and game type, then press START GAME.",
+            "Top and bottom or side by side. Player 1 takes the top or left view. With one controller, choose KEYBOARD + GAMEPAD so Player 1 uses the keyboard and mouse and Player 2 gets the controller. Save your preferred controls and layout in the launcher's MJOLNIRLobby settings.",
+            "A HUD for each player. Track your own score, medal callouts, objective markers and respawn timer. Hold Tab or the View button on either controller to see the shared scoreboard.",
+            "Rematch when you're ready. The results screen waits for you. Choose START NOW to play again, pick a different map first to switch maps, or choose LOBBY to change the rules."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Switching from the UE4SS workaround? Disable the stock SplitScreenMod and restart the game to use the built-in menu. Ctrl+Y adds Player 2 and Ctrl+U removes them when those shortcuts are available. The split-screen guide covers the switch.",
+            "Split screen is limited to two people on one PC in classic multiplayer. Choose REMOVE PLAYER 2 before playing online or using Forge or Theater. Your previous controller settings return and the lobby stays private."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Both input options still need testing with physical controllers. If both devices move Player 1, check the controls in SPLIT SCREEN and make sure the game recognizes each controller separately."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.75.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.75.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.75.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.74.0",
       "tag": "mods-v0.74.0",
       "title": "Medal icons join the kill feed and on-screen titles",
