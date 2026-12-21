@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
-  "summary": "Reveals the game's shipped debug map menu and adds custom worlds to its map select pages.",
+  "version": "0.3.0",
+  "summary": "Open Map Select from the MJOLNIR panel and add custom worlds to the game's map selection pages.",
   "category": "tools"
 }

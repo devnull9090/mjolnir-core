@@ -1,5 +1,9 @@
 # Mod Settings API (Launcher UI, Lua, and Native C)
 
+For actions players can open from the game's main menu, use the
+[MJOLNIR panel API](mod_menu.md#add-an-action-from-a-lua-mod).
+Keep persistent defaults in the launcher settings described below.
+
 **Goal:** give any code mod a native configuration UI inside the MJOLNIR Launcher's **My Mods** page — color pickers, dropdowns, toggles, sliders, and text fields — with zero custom React code, and read those values from UE4SS Lua or a native C DLL
 **Reference implementation:** [`mods/MJOLNIRHudColor`](../mods/MJOLNIRHudColor/)
 

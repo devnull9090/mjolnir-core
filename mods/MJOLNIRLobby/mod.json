@@ -1,6 +1,6 @@
 {
-  "version": "0.48.1",
-  "summary": "Host custom games, play two-player split screen, choose maps and rules, download missing maps and share match stats on Discord.",
+  "version": "0.49.0",
+  "summary": "Host custom games, set up split screen, watch saved films and open mod settings from the MJOLNIR panel.",
   "category": "multiplayer",
   "settings": [
     {
@@ -16,7 +16,7 @@
       "type": "select",
       "section": "Split screen",
       "label": "Local controls",
-      "description": "Choose the default controls for two players on this PC. Select SPLIT SCREEN in the main menu to add Player 2. Off hides the menu and disables the shortcuts.",
+      "description": "Choose the default controls for two players on this PC. Select SPLIT SCREEN in the MJOLNIR panel at the bottom right of the main menu. Off hides that action and disables the join and leave shortcuts.",
       "default": "controllers",
       "options": [
         { "value": "controllers", "label": "Two controllers" },

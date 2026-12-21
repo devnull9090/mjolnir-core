@@ -1,10 +1,15 @@
--- The same CommonUI screen and game-thread actions from the main menu,
--- MULTIPLAYER and the UE4SS shortcuts. Works with existing UI containers.
+-- Player actions shared by the main menu corner, the lobby's CommonUI
+-- screen and the UE4SS shortcuts. The caller keeps its own navigation.
 return function(ui, split, env)
     local opts = split.options
-    local entry, menuId, panel, panelFromLobby
+    local panel, panelFromLobby
     local addKey, removeKey
     local self = {}
+
+    function self.shortcut(add)
+        if add then return addKey and "CTRL+Y" or "+" end
+        return removeKey and "CTRL+U" or "-"
+    end
 
     local function input()
         return opts.keyboard and "KEYBOARD + GAMEPAD" or "TWO CONTROLLERS"
@@ -34,12 +39,8 @@ return function(ui, split, env)
             .. (opts.vertical and "\nP2   /   RIGHT" or "\nP2   /   BOTTOM")
             .. (opts.keyboard and "   /   Controller 1" or "   /   Controller 2")
             .. "\n\nSelect the controls or layout to change them.\nConnect controllers before you start.\nLocal matches are private."
-            .. "\n\nFor local Firefight, go back from the lobby.\nChoose Firefight, Create Match, then Serverless."
+            .. "\n\nFor local Firefight, return to the main menu.\nChoose Firefight, Create Match, then Serverless."
             .. (shortcut or "")
-    end
-
-    local function menuLabel()
-        return split.active() and "SPLIT SCREEN  2/2" or "SPLIT SCREEN"
     end
 
     -- In the cooked lobby CU5 moves keyboard focus with the D-pad but
@@ -114,29 +115,24 @@ return function(ui, split, env)
         ExecuteInGameThreadWithDelay(32, tick)
     end
 
-    local function refresh()
-        if entry and ui.valid(entry.widget) then ui.label(entry, menuLabel()) end
-        env.refreshLobby()
+    function self.change(add)
+        local ok, note = split.change(add)
+        ui.log("split screen: " .. note)
+        if ok then env.refreshLobby() end
+        return ok, note
     end
 
     local function change(add, rec, fromLobby)
         if rec and not env.alive(rec.screen) then return end
-        local ok, note = split.change(add)
-        ui.log("split screen: " .. note)
+        local ok, note = self.change(add)
         if not ok then
-            if rec then ui.describe(rec, note) else env.note(note) end
+            if rec then ui.describe(rec, note)
+            elseif fromLobby then env.note(note)
+            else env.mainChanged(note) end
             return
         end
         if rec then ui.pop(rec) end
-        refresh()
-        if add and not fromLobby then
-            -- Pop the setup screen before asking the stack for the lobby.
-            ExecuteInGameThreadWithDelay(250, function()
-                if split.active() and env.inFrontend() and not env.alive(env.lobby()) then env.openLobby() end
-            end)
-        else
-            env.note(add and self.status() or note)
-        end
+        if fromLobby then env.note(add and self.status() or note) else env.mainChanged() end
     end
 
     function self.open(fromLobby)
@@ -193,30 +189,6 @@ return function(ui, split, env)
         if rec and not active and not fromLobby then pcall(env.hideInvites, rec.screen) end
     end
 
-    function self.inject(menu)
-        if not opts.enabled or not ui.valid(menu) then return end
-        if menuId == ui.addressOf(menu) and entry and ui.valid(entry.widget) then
-            ui.label(entry, menuLabel())
-            return
-        end
-        local b, why = ui.button(menu, menuLabel(), function() self.open(false) end)
-        if not b then ui.log("split screen button: " .. tostring(why)) return end
-        if not ui.valid(menu.MainButtonContainer) then return end
-        menu.MainButtonContainer:AddChildToButtonContainer(b.widget)
-        menuId, entry = ui.addressOf(menu), b
-        ExecuteInGameThreadWithDelay(60, function()
-            if b == entry and ui.valid(b.widget) then
-                ui.label(b, menuLabel())
-                b.widget:SetVisibility(0)
-                ui.syncMainMenuShaderLock(menu)
-            end
-        end)
-    end
-
-    function self.style(style)
-        if entry then ui.applyShaderLockStyle(entry.widget, style) end
-    end
-
     if opts.enabled and not opts.stock then
         local function bind(key, add)
             local mods = { ModifierKey.CONTROL }
@@ -226,7 +198,7 @@ return function(ui, split, env)
                     if not env.inFrontend() then return end
                     local setup = panel and env.alive(panel.screen) and panel or nil
                     local lobby = env.alive(env.lobby())
-                    if setup or lobby or env.alive(env.mainMenu()) then
+                    if setup or lobby or env.mainReady() then
                         if env.cardOpen() then return end
                         change(add, setup, lobby or (setup and panelFromLobby))
                     end

@@ -8,18 +8,24 @@ Both players use the same game installation and account. For classic
 multiplayer, install a supported map in the MJOLNIR launcher. Firefight
 uses the game's own maps.
 
-**Version check.** Code Mods 0.75.0 includes Lobby 0.48.0 and HUD 0.34.0.
-Two controllers work in classic multiplayer. A single controller in the
-first Windows slot still controls Player 1 alongside the keyboard. The
-CU5 fixes for keyboard and controller separation and Firefight team
-assignment require **MJOLNIRLobby 0.48.1**. The side-by-side Firefight
-HUD fix requires **MJOLNIRHud 0.34.1**. Neither fix is in 0.75.0.
+**Version check.** These steps use **MJOLNIRLobby 0.49.0** for the
+[bottom-right panel](mod_menu.md), separate controller routing and
+Firefight teams on CU5. Use **MJOLNIRHud 0.34.1** for the side-by-side
+Firefight HUD. These changes are not in Code Mods 0.75.0.
+
+On **Code Mods 0.75.0** (Lobby 0.48.0, HUD 0.34.0), choose **Split Screen**
+in the left column. Adding Player 2 opens the classic multiplayer lobby.
+Use two controllers. A single controller in the first Windows slot still
+controls Player 1 alongside the keyboard. For Firefight, use the
+[0.75.0 workaround](#play-local-firefight) below.
 
 ## Start a classic match
 
 1. Connect the controllers. Finish signing in and wait for shaders to load.
-2. Choose **SPLIT SCREEN** on the main menu. If you already have a solo
-   multiplayer lobby, choose **INVITE / SPLIT SCREEN** instead.
+2. On the main menu, choose **MJOLNIR → Split Screen** in the bottom right.
+   Click it, press **Ctrl+M**, or highlight **Multiplayer** and press
+   **D-pad Right** then **A**. In a solo multiplayer lobby, choose
+   **Invite / Split Screen** instead.
 3. Select the controls row to switch input setups. Select the layout row to
    switch between **TOP AND BOTTOM** and **SIDE BY SIDE**.
 
@@ -28,7 +34,8 @@ HUD fix requires **MJOLNIRHud 0.34.1**. Neither fix is in 0.75.0.
    | Two controllers | Controller 1 | Controller 2 |
    | Keyboard + gamepad | Keyboard and mouse | Controller 1 |
 
-4. Choose **ADD PLAYER 2**. Check the two seats in the lobby. Choose a map,
+4. Choose **Add Player 2**. From the main menu, check for **2/2** and open
+   **Multiplayer**. Check the two seats in the lobby. Choose a map,
    game type and rules, then **START GAME**. Try Slayer for a duel or
    Capture the Flag for opposing teams. On 0.75.0 use the mouse to click
    **START GAME** if the lobby ignores the controller.
@@ -46,9 +53,10 @@ middle of a match.
 
 ## Play local Firefight
 
-1. On CU5, choose **SPLIT SCREEN** and set the controls and layout. Add
-   Player 2. In the multiplayer lobby, use **Back** to return to the main
-   menu. Leave both players connected and check for **SPLIT SCREEN 2/2**.
+1. On CU5, highlight **Firefight** and open **MJOLNIR → Split Screen**.
+   Choose the controls and layout, then **Add Player 2**. The panel
+   shows **2/2** and returns focus to **Firefight**. If you added a player
+   in the classic lobby, use **Back** to return to the main menu.
 2. Choose **Firefight → Create Match**. Pick a mode and map, then open
    **Settings** and select **Serverless**. The game does not award
    challenge progress in this mode.
@@ -78,7 +86,8 @@ if present. Leave `Keybinds` alone. Restart the game. MJOLNIR detects the
 stock mod and leaves its shortcuts and players alone while it is enabled.
 
 If both devices move Player 1, check your Lobby version and the controls row.
-With a keyboard and one controller, choose **KEYBOARD + GAMEPAD**. With two
+With a keyboard and one controller, choose **Keyboard + Pad** in the panel
+or **Keyboard + Gamepad** in the lobby. With two
 controllers, check that the game sees two separate devices before starting.
 If a guest came from another mod, remove them using that mod or restart.
 

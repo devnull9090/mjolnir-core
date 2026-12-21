@@ -120,6 +120,11 @@ function Games.splitAccept(keyboard)
     if fn then return fn(keyboard) end
 end
 
+function Games.menuBack(keyboard)
+    local fn = export("mjolnir_menu_back")
+    if fn then return fn(keyboard) end
+end
+
 --- Whether a world joined under way is held: mjolnir_jip_held, or
 --- native\jip_held.txt from an older DLL (opening it each second waited on
 --- Windows Defender's scan).

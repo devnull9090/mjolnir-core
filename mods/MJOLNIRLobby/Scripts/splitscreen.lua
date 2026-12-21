@@ -187,7 +187,7 @@ function Split.new(ui, net, games, options)
                 host:GetWorld().AuthorityGameMode:ChangeName(pc, label, true)
             end
         end)
-        return true, "Player 2 joined. Choose a map and game type in MULTIPLAYER."
+        return true, "Player 2 joined. Choose Firefight or Multiplayer."
     end
 
     function self.change(add)

@@ -65,6 +65,8 @@ jobs:
           lua5.4 tools/tests/test_flycam_shots.lua
           lua5.4 tools/tests/test_lobby_startup.lua
           lua5.4 tools/tests/test_splitscreen.lua
+          lua5.4 tools/tests/test_corner_menu.lua
+          lua5.4 tools/tests/test_map_menu.lua
           lua5.4 tools/tests/test_title_skip.lua
           lua5.4 tools/tests/test_hill_marker.lua
           lua5.4 tools/tests/test_flag_marker.lua
