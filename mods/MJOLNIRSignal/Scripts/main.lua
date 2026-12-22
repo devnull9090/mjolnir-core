@@ -82,14 +82,21 @@ RegisterConsoleCommandHandler("mjolnir_signal", function(full, args, output)
     return true
 end)
 
+-- UE4SS calls a key bind on its own thread. A take spawns actors, and one
+-- spawned there is never collected and keeps its level loaded.
+local function press(...)
+    if not (hasControls and controls.console()) then command("play", nil, ...) end
+end
 if RegisterKeyBind and Key and ModifierKey then
     local ctrl = { ModifierKey.CONTROL }
     if not IsKeyBindRegistered or not IsKeyBindRegistered(Key.F10, ctrl) then
-        RegisterKeyBind(Key.F10, ctrl, function() command("play") end)
+        RegisterKeyBind(Key.F10, ctrl, function() ExecuteInGameThread(function() press() end) end)
     end
     local shift = { ModifierKey.SHIFT }
     if not IsKeyBindRegistered or not IsKeyBindRegistered(Key.F10, shift) then
-        RegisterKeyBind(Key.F10, shift, function() command("play", nil, "amber", "b") end)
+        RegisterKeyBind(Key.F10, shift, function()
+            ExecuteInGameThread(function() press("amber", "b") end)
+        end)
     end
 end
 if signal.interrupted() then ExecuteInGameThread(signal.recover) end

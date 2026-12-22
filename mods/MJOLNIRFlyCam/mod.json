@@ -1,5 +1,5 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "summary": "Fly with a controller or mouse and keyboard. Hold View and click the right stick for half a second, or press F8. Save per-map shots, undo changes, fly camera paths and hide the HUD. For a single local player.",
   "category": "camera",
   "slug": "mjolnir-flycam"

@@ -21,7 +21,9 @@ function M.init(dir, log, every)
     -- remapped Jump action. Older native builds keep the keyboard fallback.
     if not M.controlsNative then
         pcall(RegisterKeyBind, 0x20, {}, function()
-            if M.active then pcall(M.actionNative) end
+            ExecuteInGameThread(function()
+                if M.active then pcall(M.actionNative) end
+            end)
         end)
     end
     pcall(RegisterConsoleCommandHandler, "mjolnir_warfare_jump", function()

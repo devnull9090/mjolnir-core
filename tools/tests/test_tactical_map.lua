@@ -177,6 +177,7 @@ liveMatch.over=true;clock=15.3;presenter.tick();eq(presenter.open,false);eq(w.vi
 eq(creates,1,"same-world match completion does not allocate")
 -- Map code does not take focus, register a tick, or call native world scans.
 local bound={}
+ExecuteInGameThread=function(fn) fn() end
 RegisterKeyBind=function(key,mods,callback)
     assert(key==0x4D or key==0x4E,"Unexpected tactical key")
     eq(#mods,0);assert(not bound[key]);bound[key]=callback

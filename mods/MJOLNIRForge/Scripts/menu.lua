@@ -499,8 +499,7 @@ function Menu.new(opts)
     end
 
     function self:close(silent)  -- luacheck: ignore 431
-        -- Never touch UMG widgets here: close() may run off the game thread
-        -- from RegisterKeyBind; sync() hides the widget on the game thread.
+        -- State only: sync() hides the widget on its next pass.
         local was = self.openState
         self.openState = false
         clearConfirm()

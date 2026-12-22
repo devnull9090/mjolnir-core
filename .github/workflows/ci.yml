@@ -61,6 +61,9 @@ jobs:
           lua5.4 tools/tests/test_mixer_input.lua
           lua5.4 tools/tests/test_pause_tools.lua
           lua5.4 tools/tests/test_playback_controls.lua
+          lua5.4 tools/tests/test_flycam_body.lua
+          lua5.4 tools/tests/test_key_binds.lua
+          lua5.4 tools/tests/test_console_enabler.lua
           lua5.4 tools/tests/test_flycam_input.lua
           lua5.4 tools/tests/test_flycam_path.lua
           lua5.4 tools/tests/test_tactical_map.lua

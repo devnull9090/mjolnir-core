@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "summary": "Core runtime, shared settings, keyboard and gamepad input, and on-screen typing. Required by all MJOLNIR mods.",
   "category": "framework",
   "default": true

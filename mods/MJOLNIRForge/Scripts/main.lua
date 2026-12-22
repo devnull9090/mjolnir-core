@@ -375,9 +375,9 @@ local function bind(action, keyName)
         log("no UE4SS key named " .. tostring(keyName) .. " for " .. action)
         return false
     end
-    local ok = pcall(RegisterKeyBind, key, {}, function()
+    local function press(now)
         if latestState.forge ~= "1" or latestState.player == "-1" or blocked() then return end
-        local now = os.clock()
+        if Controls and Controls.console() then return end
         if lastPress[action] and now - lastPress[action] < 0.2 then return end
         lastPress[action] = now
         if (not Controls or not rawget(_G, "ModRef")) and typingInChat() then return end
@@ -405,6 +405,12 @@ local function bind(action, keyName)
         end
         if (Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) then return end
         if native[action] then pcall(native[action]) end
+    end
+    -- UE4SS calls a bind on its own thread, where touching engine objects is
+    -- unsafe: note the time there, act on the game's thread.
+    local ok = pcall(RegisterKeyBind, key, {}, function()
+        local at = os.clock()
+        ExecuteInGameThread(function() press(at) end)
     end)
     if not ok then log("could not bind " .. keyName .. " to " .. action) end
     return ok
@@ -582,9 +588,8 @@ local themeOk, ThemeMod = pcall(dofile, MOD .. "Scripts\\ui_theme.lua")
 if themeOk and type(ThemeMod) == "table" then Theme = ThemeMod end
 local uiAudio = Theme and Theme.createAudio and Theme.createAudio({ pc = getPc }) or nil
 local pendingAudio = {}
--- Never run UE5 asset loads or HaloUISoundBase:Play off the game thread
--- (RegisterKeyBind callbacks run on UE4SS's input thread). Queue cues and
--- play them on the persistent gameThreadTick.
+-- Asset loads and HaloUISoundBase:Play belong on the game thread. Queue cues
+-- and play them on the persistent gameThreadTick.
 local deferredAudio = uiAudio and {
     play = function(cue)
         if cue and #pendingAudio < 8 then
