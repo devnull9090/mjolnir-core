@@ -94,6 +94,11 @@ pub struct LauncherSettings {
     /// a settings file written before this field existed reads as on.
     #[serde(default = "default_true")]
     pub skip_intro: bool,
+    /// Stop the game throwing away its shader cache at every start
+    /// (`apply_shader_cache_fix`). On unless the player turns it off; a
+    /// settings file written before this field existed reads as on.
+    #[serde(default = "default_true")]
+    pub keep_shader_cache: bool,
 }
 
 fn default_true() -> bool {
@@ -108,6 +113,7 @@ impl Default for LauncherSettings {
             install_path: None,
             show_ue4ss_console: false,
             skip_intro: true,
+            keep_shader_cache: true,
         }
     }
 }
@@ -745,6 +751,100 @@ fn set_skip_intro(skip: bool) -> Result<(), String> {
     settings.skip_intro = skip;
     save_settings(settings.clone())?;
     apply_intro(&settings)
+}
+
+/// Unreal's per-user engine settings, below `%LOCALAPPDATA%`. The game reads
+/// this file at start-up and never writes it. It deletes an override put in
+/// its own `Saved/Config/Windows/Engine.ini`.
+const USER_ENGINE_INI: &str = "Unreal Engine/Engine/Config/UserEngine.ini";
+const SHADER_ID_SECTION: &str = "AdvancedShaderDelivery";
+const SHADER_ID_KEY: &str = "ApplicationGuid";
+/// Not a GUID on purpose: the game then leaves its Direct3D identity unset.
+const SHADER_ID_OFF: &str = "Disabled";
+
+/// `ini` without our override, and without its section if nothing else is in
+/// it. A value somebody else set is left alone.
+fn without_shader_override(ini: &str) -> String {
+    if ini_value(ini, SHADER_ID_SECTION, SHADER_ID_KEY).as_deref() != Some(SHADER_ID_OFF) {
+        return ini.to_string();
+    }
+    let header = format!("[{SHADER_ID_SECTION}]");
+    let (mut out, mut section) = (String::new(), String::new());
+    let mut in_section = false;
+    let close = |out: &mut String, section: &mut String| {
+        if section.lines().skip(1).any(|l| !l.trim().is_empty()) {
+            out.push_str(section);
+        }
+        section.clear();
+    };
+    for line in ini.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            close(&mut out, &mut section);
+            in_section = trimmed.eq_ignore_ascii_case(&header);
+        }
+        if !in_section {
+            out.push_str(line);
+        } else if !is_ini_key(trimmed, SHADER_ID_KEY) {
+            section.push_str(line);
+        }
+    }
+    close(&mut out, &mut section);
+    out
+}
+
+/// Keep the Direct3D shader cache from one start of the game to the next.
+///
+/// Windows stores an application version with each game's shader cache and
+/// empties the cache when a device is created with a different one. At
+/// start-up the DLSS plugin creates test devices before the game has set its
+/// identity (version 0), then the real device has the build's version, so
+/// the cache is emptied every time. CU4 did the same, but its Direct3D
+/// runtime (1.619.1) kept version 0 throughout; CU5's (1.619.5) does not.
+/// With no valid GUID the game never sets an identity and the version stays
+/// 0, as on CU4. See docs/shader_cache.md.
+fn set_shader_cache_kept(local: &Path, keep: bool) -> Result<(), String> {
+    let path = local.join(USER_ENGINE_INI);
+    let ini = match fs::read_to_string(&path) {
+        Ok(ini) => ini,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("Failed to read {}: {}", path.display(), e)),
+    };
+    let updated = if keep {
+        with_ini_value(&ini, SHADER_ID_SECTION, SHADER_ID_KEY, SHADER_ID_OFF)
+    } else {
+        without_shader_override(&ini)
+    };
+    if updated == ini {
+        return Ok(());
+    }
+    if updated.trim().is_empty() {
+        return fs::remove_file(&path)
+            .map_err(|e| format!("Failed to remove {}: {}", path.display(), e));
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("Failed to create {}: {}", dir.display(), e))?;
+    }
+    fs::write(&path, updated).map_err(|e| format!("Failed to write {}: {}", path.display(), e))
+}
+
+/// Windows only: under Proton the game has no Direct3D runtime cache.
+fn apply_shader_cache_fix(keep: bool) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    let local = dirs::data_local_dir().ok_or("Cannot locate local application data.")?;
+    set_shader_cache_kept(&local, keep)
+}
+
+/// Save the shader cache choice on its own and apply it at once, so it holds
+/// when the game is started from Steam.
+#[tauri::command]
+fn set_keep_shader_cache(keep: bool) -> Result<(), String> {
+    let mut settings = load_settings();
+    settings.keep_shader_cache = keep;
+    save_settings(settings)?;
+    apply_shader_cache_fix(keep)
 }
 
 // ─── Existing commands ──────────────────────────────────────────────────
@@ -1425,6 +1525,12 @@ fn start_game() -> Result<(), String> {
     // The game about to start overwrites UE4SS.log, which is the only log a
     // crash report has. Kept first for a crash the watcher has not reached.
     crash::capture_logs();
+
+    // For every launch, with or without mods: the unmodded game empties its
+    // shader cache too. A failure costs a long shader load, not the launch.
+    if let Err(e) = apply_shader_cache_fix(settings.keep_shader_cache) {
+        eprintln!("shader cache: {e}");
+    }
 
     if launch.prepare_mods() {
         // Recheck after the dialog, including launches resumed by the updater.
@@ -2510,7 +2616,7 @@ fn uninstall_modpack() -> Result<(), String> {
         let _ = fs::remove_file(&manifest_path);
     }
 
-    Ok(())
+    apply_shader_cache_fix(false)
 }
 
 // ─── Tauri entrypoint ───────────────────────────────────────────────────
@@ -2631,6 +2737,7 @@ pub fn run() {
             save_settings,
             set_ue4ss_console,
             set_skip_intro,
+            set_keep_shader_cache,
             get_build_info,
             get_install_status,
             check_install_path,
@@ -2741,6 +2848,48 @@ mod tests {
         set_intro_skipped(&root, true).unwrap();
         set_intro_skipped(&root, false).unwrap();
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_shader_cache_override_goes_in_and_comes_out_cleanly() {
+        let root = std::env::temp_dir().join(format!("mjolnir-shaders-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join(USER_ENGINE_INI);
+        set_shader_cache_kept(&root, false).unwrap();
+        assert!(!path.exists(), "nothing to undo");
+        set_shader_cache_kept(&root, true).unwrap();
+        let ours = fs::read_to_string(&path).unwrap();
+        assert_eq!(ours, "[AdvancedShaderDelivery]\nApplicationGuid = Disabled\n");
+        set_shader_cache_kept(&root, true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), ours, "applying twice changes nothing");
+        set_shader_cache_kept(&root, false).unwrap();
+        assert!(!path.exists(), "a file with only our override goes away");
+
+        // An Unreal developer's own settings survive both directions.
+        let own = "[Core.Log]\r\nLogTemp=Verbose\r\n\r\n[SystemSettings]\r\nr.VSync=0\r\n";
+        fs::write(&path, own).unwrap();
+        set_shader_cache_kept(&root, true).unwrap();
+        let both = fs::read_to_string(&path).unwrap();
+        assert!(both.starts_with(own));
+        assert_eq!(ini_value(&both, SHADER_ID_SECTION, SHADER_ID_KEY).as_deref(), Some(SHADER_ID_OFF));
+        set_shader_cache_kept(&root, false).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), own);
+
+        // Someone else's value, and other keys in the section, are kept.
+        let theirs = "[AdvancedShaderDelivery]\nApplicationGuid={1}\n";
+        assert_eq!(without_shader_override(theirs), theirs);
+        assert_eq!(
+            without_shader_override("[AdvancedShaderDelivery]\nApplicationName=x\nApplicationGuid = Disabled\n[B]\nc=1\n"),
+            "[AdvancedShaderDelivery]\nApplicationName=x\n[B]\nc=1\n"
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn settings_from_before_the_shader_cache_fix_read_as_on() {
+        let old: LauncherSettings = serde_json::from_str(r#"{"launch_method":"steam","custom_exe_path":null}"#).unwrap();
+        assert!(old.keep_shader_cache);
+        assert!(LauncherSettings::default().keep_shader_cache);
     }
 
     #[test]

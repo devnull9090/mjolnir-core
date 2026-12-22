@@ -494,6 +494,11 @@ test("launcher preferences, setup and diagnostics are reachable", async ({page})
   await open(page);
   await nav(page, "Launcher settings").click();
   await expect(page.getByRole("radio", {name:/Launch EXE directly/})).toBeChecked();
+  const shaders = page.getByRole("switch", {name:"Keep shaders between launches"});
+  await expect(shaders).toBeChecked();
+  await shaders.click();
+  await expect(shaders).not.toBeChecked();
+  expect((await calls(page, "set_keep_shader_cache"))[0].args).toEqual({ keep: false });
   await button(page, "Installation").click();
   await expect(page.getByText("Install folder", {exact:true})).toBeVisible();
   await button(page, "Support").click();
