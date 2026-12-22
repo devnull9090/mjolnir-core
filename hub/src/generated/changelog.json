@@ -70,6 +70,40 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.30.2",
+      "tag": "launcher-v0.30.2",
+      "title": "Stop CU5 from rebuilding shaders at every start",
+      "date": "2026-12-21",
+      "summary": "Since CU5, Halo could rebuild every shader each time it started. The launcher now stops that. Open it once after updating.",
+      "body": "### Added\n\n- **Keep shaders between launches**, in Settings. It is on by default and works for Steam and PC Game Pass, including when you start the game from Steam. Turn it off to go back to the game's own behavior.\n\n### Fixed\n\n- **Long shader loads at every start.** CU5 emptied its shader cache each time it started, with or without mods. On our test PC, shaders took more than five minutes at every start. They now finish in about 25 seconds.\n\n### Known issues\n\n- Your first start after this update can still be slow while the game rebuilds its shaders. Judge it from the second start.\n- We tested this on one PC with an NVIDIA RTX 5090. If your shaders still rebuild at every start, tell us which graphics card you have.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Keep shaders between launches, in Settings. It is on by default and works for Steam and PC Game Pass, including when you start the game from Steam. Turn it off to go back to the game's own behavior."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Long shader loads at every start. CU5 emptied its shader cache each time it started, with or without mods. On our test PC, shaders took more than five minutes at every start. They now finish in about 25 seconds."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Your first start after this update can still be slow while the game rebuilds its shaders. Judge it from the second start.",
+            "We tested this on one PC with an NVIDIA RTX 5090. If your shaders still rebuild at every start, tell us which graphics card you have."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.30.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.30.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.30.2"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.30.1",
       "tag": "launcher-v0.30.1",
       "title": "Review replays before sharing",
