@@ -66,16 +66,49 @@ ART = {".blend", ".terrain", ".umap", ".uasset", ".png", ".jpg", ".jpeg", ".webp
 EXT = re.compile(rb"(?i)\\u00([a-f0-9]{2})|%([a-f0-9]{2})|\\(/)")
 TERMS = [t.strip().lower().encode() for t in os.environ.get("MJOLNIR_PRIVATE_TERMS", "").split("|") if t.strip()]
 
+# Independently reviewed members of the UE4SS archive in runtime/ue4ss.lock.json.
+# Updating the vendor archive or its manifest must not grant a new exception.
+UE4SS_PINS = {
+    "dwmapi.dll": "cfbd121b9e464b3ff35baba0f065d860aaffa7eb90f703748cd8e5b7730fa97e",
+    "ue4ss/UE4SS.dll": "d0107f63e567313cb6a15c505b5db2bdba38130964a04e019bda7611c6178022",
+}
+
+
+def runtime_markers(name, data, depth, archive_name):
+    """Limit the exception to the staged files and direct members of runtime.zip."""
+    if depth == 0 and name.startswith("stage/"):
+        key = name.removeprefix("stage/")
+    elif depth == 1 and archive_name == "runtime.zip":
+        key = name
+    else:
+        return ()
+    expected = UE4SS_PINS.get(key)
+    if not expected or hashlib.sha256(data).hexdigest() != expected:
+        return ()
+    checkout = b"D:" rb"\a\RE-UE4SS\RE-UE4SS" b"\\"
+    if key == "dwmapi.dll":
+        return (checkout,)
+    return (
+        checkout,
+        b"C:" rb"\Users\runneradmin\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f" b"\\",
+        # An icon in the embedded font and the AsmJit namespace in C++ symbols.
+        b"\x0elaptop-" b"medical\x05pager",
+        b"@x86" b"@v1_17@asmjit@@",
+    )
+
 
 def decode(m):
     return m[3] or bytes([int(m[1] or m[2], 16)])
 
 
-def inspect_text(data, name="", artifact=False, art=False, *, check_build=True):
+def inspect_text(data, name="", artifact=False, art=False, *, check_build=True, reviewed=()):
     """Operate on bounded windows. Anchor private paths without confusing game asset namespaces."""
     low = data.lower()
     if any(t in low for t in TERMS):
         return "private term"
+    # Always apply the publisher's explicit terms to the original text first.
+    for marker in reviewed:
+        data = data.replace(marker, b" " * len(marker))
     if any(v in low for v in (b"users", b"home/", b"settings", b"root/", b"var/folders")):
         for match in PROFILE.finditer(data):
             profile = match[1].decode("utf8", errors="replace").strip()
@@ -112,13 +145,13 @@ def inspect_text(data, name="", artifact=False, art=False, *, check_build=True):
     return None
 
 
-def inspect_bytes(data, name, artifact=False, art=False):
+def inspect_bytes(data, name, artifact=False, art=False, *, reviewed=()):
     for start in range(0, len(data), WINDOW):
         part = data[max(0, start - 2048):start + WINDOW]
         buffers = (part, part.replace(b"\x00", b"")) if b"\x00" in part else (part,)
         for flattened, buf in enumerate(buffers):
             for depth in range(3):
-                reason = inspect_text(buf, name, artifact, art)
+                reason = inspect_text(buf, name, artifact, art, reviewed=reviewed)
                 if flattened and reason == "build path":
                     # NUL-delimited constants are independent strings. A selector
                     # ending in a colon next to a Rust source location can look
@@ -131,7 +164,7 @@ def inspect_bytes(data, name, artifact=False, art=False):
                                 units = EXT.sub(decode, units)
                             if BUILD.search(units):
                                 return reason
-                    reason = inspect_text(buf, name, artifact, art, check_build=False)
+                    reason = inspect_text(buf, name, artifact, art, check_build=False, reviewed=reviewed)
                 if reason:
                     return reason
                 if depth == 2 or not any(mark in buf for mark in (b"\\u00", b"\\/\\/", b"%2f", b"%2F", b"%5c", b"%5C", b"%3A", b"%3a", b"%25")):
@@ -288,7 +321,7 @@ class Audit:
         key = hashlib.sha256(name.encode()).hexdigest()[:12]
         print(f"Privacy review required for item {key} ({reason}).", file=sys.stderr)
 
-    def check(self, name, data, artifact=False, depth=0):
+    def check(self, name, data, artifact=False, depth=0, *, archive_name=""):
         self.count += 1
         self.total += len(data)
         if depth > 5 or len(data) > LIMIT or self.total > MAX_EXPANDED or self.count > MAX_MEMBERS:
@@ -305,7 +338,8 @@ class Audit:
             reason = image_metadata(data, ext)
         if not reason:
             review = msi_for_review(data) if ext == ".msi" and artifact else data
-            reason = inspect_bytes(review, source, artifact, ext in ART)
+            markers = runtime_markers(name, data, depth, archive_name) if artifact and ext == ".dll" else ()
+            reason = inspect_bytes(review, source, artifact, ext in ART, reviewed=markers)
         if reason:
             self.fail(name, reason)
             return
@@ -325,7 +359,8 @@ class Audit:
                         self.fail(name, "ZIP metadata")
                     if not item.is_dir():
                         with archive.open(item) as f:
-                            self.check(item.filename, read_limited(f), artifact, depth + 1)
+                            self.check(item.filename, read_limited(f), artifact, depth + 1,
+                                       archive_name=Path(name).name)
         elif ext in {".tar", ".tgz", ".gz", ".xz", ".bz2"}:
             if ext == ".gz" and not name.endswith(".tar.gz"):
                 raw = read_limited(gzip.GzipFile(fileobj=io.BytesIO(data)))

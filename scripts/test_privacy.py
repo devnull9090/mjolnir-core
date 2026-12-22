@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
@@ -70,6 +71,64 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(inspect_bytes(virtual.lower(), name, True), "profile path")
         self.assertEqual(inspect_bytes(virtual, "data.txt", True), "profile path")
         self.assertEqual(inspect_bytes(virtual + LOCAL.encode(), name, True), "profile path")
+
+    def test_reviewed_runtime_is_limited_to_exact_staged_and_packaged_members(self):
+        checkout = b"\\".join((b"D:", b"a", b"RE-UE4SS", b"RE-UE4SS", b"deps", b"source.cpp"))
+        cargo = b"\\".join((b"C:", b"Users", b"runneradmin", b".cargo", b"registry", b"src",
+                            b"index.crates.io-1949cf8c6b5b557f", b"crate", b"lib.rs"))
+        icon = b"\x0elaptop-" b"medical\x05pager"
+        symbol = b"@x86" b"@v1_17@asmjit@@"
+        runtime = b"\0".join((checkout, cargo, icon, symbol))
+        files = {"dwmapi.dll": checkout, "ue4ss/UE4SS.dll": runtime}
+        pins = {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
+
+        def package(entries, comment=b""):
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
+                z.comment = comment
+                for name, data in entries.items():
+                    z.writestr(name, data)
+            return stream.getvalue()
+
+        def check(name, data, blocked):
+            audit = Audit()
+            log = io.StringIO()
+            with contextlib.redirect_stderr(log):
+                audit.check(name, data, True)
+            self.assertEqual(bool(audit.failures), blocked, name)
+            self.assertNotIn(ACCOUNT, log.getvalue())
+            self.assertNotIn("runneradmin", log.getvalue())
+            return audit.count
+
+        archive = package(files)
+        check("dist/runtime.zip", archive, True)  # Real pins must reject these stand-ins.
+        with patch.dict(guard["UE4SS_PINS"], pins):
+            for name, data in files.items():
+                check("stage/" + name, data, False)
+                check("stage/" + name, data + b"\0", True)
+                check("other/" + name, data, True)
+            self.assertEqual(check("dist/runtime.zip", archive, False), 3)
+            check("dist/other.zip", archive, True)
+            check("runtime.zip", package({"renamed.dll": runtime}), True)
+            check("runtime.zip", package({"dwmapi.dll": runtime}), True)
+            check("runtime.zip", package({"runtime.zip": archive}), True)
+            check("runtime.zip", package({**files, "config.ini": LOCAL.encode("utf-16-le")}), True)
+            check("runtime.zip", package({**files, LOCAL: b"clean"}), True)
+            check("runtime.zip", package(files, LOCAL.encode()), True)
+            with patch.dict(Audit.check.__globals__, TERMS=[b"runneradmin"]):
+                check("dist/runtime.zip", archive, True)
+
+    def test_reviewed_runtime_still_checks_other_strings_in_the_same_file(self):
+        name = "ue4ss/UE4SS.dll"
+        prefix = b"\\".join((b"D:", b"a", b"RE-UE4SS", b"RE-UE4SS", b"source.cpp"))
+        for extra in (LOCAL.encode(), LOCAL.encode("utf-16-be"), b"@x86" b"@user@host",
+                      b"LAPTOP-" b"1234567", b"\\".join((b"C:", b"Users", b"runneradmin", b"private"))):
+            data = prefix + b"\0" + extra
+            with patch.dict(guard["UE4SS_PINS"], {name: hashlib.sha256(data).hexdigest()}):
+                audit = Audit()
+                with contextlib.redirect_stderr(io.StringIO()):
+                    audit.check("stage/" + name, data, True)
+                self.assertEqual(audit.failures, 1)
 
     def test_unsupported_data_and_archived_paths_are_private(self):
         audit = Audit()

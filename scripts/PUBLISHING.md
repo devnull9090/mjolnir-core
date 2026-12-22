@@ -64,6 +64,28 @@ python scripts/check-privacy.py --tracked --base "$(git merge-base HEAD origin/m
   omits local recorder details. The public match still includes player names,
   in-game identifiers and bookmarks.
 
-The release jobs check inputs and packages before publication. A changed
-third-party binary must pass the checks too. If inspection fails, leave the
-release unpublished until you have verified the source and rebuilt the asset.
+The release jobs check inputs and packages before publication. Keep a flagged
+release unpublished while you review the source and rebuild affected assets.
+
+## Runtime releases
+
+The runtime workflow checks the staging tree before signing and checks the ZIP
+again before publishing. To repeat both checks from the assembly directory, run
+
+```sh
+python scripts/check-privacy.py --artifact stage manifest.json
+python scripts/check-privacy.py --artifact dist
+```
+
+For the reviewed build of UE4SS, the checker recognizes the upstream GitHub
+runner paths, an icon label and a C++ symbol that resemble workstation data.
+This applies only to the exact SHA-256 and release path of each reviewed DLL
+in `stage/` or at the expected path inside `runtime.zip`. Explicit private
+terms still apply. The scanner never edits shipped bytes.
+
+When upgrading UE4SS, update `runtime/ue4ss.lock.json` and run both checks.
+Changing the upstream pin does not approve new binaries for an exception.
+If a new build triggers a false positive, inspect the exact matches in private
+before updating `UE4SS_PINS` and the matching literals in `scripts/check-privacy.py`.
+Keep the exception specific to that build. Run the privacy tests with
+`python -m unittest discover -s scripts -p test_privacy.py`.
