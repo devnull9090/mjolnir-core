@@ -39,6 +39,29 @@
   ],
   "releases": [
     {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
+      "version": "0.17.0",
+      "tag": "cli-v0.17.0",
+      "title": "Export many textures at once",
+      "date": "2026-12-22",
+      "summary": "Export every texture that matches a filter, or every texture in the game, with one command.",
+      "body": "### Added\n\n- **`mjolnir texture export --out-dir <folder>`** writes every matching texture in the game's own folder layout. Add `--filter` to choose which ones, or leave it out to export them all.\n- `--format png|tif|dds` sets the format for a folder export. PNG is the default.\n- Textures that cannot be decoded are skipped and listed with the reason at the end.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "mjolnir texture export --out-dir <folder> writes every matching texture in the game's own folder layout. Add --filter to choose which ones, or leave it out to export them all.",
+            "--format png|tif|dds sets the format for a folder export. PNG is the default.",
+            "Textures that cannot be decoded are skipped and listed with the reason at the end."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.17.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.17.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.17.0"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.31.0",

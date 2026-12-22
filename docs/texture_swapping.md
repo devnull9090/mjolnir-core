@@ -106,6 +106,24 @@ the path has to come along to single one out. The error lists the matches.
 That writes the top mip as a PNG. It is an atlas: every part of the rifle laid out
 flat, so an area you paint maps to wherever that area sits on the model.
 
+### Export many at once
+
+Give a directory instead of a file, and a filter instead of one asset:
+
+```bash
+mjolnir texture export --out-dir textures --filter AssaultRifle/default
+```
+
+Every texture whose path contains the filter is written under `textures`, in the
+game's own folder layout. Leave `--filter` out to export every texture there is.
+`--format dds` or `--format tif` changes the format from PNG, and `--mip 2` writes
+PNG or TIFF at a quarter of the width and height. Every texture at full size takes a
+lot of disk space, so try a filter or a smaller mip first.
+
+A texture that cannot be decoded is skipped, and the end of the run lists each one
+with the reason. Installed mod containers are read along with the game's own, so
+remove them first if you want only the shipped pictures.
+
 ## 3. Paint it
 
 Any editor. The only rule that matters is **do not move anything** — paint over the
