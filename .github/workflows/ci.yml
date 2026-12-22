@@ -125,6 +125,7 @@ jobs:
           lua5.4 tools/tests/test_lobby_postgame.lua
           lua5.4 tools/tests/test_postgame_view.lua
           lua5.4 tools/tests/test_map_worlds.lua
+          lua5.4 tools/tests/test_lobby_covers.lua
 
       - name: Test host-to-client messages (controller walks only when players change)
         run: lua5.4 tools/tests/test_lobby_net.lua
