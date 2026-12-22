@@ -782,6 +782,9 @@ end
 Live.title = function(code) return (shown(code)) end
 
 local coverTried = {}
+-- screen -> field -> the map drawn there last: an answer from the hub for a
+-- map the screen has left since is not drawn over the one it shows.
+local coverWanted = setmetatable({}, { __mode = "k" })
 
 --- The screenshot of `code` on `screen` (its MapImage), the note in its place
 --- until it arrives. Screens from an older UI container have no MapImage.
@@ -793,6 +796,12 @@ function Live.showCover(screen, code, field)
     local okI, image = pcall(function() return screen[field] end)
     if not (okI and UI.valid(image)) then return end
     local note = screen[field .. "Note"]
+    local wanted = coverWanted[screen]
+    if not wanted then
+        wanted = {}
+        coverWanted[screen] = wanted
+    end
+    wanted[field] = code
     local tex = code and MapLive.texture(code)
     if tex then
         pcall(function()
@@ -811,7 +820,7 @@ function Live.showCover(screen, code, field)
             if coverTried[code] == id then return end
             coverTried[code] = id
             MapLive.cover(code, function(path)
-                if path and UI.valid(screen) and not MapLive.coverStale(code) then
+                if path and UI.valid(screen) and wanted[field] == code and not MapLive.coverStale(code) then
                     Live.showCover(screen, code, field)
                 end
             end)
@@ -825,18 +834,31 @@ function Live.showCover(screen, code, field)
         return
     end
     setText(note, "LOADING SCREENSHOT")
-    local function fetch()
+    local function fetch(last)
+        local id = MapLive.coverId(code)
         MapLive.cover(code, function(path)
-            if not UI.valid(screen) then return end
+            if not UI.valid(screen) or wanted[field] ~= code then return end
             if path and MapLive.texture(code) then
                 Live.showCover(screen, code, field)
-            else
+            elseif last then
                 setText(note, "NO SCREENSHOT")
+            else
+                -- The cover may have been replaced since: once more, if a
+                -- new listing names another.
+                MapLive.refresh(function()
+                    if MapLive.coverId(code) ~= id then
+                        fetch(true)
+                    elseif UI.valid(screen) and wanted[field] == code then
+                        setText(note, "NO SCREENSHOT")
+                    end
+                end)
             end
         end)
     end
-    -- The listing names the cover; without it, what is on disk.
-    if MapLive.cached(code) then fetch() else MapLive.refresh(fetch) end
+    -- A cover the listing names is fetched at once. Without one the listing
+    -- is read again if it is old (CATALOG_SECONDS): the map's first
+    -- screenshot may have reached the hub since. Then what is on disk.
+    if MapLive.coverId(code) then fetch() else MapLive.refresh(function() fetch(true) end) end
 end
 
 --- One line about a map from its hub listing: author, rating, downloads,
