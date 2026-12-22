@@ -532,7 +532,11 @@ assembled at runtime from other assets. On the command line:
 ```powershell
 mjolnir mesh export --asset SM_AssaultRifle --out ar.glb
 mjolnir texture export --asset T_ar_default_D --out ar.dds
+mjolnir texture export --out-dir textures --filter AssaultRifle/default
 ```
+
+The last line exports every matching texture at once; see
+[`texture_swapping.md`](texture_swapping.md#export-many-at-once).
 
 ### Levels
 
