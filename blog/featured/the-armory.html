@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Render from the repository root in PowerShell.
+$art='hub/public/blog-images/the-armory'
+function U($n){([Uri](Resolve-Path "$art/$n.webp").Path).AbsoluteUri}
+python tools/blog/render_featured.py --html blog/featured/the-armory.html --out "$art/featured.jpg" --var "LEFT=$(U fantastic-spartan)" --var "STONE=$(U stone-armor)" --var "RIGHT=$(U recompilation)"
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Armory</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; width: 1200px; height: 630px; overflow: hidden; position: relative;
+    background: radial-gradient(circle at 20% 45%, #0d2b4a, #06111e 60%);
+    font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif; color: #f5faff;
+  }
+  .p { position: absolute; top: -10px; height: 650px; width: 262px; overflow: hidden;
+       transform: skewX(-8deg); border-left: 3px solid #65cbf9; }
+  .p img { position: absolute; height: auto; transform: skewX(8deg); }
+  main { position: absolute; left: 56px; top: 60px; }
+  .brand { display: flex; align-items: center; gap: 17px; font-size: 20px; letter-spacing: 4px; font-weight: 700; text-transform: uppercase; }
+  .brand::before { content: ""; width: 45px; height: 14px; transform: skewX(-32deg);
+    background: linear-gradient(90deg, #65cbf9 25%, transparent 25% 36%, #65cbf9 36% 62%, transparent 62% 73%, #65cbf9 73%); }
+  .kicker { margin: 130px 0 14px; font-size: 19px; letter-spacing: 3.2px; color: #ffce76; font-weight: 700; }
+  h1 { margin: 0; font-size: 58px; font-weight: 800; line-height: .98; letter-spacing: -1px; }
+  h1 span { display: block; font-size: 92px; color: #8de6ff; letter-spacing: -3px; }
+</style>
+</head>
+<body>
+  <div class="p" style="left:440px"><img src="{{LEFT}}" style="width:1700px;left:-650px;top:-50px" alt=""></div>
+  <div class="p" style="left:700px"><img src="{{STONE}}" style="width:1500px;left:-580px;top:-40px" alt=""></div>
+  <div class="p" style="left:960px;width:300px"><img src="{{RIGHT}}" style="width:1700px;left:-660px;top:-50px" alt=""></div>
+  <main>
+    <div class="brand">MJOLNIR Core</div>
+    <div class="kicker">BUILD YOUR OWN SPARTAN</div>
+    <h1>THE<span>ARMORY</span></h1>
+  </main>
+</body>
+</html>
