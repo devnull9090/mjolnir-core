@@ -70,6 +70,11 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "MJOLNIR Launcher ${{ github.ref_name }}"
           releaseBody: "See release notes below for download links and SHA-256 checksums."
+          # The tag already names the commit, so this only has to be something
+          # GitHub accepts. The default is the commit itself, and GITHUB_TOKEN may
+          # not create a release at a commit whose workflow files differ from
+          # main's: a workflow change merged mid-build failed the release.
+          releaseCommitish: ${{ github.event.repository.default_branch }}
           releaseDraft: true
           prerelease: false
 
