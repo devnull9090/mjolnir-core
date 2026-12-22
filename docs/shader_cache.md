@@ -73,10 +73,12 @@ reached 0:
 | Without the fix | 354 s, 320 s |
 
 The Xbox app's build has the same fault when started inside its package with
-`-noeac`: 4,689 entries fell to 9. With the fix they grew over three starts,
+`-noeac`: 4,689 entries fell to 9. With the fix they grew over two starts,
 3,669 to 4,137 to 4,551.
 
-Not tested: starts through Easy Anti-Cheat, and AMD or Intel graphics cards.
+Not tested: starts through Easy Anti-Cheat, the Xbox app's own start (it has a
+separate cache and may not have the fault), and AMD, Intel or older NVIDIA
+graphics cards.
 
 ## Limits
 
