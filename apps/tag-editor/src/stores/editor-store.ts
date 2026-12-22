@@ -33,6 +33,8 @@ import {
   type DiffView,
   type RefNode,
   LevelExportSummary,
+  type TextureExportSummary,
+  type TextureFormat,
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { listen } from "@tauri-apps/api/event";
@@ -45,6 +47,16 @@ import {
   type PersistedTab,
 } from "../lib/session";
 import { dropTabUi, seedTabUi, tabUi, type TabUiState } from "../lib/tab-ui";
+
+/** A bulk texture export: under way, or finished with a summary or an error. */
+export type TextureExportState = {
+  running: boolean;
+  done: number;
+  total: number;
+  dest: string;
+  summary: TextureExportSummary | null;
+  error: string | null;
+};
 
 type Status = "idle" | "detecting" | "opening" | "ready" | "error";
 
@@ -336,6 +348,12 @@ type EditorState = {
   textureLoading: boolean;
   textureError: string | null;
   exportTexture: (dest: string) => Promise<number | null>;
+  /** The bulk export under way or last finished, kept here so closing the
+   *  dialog does not lose it. */
+  textureExport: TextureExportState | null;
+  exportTextures: (query: string, dest: string, format: TextureFormat, mip: number) => Promise<void>;
+  cancelTextureExport: () => Promise<void>;
+  clearTextureExport: () => void;
   /** Write the shown mesh as a `.glb`. */
   exportMesh: (dest: string) => Promise<number | null>;
   /** Export the selected scenario's Unreal geometry as glTF cells into a folder. */
@@ -1220,6 +1238,37 @@ export const useEditor = create<EditorState>((set, get) => {
         set({ textureError: String(e) });
         return null;
       }
+    },
+
+    textureExport: null,
+    async exportTextures(query, dest, format, mip) {
+      if (get().textureExport?.running) return;
+      const start = { running: true, done: 0, total: 0, dest, summary: null, error: null };
+      set({ textureExport: start });
+      const update = (patch: Partial<TextureExportState>) =>
+        set({ textureExport: { ...(get().textureExport ?? start), ...patch } });
+      let unlisten: (() => void) | null = null;
+      try {
+        if (isTauri) {
+          unlisten = await listen<{ done: number; total: number }>("texture-export", (e) => {
+            // Several threads report, so a lower count can arrive late.
+            const done = Math.max(e.payload.done, get().textureExport?.done ?? 0);
+            update({ done, total: e.payload.total });
+          });
+        }
+        const summary = await api.exportTextures(query, dest, format, mip);
+        update({ running: false, summary });
+      } catch (e) {
+        update({ running: false, error: String(e) });
+      } finally {
+        if (unlisten) unlisten();
+      }
+    },
+    async cancelTextureExport() {
+      await api.cancelTextureExport();
+    },
+    clearTextureExport() {
+      if (!get().textureExport?.running) set({ textureExport: null });
     },
 
     async exportMesh(dest) {

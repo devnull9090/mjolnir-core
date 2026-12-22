@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 use ue_iostore::{ChunkEntry, Container};
 use ue_texture::encode::Image;
+use ue_texture::export::{decode_threads, encode, for_each_parallel, relative_output, Format};
 
 use crate::Source;
 
@@ -79,39 +80,12 @@ pub struct ExportArgs {
     #[arg(long, requires = "out_dir", conflicts_with_all = ["asset", "out"])]
     pub filter: Option<String>,
     /// With `--out-dir`: the format to write.
-    #[arg(long, value_enum, default_value_t = Format::Png, conflicts_with = "out")]
-    pub format: Format,
+    #[arg(long, value_parser = ["png", "tif", "dds"], default_value = "png", conflicts_with = "out")]
+    pub format: String,
     /// Which mip to export for PNG and TIFF; 0 is the largest. A DDS always
     /// carries every mip.
     #[arg(long, default_value_t = 0)]
     pub mip: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum Format {
-    Png,
-    Tif,
-    Dds,
-}
-
-impl Format {
-    /// The format a file name asks for; anything unrecognised is a PNG.
-    fn of(path: &Path) -> Format {
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
-        match ext.to_ascii_lowercase().as_str() {
-            "dds" => Format::Dds,
-            "tif" | "tiff" => Format::Tif,
-            _ => Format::Png,
-        }
-    }
-
-    fn extension(self) -> &'static str {
-        match self {
-            Format::Png => "png",
-            Format::Tif => "tif",
-            Format::Dds => "dds",
-        }
-    }
 }
 
 #[derive(Args)]
@@ -341,31 +315,6 @@ fn info(a: OneArgs) -> Result<()> {
     Ok(())
 }
 
-/// One texture encoded for writing, and a line saying what it holds.
-fn encode(
-    tex: &ue_texture::Texture,
-    ubulk: &[u8],
-    format: Format,
-    mip: u32,
-) -> Result<(Vec<u8>, String)> {
-    if format == Format::Dds {
-        let dds = ue_texture::dds::write_dds(tex, ubulk).map_err(|e| anyhow::anyhow!(e))?;
-        let what = format!(
-            "{}x{} {} x{} mip(s), cooked bytes as shipped",
-            tex.width, tex.height, tex.format, tex.num_mips
-        );
-        return Ok((dds, what));
-    }
-    let img = ue_texture::assemble_mip(tex, ubulk, mip).map_err(|e| anyhow::anyhow!(e))?;
-    let bytes = match format {
-        Format::Tif => ue_texture::to_tiff(&img),
-        _ => ue_texture::to_png(&img),
-    }
-    .map_err(|e| anyhow::anyhow!(e))?;
-    let what = format!("mip {} {}x{} {}", img.mip, img.width, img.height, img.format);
-    Ok((bytes, what))
-}
-
 fn export(a: ExportArgs) -> Result<()> {
     if let Some(dir) = &a.out_dir {
         return export_many(&a, dir);
@@ -377,7 +326,7 @@ fn export(a: ExportArgs) -> Result<()> {
     let oodle = a.src.oodle_roots();
     let t = locate(&containers, asset)?;
     let (_, _, ubulk, tex) = read(&containers, &t, &oodle)?;
-    let (bytes, what) = encode(&tex, &ubulk, Format::of(out), a.mip)?;
+    let (bytes, what) = encode(&tex, &ubulk, Format::of(out), a.mip).map_err(|e| anyhow::anyhow!(e))?;
     std::fs::write(out, &bytes).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n  {what} -> {} ({} bytes)", t.path, out.display(), bytes.len());
     Ok(())
@@ -406,47 +355,6 @@ fn is_texture(containers: &[Container], t: &Located, oodle: &[PathBuf], class: u
     Ok(package.exports.iter().any(|e| e.class.0 == class))
 }
 
-/// Where an asset goes under the output directory: the container path without
-/// its leading `../../../`. Only plain names are kept, so a path out of a
-/// container can never land outside the directory.
-fn relative_output(asset: &str, format: Format) -> PathBuf {
-    let mut out: PathBuf = asset
-        .split(['/', '\\'])
-        .filter(|part| !matches!(*part, "" | "." | ".."))
-        .map(|part| part.replace(':', "_"))
-        .collect();
-    // Appended, not `set_extension`: an asset name may hold a dot of its own.
-    out.as_mut_os_string().push(format!(".{}", format.extension()));
-    out
-}
-
-/// Run `work` over `items` on a few threads, stopping early on the first error.
-fn for_each_parallel<'a, T: Sync>(
-    items: &'a [T],
-    threads: usize,
-    work: impl Fn(&'a T) -> Result<()> + Sync,
-) -> Result<()> {
-    let next = AtomicUsize::new(0);
-    let failed: Mutex<Option<anyhow::Error>> = Mutex::new(None);
-    std::thread::scope(|s| {
-        for _ in 0..threads.clamp(1, items.len().max(1)) {
-            s.spawn(|| {
-                while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(e) = work(item) {
-                        next.store(items.len(), Ordering::Relaxed);
-                        failed.lock().unwrap().get_or_insert(e);
-                        return;
-                    }
-                }
-            });
-        }
-    });
-    match failed.into_inner().unwrap() {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
-}
-
 /// Export every matching texture. One that cannot be decoded is reported and
 /// passed over; a file that cannot be written stops the run, since a full disk
 /// would fail every texture after it too.
@@ -467,6 +375,7 @@ fn export_many(a: &ExportArgs, dir: &Path) -> Result<()> {
         .filter(|t| t.uasset.chunk_type == PACKAGE_CHUNK)
         .filter(|t| t.path.to_ascii_lowercase().contains(&needle))
         .collect();
+    let format = Format::from_extension(&a.format).context("unknown texture format")?;
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
 
     let skipped: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -480,7 +389,7 @@ fn export_many(a: &ExportArgs, dir: &Path) -> Result<()> {
             Ok(false) => {}
             Err(e) => skip(t, e),
         }
-        Ok(())
+        anyhow::Ok(())
     })?;
     let mut found = found.into_inner().unwrap();
     found.sort_by(|a, b| a.path.cmp(&b.path));
@@ -491,18 +400,18 @@ fn export_many(a: &ExportArgs, dir: &Path) -> Result<()> {
 
     let written = AtomicUsize::new(0);
     let total = AtomicU64::new(0);
-    // A decoded 8K texture takes half a gigabyte, so memory sets the limit here.
-    for_each_parallel(&found, (cores / 2).min(8), |t| {
-        let encoded = read(&containers, t, &oodle)
-            .and_then(|(_, _, ubulk, tex)| encode(&tex, &ubulk, a.format, a.mip));
+    for_each_parallel(&found, decode_threads(), |t| {
+        let encoded = read(&containers, t, &oodle).and_then(|(_, _, ubulk, tex)| {
+            encode(&tex, &ubulk, format, a.mip).map_err(|e| anyhow::anyhow!(e))
+        });
         let (bytes, what) = match encoded {
             Ok(done) => done,
             Err(e) => {
                 skip(t, e);
-                return Ok(());
+                return anyhow::Ok(());
             }
         };
-        let rel = relative_output(&t.path, a.format);
+        let rel = relative_output(&t.path, format);
         let out = dir.join(&rel);
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)
@@ -720,7 +629,7 @@ mod tests {
     fn export_takes_one_texture_or_a_directory_but_not_a_mix() {
         assert!(parse("--asset T_x --out x.png").is_ok());
         let many = parse("--out-dir d --filter rifle --format dds").unwrap();
-        assert_eq!(many.format, Format::Dds);
+        assert_eq!(many.format, "dds");
         assert!(parse("--out-dir d").is_ok());
 
         for bad in [
@@ -734,40 +643,5 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?} should be refused");
         }
-    }
-
-    #[test]
-    fn output_paths_keep_the_game_layout_and_stay_inside() {
-        let rel = |asset| relative_output(asset, Format::Png);
-        assert_eq!(
-            rel("../../../Meteorite/Content/A/T_x"),
-            Path::new("Meteorite/Content/A/T_x.png")
-        );
-        assert_eq!(rel("a/T_v1.5_D"), Path::new("a/T_v1.5_D.png"));
-        for hostile in ["/etc/x", "C:/x", "a/../../../x", "..\\..\\x", "\\etc\\x"] {
-            let out = rel(hostile);
-            assert!(
-                out.components().all(|c| matches!(c, std::path::Component::Normal(_))),
-                "{hostile} became {}",
-                out.display()
-            );
-        }
-    }
-
-    #[test]
-    fn a_failure_stops_the_rest_and_is_returned() {
-        let items: Vec<usize> = (0..1000).collect();
-        let ran = AtomicUsize::new(0);
-        let run = |fail_at: usize| {
-            for_each_parallel(&items, 1, |&i| {
-                ran.fetch_add(1, Ordering::Relaxed);
-                anyhow::ensure!(i != fail_at, "item {i}");
-                Ok(())
-            })
-        };
-        assert_eq!(run(3).unwrap_err().to_string(), "item 3");
-        assert_eq!(ran.swap(0, Ordering::Relaxed), 4);
-        run(usize::MAX).unwrap();
-        assert_eq!(ran.into_inner(), 1000);
     }
 }

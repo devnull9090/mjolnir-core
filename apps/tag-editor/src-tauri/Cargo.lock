@@ -2750,7 +2750,7 @@ dependencies = [
 
 [[package]]
 name = "mjolnir-tag-editor"
-version = "0.26.1"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "blam-cache",
