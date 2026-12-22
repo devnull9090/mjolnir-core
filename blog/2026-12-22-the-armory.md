@@ -27,7 +27,7 @@ Players without MJOLNIR see the body’s own helmet and the closest color the ga
 
 ## Four looks the game never lists
 
-While reading the game’s files, we found four finished looks that no menu offers. They’re at the end of their lists in the Armory:
+The game’s files hold four looks that no menu offers. Stone armor has already done the rounds on X, and the Stanchion is Sgt. Johnson’s own rifle. They’re at the end of their lists in the Armory:
 
 - **Stone** armor
 - **Stone** Needler
