@@ -447,6 +447,7 @@ impl ShaderTable {
         let alpha_tested = (env_flags & 1) != 0 && if bump_ref.is_some() { bump_has_alpha } else { base_has_alpha };
         let alpha_mode = if alpha_tested { "MASK" } else { "OPAQUE" };
         let double_sided = false;
+        let bump_own = bump_ref.is_some_and(|d| crate::h1::bitmap::map_owned(cache, d));
 
         let mut summary = json!({
             "tag_path": tag_path,
@@ -466,7 +467,7 @@ impl ShaderTable {
                 "micro_scale": micro_scale,
                 "micro_function": micro_func,
             },
-            "bump": { "map": bump, "scale": bump_scale },
+            "bump": { "map": bump, "scale": bump_scale, "map_owned": bump_own },
             "self_illum": {
                 "map": si_map,
                 "map_scale": si_scale,

@@ -1895,6 +1895,29 @@ def default_bsp_scenes(staging):
     return [os.path.join(bsp_dir, "bsp_0.gltf")]
 
 
+def unlit_bump(s):
+    """Whether an environment shader's bump map is one Custom Edition never
+    lit, to be left out.
+
+    Xbox and MCC darken the lightmap by the bump; Custom Edition does not, and
+    shows a bump only under dynamic lights (flashlights, plasma, a light a
+    scenery object carries: Night-Lockout's panel seams show in its lamp-lit
+    rooms and not on its sunlit walls). A bump the map carries
+    itself (`map_owned`, blam-cache h1 bitmap.rs) was made there, so its author
+    never saw it on the baked light: Mystic's cave rock, a steep noisy one,
+    drew at a third of its brightness, and Unreal's sun caught single texels
+    of it as white specks (2026-12-22). A bump from the game's shared bitmaps
+    is Bungie's, made for the Xbox, and stays, as on every stock map. So does
+    one whose alpha the surface needs: a cutout, or a specular or reflection
+    mask. The cost: Unreal lights a surface with one normal, so dynamic lights
+    lose the bump here as well."""
+    bump = s.get("bump") or {}
+    refl = s.get("reflection") or {}
+    shiny = (s.get("specular") or {}).get("brightness", 0) > 0 or refl.get("perp_brightness", 0) > 0 or \
+        refl.get("para_brightness", 0) > 0
+    return bool(bump.get("map_owned")) and not s.get("shader_flags", 0) & 1 and not shiny
+
+
 def main():
     args = sys.argv[1:]
     render_mode = "classic"
@@ -2219,7 +2242,7 @@ def main():
                 "Primary": texture(d.get("primary")),
                 "Secondary": texture(d.get("secondary")),
                 "Micro": texture(d.get("micro")),
-                "Bump": texture(bump.get("map")),
+                "Bump": None if cls == "senv" and unlit_bump(s) else texture(bump.get("map")),
                 "Lightmap": texture(halo.get("lightmap_texture"), lightmap=True),
                 "SelfIllumMap": texture(si.get("map")),
             }

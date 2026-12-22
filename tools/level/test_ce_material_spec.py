@@ -348,6 +348,16 @@ class Wave6MaterialParamsTest(unittest.TestCase):
         self.assertNotIn("Gen4Emissive", self_illum_entry["textures"])
         self.assertEqual(self_illum_entry["scalars"]["Gen4EmissiveIntensity"], 0.0)
 
+    def test_unlit_bump_is_a_custom_edition_maps_own(self):
+        own = {"bump": {"map": "rock_bump.png", "map_owned": True}, "specular": {"brightness": 0.0}}
+        self.assertTrue(ce_material_spec.unlit_bump(own))
+        self.assertTrue(ce_material_spec.unlit_bump({**own, "shader_flags": 2}))
+        shared = {"map": "rock_bump.png", "map_owned": False}
+        for kept in ({"bump": shared}, {"bump": {"map": "rock_bump.png"}}, {"bump": {}}, {},
+                     {"shader_flags": 1}, {"specular": {"brightness": 0.5}},
+                     {"reflection": {"perp_brightness": 0.0, "para_brightness": 0.2}}):
+            self.assertFalse(ce_material_spec.unlit_bump({**own, **kept} if kept else {}), kept)
+
     def test_wave_c_parameter_contracts_and_holo_overlay_and_joints_door_split(self):
         repo_root = pathlib.Path(__file__).resolve().parents[2]
         masters_src = (repo_root / "unreal" / "MJOLNIRMaterials" / "Scripts" / "build_ce_materials.py").read_text(encoding="utf-8")
