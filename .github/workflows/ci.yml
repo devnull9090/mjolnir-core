@@ -463,6 +463,7 @@ jobs:
           python -m unittest discover -s tools/level -p test_ce_weapon.py
           python -m unittest discover -s tools/level -p test_ce_flag_pole.py
           python -m unittest discover -s tools/level -p test_custom_tags.py
+          python -m unittest discover -s tools/level -p test_ce_planar_haze.py
           python -m unittest discover -s tools/level -p test_wave2_shaders_vfx.py
       - name: Baked river water pack tests
         run: python -m unittest discover -s tools/level -p test_add_flux_state.py

@@ -2723,8 +2723,15 @@ def stage_assemble(code, m, p):
         # fog of their own as the CE masters do.
         fill = (level.get("environment") or {}).get("haze")
         if haze and isinstance(fill, dict) and "height" in fill:
-            haze = dict(fill, **H2_FILL_UNDER_PBR, cutoff=haze["cutoff"], height=fill["height"] - H2_FILL_BELOW,
-                        second={"density": haze["density"], "falloff": haze["falloff"], "height": 0.0})
+            second = {"density": haze["density"], "falloff": haze["falloff"], "height": 0.0}
+            if level.get("game", "halo1") == "halo1":
+                # A CE planar fog players start in (gen_ce_level.ce_planar_haze):
+                # fitted to the fog tag, so it stays as it is.
+                haze = dict(fill, cutoff=max(haze["cutoff"], fill["cutoff"]), second=second,
+                            max_opacity=max(haze["max_opacity"], fill["max_opacity"]))
+            else:
+                haze = dict(fill, **H2_FILL_UNDER_PBR, cutoff=haze["cutoff"], height=fill["height"] - H2_FILL_BELOW,
+                            second=second)
         if haze:
             level["landscape"]["pbr"]["haze"] = haze
     # `haze` as an object: the height fog itself (MJOLNIRLevelLoader
