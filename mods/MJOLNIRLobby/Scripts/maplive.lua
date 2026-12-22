@@ -111,7 +111,7 @@ function MapLive.refresh(done, force)
     if catalog.loading then return end
     local fresh = catalog.at and os.time() - catalog.at < CATALOG_SECONDS
     -- A hub that did not answer is asked again in a while, not on every draw.
-    local resting = not catalog.at and catalog.tried and os.time() - catalog.tried < RETRY_SECONDS
+    local resting = catalog.tried and os.time() - catalog.tried < RETRY_SECONDS
     if not force and (fresh or resting) then
         local waiting = catalog.waiting
         catalog.waiting = {}
