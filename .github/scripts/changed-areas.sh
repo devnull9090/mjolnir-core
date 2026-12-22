@@ -99,7 +99,9 @@ changed launcher   '^(crates/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.car
 # lobby's Discord test drives tools/tests/test_discord_rpc.py, its lift test
 # reads the file lifts.lua writes (tools/tests/fixtures/lifts_*.txt), and its
 # roster test checks the packed roster MJOLNIRHud reads (fixtures/roster_*).
-changed native     '^(native/|crates/|Cargo\.(toml|lock)$|tools/tests/test_discord_rpc\.py$|tools/tests/fixtures/(lifts|roster)_)'
+# Its look picture test drives test_hub_upload.py, and the map registry's
+# helmet test compiles test_helmet_core.c.
+changed native     '^(native/|crates/|Cargo\.(toml|lock)$|tools/tests/(test_discord_rpc\.py|test_hub_upload\.py|test_helmet_core\.c)$|tools/tests/fixtures/(lifts|roster)_)'
 # The hub snapshots docs/, defs/, changelog/ and blog/ at build time
 # (scripts/sync-*.mjs), and its tests read tools/fixtures/.
 changed hub        '^(hub|docs|defs|changelog|blog)/|^tools/fixtures/'

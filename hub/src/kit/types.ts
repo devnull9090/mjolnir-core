@@ -581,6 +581,99 @@ export interface BannedPlayer {
 export type ReportSubject = "mod" | "release" | "comment" | "media" | "user";
 export type ReportReason = "malware" | "stolen" | "broken" | "nsfw" | "spam" | "other";
 
+// ── Looks ─────────────────────────────────────────────────────────────
+
+/** Tag names only (docs/armory.md); the game checks ownership of each piece. */
+export interface LookDocument {
+  schema_version: 1;
+  /** `color` is the player's own over the set's, "#rrggbb" in lower case. */
+  armor?: { set: string; helmet?: string; color?: string };
+  /** Object tag to skin tag. */
+  weapons?: Record<string, string>;
+}
+
+export type LookVisibility = "private" | "unlisted" | "public";
+export type LookImageStatus = "none" | "pending" | "approved" | "rejected";
+export type LookSort = "newest" | "liked" | "saved";
+
+export interface LookSummary {
+  id: string;
+  /** What its link ends in, and what a player types in game. */
+  code: string;
+  name: string;
+  description: string | null;
+  owner: { id: string; name: string; avatar_url: string | null };
+  visibility: LookVisibility;
+  status: "published" | "hidden";
+  /** Uses a helmet that is not the set's own. */
+  extended: boolean;
+  /** Hub-relative; null until a moderator approves it, except to its owner. */
+  image_url: string | null;
+  thumb_url: string | null;
+  image_status: LookImageStatus;
+  like_count: number;
+  save_count: number;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
+}
+
+export interface Look extends LookSummary {
+  look: LookDocument;
+  remix_of: string | null;
+  game_build: string | null;
+  client_version: string | null;
+  liked: boolean;
+  share_url: string;
+}
+
+export interface LookList {
+  looks: LookSummary[];
+  next_cursor: string | null;
+}
+
+export interface LookQuery {
+  q?: string;
+  /** A skin tag. */
+  item?: string;
+  /** An object tag. */
+  subject?: string;
+  extended?: boolean;
+  owner?: string;
+  sort?: LookSort;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface LookPatch {
+  name?: string;
+  description?: string | null;
+  visibility?: LookVisibility;
+  look?: LookDocument;
+}
+
+export type LookReportReason = "nsfw" | "name" | "broken" | "stolen" | "spam" | "other";
+export type LookQueue = "images" | "hidden" | "reports";
+export type LookAction = "approve_image" | "reject_image" | "hide" | "restore" | "remove" | "dismiss_reports";
+
+/** A look as the moderation queue sees it. */
+export interface QueuedLook {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  owner: { id: string; name: string };
+  visibility: LookVisibility;
+  status: "published" | "hidden";
+  image_status: LookImageStatus;
+  image_url: string | null;
+  thumb_url: string | null;
+  image_rev: string | null;
+  thumb_rev: string | null;
+  reports: { id: string; reporter: string; reason: LookReportReason; detail: string | null; created_at: string }[];
+  updated_at: string;
+}
+
 /** What a device-pairing handshake hands back to a desktop client. */
 export interface DeviceStart {
   device_code: string;

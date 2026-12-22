@@ -7,6 +7,7 @@ import { usePreflight } from "../launch/preflight";
 import type { Library } from "../hub/library";
 import type { HubPulse } from "../hub/useHubPulse";
 import { LiveLobbyCard } from "./Home";
+import LookPanel, { type LookRequest } from "./LookPanel";
 import { MapTile, isHaloCeMap, mapGame, mapStatus, type MapStatus } from "./hub/MapTile";
 
 interface InstallProgress {
@@ -87,6 +88,8 @@ export default function Multiplayer({
   onJoinLobby,
   joinLobby,
   onJoinDismiss,
+  look,
+  onLookDone,
 }: {
   library: Library;
   pulse?: HubPulse;
@@ -101,6 +104,9 @@ export default function Multiplayer({
   /** A lobby id from a `mjolnir://join/<id>` link, to join now. */
   joinLobby?: string | null;
   onJoinDismiss?: () => void;
+  /** A shared look from a `mjolnir://look/<code>` link, to open now. */
+  look?: LookRequest | null;
+  onLookDone?: () => void;
 }) {
   const [official, setOfficial] = useState<MapListing[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -130,8 +136,18 @@ export default function Multiplayer({
   };
   const ce = usePackInstall("hub_install_multiplayer", "multiplayer", after);
   const h2 = usePackInstall("hub_install_halo2_maps", "halo2-maps", after);
-  // Both write the same install state: one run at a time.
-  const busy = ce.running || h2.running;
+  const [lookInstalling, setLookInstalling] = useState(false);
+  const installForLook = async () => {
+    setLookInstalling(true);
+    try {
+      await invoke("hub_prepare_look");
+    } finally {
+      setLookInstalling(false);
+      await after();
+    }
+  };
+  // All write the same install state: one run at a time.
+  const busy = ce.running || h2.running || lookInstalling;
 
   // The state file is a record of what was installed, not proof it is still
   // on disk: a map whose files were deleted reads as not installed, so the
@@ -187,6 +203,16 @@ export default function Multiplayer({
           installing={busy}
           onInstallMultiplayer={ce.install}
           onDismiss={() => onJoinDismiss?.()}
+        />
+      )}
+
+      {look && (
+        <LookPanel
+          key={look.n}
+          look={look}
+          installing={busy}
+          onInstall={installForLook}
+          onDismiss={() => onLookDone?.()}
         />
       )}
 

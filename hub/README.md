@@ -17,8 +17,8 @@ request validation, response types and the OpenAPI document at once.
 
 | Path | What it is |
 |---|---|
-| `src/app` | Routes and pages (mods, maps, games, matches, players, tools, blog, changelog, download, moderation, …). `api/v1/[[...route]]` mounts the Hono API, beside plain route handlers for `api/changelog`, `api/releases/latest` and `api/tools/latest`; `docs/` renders the guides, notes, tag and console references, research pages and the API reference. |
-| `src/lib/api` | The API itself — one module per area (`publish`, `community`, `account`, `device`, `moderation`, `maps`, `lobby`, `matches`, `players`, `crashes`, `benches`, `scan`, …), plus `app.ts`, which assembles them and serves the mod listing and detail routes itself. |
+| `src/app` | Routes and pages (mods, maps, looks, games, matches, players, tools, blog, changelog, download, moderation, …). `api/v1/[[...route]]` mounts the Hono API, beside plain route handlers for `api/changelog`, `api/releases/latest` and `api/tools/latest`; `docs/` renders the guides, notes, tag and console references, research pages and the API reference. |
+| `src/lib/api` | The API itself — one module per area (`publish`, `community`, `account`, `device`, `moderation`, `maps`, `lobby`, `matches`, `players`, `looks`, `crashes`, `benches`, `scan`, …), plus `app.ts`, which assembles them and serves the mod listing and detail routes itself. |
 | `src/kit` | Community UI (mod cards, ratings, comments, galleries) and the API client, shared with the launcher (and, for the changelog dialog, the tag editor) **as source** through a bundler alias. See [`src/kit/README.md`](src/kit/README.md). |
 | `src/generated` | Snapshots built from outside the Next project — the repo's `docs/`, `changelog/` and `blog/`, the tag definition corpus and the Blam console reference. Never edit by hand; `pnpm sync` writes them, along with the search indexes and doc images under `public/`. |
 | `migrations/` | Numbered, forward-only D1 migrations. The schema's only source of truth. |
@@ -112,6 +112,15 @@ and dependencies; pending, rejected, yanked and hidden content is not exposed.
 Map manifests declare required packs in the existing `deps` array, for example
 `{"slug":"my-forge-pack","range":"=1.0.0"}`. The launcher resolves those
 dependencies through the regular download and integrity checks.
+
+### Looks
+
+A look is a set of armor pieces and weapon skins from the game's own tables, held as tag names
+([`docs/armory.md`](../docs/armory.md)). `/api/v1/looks` stores, lists and shares them; the game
+publishes with the `looks:write` scope, which linked launcher keys carry. A look's name and pieces
+are up at once, its picture after a moderator approves it. Migration `0033_looks.sql` holds the
+tables. `src/generated/looks-catalog.json`, when present, gives the pieces the game's own names;
+without it they are read out of the tags.
 
 ### General API
 

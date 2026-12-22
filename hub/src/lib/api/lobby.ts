@@ -49,6 +49,7 @@ export const CODE_LENGTH = 8;
 /** Wrong codes one address may try in an hour before lookups stop answering. */
 const MISS_LIMIT = 20;
 const MISS_WINDOW_SECONDS = 3600;
+const LOBBY_MISSES = "lobby_lookup_miss";
 
 export function newJoinCode(): string {
   const out: string[] = [];
@@ -296,24 +297,27 @@ export async function findLobby(db: Db, key: string, me: Place): Promise<SharedL
  * counted per address (rate_counters, as writes are): past MISS_LIMIT in an
  * hour, lookups from there stop answering. A right code costs one read.
  */
-function missKey(who: string): { key: string; windowStart: number } {
+function missKey(who: string, bucket: string): { key: string; windowStart: number } {
   const now = Math.floor(Date.now() / 1000);
   const windowStart = now - (now % MISS_WINDOW_SECONDS);
-  return { key: `${who}|lobby_lookup_miss|${windowStart}`, windowStart };
+  return { key: `${who}|${bucket}|${windowStart}`, windowStart };
 }
 
-/** Whether `who` (an address) may still look a code up this hour. */
-export async function lookupAllowed(db: Db, who: string): Promise<boolean> {
+/**
+ * Whether `who` (an address) may still look a code up this hour. `bucket`
+ * keeps the counts of different kinds of code apart (looks.ts has its own).
+ */
+export async function lookupAllowed(db: Db, who: string, bucket = LOBBY_MISSES): Promise<boolean> {
   const count = await db
     .prepare(`SELECT count FROM rate_counters WHERE key = ?1`)
-    .bind(missKey(who).key)
+    .bind(missKey(who, bucket).key)
     .first<number>("count");
   return (count ?? 0) < MISS_LIMIT;
 }
 
 /** Count a lookup that found nothing. */
-export async function noteLookupMiss(db: Db, who: string): Promise<void> {
-  const { key, windowStart } = missKey(who);
+export async function noteLookupMiss(db: Db, who: string, bucket = LOBBY_MISSES): Promise<void> {
+  const { key, windowStart } = missKey(who, bucket);
   await db
     .prepare(
       `INSERT INTO rate_counters (key, count, window_start) VALUES (?1, 1, ?2)

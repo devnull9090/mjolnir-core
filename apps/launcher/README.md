@@ -37,7 +37,10 @@ declares a settings schema in `mod.json`.
 the code mods that add multiplayer to the main menu. The official Halo 2
 maps have a separate install button. Community maps install individually
 from **Browse Hub → Maps** or in game when a lobby requires them.
-A `mjolnir://join/<lobby>` link opens Multiplayer.
+A `mjolnir://join/<lobby>` link opens Multiplayer. So does
+`mjolnir://look/<code>`, which hands a shared look to the game's Armory
+([docs/armory.md](../../docs/armory.md)) and starts the game if needed; the
+look is previewed there, not equipped.
 
 ## Game settings
 
@@ -202,7 +205,7 @@ Neither path downloads executable code from a community pack.
 | `src-tauri/src/replays.rs`, `replays/upload.rs` | Local and public film libraries, manual uploads and `mjolnir://replay/<id>` installs |
 | `src-tauri/src/maps.rs` | Installed map packs, and the one registration container in `Paks` rebuilt from all of them (`blam_pack::maps::rebuild`, the same code as `mjolnir level register`) |
 | `src-tauri/src/forge_packs.rs` | Namespaced Forge catalogs, dependency ranges, and saved-layout fingerprint validation |
-| `src-tauri/src/links.rs` | `mjolnir://mod/<slug>`, `mjolnir://map/<CODE>` and `mjolnir://join/<lobby>` links from the website, and `mjolnir://update` from the game (the scheme is registered in `tauri.conf.json`) |
+| `src-tauri/src/links.rs` | `mjolnir://mod/<slug>`, `mjolnir://map/<CODE>`, `mjolnir://join/<lobby>` and `mjolnir://look/<code>` links from the website, and `mjolnir://update` from the game (the scheme is registered in `tauri.conf.json`) |
 | `src-tauri/src/preflight.rs` | What a launch checks first, and `--check-updates` for the game ([docs/update_check.md](../../docs/update_check.md)) |
 | `src-tauri/src/unsupported.rs` | Mods MJOLNIR did not install, moved aside into `MJOLNIR-set-aside` for a session and back, with a ledger |
 | `src-tauri/src/crash.rs`, `minidump.rs` | Crash reports: watches the folders UE's crash handler writes into, keeps the log, and sends a small bundle to the hub when the player says so; a slimmed dump follows only if the hub wants it and the player agrees again ([docs/crash_reports.md](../../docs/crash_reports.md)) |

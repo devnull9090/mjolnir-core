@@ -1,7 +1,7 @@
 # Custom UI: our own Widget Blueprints in the game
 
 MJOLNIR's screens (the lobby, map select, FIND GAMES, game settings,
-post-game and map download screens, and the HUD's chat, kill feed and
+post-game, map download and Armory screens, and the HUD's chat, kill feed and
 scoreboard) are real Widget Blueprints, cooked in our Unreal project and
 loaded by the game from a container of ours
 (`unreal/MJOLNIRMaterials/Scripts/build_mjolnir_ui.py`). They don't have to
@@ -210,8 +210,8 @@ everything a shipped screen has:
 - `DeactivateWidget()` pops it from Lua.
 
 `WBP_MJOLNIRLobby`, `WBP_MJOLNIRMapSelect`, `WBP_MJOLNIRFindGames`,
-`WBP_MJOLNIRGameSettings`, `WBP_MJOLNIRPostGame` and
-`WBP_MJOLNIRMapDownload` work this way
+`WBP_MJOLNIRGameSettings`, `WBP_MJOLNIRPostGame`,
+`WBP_MJOLNIRMapDownload` and `WBP_MJOLNIRArmory` work this way
 ([multiplayer_menu.md](multiplayer_menu.md)). Their buttons use stock
 `Button` styling (tinted brushes): the game's own CommonUI buttons can't be
 cooked.
@@ -226,3 +226,52 @@ menu's root Overlay. Lobby creates the UMG layout and CommonUI buttons at
 runtime, so adding a mod action needs no new cooked widget or menu chunk.
 The panel waits for the shader progress bar to clear. Its small fixed row
 pool is reused across pages and released when the main menu is replaced.
+
+## The Armory screen
+
+`WBP_MJOLNIRArmory` ([armory.md](armory.md)) is the one screen with a picture
+of its own behind it. `Stage`, the first widget of the 2560x1440 design, is an
+`Image` that Lua gives a render target; there is no `Shade` over it, and only
+the two side panels darken it. The figure has the room between them, x 894 to
+1766, down to the key bar at y 1374. Past the design's edges, on an ultrawide
+screen, `StageBack` is black.
+
+| Part | Widgets |
+| --- | --- |
+| Turn and zoom | `Zoom`, a scroll box without a bar over `Stage` and under every panel, and in it `Grab`, an unseen button |
+| Tabs | `TabArmor`, `TabHelmet`, `TabWeapons`, `TabLooks`, `TabHub`; `<tab>Mark` is the gold bar under the open one |
+| List | `ListTitle`, `Cell0`-`Cell23` with `CellImage<i>`, `CellName<i>`, `CellLock<i>`, `CellMark<i>` (equipped), `CellPick<i>` (the one shown on the figure); `ListEmpty`; `PagePrev`, `PageText`, `PageNext` |
+| Weapons tab | `WeaponBar`: `WeaponPrev`, `WeaponName`, `WeaponNext` |
+| Hub tab | `HubBar`: `SearchBox`, `SortNew`, `SortLiked` |
+| Details | `ItemName`, `ItemState`, `ItemText`; `Equip`, `GetItem` or `ApplyLook`; `SaveLook`, `ShareLook`, `DeleteLook` |
+| Colors | `ColorPanel`: `Swatch0`-`Swatch23` with `SwatchFill<i>` and `SwatchMark<i>`, `ColorName`. Under them `CustomPanel`, for a color of the player's own: for each of `Hue`, `Sat` and `Light` a slider `<key>Bar` between `<key>Down` and `<key>Up`, and `HexBox` |
+| Naming a look | `NamePanel`: `NameBox`, `NameOk`, `NameCancel` |
+| Sharing | `SharePanel`: `ShareImage`, `ShareName`, `SharePublic`, `ShareUnlisted`, `ShareText`, `ShareState`, `SharePost`, `ShareCancel` |
+| Questions | `ConfirmPanel`: `ConfirmText`, `ConfirmYes`, `ConfirmNo` |
+| Footer | `Status`; `Hint0`-`Hint5`, each with `HintKey<i>` and `HintAct<i>`, the last four spare |
+
+- A button's text is `<button>Text`, and its click sends the button's own name
+  to `MJ_Event`, with `btn_hover:<name>` and `btn_unhover:<name>` around it. A
+  text box sends `<name>:changed` and `<name>:committed`.
+- `Grab` sends `TurnGrab` and `TurnDrop`: it keeps the mouse from the press to
+  the release, wherever the mouse goes. The wheel moves `Zoom`, which sends
+  `Zoom:changed`; its offset is 0 all the way in and at its end all the way out.
+- `SortNewMark`, `SortLikedMark`, `SharePublicMark` and `ShareUnlistedMark`
+  are gold bars like the tabs'. Use them, and `CellPick<i>`, to show a choice:
+  in an editor render, brightening these glass buttons with
+  `SetBackgroundColor` (3, 3.5, 3.5) changed nothing.
+- Both bars, `NamePanel`, `SharePanel`, `ConfirmPanel`, `ListEmpty`, `GetItem`,
+  `ApplyLook` and `DeleteLook` start collapsed. The two dialogs hold their own
+  shade, so one `SetVisibility` shows or hides all of it.
+- `ItemText` has all the room the details panel has left, about 17 lines for a
+  look's pieces, and ends in an ellipsis when there are more. A look's name can
+  be 60 characters with no space, so the text blocks that show one, or a
+  server's answer, break long words. `Status` holds two lines.
+- An `Image` with no texture draws a white block. The pictures start with
+  `T_MJArmory_Clear`, which draws nothing, so setting the brush's resource is
+  all Lua has to do. `SwatchFill<i>` has no texture on purpose: its color is
+  `SetColorAndOpacity`.
+- A cell's picture box is 160x80, the shape of the game's own 2048x1024
+  previews. `CellImage<i>Size:SetWidthOverride(142)` makes it 16:9.
+- The lock, the check and `Clear` are drawn by `build_mjolnir_ui.py` itself
+  (`armory_icons`) and imported under `/Game/MJOLNIR/UI/Armory`.

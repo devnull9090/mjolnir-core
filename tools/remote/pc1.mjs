@@ -10,6 +10,7 @@
 //   node tools/remote/pc1.mjs menu                 wait for the MULTIPLAYER main menu (MJOLNIRLobby presses
 //                                                  start itself; this presses it only if that never comes)
 import fs from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { callTool, paths } from "../mcp/game/game.mjs";
 import { SIGN_IN_LUA, SIGN_IN_FALLBACK_MS, MOD_PRESSED } from "./remote.mjs";
@@ -17,7 +18,12 @@ import { SIGN_IN_LUA, SIGN_IN_FALLBACK_MS, MOD_PRESSED } from "./remote.mjs";
 const text = (r) => (r.content ?? []).map((c) => c.text).join("\n");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const commands = {
-  launch: () => callTool("game_launch", { windowed: false, wait_seconds: 240 }),
+  // From CU5 on, Steam starts the game through Easy Anti-Cheat, which refuses
+  // the mod loader (0xc000007b). Modded runs start the exe with -noeac.
+  launch() {
+    const hasEac = fs.existsSync(path.join(paths().install, "start_protected_game.exe"));
+    return callTool("game_launch", { windowed: false, wait_seconds: 240, ...(hasEac ? { via: "exe", noeac: true } : {}) });
+  },
   async quit() {
     const r = await callTool("game_quit", { force: true });
     // Wait for the process to be gone, so a launch right after starts afresh.
@@ -36,7 +42,7 @@ const commands = {
   async menu() {
     const log = paths().ue4ssLog;
     const text = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
-    const ready = () => text().includes("MULTIPLAYER is on the main menu");
+    const ready = () => /MULTIPLAYER (is on|added to) the main menu/.test(text());
     // MJOLNIRLobby presses start at the title screen itself.
     for (let waited = 0; waited < SIGN_IN_FALLBACK_MS && !ready(); waited += 1000) await sleep(1000);
     let by = text().includes(MOD_PRESSED) ? "MJOLNIRLobby pressed start" : "no press logged";

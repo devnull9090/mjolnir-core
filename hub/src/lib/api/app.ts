@@ -31,6 +31,8 @@ import { registerLogRoutes } from "./logs";
 import { registerBenchRoutes } from "./benches";
 import { registerForgeRoutes } from "./forge";
 import { registerDocsSearchRoutes } from "./docs-search";
+import { registerLookRoutes } from "./looks";
+import { decodeCursor, encodeCursor } from "./cursor";
 import { CLIENT_VARY, clientOf, compatible } from "./clients";
 import {
   ErrorSchema,
@@ -58,7 +60,7 @@ export const openApiInfo = {
       "Reads are public and unauthenticated. Browser sessions use Discord " +
       "OAuth with an HttpOnly cookie; third-party tools authenticate with " +
       "`Authorization: Bearer mjc_…` API keys carrying scopes (mods:read, " +
-      "mods:write, ratings:write, comments:write, lobbies:write), minted at " +
+      "mods:write, ratings:write, comments:write, lobbies:write, looks:write), minted at " +
       "/account/api-keys. " +
       "Desktop clients with no browser session pair instead: /auth/device/start, " +
       "show the user the code, and poll /auth/device/token for a scoped key. " +
@@ -71,29 +73,6 @@ export const openApiInfo = {
     { url: "http://localhost:3000", description: "Local development" },
   ],
 };
-
-// ── Cursor pagination ─────────────────────────────────────────────────
-// Opaque keyset cursors: base64url of {v, id}. Never expose the shape.
-
-interface Cursor {
-  v: string | number;
-  id: string;
-}
-
-function encodeCursor(c: Cursor): string {
-  return btoa(JSON.stringify(c)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function decodeCursor(s: string | undefined): Cursor | null {
-  if (!s) return null;
-  try {
-    const parsed = JSON.parse(atob(s.replace(/-/g, "+").replace(/_/g, "/")));
-    if (typeof parsed?.id !== "string") return null;
-    return parsed as Cursor;
-  } catch {
-    return null;
-  }
-}
 
 // ── App ───────────────────────────────────────────────────────────────
 
@@ -493,6 +472,8 @@ registerCrashRoutes(app);
 registerLogRoutes(app);
 // Frame-time benches players send from the game (docs/performance.md).
 registerBenchRoutes(app);
+// Shared looks: armor and weapon skins (docs/armory.md).
+registerLookRoutes(app);
 
 // ── Spec ──────────────────────────────────────────────────────────────
 

@@ -32,6 +32,18 @@ local exports = {
     end,
     mjolnir_reply_claim = function(name) claims[name] = true; return true end,
 }
+-- A picture's upload and render: started, or refused with a reason.
+local started, refusal = {}, nil
+local function picture(name)
+    return function(...)
+        started[#started + 1] = { name, ... }
+        if refusal then return nil, refusal end
+        return true
+    end
+end
+exports.mjolnir_hub_upload = picture("upload")
+exports.mjolnir_look_render = picture("render")
+exports.mjolnir_looks_dir = function() return "X:\\looks\\" end
 local env
 env = setmetatable({
     io = { open = function(path, mode)
@@ -41,7 +53,10 @@ env = setmetatable({
     os = setmetatable({ time = function() return 1000 + math.floor(time) end,
         clock = function() return time end }, { __index = os }),
     ExecuteInGameThreadWithDelay = function(ms, fn) scheduled[#scheduled + 1] = { at = time + ms / 1000, fn = fn } end,
-    package = { loadlib = function(_, name) return exports[name] or function() end end },
+    package = { loadlib = function(_, name)
+        if exports[name] == false then return nil end
+        return exports[name] or function() end
+    end },
     -- The mod's own Windows paths, on any OS (CI runs Linux).
     dofile = function(path) return assert(loadfile((path:gsub("\\", "/")), "t", env))() end,
 }, { __index = _G })
@@ -137,5 +152,80 @@ eq(requests["team_game.txt"].keep, true, "setting kept")
 eq(Games.claim("map_install_status.txt"), "memory", "a reply claimed without a request")
 eq(claims["map_install_status.txt"], true, "claim reached the DLL")
 eq(filesTouched("lobby_max") + filesTouched("team_game"), 0, "no request or reply file")
+
+-- Pictures: file names go to the DLL, the reply comes back like a hub call's,
+-- and a slow line gets longer than the 20 s of a JSON call.
+declines = false
+local touched = filesTouched("hub_") + filesTouched("look")
+local function answer(call, text) mailbox["hub_reply_" .. call .. ".txt"] = text end
+status, data = nil, nil
+local function keep(s, d) status, data = s, d end
+eq(Games.looksDir(), "X:\\looks\\", "the folder to export to")
+Games.render("a.png", "a.jpg", "a_t.jpg", keep)
+eq(started[1][1], "render", "render started")
+eq(table.concat(started[1], " ", 3), "a.png a.jpg a_t.jpg", "render's file names")
+answer(started[1][2], '200\n{"image":"a.jpg","bytes":5}')
+advance(0.2)
+eq(status, 200, "rendered")
+eq(data.bytes, 5, "what was made")
+status = nil
+Games.upload("/looks/k/image?variant=full", "a.jpg", keep)
+local uploadId = started[2][2]:match("^(%w+) PUT /looks/k/image%?variant=full$")
+eq(uploadId ~= nil and uploadId ~= started[1][2], true, "upload's request, with an id of its own")
+eq(started[2][3], "a.jpg", "upload's file name")
+advance(100)
+eq(status, nil, "still waiting after 100 s")
+answer(uploadId, '200\n{"ok":true}')
+advance(0.2)
+eq(status, 200, "uploaded")
+status = nil
+Games.upload("/looks/k/image", "a.jpg", keep)
+advance(129)
+eq(status, nil, "waits for the DLL to give up")
+advance(3)
+eq(status, 0, "a reply that never came")
+eq(data, nil, "and nothing with it")
+refusal = "a picture must be a plain .png or .jpg name"
+Games.upload("/looks/k/image", "..\\a.jpg", keep)
+eq(status, 0, "refused")
+eq(data.error, refusal, "the DLL's reason")
+refusal = nil
+
+-- The same calls from another mod's Lua state: this file run again there,
+-- with no Games.init, no loop, and replies of its own.
+local loops = #scheduled
+local Other = assert(loadfile("mods/MJOLNIRLobby/Scripts/games.lua", "t", env))()
+eq(pcall(Other.standalone, "g", Json), false, "the lobby's own prefix refused")
+eq(pcall(Other.standalone, "a1", Json), false, "a prefix is letters")
+eq(pcall(Other.standalone, "arm"), false, "no decoder refused, before a reply needs it")
+local Hub = Other.standalone("arm", Json)
+eq(#scheduled, loops, "nothing scheduled by loading it")
+local before = #sent
+Hub.call("GET", "/looks", nil, keep)
+local hubId = sent[before + 1]:match("^(arm%d+) GET /looks\n$")
+eq(hubId ~= nil, true, "its own reply name")
+answer(hubId, '200\n{"items":[]}')
+advance(0.2)
+eq(status, 200, "answered without the lobby")
+Hub.upload("/looks/k/image", "b.jpg", keep)
+eq(started[#started][2]:match("^arm%d+ PUT /looks/k/image$") ~= nil, true, "its upload")
+answer(started[#started][2]:match("^%w+"), "401\n" .. '{"error":"not_signed_in"}')
+advance(0.2)
+eq(status, 401, "signed out")
+Hub.render("b.png", "b.jpg", "b_t.jpg", keep)
+eq(started[#started][2]:match("^arm%d+$") ~= nil, true, "its render")
+answer(started[#started][2], '0\n{"error":"no such picture"}')
+advance(0.2)
+eq(data.error, "no such picture", "a render's own error")
+eq(Hub.looksDir(), "X:\\looks\\", "its folder")
+eq(filesTouched("hub_") + filesTouched("look"), touched, "no file opened for any of it")
+
+-- A lobby DLL from before pictures.
+exports.mjolnir_hub_upload, exports.mjolnir_look_render, exports.mjolnir_looks_dir = false, false, false
+local Old = assert(loadfile("mods/MJOLNIRLobby/Scripts/games.lua", "t", env))().standalone("old", Json)
+Old.upload("/looks/k/image", "b.jpg", keep)
+eq(status, 0, "no upload in an older DLL")
+eq(data.error, "Update MJOLNIR Lobby to share pictures.", "and what to do about it")
+eq(Old.looksDir(), nil, "no folder either")
 
 print("games memory channels: " .. checks .. " checks passed")

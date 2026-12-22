@@ -82,7 +82,8 @@ function M.cueForEvent(event)
     if type(event) ~= "string" or event == "" then return nil end
     if event:find("^btn_unhover:") or event == "unhover" or event:find("^unhover:")
         or event:find("^modeunhover:") or event:find("^vunhover:")
-        or event:find("^roster_unhover:") or event:find("^film_unhover:") or event == "search" then
+        or event:find("^roster_unhover:") or event:find("^film_unhover:") or event == "search"
+        or event:find(":changed$") or event:find(":committed$") or event:find("^Turn") then
         return nil
     end
     if event:find("^btn_hover:") or event:find("^hover:") or event:find("^modehover:")
@@ -114,6 +115,20 @@ function M.cueForEvent(event)
         or event:find("^page:") or event:find("^variant:") or event:find("^mode:")
         or event == "maxplayers" or event == "listing" or event == "refresh" then
         return "Tab"
+    end
+    -- MJOLNIRArmory: an event there is its button's own name.
+    if event == "Equip" or event == "ApplyLook" or event == "SharePost" or event == "NameOk" or event == "GetItem" then
+        return "Primary"
+    end
+    if event == "NameCancel" or event == "ShareCancel" or event == "ConfirmNo" then
+        return "Back"
+    end
+    if event:find("^Tab%u") or event == "PrevTab" or event == "NextTab" or event:find("^Page%u")
+        or event:find("^Weapon%u") or event:find("^Sort%u") then
+        return "Tab"
+    end
+    if event == "SaveLook" or event == "ShareLook" or event == "DeleteLook" then
+        return "Open"
     end
     return "Select"
 end
@@ -454,6 +469,53 @@ local SCREEN_FONTS = {
         { "OpenHubLabel", "Oxanium", "Bold", 85 },
         { "BackLabel", "Oxanium", "SemiBold", 80 },
     },
+    armory = {
+        { "HintKey", "Oxanium", "Bold", 80, nil, 6 },
+        { "HintAct", "Oxanium", "Medium", 75, nil, 6 },
+        { "TabArmorText", "Oxanium", "Bold", 80 },
+        { "TabHelmetText", "Oxanium", "Bold", 80 },
+        { "TabWeaponsText", "Oxanium", "Bold", 80 },
+        { "TabLooksText", "Oxanium", "Bold", 80 },
+        { "TabHubText", "Oxanium", "Bold", 80 },
+        { "ListTitle", "Oxanium", "Bold", 100 },
+        { "ListEmpty", "NormativePro", "Regular", 0 },
+        { "WeaponPrevText", "Oxanium", "Bold", 0 },
+        { "WeaponName", "Oxanium", "SemiBold", 40 },
+        { "WeaponNextText", "Oxanium", "Bold", 0 },
+        { "SortNewText", "Oxanium", "Bold", 80 },
+        { "SortLikedText", "Oxanium", "Bold", 80 },
+        { "CellName", "Oxanium", "SemiBold", 20, nil, 24 },
+        { "PagePrevText", "Oxanium", "Bold", 80 },
+        { "PageText", "Oxanium", "Medium", 80 },
+        { "PageNextText", "Oxanium", "Bold", 80 },
+        { "ItemName", "Oxanium", "SemiBold", 45 },
+        { "ItemState", "Oxanium", "Bold", 90 },
+        { "ItemText", "NormativePro", "Regular", 0 },
+        { "ColorTitle", "Oxanium", "Bold", 120 },
+        { "ColorName", "Oxanium", "SemiBold", 40 },
+        { "NameTitle", "Oxanium", "Bold", 120 },
+        { "NameOkText", "Oxanium", "Bold", 80 },
+        { "NameCancelText", "Oxanium", "SemiBold", 80 },
+        { "EquipText", "Oxanium", "Bold", 90 },
+        { "GetItemText", "Oxanium", "Bold", 90 },
+        { "ApplyLookText", "Oxanium", "Bold", 90 },
+        { "SaveLookText", "Oxanium", "SemiBold", 80 },
+        { "ShareLookText", "Oxanium", "SemiBold", 80 },
+        { "DeleteLookText", "Oxanium", "SemiBold", 80 },
+        { "SharePanelTitle", "Oxanium", "Bold", 140 },
+        { "ShareNameTitle", "Oxanium", "Bold", 120 },
+        { "ShareWhoTitle", "Oxanium", "Bold", 120 },
+        { "SharePublicText", "Oxanium", "Bold", 60 },
+        { "ShareUnlistedText", "Oxanium", "Bold", 60 },
+        { "ShareText", "NormativePro", "Regular", 0 },
+        { "ShareState", "NormativePro", "Regular", 0 },
+        { "SharePostText", "Oxanium", "Bold", 90 },
+        { "ShareCancelText", "Oxanium", "SemiBold", 80 },
+        { "ConfirmPanelTitle", "Oxanium", "Bold", 140 },
+        { "ConfirmText", "Oxanium", "SemiBold", 40 },
+        { "ConfirmYesText", "Oxanium", "Bold", 90 },
+        { "ConfirmNoText", "Oxanium", "SemiBold", 80 },
+    },
 }
 
 --- Text blocks that clip to their own bounds, by screen ({ prefix, suffix,
@@ -464,6 +526,7 @@ local SCREEN_FONTS = {
 --- giving way. build_mjolnir_ui.py cooks the same from now on.
 local SCREEN_CLIPS = {
     lobby = { { "Rule", "Label", 10 } },
+    armory = { { "CellName", "", 24 } },
     postgame = { { "PodName", "", 3 }, { "Best", "Name", 4 }, { "Name", "", 18 } },
 }
 M.CLIP_TO_BOUNDS = 1 -- EWidgetClipping::ClipToBounds
@@ -476,6 +539,7 @@ local ENTRANCE_ZONES = {
     settings = { "PagesSize", "Options", "Help", "FooterBarWrap" },
     postgame = { "Results", "Vote", "FooterBarWrap" },
     download = { "Card", "FooterBarWrap" },
+    armory = { "BrowseSize", "Details", "FooterBarWrap" },
 }
 
 function M.screenKind(classPath)
@@ -488,6 +552,7 @@ function M.screenKind(classPath)
     if classPath:find("WBP_MJOLNIRPostGame", 1, true) then return "postgame" end
     if classPath:find("WBP_MJOLNIRMapDownload", 1, true) then return "download" end
     if classPath:find("WBP_MJOLNIRTheaterBrowser", 1, true) then return "theater" end
+    if classPath:find("WBP_MJOLNIRArmory", 1, true) then return "armory" end
     return nil
 end
 

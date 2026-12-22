@@ -39,6 +39,9 @@
 // also makes the simulation give every Spartan Mk V Classic
 // (mjolnir_team_armor_on / _off), so team colours show on everyone.
 //
+// The mjolnir_helmet_* exports let a player wear the helmet of another armour
+// set, on every machine that has this DLL (helmet_exports.md).
+//
 // Everything here is CU4-specific: the exe's RVAs are per build (exe_profiles,
 // picked by the PE timestamp), the simulation's are guarded by the bytes
 // themselves. Steam and the Xbox app ship different exes of CU4 but the same
@@ -54,6 +57,7 @@
 #include <io.h>
 #include <fcntl.h>
 #include "../lobby/lua_channel.h"
+#include "helmet_core.h"
 
 // The exe's addresses, one set per build. The Game Pass set was found from the
 // Steam one by native/signatures/port_rvas.py (every function matches
@@ -491,13 +495,19 @@ static int swap_slot(void **slot, void *expect, void *replacement) {
     return 1;
 }
 
+static BOOL CALLBACK init_once(PINIT_ONCE once, PVOID parameter, PVOID *context) {
+    (void)once;
+    (void)parameter;
+    (void)context;
+    InitializeCriticalSection(&g_cs);
+    init_paths();
+    return TRUE;
+}
+
+// Once, whichever thread is first: more than one mod loads this DLL.
 static void ensure_init(void) {
-    static int inited = 0;
-    if (!inited) {
-        InitializeCriticalSection(&g_cs);
-        init_paths();
-        inited = 1;
-    }
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, init_once, NULL, NULL);
 }
 
 // Lua C function: returns 0 results. Idempotent.
@@ -1436,12 +1446,13 @@ typedef struct {
     uint32_t armor_rel32_shift;
     int armor_returns_ptr;
     int mglo_cu5;
+    int helmet; // helmet_core.h's addresses are this build's
 } sim_profile_t;
 
 #define CU4_SIM_PROFILE(ts, label)                                                                                 \
     {                                                                                                              \
         (ts), (label), MEGALO_CU4, sizeof MEGALO_CU4 / sizeof MEGALO_CU4[0], 7, 2, 0x152a7c0u, 0xc79d40u,         \
-            0x182f09u, 0x2f2730u, 0x182f08u, 0xd88b0016f822e8f8ull, 16, 0, 0                                       \
+            0x182f09u, 0x2f2730u, 0x182f08u, 0xd88b0016f822e8f8ull, 16, 0, 0, 0                                    \
     }
 
 static const sim_profile_t sim_profiles[] = {
@@ -1463,6 +1474,7 @@ static const sim_profile_t sim_profiles[] = {
         32,
         1,
         1,
+        0,
     },
     {
         0x6b21bb78u,
@@ -1480,6 +1492,7 @@ static const sim_profile_t sim_profiles[] = {
         32,
         1,
         1,
+        1,
     },
     {
         0x6b21bd9au,
@@ -1495,6 +1508,7 @@ static const sim_profile_t sim_profiles[] = {
         0x18b098u,
         0x00192270e8f18b41ull,
         32,
+        1,
         1,
         1,
     },
@@ -1792,6 +1806,14 @@ static volatile LONG g_armor_force;
 // 0 not tried, 1 installed, 2 refused (this process gives up on the hook).
 static volatile LONG g_armor_state;
 static volatile LONG g_armor_logged;
+static uint8_t *g_armor_stub; // where the hooked call goes, once g_armor_state is 1; guarded by g_code_lock
+// The match is a team game, whether or not the hook below is in: without it
+// the Lua dresses everyone in Mk V Classic, which has no separate helmet.
+static volatile LONG g_team_game;
+// Held while either install changes code. The team armour call and the helmet
+// hook's first site are on one page, and each install restores the page's
+// protection when it is done.
+static SRWLOCK g_code_lock = SRWLOCK_INIT;
 
 static uint32_t __fastcall team_armor_pick_cu4(const uint8_t *appearance, uint32_t definition) {
     armor_pick_cu4_fn orig = (armor_pick_cu4_fn)g_armor_pick;
@@ -1833,34 +1855,41 @@ static const uint8_t *__fastcall team_armor_pick_cu5(const uint8_t *appearance, 
     return orig(appearance, definition, out_found);
 }
 
-// A 12-byte `mov rax, imm64; jmp rax` within 1.75 GB below `near`. RAX is not
-// an input of armor_pick, and a jump keeps the caller's stack as the call left
-// it. Never freed: the hook stays for the life of the process.
-static uint8_t *armor_stub(uint8_t *near_at, void *target) {
+// A writable page within 1.75 GB below `near_at`.
+static uint8_t *near_page(uint8_t *near_at) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     uintptr_t gran = si.dwAllocationGranularity;
     for (uintptr_t step = gran * 4; step < 0x70000000u && step < (uintptr_t)near_at; step += gran) {
         uint8_t *cand = (uint8_t *)(((uintptr_t)near_at - step) & ~(gran - 1));
         uint8_t *p = (uint8_t *)VirtualAlloc(cand, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (!p) continue;
-        p[0] = 0x48;
-        p[1] = 0xb8;
-        memcpy(p + 2, &target, 8);
-        p[10] = 0xff;
-        p[11] = 0xe0;
-        DWORD old;
-        if (!VirtualProtect(p, 0x1000, PAGE_EXECUTE_READ, &old)) {
-            VirtualFree(p, 0, MEM_RELEASE);
-            return NULL;
-        }
-        FlushInstructionCache(GetCurrentProcess(), p, 12);
-        return p;
+        if (p) return p;
     }
     return NULL;
 }
 
-static int team_armor_install(void) {
+// Makes a written page executable, or frees it.
+static int seal_page(uint8_t *p, size_t used) {
+    DWORD old;
+    if (!VirtualProtect(p, 0x1000, PAGE_EXECUTE_READ, &old)) {
+        VirtualFree(p, 0, MEM_RELEASE);
+        return 0;
+    }
+    FlushInstructionCache(GetCurrentProcess(), p, used);
+    return 1;
+}
+
+// A 12-byte `mov rax, imm64; jmp rax` near `near_at`. RAX is not an input of
+// armor_pick, and a jump keeps the caller's stack as the call left it. Never
+// freed: the hook stays for the life of the process.
+static uint8_t *armor_stub(uint8_t *near_at, void *target) {
+    uint8_t *p = near_page(near_at);
+    if (!p) return NULL;
+    helmet_encode_stub(p, target);
+    return seal_page(p, HELMET_STUB_SIZE) ? p : NULL;
+}
+
+static int team_armor_install_locked(void) {
     if (g_armor_state) return g_armor_state == 1;
     uint8_t *sim = (uint8_t *)GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) {
@@ -1915,10 +1944,18 @@ static int team_armor_install(void) {
         g_armor_state = 2;
         return 0;
     }
+    g_armor_stub = stub;
     g_armor_state = 1;
     Log("team armour: hook installed (%s), sim +%x -> stub %p -> team_armor_pick", sp->name, sp->rva_armor_call,
         (void *)stub);
     return 1;
+}
+
+static int team_armor_install(void) {
+    AcquireSRWLockExclusive(&g_code_lock);
+    int installed = team_armor_install_locked();
+    ReleaseSRWLockExclusive(&g_code_lock);
+    return installed;
 }
 
 // Lua C functions: 0 results. Call before the map loads, on every machine.
@@ -1927,6 +1964,7 @@ static int team_armor_install(void) {
 __declspec(dllexport) int mjolnir_team_armor_on(void *L) {
     (void)L;
     ensure_init();
+    InterlockedExchange(&g_team_game, 1);
     if (!team_armor_install()) return 0;
     if (InterlockedExchange(&g_armor_force, 1) == 0) Log("team armour: ON, every Spartan wears Mk V Classic");
     return 0;
@@ -1937,8 +1975,452 @@ __declspec(dllexport) int mjolnir_team_armor_on(void *L) {
 __declspec(dllexport) int mjolnir_team_armor_off(void *L) {
     (void)L;
     ensure_init();
+    InterlockedExchange(&g_team_game, 0);
     if (InterlockedExchange(&g_armor_force, 0) != 0) Log("team armour: off, players wear their own armour");
     return 0;
+}
+
+// ---------------------------------------------------------- helmet donor
+
+// The helmet of another armour set (helmet_core.h, helmet_exports.md). Three
+// functions of the simulation are entered through hooks:
+//
+//  - 0x481230 builds a local player's configuration, again and again. After
+//    it, the hook adds the pair (0, donor): in a MJOLNIR match only, for the
+//    first local player, and while that player wears the body the donor was
+//    chosen for. The simulation compares the result with the last one and
+//    sends a change to every machine by itself, and it writes the pairs anew
+//    each time, so clearing the donor needs no undo. The loadout
+//    (mjolnir_loadout_set) replaces pairs in the same place; every machine
+//    shows those without a hook.
+//  - 0x18b080 dresses a player's object placement, at spawn, on a changed
+//    configuration, and for an object made from network data. After it, the
+//    hook puts the donor's helmet on the placement, and notes the player's
+//    color for Lua, which paints it.
+//  - 0x31d310 finds the variant a selection names. When it finds none, the
+//    hook looks for one the globals do not list (helmet_spare).
+//
+// Installed once, by the first mjolnir_helmet_ready, _set or _match(true) that
+// finds the simulation loaded, and kept for the life of the process,
+// like the team armour hook: the DLL is pinned, so a Lua reload finds the same
+// module and state, and a map load changes no code of the simulation's. With
+// no donor and an empty mask the hooks change nothing.
+//
+// The hooks run on the simulation's threads. They allocate nothing, take no
+// lock and write no log; all they share with Lua is the variables below, each
+// read or written in one step.
+typedef uint64_t(__fastcall *helmet_dress_fn)(int player, uint32_t definition, const uint8_t *app, int body_type,
+                                              uint8_t *placement);
+typedef uint64_t(__fastcall *helmet_build_fn)(int slot, void *id_out, uint8_t *config);
+typedef const uint8_t *(__fastcall *helmet_pick_fn)(const uint8_t *app, uint32_t definition, uint8_t *found);
+
+#define HELMET_PLAYERS 16
+#define HELMET_SEEN 0x1000000
+#define HELMET_WORN 0x10000
+// The local user slot the donor is for: the first player's. A second player
+// on this machine chose no helmet, and was not asked what they own.
+#define HELMET_SLOT 0
+
+static struct {
+    volatile LONG state; // helmet_state_t; the hooks act on HELMET_INSTALLED only
+    volatile LONG choice; // body + 1 << 8 | donor + 1, in one word so that no hook sees half; 0 for none
+    volatile LONG match;  // a MJOLNIR match, the only place the donor and the loadout are sent
+    volatile LONG loadout[HELMET_MAX_PAIRS]; // LOADOUT_WORD by object definition, 0 for none
+    volatile LONG loadout_put;               // how many of them the last configuration got
+    volatile LONG paint; // the armor's color + 1 << 8 | the body it is for, in one word; 0 for none
+    volatile LONG paint_put;                 // whether it fitted the last configuration
+    volatile LONG64 allowed[2];
+    volatile LONG64 builder_calls, dress_calls, sent, applied;
+    volatile LONG last_send, last_dress; // helmet_why_t of the last donor sent, and of the last pair received
+    volatile LONG slots;                // a bit for each local user slot built
+    volatile LONG seen[HELMET_PLAYERS]; // HELMET_SEEN | HELMET_WORN | body << 8 | donor, 0xff for none
+    volatile LONG painted[HELMET_PLAYERS]; // the color + 1 of each player dressed
+    // Written before the hooks are reachable, then only read.
+    helmet_dress_fn dress;
+    helmet_build_fn build;
+    helmet_pick_fn pick;
+    helmet_engine_t engine;  // pick there is the hooked one
+    helmet_engine_t shipped; // and here the simulation's own
+    helmet_spares_t spares;
+    volatile LONG64 spare_picks;
+    uint8_t *sim;
+    helmet_site_t site[HELMET_SITES];
+    char why[160]; // guarded by g_code_lock
+} g_helmet;
+
+static helmet_mask_t helmet_mask(void) {
+    helmet_mask_t mask;
+    mask.bits[0] = (uint64_t)ReadAcquire64(&g_helmet.allowed[0]);
+    mask.bits[1] = (uint64_t)ReadAcquire64(&g_helmet.allowed[1]);
+    return mask;
+}
+
+static uint64_t __fastcall helmet_build_hook(int slot, void *id_out, uint8_t *config) {
+    uint64_t result = g_helmet.build(slot, id_out, config);
+    if (ReadAcquire(&g_helmet.state) != HELMET_INSTALLED || !config) return result;
+    InterlockedIncrement64(&g_helmet.builder_calls);
+    if (slot >= 0 && slot < 4) InterlockedOr(&g_helmet.slots, 1L << slot);
+    if (slot != HELMET_SLOT || !ReadAcquire(&g_helmet.match)) return result;
+    // The loadout first: a donor goes with the body that is worn in the end.
+    uint32_t loadout[HELMET_MAX_PAIRS];
+    for (int i = 0; i < HELMET_MAX_PAIRS; i++) loadout[i] = (uint32_t)ReadAcquire(&g_helmet.loadout[i]);
+    InterlockedExchange(&g_helmet.loadout_put, loadout_apply(config + HELMET_CONFIG_APPEARANCE, loadout));
+    LONG choice = ReadAcquire(&g_helmet.choice);
+    if (choice) {
+        helmet_mask_t mask = helmet_mask();
+        helmet_why_t why =
+            helmet_append(config + HELMET_CONFIG_APPEARANCE, (choice & 0xff) - 1, (choice >> 8 & 0xff) - 1, &mask);
+        if (why == HELMET_OK) InterlockedIncrement64(&g_helmet.sent);
+        InterlockedExchange(&g_helmet.last_send, why);
+    }
+    // The color last: it takes three pairs, and only what is left over.
+    LONG paint = ReadAcquire(&g_helmet.paint);
+    int body = -1, donor;
+    if (paint) helmet_pairs(config + HELMET_CONFIG_APPEARANCE, &body, &donor);
+    InterlockedExchange(&g_helmet.paint_put, paint && body == (paint & 0xff) &&
+                                                 paint_append(config + HELMET_CONFIG_APPEARANCE, (paint >> 8) - 1));
+    return result;
+}
+
+static uint64_t __fastcall helmet_dress_hook(int player, uint32_t definition, const uint8_t *app, int body_type,
+                                             uint8_t *placement) {
+    uint64_t result = g_helmet.dress(player, definition, app, body_type, placement);
+    if (ReadAcquire(&g_helmet.state) != HELMET_INSTALLED || !app || !placement) return result;
+    InterlockedIncrement64(&g_helmet.dress_calls);
+    int body, donor, index = player & 0xffff;
+    helmet_mask_t mask = helmet_mask();
+    helmet_why_t why = helmet_wanted(app, &mask, ReadAcquire(&g_team_game) != 0, &body, &donor);
+    if (why == HELMET_OK) {
+        why = helmet_wear(&g_helmet.engine, definition, app, body_type, body, donor, placement);
+        if (why == HELMET_OK) InterlockedIncrement64(&g_helmet.applied);
+    }
+    if (why != HELMET_NOTHING) InterlockedExchange(&g_helmet.last_dress, why);
+    if (player != -1 && index < HELMET_PLAYERS) {
+        InterlockedExchange(&g_helmet.painted[index], paint_read(app) + 1);
+        InterlockedExchange(&g_helmet.seen[index], HELMET_SEEN | (why == HELMET_OK ? HELMET_WORN : 0) |
+                                                       (body & 0xff) << 8 | (donor & 0xff));
+    }
+    return result;
+}
+
+// Every use of a selection, a Spartan's or a weapon's, asks this one function.
+// The game sends no spare selection itself, so this answers for our matches
+// and their films only.
+static const uint8_t *__fastcall helmet_pick_hook(const uint8_t *app, uint32_t definition, uint8_t *found) {
+    const uint8_t *entry = g_helmet.pick(app, definition, found);
+    if (entry || !app || ReadAcquire(&g_helmet.state) != HELMET_INSTALLED) return entry;
+    entry = helmet_spare(&g_helmet.shipped, &g_helmet.spares, app, definition);
+    if (entry) InterlockedIncrement64(&g_helmet.spare_picks);
+    return entry;
+}
+
+static int helmet_refuse(const char *why) {
+    strcpy_s(g_helmet.why, sizeof g_helmet.why, why);
+    InterlockedExchange(&g_helmet.state, HELMET_REFUSED);
+    Log("helmet: refused, %s; every player wears a whole set", why);
+    return 0;
+}
+
+// Everything that can fail is done before the first byte of code changes.
+static int helmet_install_locked(void) {
+    uint8_t *sim = (uint8_t *)GetModuleHandleA("HaloSimulation_tag_release.dll");
+    char why[sizeof g_helmet.why];
+    if (g_helmet.state == HELMET_INSTALLED) {
+        int in = sim == g_helmet.sim;
+        for (int i = 0; in && i < HELMET_SITES; i++)
+            in = *(volatile uint64_t *)g_helmet.site[i].site == g_helmet.site[i].patched;
+        if (in) return 1;
+        // One hook without the others is part of the feature: whichever is
+        // left passes every call on from here.
+        strcpy_s(g_helmet.why, sizeof g_helmet.why, "the hooks are no longer in the simulation");
+        InterlockedExchange(&g_helmet.state, HELMET_INERT);
+        Log("helmet: %s; every player wears a whole set", g_helmet.why);
+        return 0;
+    }
+    if (g_helmet.state != HELMET_UNTRIED) return 0;
+    if (!sim) {
+        // Not a refusal: the simulation may load later.
+        strcpy_s(g_helmet.why, sizeof g_helmet.why, "the simulation is not loaded yet");
+        return 0;
+    }
+    uint32_t stamp = 0, where = 0;
+    const sim_profile_t *sp = sim_profile(sim, &stamp);
+    if (!sp || !sp->helmet) {
+        snprintf(why, sizeof why, "no addresses for simulation %08x", stamp);
+        return helmet_refuse(why);
+    }
+    if (!helmet_code_ok(sim, g_armor_state == 1 ? g_armor_stub : NULL, &where)) {
+        snprintf(why, sizeof why, "sim +%x is not %s's", where, sp->name);
+        return helmet_refuse(why);
+    }
+    // One page: a stub and a trampoline for each site, 32 bytes apart. Never
+    // freed once a site has pointed at it.
+    uint8_t *page = near_page(sim);
+    if (!page) return helmet_refuse("no memory within reach of the simulation");
+    const struct {
+        uint32_t rva;
+        uint64_t shipped;
+        const void *hook;
+        int length;
+    } hooks[HELMET_SITES] = {{HELMET_RVA_DRESS, HELMET_DRESS_SHIPPED, (const void *)helmet_dress_hook, 5},
+                             {HELMET_RVA_BUILD, HELMET_BUILD_SHIPPED, (const void *)helmet_build_hook, 5},
+                             {HELMET_RVA_PICK, HELMET_PICK_SHIPPED, (const void *)helmet_pick_hook, 6}};
+    int encoded = 1;
+    for (int i = 0; i < HELMET_SITES; i++) {
+        helmet_site_t *s = &g_helmet.site[i];
+        s->site = sim + hooks[i].rva;
+        s->shipped = hooks[i].shipped;
+        helmet_encode_stub(page + 64 * i, hooks[i].hook);
+        helmet_encode_trampoline(page + 64 * i + 32, s->shipped, s->site, hooks[i].length);
+        encoded = encoded && helmet_encode_jump(s->shipped, s->site, page + 64 * i, &s->patched);
+    }
+    if (!encoded) {
+        VirtualFree(page, 0, MEM_RELEASE);
+        return helmet_refuse("the stubs are out of reach of the simulation");
+    }
+    if (!seal_page(page, 64 * HELMET_SITES)) return helmet_refuse("the stubs could not be made executable");
+    g_helmet.dress = (helmet_dress_fn)(void *)(page + 32);
+    g_helmet.build = (helmet_build_fn)(void *)(page + 96);
+    g_helmet.pick = (helmet_pick_fn)(void *)(page + 160);
+    g_helmet.sim = sim;
+    void *call = sim + HELMET_RVA_GLOBALS;
+    memcpy(&g_helmet.engine.globals, &call, sizeof call);
+    call = sim + HELMET_RVA_PICK;
+    memcpy(&g_helmet.engine.pick, &call, sizeof call);
+    call = sim + HELMET_RVA_TAG;
+    memcpy(&g_helmet.engine.tag, &call, sizeof call);
+    call = sim + HELMET_RVA_SET_REGION;
+    memcpy(&g_helmet.engine.set_region, &call, sizeof call);
+    g_helmet.engine.bases = (uint8_t *const volatile *)(sim + HELMET_RVA_TAG_BASES);
+    g_helmet.shipped = g_helmet.engine;
+    g_helmet.shipped.pick = g_helmet.pick;
+    MemoryBarrier();
+
+    helmet_state_t done = helmet_swap_all(g_helmet.site, helmet_swap_code);
+    if (done == HELMET_REFUSED) return helmet_refuse("the simulation's code could not be changed; it is as shipped");
+    if (done == HELMET_INERT) {
+        strcpy_s(g_helmet.why, sizeof g_helmet.why, "not every hook could be placed; those that are in pass every call on");
+        InterlockedExchange(&g_helmet.state, HELMET_INERT);
+        Log("helmet: refused, %s", g_helmet.why);
+        return 0;
+    }
+    g_helmet.why[0] = 0;
+    InterlockedExchange(&g_helmet.state, HELMET_INSTALLED);
+    Log("helmet: hooks installed (%s), sim +%x, +%x and +%x", sp->name, HELMET_RVA_DRESS, HELMET_RVA_BUILD,
+        HELMET_RVA_PICK);
+    return 1;
+}
+
+// 1 when the hooks are in; else 0 and why not.
+static int helmet_install(char *why, size_t cap) {
+    ensure_init();
+    AcquireSRWLockExclusive(&g_code_lock);
+    int installed = helmet_install_locked();
+    strcpy_s(why, cap, installed ? "ok" : g_helmet.why);
+    ReleaseSRWLockExclusive(&g_code_lock);
+    return installed;
+}
+
+static int helmet_answer(lc_frame *f, int ok, const char *why) {
+    lc_push_bool(f, ok);
+    lc_push_text(f, why);
+    lc_end(f);
+    return 2;
+}
+
+// Lua: mjolnir_helmet_ready() -> true, "ok" or false, why. Installs the hooks
+// on the first call that finds the simulation loaded.
+__declspec(dllexport) int mjolnir_helmet_ready(void *L) {
+    char why[sizeof g_helmet.why];
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int installed = helmet_install(why, sizeof why);
+    return helmet_answer(&f, installed, why);
+}
+
+// Lua: mjolnir_helmet_allowed(hex) -> true, "ok" or false, why. The selections
+// that have a head and a body of their own, as 1 to 32 hex digits with
+// selection 0 in the lowest bit. Anything else empties the mask.
+__declspec(dllexport) int mjolnir_helmet_allowed(void *L) {
+    char hex[40];
+    size_t length = 0;
+    helmet_mask_t mask;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int have = lc_take_string(&f, 1, hex, sizeof hex, &length);
+    int ok = helmet_parse_mask(hex, have ? length : 0, &mask);
+    InterlockedExchange64(&g_helmet.allowed[0], (LONG64)mask.bits[0]);
+    InterlockedExchange64(&g_helmet.allowed[1], (LONG64)mask.bits[1]);
+    return helmet_answer(&f, ok, ok ? "ok" : "not 1 to 32 hex digits; nothing is allowed now");
+}
+
+// The selection at `index`, removed; -1 when it is not one.
+static int helmet_take_selection(lc_frame *f, int index) {
+    double value = -1;
+    if (lc_is_string(f, index)) lc_drop(f, index); else value = lc_take_number(f, index, -1);
+    return value >= 0 && value < HELMET_MAX_SELECTIONS && value == (int)value ? (int)value : -1;
+}
+
+// Lua: mjolnir_helmet_set(donor, body) -> true, "ok" or false, why. The set
+// the first local player's helmet comes from, and the set it was chosen for:
+// under any other the donor is not sent. After a false there is no donor.
+__declspec(dllexport) int mjolnir_helmet_set(void *L) {
+    char why[sizeof g_helmet.why];
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int body = helmet_take_selection(&f, 2); // the second first: taking one moves those after it
+    int donor = helmet_take_selection(&f, 1);
+    helmet_mask_t mask = helmet_mask();
+    int ok = helmet_install(why, sizeof why);
+    if (ok && donor < 0) {
+        ok = 0;
+        strcpy_s(why, sizeof why, "the donor is not a selection from 0 to 127");
+    } else if (ok && body < 0) {
+        ok = 0;
+        strcpy_s(why, sizeof why, "the body is not a selection from 0 to 127");
+    } else if (ok) {
+        helmet_why_t bad = donor == body                    ? HELMET_SAME_SET
+                           : !helmet_allowed(&mask, donor) ? HELMET_DONOR_NOT_ALLOWED
+                           : !helmet_allowed(&mask, body)  ? HELMET_BODY_NOT_ALLOWED
+                                                            : HELMET_OK;
+        ok = bad == HELMET_OK;
+        strcpy_s(why, sizeof why, helmet_why_text(bad));
+    }
+    InterlockedExchange(&g_helmet.choice, ok ? (body + 1) << 8 | (donor + 1) : 0);
+    return helmet_answer(&f, ok, why);
+}
+
+// Lua: mjolnir_helmet_clear() -> true. No donor: the body's own helmet, here
+// and on the other machines from the next configuration on.
+__declspec(dllexport) int mjolnir_helmet_clear(void *L) {
+    InterlockedExchange(&g_helmet.choice, 0);
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    lc_push_bool(&f, 1);
+    lc_end(&f);
+    return 1;
+}
+
+// Lua: mjolnir_loadout_set(text) -> true, "ok" or false, why. Skins the first
+// local player wears in MJOLNIR matches only, all of them at once
+// (loadout_parse); an empty text for none. After a false there are none. A
+// selection the globals do not have names a model variant (HELMET_SPARE_CODE).
+__declspec(dllexport) int mjolnir_loadout_set(void *L) {
+    char text[512], why[sizeof g_helmet.why] = "ok";
+    uint32_t words[HELMET_MAX_PAIRS];
+    size_t length = 0;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int have = lc_take_string(&f, 1, text, sizeof text, &length) && length < sizeof text;
+    int ok = loadout_parse(text, have ? length : 0, words) && have;
+    if (!ok) strcpy_s(why, sizeof why, "not a list of definition:selection:chosen");
+    else if (length && !helmet_install(why, sizeof why)) ok = 0;
+    for (int i = 0; i < HELMET_MAX_PAIRS; i++) InterlockedExchange(&g_helmet.loadout[i], ok ? (LONG)words[i] : 0);
+    return helmet_answer(&f, ok, why);
+}
+
+// Lua: mjolnir_paint_set(color, body) -> true, "ok" or false, why. The armor
+// color of the first local player in MJOLNIR matches, 7 bits each of red,
+// green and blue, while they wear the set with selection `body`; nil for
+// none. After a false there is none.
+__declspec(dllexport) int mjolnir_paint_set(void *L) {
+    char why[sizeof g_helmet.why] = "ok";
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int body = helmet_take_selection(&f, 2); // the second first: taking one moves those after it
+    long long color = lc_is_string(&f, 1) ? -2 : lc_take_integer(&f, 1, -1);
+    int ok = color >= -1 && color <= PAINT_MOST && (color < 0 || body >= 0);
+    if (!ok) strcpy_s(why, sizeof why, body < 0 ? "the body is not a selection from 0 to 127" : "not a color");
+    else if (color >= 0 && !helmet_install(why, sizeof why)) ok = 0;
+    InterlockedExchange(&g_helmet.paint, ok && color >= 0 ? ((LONG)color + 1) << 8 | body : 0);
+    return helmet_answer(&f, ok, why);
+}
+
+// Lua: mjolnir_paint_get(player) -> the color simulation player 0 to 15 was
+// last dressed with, or nil.
+__declspec(dllexport) int mjolnir_paint_get(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long player = lc_is_string(&f, 1) ? -1 : lc_take_integer(&f, 1, -1);
+    LONG color = player >= 0 && player < HELMET_PLAYERS ? ReadAcquire(&g_helmet.painted[player]) : 0;
+    if (color) lc_push_integer(&f, color - 1); else lc_push_nil(&f);
+    lc_end(&f);
+    return 1;
+}
+
+// Lua: mjolnir_helmet_match(on) -> as mjolnir_helmet_ready, for MJOLNIRLevelLoader.
+// Whether the map about to load is a MJOLNIR match: a donor is sent in no
+// other game. On installs the hooks, so a machine whose player mixes nothing
+// has them too. Off always answers true.
+__declspec(dllexport) int mjolnir_helmet_match(void *L) {
+    char why[sizeof g_helmet.why] = "ok";
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int on = lc_take_bool(&f, 1);
+    InterlockedExchange(&g_helmet.match, on);
+    return helmet_answer(&f, on ? helmet_install(why, sizeof why) : 1, why);
+}
+
+// Lua: mjolnir_helmet_get(player) -> body, donor, worn: what simulation player
+// 0 to 15 was last dressed from. nil for a selection the player did not send,
+// and a single nil for a player not dressed yet. `worn` is whether the donor's
+// helmet went on.
+__declspec(dllexport) int mjolnir_helmet_get(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long player = lc_is_string(&f, 1) ? -1 : lc_take_integer(&f, 1, -1);
+    LONG seen = player >= 0 && player < HELMET_PLAYERS ? ReadAcquire(&g_helmet.seen[player]) : 0;
+    if (!(seen & HELMET_SEEN)) {
+        lc_push_nil(&f);
+        lc_end(&f);
+        return 1;
+    }
+    for (int shift = 8; shift >= 0; shift -= 8) {
+        int selection = seen >> shift & 0xff;
+        if (selection < HELMET_MAX_SELECTIONS) lc_push_integer(&f, selection); else lc_push_nil(&f);
+    }
+    lc_push_bool(&f, (seen & HELMET_WORN) != 0);
+    lc_end(&f);
+    return 3;
+}
+
+// Lua: mjolnir_helmet_state() -> a table, for a live test. Changes nothing and
+// does not install.
+__declspec(dllexport) int mjolnir_helmet_state(void *L) {
+    static const char *const names[] = {"waiting", "installed", "refused", "inert"};
+    char why[sizeof g_helmet.why];
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    AcquireSRWLockShared(&g_code_lock);
+    strcpy_s(why, sizeof why, g_helmet.why);
+    ReleaseSRWLockShared(&g_code_lock);
+    helmet_mask_t mask = helmet_mask();
+    int allowed = 0;
+    for (int i = 0; i < HELMET_MAX_SELECTIONS; i++) allowed += helmet_allowed(&mask, i);
+    LONG choice = ReadAcquire(&g_helmet.choice);
+    int loadout = 0;
+    for (int i = 0; i < HELMET_MAX_PAIRS; i++) loadout += ReadAcquire(&g_helmet.loadout[i]) != 0;
+    lc_push_table(&f, 0, 19);
+    lc_field_integer(&f, "paint_put", ReadAcquire(&g_helmet.paint_put));
+    lc_field_integer(&f, "spare_picks", ReadAcquire64(&g_helmet.spare_picks));
+    lc_field_integer(&f, "loadout", loadout);
+    lc_field_integer(&f, "loadout_put", ReadAcquire(&g_helmet.loadout_put));
+    lc_field_text(&f, "state", names[ReadAcquire(&g_helmet.state) & 3]);
+    lc_field_text(&f, "why", why);
+    lc_field_integer(&f, "donor", (choice & 0xff) - 1);
+    lc_field_integer(&f, "body", (choice >> 8 & 0xff) - 1);
+    lc_field_bool(&f, "match", ReadAcquire(&g_helmet.match) != 0);
+    lc_field_integer(&f, "allowed", allowed);
+    lc_field_bool(&f, "team_game", ReadAcquire(&g_team_game) != 0);
+    lc_field_integer(&f, "slots", ReadAcquire(&g_helmet.slots));
+    lc_field_integer(&f, "builder_calls", ReadAcquire64(&g_helmet.builder_calls));
+    lc_field_integer(&f, "dress_calls", ReadAcquire64(&g_helmet.dress_calls));
+    lc_field_integer(&f, "sent", ReadAcquire64(&g_helmet.sent));
+    lc_field_integer(&f, "applied", ReadAcquire64(&g_helmet.applied));
+    lc_field_text(&f, "last_send", helmet_why_text((int)ReadAcquire(&g_helmet.last_send)));
+    lc_field_text(&f, "last_dress", helmet_why_text((int)ReadAcquire(&g_helmet.last_dress)));
+    lc_end(&f);
+    return 1;
 }
 
 /* Pinned for the life of the process. The game keeps calling the hooks this

@@ -108,6 +108,11 @@ copies left 60 GB of RAM free on PC 1 (128 GB) and used 17 GB on its RTX 5090.
 
 ## What stopped a second copy, and the fix for each
 
+CU5 added two of its own. Its launcher wants Easy Anti-Cheat, which a copy does
+not hold, so the tool starts the copies of an install that has it with
+`-noeac`. And the slot the simulation asks for its identity moved, so the lobby
+DLL reads the slot from the game's own instruction.
+
 1. **The account's cloud settings.** The game keeps the account's settings in
    the cloud with a concurrency token, which it saves in
    `Saved\Config\<account>\HaloGlobalGameUserSettings.ini` and
@@ -165,7 +170,7 @@ and on unless `up` is given `--separate` (`MJOLNIR_SIM_JOIN=1`):
 
 1. **The joiner's own identity.** The simulation asks the exe's online
    object for its identity (sim `0x4d1230` reads `[[sim+0x2c40028]+0x10]`,
-   vtable `+0x148`, then the object's `+0x18`) and caches it at
+   vtable `+0x148`, on CU5 `+0x170`, then the object's `+0x18`) and caches it at
    `sim+0x2c0c7d2`, with a flag byte before it. In the exe, `+0x18` (own
    identity) and `+0x20` (id of a new session) come from exe `0x7acc640`;
    `+0x10` and `+0x30` (the host's identity and session) come from exe

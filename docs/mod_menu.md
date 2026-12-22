@@ -32,6 +32,10 @@ For chat, text entry, Warfare and the sound mixer, see the
 - **Mod Settings** controls extra MJOLNIR menu sounds and motion for this
   session. Native button feedback and vote timing still work. Use the
   [launcher's mod settings](mod_settings_api.md) for saved defaults.
+- **Armory** opens the [armor, helmet and weapon skin editor](armory.md) when
+  MJOLNIRArmory is installed. In a match, use **Pause → MJOLNIR Tools →
+  Armory**. In the lobby, select your own name. If the entry reads **Update CE
+  Runtime Pack**, the pack you have is older than the editor's screen.
 - **Map Select** opens the game's map selector when MJOLNIRMapMenu 0.3.0
   is installed. The debug panel stays hidden when a guest joins.
 
@@ -71,6 +75,7 @@ one local player is at the active main menu with no popups.
 | --- | --- |
 | `register(id, label, section)` | Adds or updates one entry. Returns true on success. |
 | `unregister(id)` | Removes the entry and any pending request. Call it when the action becomes unavailable. |
+| `label(id)` | The label an action is registered with, or nil. For showing the same action outside the panel, where requests are not delivered. |
 | `available()` | True once the panel host has reported in, including while it is away from the main menu. |
 | `visible()` | True while the host is active at the main menu. |
 | `take(id)` | Consumes a pending activation once. Repeated clicks before the next poll coalesce. Requests expire after two seconds and are discarded if consumed away from the menu. |

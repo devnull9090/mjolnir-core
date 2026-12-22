@@ -7770,6 +7770,30 @@ local function loadMegaloSwitch()
             Log("team armour: " .. tostring(err))
         end
     end
+    -- Another set's helmet (MJOLNIRArmory chooses it, helmet_exports.md): the
+    -- native half sends it in our matches only, and shows everybody's on every
+    -- machine, whether or not its own player mixes one. A film needs only the
+    -- showing.
+    local helmetMatch = package.loadlib(dll, "mjolnir_helmet_match")
+    local helmetReady = package.loadlib(dll, "mjolnir_helmet_ready")
+    -- Which sets can be mixed is in the game's meshes, which the simulation
+    -- does not have: `mjolnir customization helmet-mask` bakes it.
+    local helmetAllowed = package.loadlib(dll, "mjolnir_helmet_allowed")
+    if helmetAllowed then
+        local okM, mask = pcall(dofile, MOD_DIR .. "\\Scripts\\helmet_mask.lua")
+        local ok, yes, why = pcall(helmetAllowed, okM and mask or "0")
+        if not (okM and ok and yes) then Log("helmets: " .. tostring(not okM and mask or not ok and yes or why)) end
+    end
+    -- And the colors players gave their armor, which teams.lua paints.
+    do
+        local ok, paint = pcall(dofile, MOD_DIR .. "\\Scripts\\armor_paint.lua")
+        local get = package.loadlib(dll, "mjolnir_paint_get")
+        if ok and get then Teams.colors(get, paint) end
+    end
+    local function helmets(match, film)
+        if helmetMatch then pcall(helmetMatch, match) end
+        if film and helmetReady then pcall(helmetReady) end
+    end
     --- Switch for the map about to load: the host's game flow names it
     --- (CU5 SetAndStartGame / CU4 SetAndBeginCampaign), a client in the host's
     --- fireteam learns it from the travel the host sends
@@ -7781,6 +7805,7 @@ local function loadMegaloSwitch()
     local function switchFor(code, pending, how, theaterInfo)
         local readAt = os.clock()
         local level = multiplayerLevel(code)
+        helmets(level ~= nil and not theaterInfo, level ~= nil and theaterInfo ~= nil)
         if code then
             Log(string.format("load timing: the %s switch read %s's level file in %.0f ms", how, tostring(code),
                 (os.clock() - readAt) * 1000))

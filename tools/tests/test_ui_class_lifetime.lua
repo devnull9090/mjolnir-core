@@ -13,7 +13,7 @@ local function read(path)
     return text
 end
 local source = read("mods/MJOLNIRHud/Scripts/class_lifetime.lua")
-for _, mod in ipairs({ "MJOLNIRLobby", "MJOLNIRForge", "MJOLNIRLevelLoader", "MJOLNIRTheater" }) do
+for _, mod in ipairs({ "MJOLNIRLobby", "MJOLNIRForge", "MJOLNIRLevelLoader", "MJOLNIRTheater", "MJOLNIRArmory" }) do
     eq(read("mods/" .. mod .. "/Scripts/class_lifetime.lua"), source, "self-contained helpers stay identical")
 end
 local Lifetime = assert(load(source))()
@@ -199,4 +199,10 @@ eq(tacticalDisplayed.valid,false,"map travel releases displayed tactical widget"
 eq(tacticalClass.field.valid,true,"tactical reflection metadata survives travel")
 eq(tacticalKeeper(tacticalPath,tacticalClass),tacticalClass,"tactical map reuses class pin")
 eq(#tacticalFixture.created,1,"one tactical class pin across worlds")
+-- The Armory pushes its screen itself: its class goes through the keeper
+-- before BP_AddWidget too.
+local armory = read("mods/MJOLNIRArmory/Scripts/main.lua")
+local kept = armory:find("retain(CLASS, class)", 1, true)
+local added = armory:find("BP_AddWidget(class)", 1, true)
+eq(kept ~= nil and added ~= nil and kept < added, true, "MJOLNIRArmory class retention")
 print("UI class lifetime: " .. checks .. " checks passed")

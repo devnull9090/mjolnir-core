@@ -39,6 +39,72 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.31.0",
+      "tag": "launcher-v0.31.0",
+      "title": "Open a shared Spartan look in the game",
+      "date": "2026-12-22",
+      "summary": "Click a shared look on the Hub and the launcher opens it in the game's Armory, previewed and not equipped.",
+      "body": "### Added\n\n- **Shared looks.** Choose **Open in game** on a look at mjolnircore.com. The launcher starts the game if it is not running and shows the look in the Armory. Nothing is equipped until you press **EQUIP**.\n- If MJOLNIRArmory, the lobby mod or the CE runtime pack is missing, the launcher says so and offers to install it.\n\n### Changed\n\n- New sign-ins can share looks from the Armory. If yours cannot, a note at the top of the launcher asks you to sign in again. Everything else keeps working without it.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Shared looks. Choose Open in game on a look at mjolnircore.com. The launcher starts the game if it is not running and shows the look in the Armory. Nothing is equipped until you press EQUIP.",
+            "If MJOLNIRArmory, the lobby mod or the CE runtime pack is missing, the launcher says so and offers to install it."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "New sign-ins can share looks from the Armory. If yours cannot, a note at the top of the launcher asks you to sign in again. Everything else keeps working without it."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.31.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.31.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.31.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.79.0",
+      "tag": "mods-v0.79.0",
+      "title": "Dress your Spartan in the Armory",
+      "date": "2026-12-22",
+      "summary": "Pick your armor, helmet and weapon skins on a live preview, mix helmets between sets, save looks and share them on the Hub.",
+      "body": "### Added\n\n- **Armory.** Install **MJOLNIRArmory** from **My Mods → Script mods**, update the CE runtime pack, then open **ARMORY** from the MJOLNIR panel on the main menu. It is also on your own player card in the lobby and in **Pause → MJOLNIR Tools** during a match.\n- See each armor set, helmet, armor color and weapon skin on your Spartan before you equip it. Drag to turn it and use the mouse wheel to zoom in, or hold **LT** / **RT** and click the right stick. Everything turns slowly by itself; **F1** stops it.\n- **Every reward in MJOLNIR matches.** Challenge rewards and Halo Waypoint unlocks you have not earned can be equipped too. They show in MJOLNIR matches only, to everyone in them, and unlock nothing in the game itself. The Foundry and Alpha Halo packs still need the edition they come with.\n- **Mixed helmets.** Wear one set's helmet with another set's body. Players with MJOLNIR see the mix in MJOLNIR matches. Everyone else sees the body's own helmet.\n- **Custom armor colors.** Choose **CUSTOM** after the Mark V or Mark V Classic colors and set any color, by slider, by button or by code. Players with MJOLNIR see your color in MJOLNIR matches. Everyone else sees the game's nearest one.\n- **Four looks the game never lists:** the Stone armor and Needler, the Stanchion sniper rifle and the Noblade energy sword. They show in MJOLNIR matches only.\n- Helmets that do not fit your armor are faded and listed last, with the reason.\n- **Saved and shared looks.** Keep looks on this PC, or share one on the Hub with a picture. A shared look has a code and a link that opens it in the game, previewed and not equipped. Sign in again in the launcher if sharing asks you to. Pictures appear after a moderator approves them.\n\n### Known issues\n\n- Team games dress everyone in the team armor, so only your weapon skins show there.\n- 19 armor sets, Classic sets among them, are one piece and cannot be mixed.\n- A custom color goes on the Mark V and Mark V Classic colors only. It does not fit next to 16 weapon skins, or 15 and a mixed helmet. The Armory tells you when that happens.\n- Change armor during a match and you see it within seconds. Other players see it from your next spawn.\n- With two players on one PC, the Armory is not in the pause menu, and only the first player's mixed helmet shows.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Armory. Install MJOLNIRArmory from My Mods → Script mods, update the CE runtime pack, then open ARMORY from the MJOLNIR panel on the main menu. It is also on your own player card in the lobby and in Pause → MJOLNIR Tools during a match.",
+            "See each armor set, helmet, armor color and weapon skin on your Spartan before you equip it. Drag to turn it and use the mouse wheel to zoom in, or hold LT / RT and click the right stick. Everything turns slowly by itself; F1 stops it.",
+            "Every reward in MJOLNIR matches. Challenge rewards and Halo Waypoint unlocks you have not earned can be equipped too. They show in MJOLNIR matches only, to everyone in them, and unlock nothing in the game itself. The Foundry and Alpha Halo packs still need the edition they come with.",
+            "Mixed helmets. Wear one set's helmet with another set's body. Players with MJOLNIR see the mix in MJOLNIR matches. Everyone else sees the body's own helmet.",
+            "Custom armor colors. Choose CUSTOM after the Mark V or Mark V Classic colors and set any color, by slider, by button or by code. Players with MJOLNIR see your color in MJOLNIR matches. Everyone else sees the game's nearest one.",
+            "Four looks the game never lists: the Stone armor and Needler, the Stanchion sniper rifle and the Noblade energy sword. They show in MJOLNIR matches only.",
+            "Helmets that do not fit your armor are faded and listed last, with the reason.",
+            "Saved and shared looks. Keep looks on this PC, or share one on the Hub with a picture. A shared look has a code and a link that opens it in the game, previewed and not equipped. Sign in again in the launcher if sharing asks you to. Pictures appear after a moderator approves them."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Team games dress everyone in the team armor, so only your weapon skins show there.",
+            "19 armor sets, Classic sets among them, are one piece and cannot be mixed.",
+            "A custom color goes on the Mark V and Mark V Classic colors only. It does not fit next to 16 weapon skins, or 15 and a mixed helmet. The Armory tells you when that happens.",
+            "Change armor during a match and you see it within seconds. Other players see it from your next spawn.",
+            "With two players on one PC, the Armory is not in the pause menu, and only the first player's mixed helmet shows."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.79.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.79.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.79.0"
+    },
+    {
       "product": "cli",
       "productName": "MJOLNIR CLI",
       "version": "0.16.1",

@@ -481,4 +481,15 @@ clock2 = clock2 + 1
 boundEscape()
 check(#escCues == before + 2 and escCues[#escCues] == "Back", "parent Escape remains armed")
 
+-- MJOLNIRArmory's screen, whose events are its buttons' names.
+check(Polish.screenKind("/Game/MJOLNIR/UI/WBP_MJOLNIRArmory.WBP_MJOLNIRArmory_C") == "armory", "the Armory is a known screen")
+for event, cue in pairs({ TabHub = "Tab", NextTab = "Tab", PageNext = "Tab", WeaponPrev = "Tab", SortNew = "Tab", Cell7 = "Select",
+    Swatch3 = "Select", Equip = "Primary", ApplyLook = "Primary", SharePost = "Primary", NameOk = "Primary", ShareLook = "Open",
+    NameCancel = "Back", ShareCancel = "Back", ConfirmNo = "Back" }) do
+    check(Polish.cueForEvent(event) == cue, "Armory cue for " .. event)
+end
+for _, event in ipairs({ "SearchBox:changed", "SearchBox:committed", "Turn", "TurnLeft", "TurnStop" }) do
+    check(Polish.cueForEvent(event) == nil, "Armory: silent " .. event)
+end
+
 print(string.format("UI polish: %d checks passed", checks))

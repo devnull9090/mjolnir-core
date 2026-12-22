@@ -6,6 +6,8 @@ local cast = dofile(script .. "cast.lua")
 local Signal = {}
 local root = "/Game/MJOLNIR/Director/Signal/"
 local distance, radius, vertical = 670, 285, 190  -- cm, relative to the player's start
+local LOOK_EVERY, LOOK_TRIES = 250, 48  -- ms between looks at a stand-in as it loads, and how many
+local UNCOVER_EVERY, UNCOVER_TRIES = 3000, 20  -- the same, for a controller to give FlyCam's setting back through
 local active, last = nil, "idle"
 
 local function valid(obj)
@@ -74,10 +76,11 @@ local function change(s, phase, reason)
     log(last)
 end
 
-local function spawn(s, class)
+local function spawn(s, class, location)
     local cls = type(class) == "string" and find(class) or class
-    local a = s.world:SpawnActor(cls, s.location, s.rotation)
+    local a = s.world:SpawnActor(cls, location or s.location, s.rotation or { Pitch = 0, Yaw = 0, Roll = 0 })
     s.actors[#s.actors + 1] = requireObject(a, name(cls))
+    if Signal.standin then Signal.standin.note(s.actors) end
     return a
 end
 
@@ -106,7 +109,7 @@ local function scene(s, suffix)
     local binding = cast.bind(actor, "Relay", s.hero)
     local participant
     if suffix ~= "Standby" then
-        participant = cast.bind(actor, "Player", s.avatar.actor)
+        participant = cast.bind(actor, "Player", s.performer)
     end
     local player = requireObject(actor:GetSequencePlayer(), suffix)
     local duration = player:GetDuration()
@@ -123,6 +126,25 @@ local function unlock(s)
         runCommand(s, "mjolnir_camera off")
         s.locked = false
     end
+end
+
+-- FlyCam keeps "body hide" until it is told otherwise. A world change can
+-- come first, so this goes through whichever controller there is now.
+local function uncover(s)
+    if not s.covered then return end
+    local pc = requireObject(controller(s.engine), "local controller")
+    s.kismet:ExecuteConsoleCommand(pc:GetWorld(), "mjolnir_camera body show", pc)
+    s.covered = false
+end
+
+-- A map can be loading when the scene ends, with no controller to tell FlyCam
+-- through. Look again now and then. A scene that hides the body anew has the
+-- setting for itself, and gives it back.
+local function uncoverLater(s, tries)
+    ExecuteInGameThreadWithDelay(UNCOVER_EVERY, function()
+        if active and active.covered then return end
+        if not pcall(uncover, s) and tries > 1 then uncoverLater(s, tries - 1) end
+    end)
 end
 
 local function finish(s, phase, reason)
@@ -147,6 +169,8 @@ local function finish(s, phase, reason)
             if s.playing and valid(s.playing.player) then s.playing.player:Stop() end
         end)
         attempt(function() unlock(s) end)
+        -- After the camera is back: until then this would show the live body.
+        attempt(function() uncover(s) end)
         for i = #s.actors, 1, -1 do
             attempt(function()
                 local actor = s.actors[i]
@@ -162,6 +186,9 @@ local function finish(s, phase, reason)
             attempt(function() cue.show(s.pc, nil, s.hint) end)
         end
     end
+    attempt(function() uncover(s) end)
+    if s.covered then uncoverLater(s, UNCOVER_TRIES) end
+    if Signal.standin then Signal.standin.note({}) end
     for _, sound in ipairs(s.cues) do
         attempt(function()
             if valid(sound.wave) then sound.wave.Volume = sound.original end
@@ -204,7 +231,10 @@ local function film(s, phase, shot, reason)
     cue.hide()
     s.hint = "Enable FlyCam 1.4 or later"
     if Signal.controls then Signal.controls.feature("cutscene", true) end
-    runCommand(s, "mjolnir_camera body show")
+    -- With a stand-in FlyCam leaves the live body as the game has it, which is
+    -- hidden, and hides the shadow figure too. The body itself is not changed.
+    s.covered = s.standin ~= nil
+    runCommand(s, s.standin and "mjolnir_camera body hide" or "mjolnir_camera body show")
     runCommand(s, "mjolnir_camera on")
     s.locked = true
     local camera = s.pc:GetViewTarget()
@@ -228,10 +258,19 @@ local function film(s, phase, shot, reason)
         assert(s.anchor:K2_SetActorLocationAndRotation(s.location, rotation, false, {}, true),
             "could not orient the departure")
     end
+    -- The player has walked since the last film. Take the mark again.
+    if s.standin then s.standin.enter(s.avatar.actor) end
     s.playing = shot
     change(s, phase, reason)
     shot.player:Play()
     assert(shot.player:IsPlaying(), "sequence did not start")
+    -- A map change can take the frame event with it, and then nothing would
+    -- tell FlyCam to show the body again. One look, after the film is over.
+    if s.standin then
+        ExecuteInGameThreadWithDelay(math.floor(shot.duration * 1000) + 4000, function()
+            if active == s and s.playing == shot and s.covered then finish(s, "stopped", "the film was interrupted") end
+        end)
+    end
 end
 
 local function advance(s, reason)
@@ -240,6 +279,8 @@ local function advance(s, reason)
     end
     s.playing.player:Stop()
     unlock(s)
+    if s.standin then s.standin.leave() end
+    uncover(s)
     if Signal.controls then Signal.controls.feature("cutscene", false) end
     s.playing = s.idle
     s.idle.player:PlayLooping(-1)
@@ -258,14 +299,21 @@ local function tick(s)
     if not cast.current(s.avatar) then
         return finish(s, "stopped", "local Spartan changed")
     end
+    if s.standin then requireObject(s.performer, "stand-in") end
     local age = elapsed(s) - s.entered
     local shot = s.playing
     if not shot.checked and age > 0.12 then
         cast.check(shot.player, shot.binding, s.hero, "Relay")
         if shot.participant then
-            cast.check(shot.player, shot.participant, s.avatar.actor, "Player")
-            s.appearance = cast.appearance(s.avatar)
-            log(s.phase .. " Player | " .. name(s.avatar.actor) .. " / " .. s.appearance)
+            cast.check(shot.player, shot.participant, s.performer, "Player")
+            if s.standin then
+                s.appearance = s.standin.appearance()
+                -- appearance() errors on a body that is not drawn, as it should be here.
+                if pcall(cast.appearance, s.avatar) then log("warning | the live body is drawn too") end
+            else
+                s.appearance = cast.appearance(s.avatar)
+            end
+            log(s.phase .. " Player | " .. name(s.performer) .. " / " .. s.appearance)
         end
         shot.checked = true
         log(s.phase .. " role | " .. name(s.hero))
@@ -338,13 +386,12 @@ local function armFrames()
     frameFunction = fn
 end
 
-local function begin(s)
+local function present(s)
     assert(same(controller(s.engine), s.pc) and same(s.pc:GetWorld(), s.world)
         and same(s.pc.Pawn, s.pawn), "player or level changed before intro")
-    checkSession(s)
-    assert(s.receivingFrames, "local controller has not ticked, try again after spawning")
-    -- Borrow this actor. It must never enter the list of actors we destroy.
-    s.avatar = cast.localSpartan(s.pc)
+end
+
+local function stage(s)
     local cm = s.pc.PlayerCameraManager
     local p = cm:GetCameraLocation()
     local yaw = cm:GetCameraRotation().Yaw
@@ -367,10 +414,55 @@ local function begin(s)
     s.idle = scene(s, "Standby")
     s.outro = scene(s, "Departure")
     s.started = now(s)
-    film(s, "intro", s.intro, name(s.world) .. " / " .. (s.amber and "amber" or "standard") .. " / take " .. s.take)
+    film(s, "intro", s.intro, name(s.world) .. " / " .. (s.amber and "amber" or "standard") .. " / take " .. s.take
+        .. (s.look and ' / look "' .. s.look.name .. '"' or ""))
 end
 
-function Signal.play(mods, variant, take)
+-- The armor loads after the actor, over several frames. Look a few times a
+-- second, for a limited time, and start no camera before it is all there.
+local function awaitStandin(s, tries)
+    ExecuteInGameThreadWithDelay(LOOK_EVERY, function()
+        if active ~= s then return end
+        local ok, why = pcall(function()
+            present(s)
+            assert(cast.current(s.avatar), "local Spartan changed")
+            local ready = s.standin.ready()
+            -- There is time to open something meanwhile, and FlyCam does not
+            -- start over another tool. Wait for it to close.
+            local c = Signal.controls
+            local taken = ready and c and (c.owner() or c.feature("editing"))
+            if ready and not taken then
+                s.hint = nil
+                return stage(s)
+            end
+            s.hint = taken and "Close the active tool or leave Forge first" or "This look could not be staged"
+            assert(tries > 1, taken and "another tool is open" or "the armor of this look did not load")
+            awaitStandin(s, tries - 1)
+        end)
+        if not ok then finish(s, "error", tostring(why)) end
+    end)
+end
+
+local function begin(s)
+    present(s)
+    checkSession(s)
+    assert(s.receivingFrames, "local controller has not ticked, try again after spawning")
+    -- Borrow this actor. It must never enter the list of actors we destroy.
+    s.avatar = cast.localSpartan(s.pc)
+    s.performer = s.avatar.actor
+    if not s.look then return stage(s) end
+    s.hint = "This look could not be staged"
+    s.standin = Signal.standin.new({ kismet = s.kismet, look = s.look, log = log,
+        spawn = function(class, location) return spawn(s, class, location) end }, s.avatar.actor)
+    s.performer = s.standin.actor
+    -- The model can refuse a helmet that the armor list allowed.
+    if s.standin.missing ~= s.look.missing then log('look "' .. s.look.name .. '" without | ' .. s.standin.missing) end
+    last = 'starting | dressing a stand-in in "' .. s.look.name .. '"'
+    awaitStandin(s, LOOK_TRIES)
+end
+
+--- `lookName` plays the scene with a stand-in dressed in that saved look.
+function Signal.play(mods, variant, take, lookName)
     if active then
         local s = active
         local ok, current = pcall(function()
@@ -383,7 +475,13 @@ function Signal.play(mods, variant, take)
     take = (take or "a"):lower()
     if variant ~= "standard" and variant ~= "amber" then return "choose standard or amber" end
     if take ~= "a" and take ~= "b" then return "choose take a or b" end
-    local s = { actors = {}, cues = {}, mods = mods, phase = "starting", amber = variant == "amber", take = take }
+    local look
+    if lookName then
+        local why
+        look, why = Signal.standin.choose(lookName, log)
+        if not look then return "not started | " .. why end
+    end
+    local s = { actors = {}, cues = {}, mods = mods, phase = "starting", amber = variant == "amber", take = take, look = look }
     active = s
     if Signal.controls then Signal.controls.feature("signalLive", true) end
     local ok, err = pcall(function()
@@ -405,7 +503,7 @@ function Signal.play(mods, variant, take)
         end)
     end)
     if not ok then return finish(s, "error", tostring(err)) end
-    return last
+    return last .. (look and look.missing ~= "" and ' | look "' .. look.name .. '" without ' .. look.missing or "")
 end
 
 function Signal.stop()
@@ -419,6 +517,49 @@ function Signal.skip()
     local ok, err = pcall(advance, s, "skipped")
     if not ok then return finish(s, "error", tostring(err)) end
     return last
+end
+
+--- The saved looks a scene can be played in, as lines to print.
+function Signal.looks()
+    local list, why = Signal.standin.looks(log)
+    if not list then return { why } end
+    if #list == 0 then return { "no saved looks. Save one in the Armory" } end
+    return list
+end
+
+--- Whether the mods were loaded again in the middle of a scene.
+function Signal.interrupted()
+    return Signal.standin.left() ~= nil or Signal.controls ~= nil and Signal.controls.feature("signalLive")
+end
+
+--- Then take away what the last Lua state left, and give the view back.
+function Signal.recover()
+    if active then return end
+    local c = Signal.controls
+    local filming = not c or c.feature("cutscene")
+    local count = Signal.standin.sweep()
+    local ok, why = pcall(function()
+        local pc = requireObject(controller(FindFirstOf("GameEngine")), "local controller")
+        local s = { world = pc:GetWorld(), pc = pc, kismet = find("/Script/Engine.Default__KismetSystemLibrary") }
+        -- For a FlyCam that is still the one we asked. One that was loaded
+        -- again too has no command yet, and no memory of being on.
+        runCommand(s, "mjolnir_camera off")
+        runCommand(s, "mjolnir_camera body show")
+        -- So take the view back ourselves, as film() found it.
+        if filming and valid(pc.Pawn) and not same(pc:GetViewTarget(), pc.Pawn) then
+            pc:SetViewTargetWithBlend(pc.Pawn, 0, 0, 0, false)
+            if valid(pc.MyHUD) then pc.MyHUD.bShowHUD = true end
+        end
+    end)
+    if not ok then log("view not restored | " .. tostring(why)) end
+    -- Shared variables outlive a Lua state. Left set, these keep FlyCam and
+    -- its F8 shut and the pause menu on a scene that is gone.
+    if c then
+        c.feature("cutscene", false)
+        c.feature("signalLive", false)
+        if filming then c.capture("flycam", false) end
+    end
+    log("cleared " .. count .. " actors of an interrupted scene")
 end
 
 function Signal.status()

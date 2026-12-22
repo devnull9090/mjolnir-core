@@ -7,6 +7,9 @@
  * too old to list games still lets the launcher install mods, so nothing
  * here blocks; it says what is wrong, once, with the button that fixes it.
  *
+ * A key that only lacks `looks:write` is a good sign-in (state "ok"): it is
+ * said once that sharing a look needs a new one, and "Not now" is remembered.
+ *
  * The check runs in Rust (`hub_session_check`), with the key, against
  * /account/me. When the hub cannot be reached the banner stays quiet.
  */
@@ -25,17 +28,20 @@ const EXPIRY_WARNING_DAYS = 14;
 /** "Not now" on the signed-out prompt, remembered per machine. */
 const DISMISSED_KEY = "mjolnir.signInBanner.dismissed";
 
-function readDismissed(): boolean {
+/** The same for the note about sharing looks. */
+const LOOKS_DISMISSED_KEY = "mjolnir.signInBanner.looksDismissed";
+
+function readDismissed(key: string): boolean {
   try {
-    return localStorage.getItem(DISMISSED_KEY) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
   }
 }
 
-function writeDismissed() {
+function writeDismissed(key: string) {
   try {
-    localStorage.setItem(DISMISSED_KEY, "1");
+    localStorage.setItem(key, "1");
   } catch {
     // Private storage off: the prompt comes back next start, which is fine.
   }
@@ -50,11 +56,13 @@ function daysUntil(iso: string | null): number | null {
 export default function SignInBanner({ onPair }: { onPair: () => void }) {
   const { user, signIn } = useHub();
   const [session, setSession] = useState<HubSession | null>(null);
-  const [dismissed, setDismissed] = useState(readDismissed);
+  const [dismissed, setDismissed] = useState(() => readDismissed(DISMISSED_KEY));
+  const [looksDismissed, setLooksDismissed] = useState(() => readDismissed(LOOKS_DISMISSED_KEY));
   // Hidden for this run only: the warnings about a broken sign-in return next start.
   const [hidden, setHidden] = useState(false);
 
-  // Again whenever the account changes: signing in, signing out.
+  // Again whenever the account is read afresh: signing in, signing out, and
+  // signing in again as the same account, which is what clears a warning.
   useEffect(() => {
     let live = true;
     invoke<HubSession>("hub_session_check")
@@ -65,17 +73,22 @@ export default function SignInBanner({ onPair }: { onPair: () => void }) {
     return () => {
       live = false;
     };
-  }, [user?.id]);
+  }, [user]);
 
   if (!session || hidden) return null;
 
   let message: string | null = null;
   let action = "Sign in again";
+  let dismiss = () => setHidden(true);
   switch (session.state) {
     case "signed_out":
       if (dismissed) return null;
       message = "Sign in to the MJOLNIR hub to host and join public multiplayer games, rate mods and comment.";
       action = "Sign in";
+      dismiss = () => {
+        writeDismissed(DISMISSED_KEY);
+        setDismissed(true);
+      };
       break;
     case "expired":
       message = "Your hub sign-in has expired or was revoked. Public multiplayer games need it.";
@@ -85,7 +98,16 @@ export default function SignInBanner({ onPair }: { onPair: () => void }) {
       break;
     case "ok": {
       const days = daysUntil(session.expires_at);
-      if (days === null || days >= EXPIRY_WARNING_DAYS) return null;
+      if (days === null || days >= EXPIRY_WARNING_DAYS) {
+        if (looksDismissed || !session.missing_scopes.includes("looks:write")) return null;
+        message =
+          "Your hub sign-in is from before shared looks. Sign in again to share looks; everything else keeps working.";
+        dismiss = () => {
+          writeDismissed(LOOKS_DISMISSED_KEY);
+          setLooksDismissed(true);
+        };
+        break;
+      }
       message = `Your hub sign-in expires ${
         days < 1 ? "today" : `in ${Math.ceil(days)} day${Math.ceil(days) === 1 ? "" : "s"}`
       }. Sign in again to keep public multiplayer games working.`;
@@ -109,14 +131,7 @@ export default function SignInBanner({ onPair }: { onPair: () => void }) {
           {action}
         </button>
         <button
-          onClick={() => {
-            if (session.state === "signed_out") {
-              writeDismissed();
-              setDismissed(true);
-            } else {
-              setHidden(true);
-            }
-          }}
+          onClick={dismiss}
           className="px-2 py-1 rounded text-xs text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-all cursor-pointer"
         >
           Not now

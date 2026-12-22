@@ -825,7 +825,7 @@ static long __stdcall hook_lobby_start_changes(void *handle, unsigned *count, co
 /* --- Test copies on one account: a machine identity of their own ----------
 
    The simulation asks the exe for its machine identity (sim 0x4d1230 on CU4:
-   [[iface]+0x10] -> vtable +0x148 -> the online object, whose +0x18 writes 8
+   [[iface]+0x10] -> vtable +0x148 (+0x170 on CU5) -> the online object, whose +0x18 writes 8
    bytes) and caches it (a byte flag, then the 8 bytes). At a match's start it
    pulls the session to join from the same object (sim 0xf4b0: +0x10 the
    host's identity, +0x30 the session) and hosts its own when the host's
@@ -923,7 +923,11 @@ static const char *own_machine_identity(void) {
         void *holder = iface ? *(void **)(iface + 0x10) : NULL;
         if (!holder) return "no online interface yet";
         typedef void *(__fastcall * get_online_t)(void *);
-        void *online = (*(get_online_t **)holder)[0x148 / 8](holder);
+        /* call [rax+slot], 0x36 bytes in: +148h on CU4, +170h on CU5. */
+        if (at[0x36] != 0xFF || at[0x37] != 0x90) return "identity call not found";
+        unsigned slot = *(unsigned *)(at + 0x38);
+        if (slot > 0x1000 || slot % 8) return "identity call slot not understood";
+        void *online = (*(get_online_t **)holder)[slot / 8](holder);
         if (!online) return "no online object";
         void **vtable = *(void ***)online;
         unsigned char *exe = (unsigned char *)GetModuleHandleA(NULL);
@@ -7011,6 +7015,7 @@ __declspec(dllexport) int mjolnir_join(void *L) {
 
 #include <winhttp.h>
 #pragma comment(lib, "winhttp.lib")
+#include "looks_core.h"
 
 #define HUB_DEFAULT L"https://mjolnircore.com/api/v1"
 
@@ -7019,6 +7024,10 @@ struct hub_call {
     char method[8];
     char path[1024];
     char *body;
+    size_t body_length;
+    /* mjolnir_hub_upload: the body is this picture in the looks folder, sent
+       as raw bytes. */
+    char upload[LOOK_NAME_CAP];
     /* FILE calls: the body is saved as this file in the map covers folder. */
     char save[64];
     /* From mjolnir_hub_send: the reply goes to the mailbox, not a file. */
@@ -7033,6 +7042,19 @@ static void covers_dir(char *out, size_t size) {
     CreateDirectoryA(out, NULL);
     snprintf(out, size, "%s..\\..\\..\\MJOLNIRMaps\\_covers\\", dir);
     CreateDirectoryA(out, NULL);
+}
+
+/* <ue4ss>\MJOLNIRMaps\_looks\, where the game exports a picture of a look:
+   the one folder mjolnir_look_render and mjolnir_hub_upload use. */
+static void looks_dir(char *out, size_t size) {
+    char raw[MAX_PATH];
+    if (!dir[0]) find_dir();
+    snprintf(raw, sizeof raw, "%s..\\..\\..\\MJOLNIRMaps", dir);
+    CreateDirectoryA(raw, NULL);
+    snprintf(raw, sizeof raw, "%s..\\..\\..\\MJOLNIRMaps\\_looks\\", dir);
+    CreateDirectoryA(raw, NULL);
+    DWORD n = GetFullPathNameA(raw, (DWORD)size, out, NULL);
+    if (!n || n >= size) out[0] = 0;
 }
 
 /* The key the launcher paired, from its hub_auth.json, or "". */
@@ -7080,8 +7102,39 @@ static void hub_error(const struct hub_call *call, const char *what) {
     hub_reply(call, 0, body, (size_t)n);
 }
 
+/* A refusal of our own, with no Windows error in it. */
+static void hub_refuse(const struct hub_call *call, unsigned status, const char *why) {
+    char body[200];
+    int n = snprintf(body, sizeof body, "{\"error\":\"%s\"}", why);
+    hub_reply(call, status, body, (size_t)n);
+}
+
+/* Sends a picture in pieces: WinHTTP's send timeout covers one write, so a
+   slow line gets it per piece and not for the whole picture. Gives up
+   HUB_UPLOAD_MS after the call `started`, the time to find and reach the hub
+   included, so that with one last piece and the wait for an answer it still
+   ends before Lua gives up (Games.upload): a picture reported as failed is
+   not still on its way. */
+#define HUB_UPLOAD_PIECE 65536u
+#define HUB_UPLOAD_MS 75000u
+static BOOL hub_send_pieces(HINTERNET request, const char *body, DWORD length, ULONGLONG started) {
+    for (DWORD at = 0; at < length;) {
+        DWORD piece = length - at < HUB_UPLOAD_PIECE ? length - at : HUB_UPLOAD_PIECE, wrote = 0;
+        if (GetTickCount64() - started > HUB_UPLOAD_MS) {
+            SetLastError(ERROR_WINHTTP_TIMEOUT);
+            return FALSE;
+        }
+        if (!WinHttpWriteData(request, body + at, piece, &wrote) || !wrote) return FALSE;
+        at += wrote;
+    }
+    return TRUE;
+}
+
 static DWORD WINAPI hub_worker(LPVOID arg) {
     struct hub_call *call = (struct hub_call *)arg;
+    ULONGLONG started = GetTickCount64();
+    char key[256];
+    launcher_key(key, sizeof key);
     wchar_t base[512], url[2048], wmethod[8];
     const char *override = getenv("MJOLNIR_HUB_URL");
     if (!override || MultiByteToWideChar(CP_UTF8, 0, override, -1, base, 512) <= 0) wcscpy(base, HUB_DEFAULT);
@@ -7101,6 +7154,23 @@ static DWORD WINAPI hub_worker(LPVOID arg) {
     parts.dwUrlPathLength = 2048;
     parts.dwExtraInfoLength = (DWORD)-1;
     HINTERNET session = NULL, connection = NULL, request = NULL;
+    if (call->upload[0]) {
+        char folder[MAX_PATH];
+        const char *why = "the looks folder is not there";
+        DWORD bytes = 0;
+        /* The hub takes no picture without a sign-in: do not send it one. */
+        if (!key[0]) {
+            hub_refuse(call, 401, "not_signed_in");
+            goto done;
+        }
+        looks_dir(folder, sizeof folder);
+        if (folder[0]) call->body = (char *)look_read(folder, call->upload, LOOK_UPLOAD_CAP, &bytes, &why);
+        if (!call->body) {
+            hub_refuse(call, 0, why);
+            goto done;
+        }
+        call->body_length = bytes;
+    }
     if (!WinHttpCrackUrl(url, 0, 0, &parts)) {
         hub_error(call, "bad hub URL");
         goto done;
@@ -7123,18 +7193,27 @@ static DWORD WINAPI hub_worker(LPVOID arg) {
         hub_error(call, "cannot reach the hub");
         goto done;
     }
-    char key[256];
     wchar_t headers[512];
-    launcher_key(key, sizeof key);
+    const wchar_t *type = call->upload[0] ? L"application/octet-stream" : L"application/json";
     if (key[0])
-        _snwprintf(headers, 512, L"Content-Type: application/json\r\nAuthorization: Bearer %S\r\n", key);
+        _snwprintf(headers, 512, L"Content-Type: %s\r\nAuthorization: Bearer %S\r\n", type, key);
     else
-        _snwprintf(headers, 512, L"Content-Type: application/json\r\n");
+        _snwprintf(headers, 512, L"Content-Type: %s\r\n", type);
     headers[511] = 0;
-    SecureZeroMemory(key, sizeof key);
-    DWORD length = call->body ? (DWORD)strlen(call->body) : 0;
-    BOOL sent = WinHttpSendRequest(request, headers, (DWORD)-1L, length ? call->body : WINHTTP_NO_REQUEST_DATA,
-                                   length, length, 0);
+    DWORD length = (DWORD)call->body_length;
+    BOOL sent;
+    if (call->upload[0]) {
+        /* The hub itself takes the picture: a redirect would carry it and the
+           key to wherever it points. */
+        DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetTimeouts(request, 5000, 5000, 15000, 25000);
+        sent = WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never) &&
+               WinHttpSendRequest(request, headers, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, length, 0) &&
+               hub_send_pieces(request, call->body, length, started);
+    } else {
+        sent = WinHttpSendRequest(request, headers, (DWORD)-1L, length ? call->body : WINHTTP_NO_REQUEST_DATA, length,
+                                  length, 0);
+    }
     SecureZeroMemory(headers, sizeof headers);
     if (!sent || !WinHttpReceiveResponse(request, NULL)) {
         hub_error(call, "the hub did not answer");
@@ -7179,6 +7258,7 @@ static DWORD WINAPI hub_worker(LPVOID arg) {
     }
     free(body);
 done:
+    SecureZeroMemory(key, sizeof key);
     if (request) WinHttpCloseHandle(request);
     if (connection) WinHttpCloseHandle(connection);
     if (session) WinHttpCloseHandle(session);
@@ -7237,7 +7317,10 @@ static void hub_start(const char *text, size_t length, int memory) {
     }
     if (first + 1 < length) {
         call->body = (char *)calloc(1, length - first);
-        if (call->body) memcpy(call->body, text + first + 1, length - first - 1);
+        if (call->body) {
+            memcpy(call->body, text + first + 1, length - first - 1);
+            call->body_length = strlen(call->body);
+        }
     }
     HANDLE thread = CreateThread(NULL, 0, hub_worker, call, 0, NULL);
     if (thread) {
@@ -7247,6 +7330,71 @@ static void hub_start(const char *text, size_t length, int memory) {
         free(call->body);
         free(call);
     }
+}
+
+/* Starts the PUT of a picture: `request` is "<id> PUT <path>", `name` a file
+   in the looks folder. NULL once the call is under way, or why it is not; the
+   file itself is read, and may still be refused, on the worker. */
+static const char *hub_upload_start(const char *request, const char *name) {
+    struct hub_call *call = (struct hub_call *)calloc(1, sizeof *call);
+    if (!call) return "out of memory";
+    char extra[2];
+    const char *why = NULL;
+    if (sscanf(request, "%39s %7s %1023s %1s", call->id, call->method, call->path, extra) != 3)
+        why = "an upload is <id> PUT <path>";
+    else if (!look_id_ok(call->id))
+        why = "a request id is letters and digits";
+    else if (strcmp(call->method, "PUT") != 0)
+        why = "an upload is a PUT";
+    else if (!look_route_ok(call->path))
+        why = "the path must be below the hub API";
+    else if (look_name_kind(name) == LOOK_NONE)
+        why = "a picture must be a plain .png or .jpg name";
+    if (!why) {
+        call->memory = 1;
+        snprintf(call->upload, sizeof call->upload, "%s", name);
+        HANDLE thread = CreateThread(NULL, 0, hub_worker, call, 0, NULL);
+        if (thread) {
+            CloseHandle(thread);
+            return NULL;
+        }
+        why = "cannot start a thread";
+    }
+    free(call);
+    return why;
+}
+
+struct look_job {
+    char id[40];
+    char source[LOOK_NAME_CAP], full[LOOK_NAME_CAP], thumb[LOOK_NAME_CAP];
+};
+
+/* Turns an exported PNG into the hub's two JPEGs, and answers in the mailbox
+   the way a hub call does: 200 and what was made, or 0 and an error. */
+static DWORD WINAPI look_worker(LPVOID arg) {
+    struct look_job *job = (struct look_job *)arg;
+    struct hub_call reply;
+    memset(&reply, 0, sizeof reply);
+    snprintf(reply.id, sizeof reply.id, "%s", job->id);
+    reply.memory = 1;
+    char folder[MAX_PATH];
+    struct look_jpeg full = {0}, thumb = {0};
+    looks_dir(folder, sizeof folder);
+    const char *why = folder[0] ? look_render(folder, job->id, job->source, job->full, job->thumb, &full, &thumb)
+                                : "the looks folder is not there";
+    if (why) {
+        hub_refuse(&reply, 0, why);
+    } else {
+        char body[512];
+        int n = snprintf(body, sizeof body,
+                         "{\"image\":\"%s\",\"width\":%u,\"height\":%u,\"bytes\":%lu,\"quality\":%d,"
+                         "\"thumb\":\"%s\",\"thumb_width\":%u,\"thumb_height\":%u,\"thumb_bytes\":%lu}",
+                         job->full, full.width, full.height, full.length, full.quality, job->thumb, thumb.width,
+                         thumb.height, thumb.length);
+        hub_reply(&reply, 200, body, (size_t)n);
+    }
+    free(job);
+    return 0;
 }
 
 /* The old route: the request in native\hub_request.txt. */
@@ -8352,6 +8500,88 @@ __declspec(dllexport) int mjolnir_hub_send(void *L) {
     }
     lc_end(&f);
     return 1;
+}
+
+/* true, or nil and why: what the two exports below return. */
+static int push_started(lc_frame *f, const char *why) {
+    if (!why) {
+        lc_push_bool(f, 1);
+        lc_end(f);
+        return 1;
+    }
+    lc_push_nil(f);
+    lc_push_text(f, why);
+    lc_end(f);
+    return 2;
+}
+
+/* Lua: mjolnir_looks_dir() -> the looks folder, made if need be, with its
+   trailing backslash: where the game exports a picture to. nil when it has
+   no usable path. */
+__declspec(dllexport) int mjolnir_looks_dir(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char folder[MAX_PATH];
+    looks_dir(folder, sizeof folder);
+    if (folder[0]) lc_push_text(&f, folder); else lc_push_nil(&f);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_hub_upload("<id> PUT <path>", "<file name>") -> true once the
+   call is under way, its reply to be taken with
+   mjolnir_reply_take("hub_reply_<id>.txt"); or nil and why. The file is a PNG
+   or JPEG of at most 4 MiB in the looks folder, sent as
+   application/octet-stream (native/lobby/hub_exports.md). */
+__declspec(dllexport) int mjolnir_hub_upload(void *L) {
+    char request[1200], name[LOOK_NAME_CAP];
+    size_t request_length = 0, name_length = 0;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    if (!dir[0]) find_dir();
+    int given = lc_take_string(&f, 1, request, sizeof request, &request_length);
+    given = lc_take_string(&f, 1, name, sizeof name, &name_length) && given;
+    /* A longer string arrives cut, and one with a zero byte ends at it:
+       neither is what the caller named. */
+    const char *why = !given ? "an upload needs a request and a file name"
+                      : strlen(request) != request_length || strlen(name) != name_length
+                          ? "the request or the file name is too long"
+                          : hub_upload_start(request, name);
+    return push_started(&f, why);
+}
+
+/* Lua: mjolnir_look_render(id, png, jpg, thumb_jpg) -> true once under way,
+   its reply taken like a hub call's; or nil and why. All three are plain names
+   in the looks folder. */
+__declspec(dllexport) int mjolnir_look_render(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    if (!dir[0]) find_dir();
+    struct look_job *job = (struct look_job *)calloc(1, sizeof *job);
+    const char *why = job ? NULL : "out of memory";
+    if (job) {
+        struct {
+            char *text;
+            size_t cap;
+        } fields[4] = {{job->id, sizeof job->id},
+                       {job->source, sizeof job->source},
+                       {job->full, sizeof job->full},
+                       {job->thumb, sizeof job->thumb}};
+        for (int i = 0; i < 4; i++) {
+            size_t length = 0;
+            if (!lc_take_string(&f, 1, fields[i].text, fields[i].cap, &length) || strlen(fields[i].text) != length)
+                why = "a render needs an id and three file names";
+        }
+        if (!why) why = look_render_check(job->id, job->source, job->full, job->thumb);
+        HANDLE thread = why ? NULL : CreateThread(NULL, 0, look_worker, job, 0, NULL);
+        if (thread) {
+            CloseHandle(thread);
+        } else {
+            if (!why) why = "cannot start a thread";
+            free(job);
+        }
+    }
+    return push_started(&f, why);
 }
 
 /* Lua: mjolnir_request_put(name, text [, reply [, keep]]) -> true once the

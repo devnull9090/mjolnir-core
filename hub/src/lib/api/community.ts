@@ -60,7 +60,7 @@ interface MediaSniffer {
 
 /** Matched against the first bytes of the upload; the client's claimed
  *  content type is never consulted. */
-const MEDIA_TYPES: MediaSniffer[] = [
+export const MEDIA_TYPES: MediaSniffer[] = [
   {
     ext: "png",
     mime: "image/png",
@@ -192,7 +192,7 @@ function mediaFromRow(r: any) {
 
 /** What view counting folds repeats by: the connecting IP. The beacons are
  *  open to signed-out visitors, so the key cannot require an account. */
-function viewerKey(c: Ctx): string {
+export function viewerKey(c: Ctx): string {
   return `ip:${c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for") ?? "unknown"}`;
 }
 

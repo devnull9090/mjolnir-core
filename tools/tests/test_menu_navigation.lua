@@ -526,5 +526,113 @@ end
 top = nil
 for _ = 1, 16 do if pending then tick() end end
 eq(pending, nil, "no input polling during play")
+
+-- Another mod's screen brings its own page table (MJOLNIRArmory).
+keyboardOnly, ui.split.options.keyboard = nil, nil
+local own = dofile("mods/MJOLNIRArmory/Scripts/pages.lua")
+local captured
+nav = Nav.new(ui, own, input, keyboard, { capture = function(name, on) captured = on and name end }, "armory")
+local armory = widget("armory")
+armory.bIsBackHandler = true
+for _, page in ipairs({ "armory", "name", "share", "confirm" }) do
+    for _, group in ipairs(own[page]) do
+        for _, spec in ipairs(group) do
+            armory[spec.key] = widget(spec.key)
+            if spec.parent then armory[spec.parent] = armory[spec.parent] or widget(spec.parent) end
+        end
+    end
+end
+for i = 0, 5 do
+    armory["HintKey" .. i], armory["HintAct" .. i] = widget(), widget()
+    armory["Hint" .. i] = widget()
+    armory["Hint" .. i].SetVisibility = function(self, mode) self.mode = mode end
+end
+for _, name in ipairs({ "NamePanel", "SharePanel", "ConfirmPanel" }) do armory[name] = widget(name) armory[name].visible = false end
+local function armoryEvent(self, e) if nav.event(self, e) then events[#events + 1] = e end end
+armory.MJ_Event = armoryEvent
+slot, events = 0, {}
+enter(armory, armory.Cell0)
+eq(captured, "armory", "the instance has its own name")
+eq(armory.HintKey2.text, "LB / RB") eq(armory.HintKey4.text, "RS") eq(armory.Hint5.mode, 3, "all six are used")
+
+-- Every button that shows is reached with the four directions alone, from
+-- any other, in each of the screen's states.
+local function walk(label, hidden, cells, swatches)
+    for _, group in ipairs(own.armory) do
+        for _, spec in ipairs(group) do
+            local gone = false
+            for _, pattern in ipairs(hidden) do gone = gone or spec.key:find(pattern) ~= nil end
+            local kind, n = spec.key:match("^(%a+)(%d+)$")
+            if kind == "Cell" then gone = tonumber(n) >= cells elseif kind == "Swatch" then gone = tonumber(n) >= swatches end
+            armory[spec.key].visible = not gone and spec.key ~= "LogoButton"
+        end
+    end
+    local shown = {}
+    for _, group in ipairs(own.armory) do
+        for _, spec in ipairs(group) do if armory[spec.key].visible then shown[#shown + 1] = armory[spec.key] end end
+    end
+    for _, w in ipairs(shown) do w:SetFocus() nav.refresh() tick() tick() end
+    for _, from in ipairs({ shown[1], shown[#shown], armory.TabArmor }) do
+        local seen, queue, count = { [from] = true }, { from }, 1
+        while #queue > 0 do
+            local w = table.remove(queue)
+            for dir = 0, 3 do
+                local next = w.links[dir]
+                if next then eq(next.visible, true, label .. ": leads to a hidden " .. next.key) end
+                if next and not seen[next] then seen[next] = true count = count + 1 queue[#queue + 1] = next end
+            end
+        end
+        eq(count, #shown, label .. ": reached from " .. from.key)
+    end
+end
+local PIECES = { "^WeaponP", "^WeaponN", "^SearchBox", "^Sort", "^GetItem", "^ApplyLook", "^DeleteLook" }
+local function with(...) local out = { ... } for _, k in ipairs(PIECES) do out[#out + 1] = k end return out end
+walk("everything", { "^GetItem", "^ApplyLook" }, 24, 24)
+walk("a full page", with(), 24, 11)
+walk("a short page", with("^Page"), 5, 0)
+walk("one piece", with("^Page"), 1, 3)
+walk("weapons", { "^SearchBox", "^Sort", "^Page", "^GetItem", "^ApplyLook", "^DeleteLook" }, 7, 0)
+walk("no looks", { "^Weapon", "^SearchBox", "^Sort", "^Page", "^Equip", "^GetItem", "^ApplyLook", "Look$" }, 0, 0)
+walk("the hub", { "^Weapon", "^PagePrev", "^Equip", "^GetItem", "^ShareLook", "^DeleteLook" }, 24, 0)
+walk("the hub, nothing found", { "^Weapon", "^Page", "^Equip", "^GetItem", "Look$" }, 0, 0)
+walk("everything", { "^GetItem", "^ApplyLook" }, 24, 24)
+armory.Cell5:SetFocus() tick() tick()
+eq(armory.Cell5.links[0], armory.Cell4) eq(armory.Cell5.links[1], armory.Cell6)
+eq(armory.Cell5.links[2], armory.Cell1) eq(armory.Cell5.links[3], armory.Cell9)
+eq(armory.Cell5.links[4], nil, "directional links only")
+
+-- Buttons of its own: tabs on the shoulders, a held turn on the triggers.
+local MASK = { rb = 512, lt = 1024, rt = 2048 }
+for name, mask in pairs(MASK) do eq(input:down(name), false, name .. tostring(mask)) end
+events = {}
+tick(MASK.rb) tick() eq(events[1], "NextTab") eq(focused, armory.Cell5, "the shoulders do not move focus here")
+events = {}
+tick(MASK.lt) tick(MASK.lt) tick(MASK.lt) eq(#events, 1) eq(events[1], "TurnLeft") tick() eq(events[2], "TurnStop") tick() eq(#events, 2)
+eq(armory.HintKey5.text, "Y") events = {} tick(128) tick() eq(events[1], "TurnNear", "the right stick zooms") eq(#events, 1)
+eq(nav.event(armory, "NameBox:changed"), true) eq(nav.event(armory, "btn_hover:Cell3"), true)
+
+-- Its panels. The name's leaves the rest usable; the others take only
+-- their own buttons, and Back answers each.
+events = {}
+armory.NamePanel.visible = true tick() tick()
+eq(nav.event(armory, "Cell3"), true) eq(armory.bIsBackHandler, false)
+tick(8192) eq(events[#events], "NameCancel") tick()
+armory.NamePanel.visible, armory.SharePanel.visible = false, true tick() tick()
+eq(nav.event(armory, "Cell3"), false) eq(nav.event(armory, "Equip"), false) eq(nav.event(armory, "SharePost"), true)
+eq(nav.event(armory, "TurnGrab"), false) eq(nav.event(armory, "TurnDrop"), true, "a release always arrives") eq(nav.event(armory, "TurnStop"), true)
+eq(nav.event(armory, "ShareName:changed"), true) eq(nav.event(armory, "ShareCancel"), true)
+local count = #events
+tick(MASK.rb) tick() eq(#events, count, "no tab change behind a panel")
+armory.ConfirmPanel.visible = true tick() tick()
+eq(nav.event(armory, "SharePost"), false, "the topmost panel") eq(nav.event(armory, "ConfirmYes"), true)
+tick(8192) eq(events[#events], "ConfirmNo") tick()
+armory.ConfirmPanel.visible, armory.SharePanel.visible = false, false tick() tick()
+eq(armory.bIsBackHandler, true)
+
+nav.release()
+for _ = 1, 3 do if pending then tick() end end
+eq(pending, nil, "released: nothing polls") eq(captured, false)
+nav.adopt(armory, "armory")
+eq(pending ~= nil, true, "and it opens again")
 os.clock = clock
 print("menu navigation: " .. checks .. " checks passed, " .. reached .. " controls reached")

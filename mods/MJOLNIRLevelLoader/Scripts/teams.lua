@@ -1283,6 +1283,71 @@ local function intact(r)
     return ok and good == true
 end
 
+-- A color of the player's own (docs/armory.md, "Custom colors"), outside team
+-- games: it came with the player's appearance, and the native half read it
+-- as the simulation dressed them.
+local Colors = { get = nil, paint = nil, on = false }
+
+--- The simulation player a biped or the local pawn stands for, or nil.
+local function seatOf(r)
+    local ok, seat = pcall(function()
+        local unit = r.actor
+        if r.pawn then unit = unit:GetBlamObjectActor() end
+        if not (unit and unit:IsValid()) then return -1 end
+        return unit.BlamUnit:GetControllingPlayerDatumIndex()
+    end)
+    if not ok or type(seat) ~= "number" or seat == -1 or seat == 0xffffffff then return nil end
+    return seat & 0xffff
+end
+
+--- Whether a player here has a color, or had one in this world: an actor
+--- used again still wears it.
+local function colorGame()
+    local level = env and env.Current.level
+    if not (Colors.get and Colors.paint and type(level) == "table" and level.multiplayer == true) then return false end
+    if Teams.teamGame() then return false end
+    for player = 0, 15 do
+        if Colors.on then break end
+        Colors.on = Colors.get(player) ~= nil
+    end
+    return Colors.on
+end
+
+--- Paint a recorded biped or pawn in its player's color, or take the last
+--- player's off it. A body nobody drives, a corpse, keeps its own.
+local function color(r)
+    local actor = r.actor
+    if not (actor and actor:IsValid()) then return end
+    local seat = seatOf(r)
+    if not seat then return end
+    local packed = Colors.get(seat)
+    if not packed and not r.color then return end
+    local body, count = nil, 0
+    for _, paths in ipairs({ SKELETAL, STATIC }) do
+        for _, c in ipairs(components(actor, paths)) do
+            local n = c:IsValid() and Colors.paint.component(c, packed) or 0
+            count = count + n
+            if n > 0 and not body then body = c end
+        end
+    end
+    -- With no part that takes it yet, the next event or tick asks again.
+    r.color, r.body = count > 0 and packed or nil, body
+end
+
+--- Whether a record has to be painted: another color, or new parts on it.
+local function recolored(r)
+    local seat = seatOf(r)
+    if not seat then return false end
+    local packed = Colors.get(seat)
+    if packed ~= r.color then return true end
+    if not packed then return false end
+    local ok, on = pcall(function() return r.body:IsValid() and Colors.paint.on(r.body) end)
+    return not (ok and on)
+end
+
+--- `get`: mjolnir_paint_get; `paint`: armor_paint.lua.
+function Teams.colors(get, paint) Colors.get, Colors.paint = get, paint end
+
 --- The record of a biped or pawn, made on first sight.
 local function record(actor, isPawn)
     local ok, key = pcall(function() return actor:GetFullName() end)
@@ -1296,20 +1361,25 @@ local function record(actor, isPawn)
     return r
 end
 
+local function dye(r)
+    if Teams.teamGame() then return tint(r) end
+    return color(r)
+end
+
 --- Tint on the next tick (out of the hook), and for a new biped again 0.5 s
---- on: its team may arrive after the event.
+--- on: its team or player may arrive after the event.
 local function queueTint(actor, isPawn, again)
     local r = record(actor, isPawn)
     if not r or r.pending then return end
     r.pending = true
     ExecuteInGameThread(function()
         r.pending = false
-        local ok, err = pcall(tint, r)
+        local ok, err = pcall(dye, r)
         if not ok then Log("team colours: " .. tostring(err)) end
     end)
     if again then
         ExecuteInGameThreadWithDelay(500, function()
-            local ok, err = pcall(tint, r)
+            local ok, err = pcall(dye, r)
             if not ok then Log("team colours: " .. tostring(err)) end
         end)
     end
@@ -1317,7 +1387,7 @@ end
 
 --- The hooks only note the actor and queue the work.
 local function onHook(kind, ctx)
-    if not Teams.teamGame() then return end
+    if not (Teams.teamGame() or colorGame()) then return end
     local ok, actor = pcall(function() return ctx:get() end)
     if ok and actor and actor:IsValid() then queueTint(actor, kind == "pawn", kind == "start") end
 end
@@ -1420,13 +1490,16 @@ function Teams.teamGame()
         and Teams.TEAM_GAMES[string.lower(tostring(env.variant()))] == true
 end
 
---- MJOLNIRLevelLoader's 1.5 s loop in a team game: arms the hooks, takes in
+--- MJOLNIRLevelLoader's 1.5 s loop in a team game, or while a player has a
+--- color of their own (up to 16 native reads to find out): arms the hooks, takes in
 --- the Spartans there before them (one FindAllOf a world, once the hooks are
 --- in), and checks each record: a team change or a tint undone (a pooled
 --- actor reused with no mesh event, a late apply) is tinted again. No object
 --- walks here.
 function Teams.armorTick()
-    if not (env and env.Current.furnished and Teams.teamGame()) then return end
+    if not (env and env.Current.furnished) then return end
+    local team = Teams.teamGame()
+    if not (team or colorGame()) then return end
     armHooks()
     local pawn = env.getPawn()
     if pawn then record(pawn, true) end
@@ -1439,9 +1512,9 @@ function Teams.armorTick()
         if not (r.actor and r.actor:IsValid()) then
             Armor.records[key] = nil
         elseif not r.pending then
-            local team = recordTeam(r)
-            if team and (team ~= r.team or not intact(r)) then
-                local ok, err = pcall(tint, r)
+            local side = team and recordTeam(r)
+            if side and (side ~= r.team or not intact(r)) or not team and recolored(r) then
+                local ok, err = pcall(dye, r)
                 if not ok then Log("team colours: " .. tostring(err)) end
             end
         end
@@ -1465,7 +1538,7 @@ function Teams.reset()
     Flags.known, Flags.homes, Flags.away = {}, {}, {}
     DrawnCheck.works = true
     Armor.records, Armor.hidden, Armor.seeded = {}, {}, false
-    Classes, Said = {}, {}
+    Classes, Said, Colors.on = {}, {}, false
 end
 
 --- For mjolnir_level_status.

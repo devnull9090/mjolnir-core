@@ -430,8 +430,8 @@ and it is the reason to publish a spec at all. Make it good.
 
 - **Humans:** Discord OAuth → a 7-day JWT in an `HttpOnly; Secure; SameSite=Lax` cookie.
 - **Tools:** API keys, `Authorization: Bearer mjc_...`, hash stored, scoped
-  (`mods:read`, `mods:write`, `ratings:write`, `comments:write`, `lobbies:write`), revocable,
-  rate-limited per key (admins excepted).
+  (`mods:read`, `mods:write`, `ratings:write`, `comments:write`, `lobbies:write`,
+  `looks:write`), revocable, rate-limited per key (admins excepted).
 - **Desktop clients:** device pairing (below), which is just a supervised way of minting one of
   those keys — with the scopes the client asked for, shown to the user before they approve.
 - **Public reads:** no auth, IP rate-limited at the Cloudflare edge.
@@ -464,9 +464,10 @@ Rules that make it safe rather than merely convenient:
   holds a key, and a key cannot mint another one. Each app pairs for itself.
 - **A client asks for the scopes it needs.** The launcher rates and comments; the tag editor
   also asks for `mods:write`, because it publishes. Omitting `scopes` yields
-  `mods:read ratings:write comments:write lobbies:write` — what pairing granted before scopes
-  were requestable, plus `lobbies:write` for the games list (migration 0013 gave it to launcher
-  keys paired earlier), so older launchers keep working. Keys last 180 days, or 90 if they can
+  `mods:read ratings:write comments:write lobbies:write looks:write` — what pairing granted
+  before scopes were requestable, plus `lobbies:write` for the games list (migration 0013 gave it
+  to launcher keys paired earlier) and `looks:write` for [shared looks](armory.md) (a launcher
+  paired earlier signs in again to share one), so older launchers keep working. Keys last 180 days, or 90 if they can
   publish.
 - The scopes asked for are recorded at handshake time and are exactly what approval mints, so
   `/link` can list them before the user commits. Granting `mods:write` to a desktop app is a

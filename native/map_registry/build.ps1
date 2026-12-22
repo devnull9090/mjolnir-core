@@ -15,14 +15,21 @@
     same bytes, so a reviewer can rebuild the artifact CI shipped and compare
     hashes.
 
+    Then runs test-helmet.ps1 on the built DLL. A failure fails the build.
+
 .PARAMETER VcVars
     Path to vcvars64.bat, if the automatic search should be skipped.
+
+.PARAMETER Simulation
+    Passed on to test-helmet.ps1: the game's simulation DLL, to run the helmet
+    hooks on the shipped code. Needed before a release; CI does not have it.
 
 .EXAMPLE
     .\native\map_registry\build.ps1
 #>
 param(
-    [string]$VcVars
+    [string]$VcVars,
+    [string]$Simulation
 )
 
 $ErrorActionPreference = "Stop"
@@ -74,6 +81,8 @@ else {
     cmd /c "`"$VcVars`" >nul && $compile"
 }
 if ($LASTEXITCODE -ne 0) { throw "cl failed with exit code $LASTEXITCODE" }
+
+& (Join-Path $here "test-helmet.ps1") -VcVars $VcVars -Simulation $Simulation
 
 $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
 Write-Host "built $dll"

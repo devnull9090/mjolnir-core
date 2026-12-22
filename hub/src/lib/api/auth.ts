@@ -17,7 +17,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ApiEnv, SessionUser } from "./bindings";
 import { signSession, verifySession } from "./jwt";
 
-const SESSION_COOKIE = "mj_session";
+export const SESSION_COOKIE = "mj_session";
 const STATE_COOKIE = "mj_oauth_state";
 const DISCORD_API = "https://discord.com/api/v10";
 

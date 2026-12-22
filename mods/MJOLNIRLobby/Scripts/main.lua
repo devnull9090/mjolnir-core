@@ -1553,7 +1553,8 @@ local function drawLobby()
             or "P1   Controller 1\nP2   Controller 2") or (picker and (card and "Select your name to change team. The host can move any player."
                 or "The match starts on these teams.")
             or (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves."))
-        .. (card and "  Select a player to open their profile." or ""))
+        .. (card and "  Select a player to open their profile." or "")
+        .. (card and UI.armory.label() and "  Your own opens the Armory." or ""))
     -- The card's tiles open their pickers for the host and only show for a
     -- fireteam client (HitTestInvisible); CHANGE marks the ones that open.
     UI.polish.lobbyChoices(Lobby, host, hasGameSettings())
@@ -4888,6 +4889,18 @@ function Live.offerHostMap(code, again, reason, release, version)
     })
 end
 
+--- Whether the lobby is under the Armory, or on its way there or back: for a
+--- moment the stack still names a lobby that is no longer active.
+function clientLobby.armoryUp()
+    local ok, up = pcall(function()
+        local top = UI.layout().ContentStack:GetActiveWidget()
+        if not UI.valid(top) then return false end
+        return top:GetClass():GetFName():ToString() == "WBP_MJOLNIRArmory_C"
+            or (UI.valid(Lobby) and UI.addressOf(top) == UI.addressOf(Lobby))
+    end)
+    return ok and up
+end
+
 Net.on("lobby", function(f)
     if Net.isHost() or not inFrontend() then return end
     Live.peers = Live.progress.decode(f[8], Live.names, os.time())
@@ -4944,6 +4957,9 @@ Net.on("lobby", function(f)
     -- BACK button leaves it. A second or two between pushes. Never over
     -- the download screen, whose map this lobby is waiting for.
     if Live.showing() then return end
+    -- Nor over the Armory, opened from this lobby: Back comes here, and the
+    -- next message draws what changed.
+    if clientLobby.armoryUp() then return end
     if clientLobby.dismissed or os.clock() - (clientLobby.at or -10) < 2 then return end
     clientLobby.at = os.clock()
     if not ourScreens() then
@@ -5311,6 +5327,27 @@ UI.teams = (function(ok, m)
     })
 end)(pcall(dofile, MOD_DIR .. "\\Scripts\\team_picker.lua")) or false
 
+--- The Armory outside the MJOLNIR panel (the pause menu's tools, your own
+--- player card). The panel hands over a request only at the main menu, so
+--- these use MJOLNIRArmory's console command, and its entry in the panel for
+--- whether the mod is there and what to call it.
+UI.armory = (function(ok, menu)
+    return {
+        label = function() return ok and menu.label and menu.label("MJOLNIRArmory.open") or nil end,
+        open = function()
+            -- After the click, and the card's going away.
+            ExecuteInGameThreadWithDelay(60, function()
+                local pc = UI.playerController()
+                if UI.valid(pc) then UI.command(pc, "mjolnir_armory open") end
+            end)
+        end,
+    }
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\menu_api.lua"))
+
+function UI.command(pc, cmd)
+    StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(pc:GetWorld(), cmd, pc)
+end
+
 Pick.playerCard = UI.guarded((function(ok, m)
     if not ok then log("player_card.lua did not load: " .. tostring(m)) end
     return ok and type(m) == "table" and m.new and m.new({
@@ -5327,6 +5364,8 @@ Pick.playerCard = UI.guarded((function(ok, m)
             return mode and mode.teams and not UI.split.active() and UI.teams and UI.teams.active(Net.isHost()) and UI.teams.group(name)
                 or nil
         end,
+        armory = UI.armory.label,
+        openArmory = UI.armory.open,
         joinTeam = function(team) return UI.joinTeam(team) end,
         moveTeam = function(name, team) return UI.moveTeam(name, team) end,
         showAvatar = Report.showAvatar,
@@ -5904,9 +5943,8 @@ local function initialize()
             privateSolo = function()
                 return Game.mode and Game.mode.id == "slayer" and Net.isHost() and not Games.isPublic() and #rosterPlayers() == 1
             end,
-            run = function(pc, cmd)
-                StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(pc:GetWorld(), cmd, pc)
-            end,
+            armory = UI.armory.label,
+            run = UI.command,
         })
         local input = controls.menu(MODS_DIR)
         if input then

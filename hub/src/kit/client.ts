@@ -19,6 +19,14 @@ import type {
   BenchSummaryRow,
   CrashSignature,
   LogReport,
+  Look,
+  LookAction,
+  LookList,
+  LookPatch,
+  LookQuery,
+  LookQueue,
+  LookReportReason,
+  LookSummary,
   BannedPlayer,
   Comment,
   ConflictPair,
@@ -41,6 +49,7 @@ import type {
   ModDetail,
   ModList,
   ModListQuery,
+  QueuedLook,
   QueuedMedia,
   QueuedRelease,
   RatingSummary,
@@ -619,6 +628,68 @@ export class HubClient {
     return this.call({
       method: "DELETE",
       path: `/moderation/matchmaking-bans/${encodeURIComponent(userId)}`,
+    });
+  }
+
+  // ── Looks ───────────────────────────────────────────────────────────
+
+  listLooks(query: LookQuery = {}): Promise<LookList> {
+    const { extended, ...rest } = query;
+    return this.call({
+      method: "GET",
+      path: "/looks",
+      query: { ...rest, extended: extended === undefined ? undefined : extended ? "1" : "0" },
+    });
+  }
+
+  /** Everything the caller has saved, private looks included. */
+  async listOwnLooks(): Promise<LookSummary[]> {
+    const r = await this.call<{ looks: LookSummary[] }>({ method: "GET", path: "/looks/mine" });
+    return r.looks;
+  }
+
+  /** By code, in any spelling, or by id. */
+  getLook(key: string): Promise<Look> {
+    return this.call({ method: "GET", path: `/looks/${encodeURIComponent(key)}` });
+  }
+
+  updateLook(id: string, patch: LookPatch): Promise<Look> {
+    return this.call({ method: "PATCH", path: `/looks/${encodeURIComponent(id)}`, body: patch });
+  }
+
+  deleteLook(id: string): Promise<{ ok: boolean }> {
+    return this.call({ method: "DELETE", path: `/looks/${encodeURIComponent(id)}` });
+  }
+
+  /** `full` is 16:9 from 1280x720 to 2560x1440, `thumb` exactly 640x360. */
+  uploadLookImage(id: string, variant: "full" | "thumb", file: Blob): Promise<unknown> {
+    return this.call({ method: "PUT", path: `/looks/${encodeURIComponent(id)}/image`, query: { variant }, body: file });
+  }
+
+  likeLook(id: string, liked: boolean): Promise<{ liked: boolean; like_count: number }> {
+    return this.call({ method: liked ? "PUT" : "DELETE", path: `/looks/${encodeURIComponent(id)}/like` });
+  }
+
+  reportLook(id: string, reason: LookReportReason, detail?: string): Promise<{ ok: boolean }> {
+    return this.call({
+      method: "POST",
+      path: `/looks/${encodeURIComponent(id)}/reports`,
+      body: { reason, detail: detail || undefined },
+    });
+  }
+
+  /** Looks awaiting a moderator. Moderators only. */
+  async listModerationLooks(queue: LookQueue): Promise<QueuedLook[]> {
+    const r = await this.call<{ looks: QueuedLook[] }>({ method: "GET", path: "/moderation/looks", query: { queue } });
+    return r.looks;
+  }
+
+  /** Decides on a look; a picture decision covers the revs in `look` only. */
+  decideLook(look: Pick<QueuedLook, "id" | "image_rev" | "thumb_rev">, action: LookAction): Promise<{ ok: boolean }> {
+    return this.call({
+      method: "POST",
+      path: `/moderation/looks/${encodeURIComponent(look.id)}`,
+      body: { action, image_rev: look.image_rev, thumb_rev: look.thumb_rev },
     });
   }
 

@@ -12,6 +12,8 @@ import { Package } from "lucide-react";
 
 import { ModCard } from "../../components/HubKit";
 import { EmptyState, PageShell, SectionHeading } from "../../components/ui";
+import { LookCard } from "../../looks/_components/LookCard";
+import { listLooks } from "@/lib/api/looks";
 import { getUserProfile } from "@/lib/api/queries";
 import { listMatches, playerTotals } from "@/lib/api/matches";
 import { playerMapMarks, playerRecord } from "@/lib/api/player-record";
@@ -95,10 +97,11 @@ export default async function UserProfilePage({
   // hosted): docs/match_stats.md.
   const { env } = getCloudflareContext();
   const db = env.DB as never;
-  const [totals, record, { matches }] = await Promise.all([
+  const [totals, record, { matches }, looks] = await Promise.all([
     playerTotals(db, { user: user.id }),
     playerRecord(db, { user: user.id }),
     listMatches(db, { user: user.id, limit: 9 }),
+    listLooks(db, { owner: user.id, limit: 6 }),
   ]);
   const mapCode = parseMapCode(rawMap) ?? record.maps[0]?.code ?? null;
   const marks = mapCode ? await playerMapMarks(db, { user: user.id }, mapCode) : [];
@@ -129,6 +132,19 @@ export default async function UserProfilePage({
             <PlayerTotalsStrip totals={totals} reports={profile.stats.player_reports} />
           </section>
         )
+      )}
+
+      {looks !== null && looks.looks.length > 0 && (
+        <section aria-labelledby="looks" className="mt-12">
+          <SectionHeading id="looks">Looks</SectionHeading>
+          <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {looks.looks.map((l) => (
+              <li key={l.id} className="flex">
+                <LookCard look={l} showOwner={false} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <section aria-labelledby="mods" className="mt-12">

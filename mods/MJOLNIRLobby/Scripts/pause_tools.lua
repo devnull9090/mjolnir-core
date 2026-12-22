@@ -2,7 +2,10 @@
 -- slot, leaving Host Menu and all native actions in their own slots.
 local Tools = {}
 
-function Tools.actions(c, paired, privateSolo)
+-- `armory` is the label MJOLNIRArmory gave its entry in the MJOLNIR panel, nil
+-- without that mod. It is for one player: its screen and its helmets are the
+-- first one's.
+function Tools.actions(c, paired, privateSolo, armory)
     local actions = {}
     local function add(label, description, command)
         actions[#actions + 1] = { label = label, description = description, command = command }
@@ -20,7 +23,13 @@ function Tools.actions(c, paired, privateSolo)
         add("TOGGLE HUD", "Show or hide the in-game HUD.", "mjolnir_camera hud")
         return actions
     end
-    if owner then return actions end
+    -- The Armory lies over this list, and may hold the input for a moment
+    -- after Back.
+    if owner and owner ~= "armory" then return actions end
+    if armory and not paired then
+        add(armory, "Choose your armor, helmet and weapon skins. Back returns here.", "mjolnir_armory open")
+        actions[#actions].over = true
+    end
     if c.feature("mixer") then
         add("SOUND MIXER", "Change this map's sound levels on your device.", "mjolnir_sounds")
     end
@@ -50,7 +59,7 @@ function Tools.new(ui, c, env)
     end
 
     local function actions()
-        return Tools.actions(c, ui.split.active(), env.privateSolo())
+        return Tools.actions(c, ui.split.active(), env.privateSolo(), env.armory and env.armory())
     end
 
     local function run(menu, screen, cmd)
@@ -94,6 +103,16 @@ function Tools.new(ui, c, env)
         ExecuteInGameThreadWithDelay(60, resume)
     end
 
+    -- A full screen of its own opens over this one, as the host menu's lists
+    -- do: the game's menu keeps the input all along, and Back comes here.
+    local function runOver(menu, cmd)
+        local pc = ui.playerController()
+        if not ui.valid(pc) or not ui.valid(menu) or not primary(menu) or not env.match() then return end
+        for _, a in ipairs(actions()) do
+            if a.command == cmd then return env.run(pc, cmd) end
+        end
+    end
+
     local function open()
         local menu, screen = current, nil
         if not ui.valid(menu) or not menu:IsActivated() or not primary(menu) or not env.match() then return end
@@ -103,6 +122,7 @@ function Tools.new(ui, c, env)
             local cmd = option.command
             buttons[#buttons + 1] = { label = option.label, description = option.description, onClick = function()
                 if picked or not screen then return end
+                if option.over then return runOver(menu, cmd) end
                 picked = true
                 run(menu, screen, cmd)
             end }

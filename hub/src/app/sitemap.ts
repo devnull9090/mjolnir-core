@@ -110,7 +110,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.3,
     },
-    ...["maps", "games", "leaderboards"].map((path) => ({
+    ...["maps", "games", "leaderboards", "looks"].map((path) => ({
       url: baseUrl + "/" + path,
       changeFrequency: "daily" as const,
       priority: 0.8,

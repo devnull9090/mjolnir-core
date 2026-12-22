@@ -45,6 +45,14 @@ function Menu.list()
     return entries
 end
 
+--- The label an action is registered with, or nil. For a mod's entry
+--- outside the panel, which cannot use request() (there is no host there).
+function Menu.label(id)
+    for _, entry in ipairs(Menu.list()) do
+        if entry.id == id then return entry.label end
+    end
+end
+
 local function replace(id, label, section)
     local lines = {}
     for _, entry in ipairs(Menu.list()) do

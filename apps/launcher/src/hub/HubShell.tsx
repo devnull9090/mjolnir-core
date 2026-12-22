@@ -185,8 +185,8 @@ function PairingDialog({
         )}
 
         <p className="text-[11px] text-text-secondary">
-          The launcher receives a key limited to reading, rating, commenting and listing your
-          multiplayer games — it cannot publish mods. Revoke it any time under Account → API keys on the website.
+          The launcher receives a key limited to reading, rating, commenting, listing your
+          multiplayer games and sharing your looks — it cannot publish mods. Revoke it any time under Account → API keys on the website.
         </p>
       </div>
     </div>

@@ -14,6 +14,7 @@ use clap::{Args, Parser, Subcommand};
 mod cache;
 mod console;
 mod container;
+mod customization;
 mod defs;
 mod dev;
 mod extract;
@@ -206,6 +207,8 @@ enum Command {
     Mesh(mesh::MeshArgs),
     /// Read and edit the properties of any cooked Unreal package — a material instance's parameters, a data asset's fields — and write the edit as an override container
     Ue(ue::UeArgs),
+    /// List the game's armor sets, helmets, colors and weapon skins, and check a look document against them (docs/armory.md)
+    Customization(customization::CustomizationArgs),
     /// Local builds that take precedence over hub content: install, remove, list.
     Dev(dev::DevArgs),
     /// Derive FPackageId values and check them against the shipped TOCs.
@@ -615,6 +618,7 @@ fn main() -> Result<()> {
         Command::Sim(a) => sim::run(a),
         Command::Mesh(a) => mesh::run(a),
         Command::Ue(a) => ue::run(a),
+        Command::Customization(a) => customization::run(a),
         Command::Dev(a) => dev::run(a),
         Command::Packageid(a) => container::run_packageid(a),
         Command::Tagdiff(a) => tagdiff::run(a),

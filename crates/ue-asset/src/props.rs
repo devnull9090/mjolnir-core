@@ -165,17 +165,17 @@ impl Block {
     }
 }
 
-struct Cursor<'a> {
-    b: &'a [u8],
-    at: usize,
+pub(crate) struct Cursor<'a> {
+    pub(crate) b: &'a [u8],
+    pub(crate) at: usize,
 }
 
 impl<'a> Cursor<'a> {
-    fn u64(&mut self) -> Result<u64, Error> {
+    pub(crate) fn u64(&mut self) -> Result<u64, Error> {
         let b = self.bytes(8)?;
         Ok(u64::from_le_bytes(b.try_into().unwrap()))
     }
-    fn bytes(&mut self, n: usize) -> Result<&'a [u8], Error> {
+    pub(crate) fn bytes(&mut self, n: usize) -> Result<&'a [u8], Error> {
         let s = self
             .b
             .get(self.at..self.at + n)
@@ -183,22 +183,22 @@ impl<'a> Cursor<'a> {
         self.at += n;
         Ok(s)
     }
-    fn u8(&mut self) -> Result<u8, Error> {
+    pub(crate) fn u8(&mut self) -> Result<u8, Error> {
         Ok(self.bytes(1)?[0])
     }
-    fn u16(&mut self) -> Result<u16, Error> {
+    pub(crate) fn u16(&mut self) -> Result<u16, Error> {
         Ok(u16::from_le_bytes(self.bytes(2)?.try_into().unwrap()))
     }
-    fn u32(&mut self) -> Result<u32, Error> {
+    pub(crate) fn u32(&mut self) -> Result<u32, Error> {
         Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
     }
-    fn name(&mut self) -> Result<Name, Error> {
+    pub(crate) fn name(&mut self) -> Result<Name, Error> {
         Ok(Name {
             index: self.u32()?,
             number: self.u32()?,
         })
     }
-    fn fstring(&mut self) -> Result<String, Error> {
+    pub(crate) fn fstring(&mut self) -> Result<String, Error> {
         let len = self.u32()? as i32;
         if len == 0 {
             return Ok(String::new());
@@ -218,6 +218,46 @@ impl<'a> Cursor<'a> {
                 .trim_end_matches('\0')
                 .to_string())
         }
+    }
+}
+
+/// What an `FText` value says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Text {
+    /// Localization namespace.
+    pub namespace: String,
+    pub key: String,
+    /// The text itself; none for a string-table entry or an empty text.
+    pub source: Option<String>,
+    /// The string table's name, when the text is an entry of one.
+    pub table: Option<Name>,
+}
+
+/// Read the bytes a [`Val::Text`] keeps. None when the history is one the
+/// decoder does not model.
+pub fn read_text(bytes: &[u8]) -> Option<Text> {
+    let mut c = Cursor { b: bytes, at: 0 };
+    c.u32().ok()?;
+    match c.u8().ok()? as i8 {
+        -1 => Some(Text {
+            source: match c.u32().ok()? {
+                0 => None,
+                _ => Some(c.fstring().ok()?),
+            },
+            ..Text::default()
+        }),
+        0 => Some(Text {
+            namespace: c.fstring().ok()?,
+            key: c.fstring().ok()?,
+            source: Some(c.fstring().ok()?),
+            table: None,
+        }),
+        11 => Some(Text {
+            table: Some(c.name().ok()?),
+            key: c.fstring().ok()?,
+            ..Text::default()
+        }),
+        _ => None,
     }
 }
 
@@ -1123,5 +1163,32 @@ mod tests {
         assert_eq!(block.values, vec![(0, Val::Zeroed)]);
         let back = encode_tag_body(&u, "BlamBaseEffectTagDataAsset", &block).unwrap();
         assert_eq!(back, body);
+    }
+
+    #[test]
+    fn a_text_says_its_string_or_its_table_entry() {
+        let mut plain = vec![0, 0, 0, 0, 0xff, 1, 0, 0, 0];
+        put_fstring(&mut plain, "Mark V");
+        assert_eq!(read_text(&plain).unwrap().source.as_deref(), Some("Mark V"));
+
+        let mut keyed = vec![0, 0, 0, 0, 0];
+        for part in ["ns", "key", "Mark V"] {
+            put_fstring(&mut keyed, part);
+        }
+        let t = read_text(&keyed).unwrap();
+        assert_eq!((t.namespace.as_str(), t.key.as_str()), ("ns", "key"));
+        assert_eq!(t.source.as_deref(), Some("Mark V"));
+
+        let table = Name {
+            index: 7,
+            number: 0,
+        };
+        let mut entry = vec![0, 0, 0, 0, 11];
+        put_name(&mut entry, table);
+        put_fstring(&mut entry, "armor_name");
+        let t = read_text(&entry).unwrap();
+        assert_eq!((t.table, t.key.as_str()), (Some(table), "armor_name"));
+
+        assert_eq!(read_text(&[0, 0, 0, 0, 4]), None);
     }
 }

@@ -151,7 +151,8 @@ pub(crate) fn slot_of(usmap: &Usmap, class: &str, name: &str) -> Option<(u16, Pr
     None
 }
 
-fn name_text(names: &[String], n: Name) -> String {
+/// An `FName` as the engine prints it.
+pub fn name_text(names: &[String], n: Name) -> String {
     let base = names
         .get(n.index as usize)
         .cloned()
@@ -200,13 +201,24 @@ pub fn value_text(names: &[String], ty: Option<&PropType>, v: &Val) -> String {
             s
         }
         Val::Str(s) => s.clone(),
-        Val::Text(b) => format!("<text {} bytes>", b.len()),
+        Val::Text(b) => text_text(names, b),
         Val::Native(b) => native_text(ty, b),
         Val::Array(items) => format!("[{} item(s)]", items.len()),
         Val::Set(items) => format!("{{{} item(s)}}", items.len()),
         Val::Map(pairs) => format!("{{{} pair(s)}}", pairs.len()),
         Val::Struct(_) => "{…}".into(),
         Val::Zeroed => "0 (zeroed)".into(),
+    }
+}
+
+fn text_text(names: &[String], b: &[u8]) -> String {
+    match props::read_text(b) {
+        Some(t) => match (t.source, t.table) {
+            (Some(s), _) => format!("{s:?}"),
+            (None, Some(table)) => format!("{}[{}]", name_text(names, table), t.key),
+            (None, None) => "\"\"".into(),
+        },
+        None => format!("<text {} bytes>", b.len()),
     }
 }
 
@@ -237,7 +249,7 @@ fn native_text(ty: Option<&PropType>, b: &[u8]) -> String {
         "Vector2D" => doubles(2),
         "Vector4" | "Quat" | "Plane" => doubles(4),
         "Vector3f" => floats(3),
-        "Vector2f" => floats(2),
+        "Vector2f" | "DeprecateSlateVector2D" => floats(2),
         "LinearColor" | "Vector4f" | "Quat4f" => floats(4),
         "Color" => Some(format!("{},{},{},{}", b[0], b[1], b[2], b[3])),
         _ => None,
@@ -544,7 +556,7 @@ fn parse_value(
             "Vector2D" => Val::Native(list(2)?.iter().flat_map(|v| v.to_le_bytes()).collect()),
             "Vector4" | "Quat" | "Plane" => Val::Native(list(4)?.iter().flat_map(|v| v.to_le_bytes()).collect()),
             "Vector3f" => Val::Native(list(3)?.iter().flat_map(|v| (*v as f32).to_le_bytes()).collect()),
-            "Vector2f" => Val::Native(list(2)?.iter().flat_map(|v| (*v as f32).to_le_bytes()).collect()),
+            "Vector2f" | "DeprecateSlateVector2D" => Val::Native(list(2)?.iter().flat_map(|v| (*v as f32).to_le_bytes()).collect()),
             "LinearColor" | "Vector4f" | "Quat4f" => {
                 Val::Native(list(4)?.iter().flat_map(|v| (*v as f32).to_le_bytes()).collect())
             }

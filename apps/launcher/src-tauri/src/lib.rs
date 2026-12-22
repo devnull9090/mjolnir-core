@@ -1692,18 +1692,61 @@ async fn hub_join_lobby(lobby: String) -> Result<JoinStart, String> {
 /// started the game while the launcher was checking the installation.
 #[tauri::command]
 async fn discord_launch_game() -> Result<JoinStart, String> {
-    static START: std::sync::Mutex<discord_launch::LaunchGuard> =
-        std::sync::Mutex::new(discord_launch::LaunchGuard::new());
     tauri::async_runtime::spawn_blocking(|| {
-        let mut guard = START.lock().unwrap_or_else(|e| e.into_inner());
-        let launched = guard.start(std::time::Instant::now, game_running, || {
-            hub::multiplayer_ready().map_err(|e| format!("Multiplayer is not ready: {e}"))?;
-            start_game()
+        let launched = start_game_once(|| {
+            hub::multiplayer_ready()
+                .map(|_| ())
+                .map_err(|e| format!("Multiplayer is not ready: {e}"))
         })?;
         Ok(JoinStart { launched })
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// Start the game unless it runs or was started moments ago. `ready` is
+/// asked only when it is about to start. Whether it started.
+fn start_game_once(ready: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+    static START: std::sync::Mutex<discord_launch::LaunchGuard> =
+        std::sync::Mutex::new(discord_launch::LaunchGuard::new());
+    let mut guard = START.lock().unwrap_or_else(|e| e.into_inner());
+    guard.start(std::time::Instant::now, game_running, || {
+        ready()?;
+        start_game()
+    })
+}
+
+/// Open a shared look (`mjolnir://look/<code>`): leave its code for the game
+/// (`native\pending_look.txt`, docs/armory.md) and start the game if it is not
+/// running. The game fetches the look, checks it and previews it; nothing is
+/// equipped until the player presses Equip.
+///
+/// An error starting `not_ready:` names what is missing (`hub::look_ready`);
+/// the webview offers `hub_prepare_look`. Play without mods, or with UE4SS
+/// off, is the player's own choice and is refused without that offer.
+#[tauri::command]
+async fn hub_open_look(code: String) -> Result<JoinStart, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let code = links::look_code(&code).ok_or_else(|| format!("{code:?} is not a look code"))?;
+        let launch = LaunchContext::detect();
+        if launch.install.is_some() && launch.multiplayer_mods().is_none() {
+            return Err("The Armory requires modded play with UE4SS enabled.".into());
+        }
+        let lobby_dir = hub::look_ready().map_err(|e| format!("not_ready:{e}"))?;
+        hub::write_pending_look(&lobby_dir, &code)?;
+        let launched = start_game_once(|| Ok(()))?;
+        Ok(JoinStart { launched })
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// Install or switch on what opening a look needs (`hub::prepare_look`).
+#[tauri::command]
+async fn hub_prepare_look() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(hub::prepare_look)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 // ─── Before a launch (preflight.rs, unsupported.rs) ──────────────────────
@@ -2781,6 +2824,8 @@ pub fn run() {
             hub_install_halo2_maps,
             hub_join_lobby,
             discord_launch_game,
+            hub_open_look,
+            hub_prepare_look,
             links::take_pending_link,
             replays::fetch_hub_replay,
             replays::install_hub_replay,

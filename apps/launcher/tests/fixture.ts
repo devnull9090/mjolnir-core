@@ -55,6 +55,9 @@ let backup = fields;
 let aside = params.has("aside");
 let needsMultiplayer = params.has("coreOnly");
 let repaired = false;
+let needsArmory = params.has("noArmory");
+let look = params.get("look");
+let oldKey = params.has("oldkey");
 
 mockWindows("main");
 mockIPC(async (cmd, raw) => {
@@ -112,13 +115,30 @@ mockIPC(async (cmd, raw) => {
     case "crash_list": return params.has("quiet") ? [] : [
       { id: "c", status: "new", crash_type: "Crash", map_name: "Blood Gulch", mode: "multiplayer", seconds_since_start: 780 },
     ];
-    case "hub_session_check": return { state: signedIn ? "ok" : "signed_out", expires_at: null, missing_scopes: [] };
+    case "hub_session_check": return { state: signedIn ? "ok" : "signed_out", expires_at: null,
+      missing_scopes: oldKey ? ["looks:write"] : [] };
+    case "hub_auth_start": return { user_code: "ABCD", verification_url: "https://mjolnircore.com/link", interval: 1, expires_in: 600 };
+    case "hub_auth_poll": oldKey = false; return { status: "approved", user: account };
+    case "take_pending_link": {
+      const code = look;
+      look = null;
+      return code ? { kind: "look", code } : null;
+    }
+    case "hub_open_look":
+      if (needsArmory) throw "not_ready:Install MJOLNIRArmory.";
+      return { launched: !running };
+    case "hub_prepare_look":
+      if (params.has("offline")) throw "MJOLNIRArmory is not in the signed set yet";
+      // Held open until the test lets it finish.
+      if (params.has("slowInstall")) await new Promise<void>((done) => Object.assign(window, { finishInstall: done }));
+      needsArmory = false;
+      return;
     case "hub_api": {
       if (params.has("offline")) throw Error("Offline");
       const path = args.path.split("?")[0];
       if (path === "/auth/me" && !signedIn) return { status: 401, body: {} };
       const api: Record<string, unknown> = {
-        "/auth/me": account, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
+        "/auth/me": { ...account }, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
         "/matches": { matches: [] }, "/matches/replays": { replays: [publicFilm], next: null },
       };
       return path in api ? { status: 200, body: api[path] } : { status: 404, body: { error: "Unknown test path" } };

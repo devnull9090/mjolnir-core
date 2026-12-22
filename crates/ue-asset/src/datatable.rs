@@ -13,8 +13,69 @@
 //! tables `BuiltInMapInfoData` names (`DT_Scenarios`, `DT_Test_Scenarios`),
 //! so a new scenario has to be a **cooked** row, not one injected at runtime.
 
-use crate::props::{self, Block, Name};
+use crate::edit::ExportEdit;
+use crate::package::ZenPackage;
+use crate::props::{self, Block, Name, Val};
+use crate::tagwrap::resolve_import;
+use crate::user_types::{self, Load};
+use crate::zen::ScriptObjects;
 use crate::Usmap;
+
+/// The classes whose native tail is rows. A composite table cooks to the
+/// same form, its parents' rows already merged in.
+pub fn is_table(class: &str) -> bool {
+    matches!(class, "DataTable" | "CompositeDataTable")
+}
+
+/// The schema name of a table's row struct: a native struct's leaf, or a
+/// user-defined struct's package path, whose schema is read out of that
+/// package into `usmap` on the way.
+pub fn row_struct(
+    pkg: &ZenPackage,
+    usmap: &mut Usmap,
+    scripts: &ScriptObjects,
+    table: &ExportEdit,
+    load: &mut Load<'_>,
+) -> Result<String, String> {
+    let reference = table
+        .block
+        .values
+        .iter()
+        .find_map(|(slot, v)| {
+            let (_, prop) = usmap.resolve(&table.class, *slot)?;
+            match v {
+                Val::Object(i) if prop.name == "RowStruct" => Some(*i),
+                _ => None,
+            }
+        })
+        .ok_or("the table names no row struct")?;
+    if let Some(target) = resolve_import(pkg, reference) {
+        return user_types::register(usmap, scripts, &target, load);
+    }
+    usize::try_from(-(reference as i64) - 1)
+        .ok()
+        .and_then(|i| pkg.import_map.get(i))
+        .and_then(|id| scripts.leaf(crate::zen::ObjectIndex(*id)))
+        .map(str::to_string)
+        .ok_or_else(|| format!("row struct {reference} does not resolve"))
+}
+
+/// Decode a table's rows strictly: they have to account for the whole tail
+/// and encode back to the same bytes, or it is an error.
+pub fn decode_exact(usmap: &Usmap, row_struct: &str, tail: &[u8]) -> Result<Vec<Row>, String> {
+    let (rows, used) = decode(usmap, row_struct, tail)?;
+    if used != tail.len() {
+        return Err(format!(
+            "{} row(s) end at byte {used} of {}",
+            rows.len(),
+            tail.len()
+        ));
+    }
+    if encode(usmap, row_struct, &rows)? != tail {
+        return Err(format!("{} row(s) encode to different bytes", rows.len()));
+    }
+    Ok(rows)
+}
 
 /// One row: its name in the package name map, and its properties.
 #[derive(Debug, Clone, PartialEq)]

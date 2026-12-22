@@ -296,7 +296,9 @@ function launch(n, extra = []) {
   // gets its own machine identity, docs/multi_instance.md). --separate leaves
   // that out: every copy then follows the host's match in its own simulation.
   const separate = extra.includes("--separate");
-  const hasEac = fs.existsSync(path.join(root, "start_protected_game.exe"));
+  // A copy holds only the Engine and Meteorite folders: whether the game wants
+  // -noeac shows in the Steam install it was made from.
+  const hasEac = fs.existsSync(path.join(STEAM_INSTALL, "start_protected_game.exe"));
   const args = [`-saveddirsuffix=_mj${n}`, ...(hasEac && !extra.includes("-noeac") ? ["-noeac"] : []), ...extra.filter((a) => a !== "--separate" && a !== "--sim-join")];
   const env = { ...process.env, SteamAppId: STEAM_APP_ID, SteamGameId: STEAM_APP_ID, MJOLNIR_INSTANCE: String(n) };
   if (separate) delete env.MJOLNIR_SIM_JOIN;

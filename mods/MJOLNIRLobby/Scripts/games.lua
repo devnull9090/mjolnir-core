@@ -33,6 +33,8 @@ Games.SHARE_BASE = "https://mjolnircore.com/join/"
 
 local HEARTBEAT_SECONDS = 30
 local REPLY_TIMEOUT = 20      -- seconds before a hub call counts as failed
+local UPLOAD_TIMEOUT = 130    -- the same for a picture; the DLL gives up first
+local RENDER_TIMEOUT = 30     -- and for turning an exported PNG into JPEGs
 local LOBBY_LOST_SECONDS = 15 -- this long without a lobby in the menu, it is gone
 local MAX_PLAYERS = 16        -- the hub's ceiling, and the fireteam's
 
@@ -45,6 +47,7 @@ local reportSlow = function() end
 local publicPresence, presenceCheckedAt, lastWorld, nextPresenceBroadcast = nil, nil, nil, 0
 local connectionChecked, online = 0, false
 local sequence = 0
+local idPrefix = "g"          -- another mod's calls get their own (Games.standalone)
 
 local Host = {
     public = false,   -- the host's choice; public from the first lobby (Games.defaultPublic)
@@ -214,6 +217,40 @@ local function denull(v)
     return v
 end
 
+local function nextId()
+    sequence = sequence + 1
+    return string.format("%s%d%d", idPrefix, os.time() % 100000, sequence)
+end
+
+--- Waits for the reply to request `id`: done(status, decoded body or nil),
+--- status 0 after `seconds` without one.
+local function await(id, inMemory, seconds, done)
+    local take = export("mjolnir_reply_take")
+    local name = "hub_reply_" .. id .. ".txt"
+    local reply = nativeDir .. name
+    local deadline = os.time() + seconds
+    local function poll()
+        local text
+        if inMemory then
+            local ok, known, got = pcall(take, name)
+            text = ok and known and got or nil
+        else
+            text = readFile(reply)
+            if text then os.remove(reply) end
+        end
+        if text then
+            local status, rest = text:match("^(%d+)\n(.*)$")
+            local ok, data = pcall(Json.decode, rest or "")
+            done(tonumber(status) or 0, ok and denull(data) or nil)
+        elseif os.time() > deadline then
+            done(0, nil)
+        else
+            ExecuteInGameThreadWithDelay(100, poll)
+        end
+    end
+    ExecuteInGameThreadWithDelay(100, poll)
+end
+
 --- Call the hub API: done(status, decoded body or nil). Status 0 means the
 --- hub could not be reached, or did not answer in time. `body` is a flat
 --- table, or JSON text sent as it is.
@@ -224,8 +261,7 @@ end
 --- Windows Defender's real-time scan each of those files waited ~5 ms when
 --- opened a moment after it was written.
 local function hub(method, path, body, done)
-    sequence = sequence + 1
-    local id = string.format("g%d%d", os.time() % 100000, sequence)
+    local id = nextId()
     local request = id .. " " .. method .. " " .. path .. "\n"
         .. (type(body) == "string" and body or (body and encode(body)) or "")
     local send, take = export("mjolnir_hub_send"), export("mjolnir_reply_take")
@@ -247,29 +283,24 @@ local function hub(method, path, body, done)
             return
         end
     end
-    local name = "hub_reply_" .. id .. ".txt"
-    local reply = nativeDir .. name
-    local deadline = os.time() + REPLY_TIMEOUT
-    local function poll()
-        local text
-        if inMemory then
-            local ok, known, got = pcall(take, name)
-            text = ok and known and got or nil
-        else
-            text = readFile(reply)
-            if text then os.remove(reply) end
-        end
-        if text then
-            local status, rest = text:match("^(%d+)\n(.*)$")
-            local ok, data = pcall(Json.decode, rest or "")
-            done(tonumber(status) or 0, ok and denull(data) or nil)
-        elseif os.time() > deadline then
-            done(0, nil)
-        else
-            ExecuteInGameThreadWithDelay(100, poll)
-        end
+    await(id, inMemory, REPLY_TIMEOUT, done)
+end
+
+--- An export that starts work on a file of the looks folder and answers like
+--- a hub call. A refusal, or a DLL without the export, is status 0 and an
+--- `error` for the player.
+local function start(name, seconds, done, id, ...)
+    local fn = export("mjolnir_reply_take") and export(name)
+    if not fn then
+        done(0, { error = "Update MJOLNIR Lobby to share pictures." })
+        return
     end
-    ExecuteInGameThreadWithDelay(100, poll)
+    local ok, started, why = pcall(fn, ...)
+    if ok and started == true then
+        await(id, true, seconds, done)
+    else
+        done(0, { error = tostring((ok and why) or started or "the lobby module did not answer") })
+    end
 end
 
 --- What a failed hub call means to a player.
@@ -827,6 +858,52 @@ function Games.online() return connectionString() ~= nil end
 --- The hub API and what its failures mean, for the match uploader.
 Games.call = hub
 Games.explain = explain
+
+--- The folder the game exports a look's picture to, with its trailing
+--- backslash (MJOLNIRMaps\_looks\, made if need be); nil on an older DLL.
+--- Games.render and Games.upload take plain file names in it, never a path.
+function Games.looksDir()
+    local fn = export("mjolnir_looks_dir")
+    local ok, path = pcall(fn or error)
+    return ok and type(path) == "string" and path or nil
+end
+
+--- Turn the exported PNG `png` into the two JPEGs the hub takes, `jpg` (at
+--- most 2560x1440) and `thumb` (640x360), on a worker thread. The PNG is
+--- 16:9, 1280x720 to 3840x2160. done(200, { image, width, height, bytes,
+--- quality, thumb, thumb_width, thumb_height, thumb_bytes }), or
+--- done(0, { error }), or done(0, nil) when nothing answered in time.
+function Games.render(png, jpg, thumb, done)
+    local id = nextId()
+    start("mjolnir_look_render", RENDER_TIMEOUT, done, id, id, png, jpg, thumb)
+end
+
+--- PUT the picture `file` (a PNG or JPEG, at most 4 MiB) to the hub as raw
+--- bytes: done(status, decoded body or nil) as Games.call does. Status 401
+--- without a launcher sign-in, when nothing is sent; 0 with an `error` for a
+--- file that was refused.
+function Games.upload(path, file, done)
+    local id = nextId()
+    start("mjolnir_hub_upload", UPLOAD_TIMEOUT, done, id, id .. " PUT " .. path, file)
+end
+
+--- The hub calls alone, for a mod with its own Lua state
+--- (native/lobby/hub_exports.md). This file is run there again, over the same
+--- DLL, and Games.init is never called: no lobby, listing or loop starts.
+---
+---     local lobby = modsDir .. "\\MJOLNIRLobby\\Scripts\\"
+---     local Hub = dofile(lobby .. "games.lua").standalone("a", dofile(lobby .. "json.lua"))
+---     Hub.call("GET", "/looks", nil, function(status, data) ... end)
+---
+--- `prefix` (letters, not "g") keeps its replies apart from this mod's in the
+--- DLL's one mailbox. Call from the game thread.
+function Games.standalone(prefix, json)
+    assert(type(prefix) == "string" and prefix:match("^%a+$") and #prefix <= 8 and prefix ~= "g",
+        "a prefix of its own, 1 to 8 letters")
+    assert(type(json) == "table" and json.decode, "the lobby's json.lua")
+    idPrefix, Json = prefix, json
+    return { call = hub, upload = Games.upload, render = Games.render, looksDir = Games.looksDir }
+end
 
 --- Why this game may not join or list a multiplayer game, or nil: set by
 --- MJOLNIR Lobby to its mod check (outdated.lua, Outdated.mpBlock).

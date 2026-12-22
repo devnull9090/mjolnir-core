@@ -23,6 +23,8 @@ export const KNOWN_SCOPES = [
   "comments:write",
   // Hosting multiplayer games in the lobby browser (lobby.ts).
   "lobbies:write",
+  // Sharing, editing and liking looks (looks.ts).
+  "looks:write",
 ] as const;
 const MAX_KEYS_PER_USER = 20;
 const MAX_SIGNING_KEYS_PER_USER = 10;
