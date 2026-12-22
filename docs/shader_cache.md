@@ -40,25 +40,20 @@ of these runs had mods:
 ## Fix
 
 The second plugin sets an identity only if `ApplicationGuid` in
-`[AdvancedShaderDelivery]` is a valid GUID. This override in Unreal's per-user
-`UserEngine.ini` stops it:
+`[AdvancedShaderDelivery]` is a valid GUID. This override in
+`%LOCALAPPDATA%\Unreal Engine\Engine\Config\UserEngine.ini` stops it, on the
+Steam and the Xbox app's build alike:
 
 ```ini
 [AdvancedShaderDelivery]
 ApplicationGuid=Disabled
 ```
 
-| Build | File |
-|---|---|
-| Steam | `%LOCALAPPDATA%\Unreal Engine\Engine\Config\UserEngine.ini` |
-| Xbox app / Game Pass | `Documents\Unreal Engine\Engine\Config\UserEngine.ini` |
-
-The Xbox app's build ignored the `%LOCALAPPDATA%` file in our tests.
-
 The version then stays 0, as on CU4 (1 on the Xbox app's build). The first start after the change empties
 the cache once more. Later starts keep it. The launcher writes this file
 (**Settings > Keep shaders between launches**, on by default) and removes it
-when the option is turned off or the mods are uninstalled. It changes no game
+when the option is turned off or the mods are uninstalled. It writes it again
+when it is next opened, or starts the game, with the option on. It changes no game
 files.
 
 ## Measurements
@@ -73,8 +68,12 @@ reached 0:
 | Without the fix | 354 s, 320 s |
 
 The Xbox app's build has the same fault when started inside its package with
-`-noeac`: 4,689 entries fell to 9. With the fix they grew over two starts,
-3,669 to 4,137 to 4,551.
+`-noeac`: 4,689 entries fell to 9. With the fix the second and third
+starts kept it, and it grew to 2,962 and then 4,044.
+
+Test this from an ordinary terminal. A tool that runs inside a packaged app
+can write `%LOCALAPPDATA%\Unreal Engine` to a private copy that the game does
+not see.
 
 Not tested: starts through Easy Anti-Cheat, the Xbox app's own start (it has a
 separate cache and may not have the fault), and AMD, Intel or older NVIDIA
