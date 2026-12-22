@@ -496,6 +496,119 @@ def h2_fog_fill(staging, to_ue):
             "color": [round(srgb_to_linear(c), 6) for c in p["color"]]}
 
 
+def planar_fog_share(eye, point, dist, max_density, opaque_distance, opaque_depth):
+    """CE's planar fog's share of a pixel (build_ce_materials.py
+    PLANAR_FOG_CODE, in numpy): `eye` and `point` are depths under the plane
+    and `dist` the distance between them, cm."""
+    import numpy as np
+    x = np.clip(point / opaque_depth, 0.0, 1.0)
+    y = np.clip(dist / opaque_distance, 0.0, 1.0)
+    above = (1.0 - np.minimum((1.0 - x) ** 2 + (1.0 - y) ** 2, 1.0)) ** 2
+    inside = (1.0 - (1.0 - y) ** 2) ** 2
+    return (np.clip(eye / opaque_depth, 0.0, 1.0) * (inside - above) + above) * max_density
+
+
+def height_fog_share(eye, point, dist, density, falloff, max_opacity):
+    """Unreal's exponential height fog's share of a pixel, the fog at the
+    plane; the arguments as planar_fog_share's."""
+    import numpy as np
+    h = falloff / 1000.0
+    rise = h * (eye - point)
+    rise = np.where(np.abs(rise) < 1e-4, 1e-4, rise)
+    line = density / 1000.0 * np.exp2(np.clip(h * eye, -126.0, 60.0)) * (1.0 - np.exp2(-np.clip(rise, -60.0, 126.0))) / rise
+    return np.minimum(1.0 - np.exp2(-np.clip(line * dist, 0.0, 60.0)), max_opacity)
+
+
+# cm: CE's standing camera (0.62 wu), and how far up the walls round what is
+# placed the fog is fitted (3 wu).
+FOG_EYE = 0.62 * 304.8
+FOG_WALL = 3.0 * 304.8
+
+
+def fit_height_fog(max_density, opaque_distance, opaque_depth, things, max_opacity=None):
+    """(density, falloff, rms error) of the height fog nearest a CE planar
+    fog, over the map's own views: from a player standing at anything it
+    places (starts, weapons, vehicles, pickups) to the ground and walls round
+    the others (`things`, heights over the plane, cm). Fitted over every
+    depth alike, Mystic's fog rose over the walls above the plane that CE
+    keeps clear; from its starts alone (3 of 88 inside), it closed in at
+    arm's length in the cave (2026-12-22)."""
+    import numpy as np
+    rng = np.random.default_rng(1)
+    n = 4000
+    eye = -(rng.choice(np.asarray(things, float), n) + FOG_EYE)
+    point = -(rng.choice(np.asarray(things, float), n) + rng.uniform(0.0, FOG_WALL, n))
+    dist = np.maximum(rng.uniform(0.0, 2.0 * opaque_distance, n), np.abs(eye - point))
+    want = planar_fog_share(eye, point, dist, max_density, opaque_distance, opaque_depth)
+    # Both parameters scale with the fog's own size, so the search does too.
+    best = None
+    for density in np.geomspace(0.005, 50.0, 50) * 1000.0 / opaque_distance:
+        for falloff in np.geomspace(0.05, 50.0, 40) * 1000.0 / opaque_depth:
+            got = height_fog_share(eye, point, dist, density, falloff, max_opacity or max_density)
+            rms = float(np.sqrt(np.mean((got - want) ** 2)))
+            if best is None or rms < best[2]:
+                best = (float(density), float(falloff), rms)
+    return best
+
+
+def ce_planar_haze(level, reach):
+    """A CE map's planar fog as Unreal's height fog (`environment.haze`) where
+    players spawn inside it, or None with the level as it was.
+
+    CE fogs its models as it does the structure. Our masters fog the CE
+    surfaces only, so what wears the game's materials (weapons, vehicles,
+    players, the foliage and stand-in rocks) stood out of the fog: Mystic's
+    grass hung in the air over ground the fog had hidden (2026-12-22). The
+    height fog covers every surface; the opaque CE ones give up their own
+    planar fog for it, and the transparent ones keep theirs (ce_haze).
+
+    Only where a player start lies under the plane. A fog no one starts in
+    (Damnation's shaft, Chill Out's pool, Death Island's sea) is a sheet or a
+    pit seen from above, which the masters draw exactly and a height fog only
+    roughly. Not over a `sky_fog` or another haze: Unreal draws one height
+    fog. The map's atmospheric fog goes with it as the second layer (density
+    as upgrade_ce_map.ce_haze's), since the same surfaces stood out of that
+    one from afar; the two share the planar fog's colour and the higher cap.
+    `reach` (cm) is the level's own extent, past which the sky is."""
+    env = level.get("environment") or {}
+    if env.get("sky_fog") or env.get("haze"):
+        return None
+    mats = [m for item in level.get("decor") or [] for m in item.get("materials") or []
+            if isinstance(m, dict) and ((m.get("vectors") or {}).get("PlanarFogParams") or [0] * 4)[3] > 0.5]
+    if not mats:
+        return None
+    v = mats[0]["vectors"]
+    normal, offset = v["PlanarFogPlane"][:3], v["PlanarFogPlane"][3]
+    if normal[2] < 0.99:
+        return None
+    blam = level.get("blam") or {}
+
+    def over(kind):
+        return [sum(a * b for a, b in zip(normal, o["pos"])) - offset for o in blam.get(kind) or [] if "pos" in o]
+    eyes = over("player_starts")
+    if not any(z < 0.0 for z in eyes):
+        return None
+    max_density, opaque_distance, opaque_depth = v["PlanarFogParams"][:3]
+    air = dict(next((m["scalars"] for m in mats if (m.get("scalars") or {}).get("FogDensity")), {}))
+    cap = max(max_density, air.get("FogDensity", 0.0))
+    things = eyes + over("weapons") + over("vehicles") + over("equipment")
+    density, falloff, rms = fit_height_fog(max_density, opaque_distance, opaque_depth, things, cap)
+    for m in mats:
+        if "/M_CE_Environment" in str(m.get("parent", "")):
+            m["vectors"]["PlanarFogParams"] = list(m["vectors"]["PlanarFogParams"][:3]) + [0.0]
+            if air:
+                m["scalars"]["FogDensity"] = 0.0
+    print(f"  planar fog: players start in it, drawn as height fog (density {density:.4f}, falloff {falloff:.3f}, "
+          f"rms {rms:.3f} of CE's)")
+    return {"density": round(density, 5), "falloff": round(falloff, 4), "start": 0.0,
+            "cutoff": round(max(80000.0, reach)), "max_opacity": round(cap, 3),
+            "height": round(offset / normal[2], 1),
+            **({"second": {"density": round(-math.log(max(1.0 - air["FogDensity"], 0.01))
+                                            / max(air.get("FogOpaque", 30480.0), 1.0) * 1000.0, 5),
+                           "falloff": 0.02, "height": 0.0}} if air else {}),
+            "color": [round(srgb_to_linear(c), 6) for c in v["PlanarFogColor"][:3]]}
+
+
 # Halo 3 MCC's display response, which every Halo 3 frame goes through
 # (MJOLNIRMaterials T_H3_DisplayLUT: per channel the engine's tone curve,
 # 1.5 x - 0.5 x^3 of x = L / H3_DISPLAY_WHITE, then MCC's default grading
@@ -5266,6 +5379,10 @@ def main():
         level["flux"] = flux
         print(f"  sea: Fluid Flux coast {flux['coast']['res']} at {flux['coast']['cell']} cm, water at "
               f"{flux['coast']['water']} cm, over {flux['hide']}")
+    if source not in CACHE_STAGED:
+        haze = ce_planar_haze(level, math.dist(wb["min"], wb["max"]) * WU_CM)
+        if haze:
+            level["environment"]["haze"] = haze
     if h3:
         # The haze fogs the opaque surfaces now; their masters' own fog
         # would take them twice. Transparent ones keep theirs (Unreal's fog
