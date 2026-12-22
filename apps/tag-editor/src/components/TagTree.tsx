@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { tagLabel, useEditor } from "../stores/editor-store";
 import { copyText } from "../lib/clipboard";
 import { showContextMenu } from "./ContextMenu";
 import { FileBrowser } from "./FileBrowser";
 import { ModPanel } from "./ModPanel";
 import { StudioPanel } from "./StudioPanel";
+import { TextureExportDialog } from "./TextureExportDialog";
 
 /** What each left-panel mode is for, since six tabs need distinguishing. */
 const MODES = [
@@ -265,9 +267,12 @@ function TextureList() {
   const { textures, textureQuery, selectedTexture } = useEditor();
   const searchTextures = useEditor((s) => s.searchTextures);
   const openTab = useEditor((s) => s.openTab);
+  const run = useEditor((s) => s.textureExport);
+  const [exporting, setExporting] = useState(false);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {exporting && <TextureExportDialog onClose={() => setExporting(false)} />}
       <div className="border-b border-border-subtle p-3">
         <input
           type="search"
@@ -276,6 +281,18 @@ function TextureList() {
           placeholder="Search textures…"
           className="w-full border border-border-subtle bg-surface-card px-3 py-2 text-sm outline-none placeholder:text-text-dim focus:border-mjolnir-gold"
         />
+        <button
+          type="button"
+          onClick={() => setExporting(true)}
+          title="Save every texture this search matches to a folder"
+          className="mt-2 w-full border border-mjolnir-gold/60 px-2 py-1 text-[11px] text-mjolnir-gold hover:bg-mjolnir-gold/10"
+        >
+          {run?.running
+            ? `Exporting ${run.done.toLocaleString()} of ${run.total.toLocaleString()}…`
+            : textureQuery.trim()
+              ? "Export matching textures…"
+              : "Export all textures…"}
+        </button>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {textures.map((t) => {

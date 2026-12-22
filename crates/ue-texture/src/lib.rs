@@ -14,6 +14,7 @@
 
 pub mod dds;
 pub mod encode;
+pub mod export;
 
 use serde::Serialize;
 

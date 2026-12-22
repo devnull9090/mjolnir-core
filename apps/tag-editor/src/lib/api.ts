@@ -21,6 +21,19 @@ export type TagSummary = {
   size: number;
 };
 
+export type TextureFormat = "png" | "tif" | "dds";
+
+/** What a bulk texture export came to. */
+export type TextureExportSummary = {
+  written: number;
+  bytes: number;
+  /** Assets listed among the textures that turned out to be something else. */
+  other: number;
+  /** Textures that could not be decoded, as [path, reason]. */
+  skipped: [string, string][];
+  cancelled: boolean;
+};
+
 export type NodeKind = "field" | "struct" | "block" | "element" | "array";
 
 export type Reference = {
@@ -1333,6 +1346,10 @@ const tauriApi = {
     invoke<LevelExportSummary>("export_level", { index, dest, nanite, hlod }),
   exportTexture: (index: number, dest: string) =>
     invoke<number>("export_texture", { index, dest }),
+  countTextures: (query: string) => invoke<number>("count_textures", { query }),
+  exportTextures: (query: string, dest: string, format: TextureFormat, mip: number) =>
+    invoke<TextureExportSummary>("export_textures", { query, dest, format, mip }),
+  cancelTextureExport: () => invoke<void>("cancel_texture_export"),
   swapTexture: (index: number, image: string) =>
     invoke<SwapReport>("swap_texture", { index, image }),
   revertTexture: (index: number) => invoke<void>("revert_texture", { index }),

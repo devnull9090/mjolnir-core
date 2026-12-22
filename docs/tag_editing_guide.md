@@ -508,6 +508,12 @@ never cooked into the paks. A texture that cannot be decoded says so and why, ra
 you something wrong. The two cook paths behind that — virtual textures with Morton-addressed
 tiles, and classic mip chains — are in [`ue_texture_format.md`](ue_texture_format.md).
 
+**Export all textures…**, under the search box in the **textures** tab, saves many at once. Type
+a search first and it exports only what matches. Pick a format and a size, then a folder; the
+files keep the game's own folder layout. You can keep working while it runs, and **Stop** ends it
+early. Any texture that cannot be decoded is listed at the end with the reason. Every texture at
+full size takes a lot of disk space, so try a search or a smaller size first.
+
 **Replace…** swaps a texture's pixels for a PNG of yours. The swap is re-encoded in the shipped
 format, proven by decoding it back, and recorded in the mod project like any other edit — see
 [`texture_swapping.md`](texture_swapping.md) for the mechanics and the format support table.
