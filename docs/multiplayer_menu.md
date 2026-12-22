@@ -139,7 +139,9 @@ hides the main menu beneath, and Back (Escape, B) pops them
     (#516, MJOLNIRLobby 0.38.9). The host keeps the list: a newcomer joins
     the smaller team; a player switches on their own card (click your name,
     JOIN BLUE TEAM); the host moves anyone (their card's MOVE TO BLUE, where
-    CLOSE usually is; a click outside the card still closes it). When someone
+    CLOSE usually is; a click outside the card still closes it). With
+    MJOLNIRArmory installed your own card also has ARMORY
+    ([armory.md](armory.md)). When someone
     leaves, players the lobby placed may move to keep the teams even; a
     choice is kept. A player joining a match in progress goes to the smaller
     team. A host from before 0.38.9 sends no list, and its players wait under

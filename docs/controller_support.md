@@ -42,7 +42,9 @@ where each shortcut sits on the D-pad.
 | Change zoom with the map open | View + Down | N |
 | Sound mixer with the map closed | View + Down | `/sounds` or `/mixer` in chat |
 
-**Pause → MJOLNIR Tools** lists available local actions in custom matches.
+**Pause → MJOLNIR Tools** lists available local actions in custom matches,
+the [Armory](armory.md) included. There, hold **LT** or **RT** to turn your
+Spartan and click the right stick to zoom.
 Use it to open the mixer, change HUD color or start FlyCam. With Signal
 installed, a private solo Slayer host can also start a scene, skip it or
 stop the run. See [Signal setup](../mods/MJOLNIRSignal/README.md).

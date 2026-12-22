@@ -490,6 +490,85 @@ test("a protected store launch stays blocked and set-aside installs offer restor
   expect(await calls(page, "install_modpack")).toHaveLength(0);
 });
 
+test("a shared look link checks, starts the game once and says it is a preview", async ({page}) => {
+  await open(page, "look=K7QF2M9X");
+  await expect(page.getByText(/Starting Halo.*previews the look/)).toBeVisible();
+  await snapshot(page, "Shared look");
+  expect(await calls(page, "preflight_verify")).toHaveLength(1);
+  const handed = await calls(page, "hub_open_look");
+  expect(handed.map(c => c.args)).toEqual([{ code: "K7QF2M9X" }]);
+  await button(page, "Done").click();
+  await expect(page.getByText("K7QF-2M9X")).toHaveCount(0);
+});
+
+test("a shared look goes to the running game without a launch check", async ({page}) => {
+  await open(page, "look=K7QF2M9X&running");
+  await expect(page.getByText(/Halo is already running/)).toBeVisible();
+  expect(await calls(page, "hub_open_look")).toHaveLength(1);
+  expect(await calls(page, "preflight_verify")).toHaveLength(0);
+});
+
+test("a look without the Armory offers the install, and says why when it fails", async ({page}) => {
+  await open(page, "look=K7QF2M9X&noArmory");
+  await expect(page.getByText("Install MJOLNIRArmory.")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Before you play" })).toHaveCount(0);
+  await button(page, "Install and open").click();
+  await expect(page.getByText(/Starting Halo/)).toBeVisible();
+  expect(await calls(page, "hub_prepare_look")).toHaveLength(1);
+
+  await open(page, "look=K7QF2M9X&noArmory&running&offline");
+  await button(page, "Install and open").click();
+  await expect(page.getByText(/MJOLNIRArmory is not in the signed set yet/)).toBeVisible();
+  await expect(button(page, "Try again")).toBeVisible();
+});
+
+test("a shared look is handed over once, however often the page is opened", async ({page}) => {
+  await open(page, "look=K7QF2M9X");
+  await expect(page.getByText(/Starting Halo/)).toBeVisible();
+  await nav(page, "Home").click();
+  await nav(page, "Multiplayer").click();
+  await expect(page.getByRole("heading", { name: "Halo CE maps" })).toBeVisible();
+  await expect(page.getByText("K7QF-2M9X")).toHaveCount(0);
+  expect(await calls(page, "hub_open_look")).toHaveLength(1);
+});
+
+test("dismissing a look while its install runs does not start the game", async ({page}) => {
+  await open(page, "look=K7QF2M9X&noArmory&slowInstall");
+  await button(page, "Install and open").click();
+  await expect(page.getByText(/Installing what the Armory needs/)).toBeVisible();
+  await button(page, "Dismiss").click();
+  const before = (await calls(page, "hub_state")).length;
+  await page.evaluate(() => (window as Window & { finishInstall?: () => void }).finishInstall!());
+  // The page reads the library again once the install is over.
+  await expect.poll(async () => (await calls(page, "hub_state")).length).toBeGreaterThan(before);
+  await page.waitForTimeout(300);
+  // Only the hand-over that found the Armory missing.
+  expect(await calls(page, "hub_open_look")).toHaveLength(1);
+  expect(await calls(page, "preflight_verify")).toHaveLength(1);
+});
+
+test("signing in again as the same account clears the note about looks", async ({page}) => {
+  await open(page, "oldkey&quiet");
+  await button(page, "Notifications").click();
+  await button(page, "Sign in again").click();
+  await expect.poll(() => calls(page, "hub_auth_poll"), { timeout: 10_000 }).not.toHaveLength(0);
+  await expect.poll(() => calls(page, "hub_session_check").then(c => c.length)).toBeGreaterThan(1);
+  await expect(page.getByText(/from before shared looks/)).toHaveCount(0);
+});
+
+test("a sign-in from before shared looks stays signed in and says so once", async ({page}) => {
+  await open(page, "oldkey&quiet");
+  await button(page, "Notifications").click();
+  await expect(page.getByText(/Sign in again to share looks; everything else keeps working/)).toBeVisible();
+  await button(page, "Not now").click();
+  await expect(page.getByText(/from before shared looks/)).toHaveCount(0);
+  await open(page, "oldkey&quiet");
+  await expect.poll(() => calls(page, "hub_session_check")).not.toHaveLength(0);
+  await button(page, "Notifications").click();
+  await expect(page.getByText("You're all caught up.")).toBeVisible();
+  expect(await calls(page, "hub_sign_out")).toHaveLength(0);
+});
+
 test("launcher preferences, setup and diagnostics are reachable", async ({page}) => {
   await open(page);
   await nav(page, "Launcher settings").click();

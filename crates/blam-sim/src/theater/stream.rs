@@ -12,6 +12,7 @@ use std::f32::consts::{PI, TAU};
 
 use serde::{Deserialize, Serialize};
 
+use crate::appearance::{AppearanceLayout, PlayerAppearance};
 use crate::bitstream::{BitReader, BitWriter};
 use crate::theater::film::{
     GAME_OPTIONS_SAVED_FILM_ACTIVE_OFFSET, GAME_OPTIONS_SAVED_FILM_MODE_OFFSET,
@@ -1074,45 +1075,18 @@ pub fn decode_player_configuration_queue_element(
     let mut tertiary_color = None;
     let mut service_tag = None;
     if r.read_bool().ok()? {
-        // `0x514e00`: player appearance
-        let _app_flags = r.read_u32(2).ok()?;
-        primary_color = Some((r.read_u32(6).ok()? as i8).wrapping_sub(1));
-        secondary_color = Some((r.read_u32(6).ok()? as i8).wrapping_sub(1));
-        tertiary_color = Some((r.read_u32(6).ok()? as i8).wrapping_sub(1));
-        let _gender = r.read_bool().ok()?;
-        let armor_count = r.read_u32(4).ok()?.min(10);
-        for _ in 0..armor_count {
-            r.skip_bits(9).ok()?;
-        }
-        if r.read_bool().ok()? {
-            for _ in 0..8 {
-                if !r.read_bool().ok()? {
-                    r.skip_bits(7).ok()?;
-                }
-            }
-        }
-        for _ in 0..4 {
-            if !r.read_bool().ok()? {
-                r.skip_bits(7).ok()?;
-            }
-        }
+        // `0x514e00`: player appearance. CU5 recordings have another header,
+        // which `SavedFilmHeader` does not read, so this is always the CU4 form.
+        let appearance = PlayerAppearance::read(&mut r, AppearanceLayout::Cu4).ok()?;
+        [primary_color, secondary_color, tertiary_color] = appearance.colors.map(Some);
         // `0x515190`: 4 × 8b service tag characters
-        let mut st_units = Vec::with_capacity(4);
-        let mut st_ended = false;
-        for _ in 0..4 {
-            let idx = r.read_u32(8).ok()?;
-            let ch = decode_service_tag_code_unit(idx);
-            if ch == 0 {
-                st_ended = true;
-            } else if !st_ended {
-                st_units.push(ch);
-            }
-        }
-        let st = String::from_utf16_lossy(&st_units);
-        if !st.is_empty() {
-            service_tag = Some(st);
-        }
-        r.skip_bits(7 + 7 + 3 + 6 + 6 + 6).ok()?;
+        let units: Vec<u16> = appearance
+            .service_tag
+            .iter()
+            .map(|&unit| decode_service_tag_code_unit(u32::from(unit)))
+            .take_while(|&ch| ch != 0)
+            .collect();
+        service_tag = Some(String::from_utf16_lossy(&units)).filter(|tag| !tag.is_empty());
     }
     if r.read_bool().ok()? {
         r.skip_bits(3).ok()?;

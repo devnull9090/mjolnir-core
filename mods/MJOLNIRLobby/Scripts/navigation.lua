@@ -6,6 +6,24 @@ local Nav = {}
 local FOCUSED = { R = .18, G = 1, B = 1, A = 1 }
 local NORMAL = { R = 1, G = 1, B = 1, A = 1 }
 local FIELDS = { mapselect = "SearchBox", theater = "SearchBox", findgames = "CodeBox", report = "ReportText" }
+-- The panels drawn over a screen, topmost first: the widget that shows one,
+-- its page, what Back sends, and the events it takes.
+local REPORT = { widget = "Report", page = "report", back = "report_cancel", takes = { "^report_", "^reason:" } }
+local MODALS = {
+    lobby = { REPORT, { widget = "PlayerCard", page = "card", back = "pcard_dismiss", takes = { "^pcard_" } } },
+    postgame = { REPORT },
+}
+local NONE = {}
+
+-- A screen of another mod (MJOLNIRArmory) brings what differs from the
+-- Lobby's own as fields of its page table, beside the groups:
+--   field      the text box that Y goes to
+--   modals     as MODALS above; `inline` leaves the rest of the screen usable
+--   hints(pad) a list of { key, act }, over hintCount footer chips
+--   keys       { key, down, up }: events for buttons with a use of their own
+--   releases   a set of events that a box or a panel does not hold back
+--   neighbors(key, pick)  the row up, down, left and right of one
+-- A text row may have a `limit` in bytes.
 
 local function child(screen, key)
     return screen[key]
@@ -25,7 +43,18 @@ local function put(ui, screen, key, value)
     if ok and ui.valid(w) then w:SetText(FText(value)) end
 end
 
-local function hints(ui, screen, page, pad)
+local function hints(ui, screen, page, pad, own)
+    if own and own.hints then
+        local list = own.hints(pad)
+        for i = 0, (own.hintCount or #list) - 1 do
+            local hint = list[i + 1]
+            put(ui, screen, "HintKey" .. i, hint and hint[1] or "")
+            put(ui, screen, "HintAct" .. i, hint and hint[2] or "")
+            local ok, chip = pcall(child, screen, "Hint" .. i)
+            if ok and ui.valid(chip) then chip:SetVisibility(hint and 3 or 1) end
+        end
+        return
+    end
     local extended = page == "lobby" or page == "theater"
     local edit = FIELDS[page] and pad
     put(ui, screen, "HintKey0", pad and "A" or "ENTER")
@@ -126,6 +155,15 @@ local function link(ui, state, entry)
     local after = neighbor(ui, state.entries, entry, 1)
     state.targets = { up = before, down = after }
     if not (before and after) then return end
+    if state.own.neighbors then
+        local up, down, left, right = state.own.neighbors(entry.spec.key, state.pick)
+        before, after = up or before, down or after
+        state.targets = { up = before, down = after, left = left, right = right }
+        -- With nowhere to go it stays: an earlier link may lead to a row
+        -- that has gone since.
+        entry.widget:SetNavigationRuleExplicit(0, (left or entry).widget)
+        entry.widget:SetNavigationRuleExplicit(1, (right or entry).widget)
+    end
     -- Up/down visit every enabled row, even when a refreshed list is
     -- empty. Leave other directions to Slate unless we have a specific target.
     local button = entry.widget
@@ -135,7 +173,7 @@ local function link(ui, state, entry)
         state.targets.left, state.targets.right = before, after
         for _, dir in ipairs({ 0, 5 }) do button:SetNavigationRuleExplicit(dir, before.widget) end
         for _, dir in ipairs({ 1, 4 }) do button:SetNavigationRuleExplicit(dir, after.widget) end
-    elseif entry.spec.column or state.page == "lobby" then
+    elseif not state.own.neighbors and (entry.spec.column or state.page == "lobby") then
         local left, right
         if entry.spec.column or entry.spec.parent == "MaxPlayersRow" or entry.spec.parent == "ShareRow" then
             left = across(ui, state.entries, entry, -1)
@@ -156,9 +194,11 @@ local function link(ui, state, entry)
     end
 end
 
-function Nav.new(ui, pages, input, keyboard, controls)
+--- `owner` names this instance to the other mods while its screens are up.
+function Nav.new(ui, pages, input, keyboard, controls, owner)
+    owner = owner or "lobby"
     local self, tracked = {}, {}
-    local state, pumping, layout, transition
+    local state, pumping, layout, transition, released
     local enter, escapeAt, lastClick
     local function reset()
         enter, escapeAt = nil, nil
@@ -303,7 +343,8 @@ function Nav.new(ui, pages, input, keyboard, controls)
         if not target then return end
         local field = target.widget
         if name == "ReportText" and field.bIsReadOnly then return end
-        state.edit = { name = name, field = field, original = field:GetText():ToString(), limit = name == "ReportText" and 1000 or 128,
+        state.edit = { name = name, field = field, original = field:GetText():ToString(),
+            limit = target.spec.limit or name == "ReportText" and 1000 or 128,
             returnTo = state.focus and state.focus.spec.key }
         state.pending = nil
         backHandler()
@@ -322,19 +363,21 @@ function Nav.new(ui, pages, input, keyboard, controls)
             end
             state.focus, state.screen, state.edit, state.page = nil, nil, nil, nil
             state.pending, state.native, state.targets, state.entries = nil, nil, nil, nil
+            state.own, state.over, state.pick, state.held = nil, nil, nil, nil
         end
         state = nil
     end
 
-    local function choosePage(page)
+    local function choosePage(page, over)
         local returning = state.page ~= nil
         tint(ui, state.focus, false)
         state.focus, state.page, state.modal = nil, page, page ~= state.kind
+        state.own, state.over, state.pick = pages[page], over, byName
         state.pending, state.native = nil, nil
         state.entries = collect(ui, state.screen, pages[page])
         backHandler()
         reset()
-        hints(ui, state.screen, page, state.pad)
+        hints(ui, state.screen, page, state.pad, state.own)
         local selected = current()
         if not selected or (returning and not state.modal) or (state.pad and selected.spec.text) then
             local entry = not state.modal and byName(state.restore)
@@ -344,25 +387,53 @@ function Nav.new(ui, pages, input, keyboard, controls)
         end
     end
 
+    -- Whether the panel on top takes an event of its screen.
+    local function takes(over, event)
+        if over.inline or event == over.back then return true end
+        for _, pattern in ipairs(over.takes or NONE) do
+            if event:match(pattern) then return true end
+        end
+        if not over.takes then
+            for _, entry in ipairs(state.entries) do
+                if entry.spec.action == event then return true end
+            end
+        end
+        return false
+    end
+
     -- Called synchronously from MJ_Event, before the deferred click
     -- handler. A real UButton activation always wins over a sampled one.
     function self.event(screen, event)
         if not state or ui.addressOf(screen) ~= state.id then return true end
-        if event:find("hover", 1, true) or event == "search" then return true end
+        if event:find("hover", 1, true) or event == "search" or event:find(":changed$") or event:find(":committed$") then
+            return true
+        end
+        local main = pages[state.kind]
+        if main and main.releases and main.releases[event] then return true end
         input.accept, enter, escapeAt, lastClick = nil, nil, nil, os.clock()
         if state.edit then return false end
-        if state.page == "card" and not event:match("^pcard_") then return false end
-        if state.page == "report" and not (event:match("^report_") or event:match("^reason:")) then return false end
+        if state.over and not takes(state.over, event) then return false end
         state.pending = nil
         state.relink = true
         return true
+    end
+
+    -- A page's own buttons. One with an `up` event is held.
+    local function pressedKey(s)
+        for _, own in ipairs(state.own.keys) do
+            if input:pressed(own.key) then
+                if own.up then state.held = own end
+                s:MJ_Event(own.down)
+                return true
+            end
+        end
     end
 
     -- BP_AddWidget can return before its transition activates the new
     -- screen. Native submenus such as Friends can also cover a mounted
     -- lobby without destroying it. Do not sample input in either case.
     local function sample(now)
-        if not ui.valid(layout) or not layout:IsInViewport() then return end
+        if released or not ui.valid(layout) or not layout:IsInViewport() then return end
         local popup = layout.PopupsStack
         local top = layout.ContentStack:GetActiveWidget()
         local present = ui.valid(top)
@@ -414,18 +485,25 @@ function Nav.new(ui, pages, input, keyboard, controls)
             local pad = route ~= 2 and input:isPad(ui.playerController())
             if pad ~= state.pad then
                 state.pad = pad
-                if state.page then hints(ui, s, state.page, pad) end
+                if state.page then hints(ui, s, state.page, pad, state.own) end
             end
         end
-        if state.edit then typeText(back); return 30 end
-        local page = state.kind
-        if page == "lobby" or page == "postgame" then
-            if shown(ui, s, "Report") then page = "report"
-            elseif page == "lobby" and shown(ui, s, "PlayerCard") then page = "card" end
+        if state.held and not input:down(state.held.key) then
+            local up = state.held.up
+            state.held = nil
+            s:MJ_Event(up)
         end
-        if state.page ~= page then choosePage(page); return 30 end
+        if state.edit then typeText(back); return 30 end
+        local page, over = state.kind, nil
+        for _, modal in ipairs(pages[page].modals or MODALS[page] or NONE) do
+            if shown(ui, s, modal.widget) then
+                page, over = modal.page, modal
+                break
+            end
+        end
+        if state.page ~= page then choosePage(page, over); return 30 end
         if state.modal and back then
-            s:MJ_Event(page == "card" and "pcard_dismiss" or "report_cancel")
+            s:MJ_Event(over.back)
             return 30
         end
         local previous, f = state.focus, current(now)
@@ -444,8 +522,10 @@ function Nav.new(ui, pages, input, keyboard, controls)
             -- Focus the action for confirmation. A shortcut must never
             -- upload a different film behind a text box or popup.
             focus(byName(page == "theater" and "ShareFilm" or "ShareReplay"))
-        elseif input:padPressed("y") and FIELDS[page] then
-            startEdit(FIELDS[page])
+        elseif input:padPressed("y") and (state.own.field or FIELDS[page]) then
+            startEdit(state.own.field or FIELDS[page])
+        elseif state.own.keys and pressedKey(s) then
+            return 30
         elseif input:pressed("lb") or input:pressed("rb") then
             focus(neighbor(ui, state.entries, f, input:down("rb") and 1 or -1, true))
         elseif f and f.spec.text then
@@ -469,18 +549,31 @@ function Nav.new(ui, pages, input, keyboard, controls)
         if not ok then ui.log("menu navigation: " .. tostring(delay)) end
         if state then pcall(leave) end
         if ui.polish then ui.polish.armBack(nil) end
-        if controls then controls.capture("lobby", false) end
+        if controls then controls.capture(owner, false) end
         pumping, tracked, layout, transition = false, {}, nil, nil
+    end
+
+    --- Rows came or went without a click: link the focused one again.
+    function self.refresh()
+        if state then state.relink = true end
+    end
+
+    --- The mod's screens are closed. Without this the pump waits, slowly,
+    --- for one of them to be on top again.
+    function self.release()
+        released = true
+        tracked = {}
     end
 
     function self.adopt(screen, kind)
         if not pages[kind] or not ui.valid(screen) then return end
+        released = false
         local id = ui.addressOf(screen)
         if not tracked[id] or tracked[id].kind ~= kind then
             tracked[id] = { id = id, kind = kind, waiting = os.clock() + 1 }
         end
         if not pumping then
-            if controls then controls.capture("lobby", true) end
+            if controls then controls.capture(owner, true) end
             layout, pumping = ui.layout(), true
             ExecuteInGameThreadWithDelay(30, tick)
         end

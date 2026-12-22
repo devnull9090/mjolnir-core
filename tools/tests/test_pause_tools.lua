@@ -3,7 +3,7 @@ local Tools = dofile("mods/MJOLNIRLobby/Scripts/pause_tools.lua")
 local shared, queued, ran, pause, pushed = {}, {}, {}
 local world = {}
 local pc = { GetWorld = function() return world end }
-local paired, private = false, true
+local paired, private, armory = false, true, nil
 local checks = 0
 local function eq(a, b)
     checks = checks + 1
@@ -25,7 +25,7 @@ local function finish()
 end
 local function list()
     local arr = {}
-    for _, a in ipairs(Tools.actions(C, paired, private)) do
+    for _, a in ipairs(Tools.actions(C, paired, private, armory)) do
         arr[a.label] = a.command
         arr[#arr + 1] = a.label
     end
@@ -56,6 +56,18 @@ eq(#list(), 1)
 eq(list()["STOP SIGNAL"], "mjolnir_signal stop")
 C.feature("signalLive", false)
 C.capture("flycam", false)
+-- The Armory is listed only while its mod is there, under the label it gave,
+-- for one player, and also just after its own screen has closed.
+eq(list()["ARMORY"], nil)
+armory = "ARMORY"
+eq(list()["ARMORY"], "mjolnir_armory open")
+eq(list()[1], "ARMORY")
+C.capture("armory", true)
+eq(list()["ARMORY"], "mjolnir_armory open")
+C.capture("armory", false)
+paired = true
+eq(list()["ARMORY"], nil)
+paired, armory = false, nil
 
 local menu = { active = true, owner = pc }
 function menu:GetOwningPlayer() return self.owner end
@@ -81,8 +93,9 @@ local ui = {
 }
 local tools = Tools.new(ui, C, {
     match = function() return true end, privateSolo = function() return private end,
+    armory = function() return armory end,
     run = function(controller, cmd)
-        eq(menu.active, false)
+        if cmd ~= "mjolnir_armory open" then eq(menu.active, false) end
         eq(controller, pc)
         ran[#ran + 1] = cmd
     end,
@@ -128,4 +141,35 @@ pushed.buttons[2].onClick()
 C.capture("chat", true)
 finish()
 eq(#ran, 1)
+-- The Armory opens over the list: nothing is popped or resumed for it, so
+-- Back finds the list again, and it and the other tools still work from there.
+C.capture("chat", false)
+armory, paired = "ARMORY", false
+open()
+local pops, listed = 0, pushed
+local pop = ui.pop
+ui.pop = function(rec) pops = pops + 1 return pop(rec) end
+eq(pushed.buttons[1].label, "ARMORY")
+pushed.buttons[1].onClick()
+finish()
+eq(#ran, 2)
+eq(ran[2], "mjolnir_armory open")
+eq(pops, 0)
+eq(pushed, listed)
+pushed.buttons[1].onClick()
+eq(#ran, 3)
+-- Gone from the list, or with a second player: not run.
+armory = nil
+pushed.buttons[1].onClick()
+armory, paired = "ARMORY", true
+pushed.buttons[1].onClick()
+paired = false
+eq(#ran, 3)
+eq(pushed.buttons[2].label, "SOUND MIXER")
+pushed.buttons[2].onClick()
+pushed.buttons[1].onClick()
+finish()
+eq(pops, 1)
+eq(#ran, 4)
+eq(ran[4], "mjolnir_sounds")
 print("Pause tools: " .. checks .. " checks passed")

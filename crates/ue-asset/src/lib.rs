@@ -5,6 +5,8 @@
 //! game actually renders with. See `docs/tag_data_pipeline.md` for how the
 //! two halves relate.
 
+pub mod cu5;
+pub mod customization;
 pub mod datatable;
 pub mod edit;
 pub mod gltf;
@@ -21,6 +23,7 @@ pub mod retarget;
 pub mod rig;
 pub mod tagwrap;
 pub mod unversioned;
+pub mod user_types;
 pub mod usmap;
 pub mod zen;
 

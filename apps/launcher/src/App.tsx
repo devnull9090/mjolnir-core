@@ -13,6 +13,7 @@ import GameSettings from "./components/GameSettings";
 import ReplayModal from "./components/ReplayModal";
 import Tools from "./components/Tools";
 import Multiplayer from "./components/Multiplayer";
+import type { LookRequest } from "./components/LookPanel";
 import Browse, { type BrowseTab } from "./components/Browse";
 import Updates from "./components/Updates";
 import { ModDetail } from "./components/hub/ModDetail";
@@ -33,6 +34,7 @@ const Theater = lazy(() => import("./components/Theater"));
 /**
  * A `mjolnir://` link, as the Rust side parsed it (src-tauri/src/links.rs):
  * a mod's page, a map's page, a lobby to join, a match replay to download/open,
+ * a shared look to preview in the game,
  * or the game's out-of-date prompt asking for an update and a restart. Discord's
  * separate launch protocol starts the game; the game receives the join over Discord IPC.
  */
@@ -41,6 +43,7 @@ type HubLink =
   | { kind: "map"; code: string }
   | { kind: "join"; lobby: string }
   | { kind: "replay"; id: string }
+  | { kind: "look"; code: string }
   | { kind: "update" }
   | { kind: "discordlaunch" };
 
@@ -106,6 +109,7 @@ function AppBody({
   const [openMod, setOpenMod] = useState<string | null>(null);
   const [browseTab, setBrowseTab] = useState<BrowseTab>("content");
   const [joinLobby, setJoinLobby] = useState<string | null>(null);
+  const [look, setLook] = useState<LookRequest | null>(null);
   const [replayId, setReplayId] = useState<string | null>(null);
   const [updateRequest, setUpdateRequest] = useState(0);
   const [discordRequest, setDiscordRequest] = useState(0);
@@ -215,6 +219,11 @@ function AppBody({
         setActiveView("theater");
         setReplayId(link.id);
         break;
+      case "look":
+        setOpenMod(null);
+        setActiveView("multiplayer");
+        setLook((last) => ({ code: link.code, n: (last?.n ?? 0) + 1 }));
+        break;
       case "update":
         setOpenMod(null);
         setActiveView("updates");
@@ -268,6 +277,12 @@ function AppBody({
     : openMod
       ? `mod:${openMod}`
       : activeView;
+
+  // A look is handed over when its panel opens, so leaving the page ends it:
+  // coming back must not write it, or start the game, again.
+  useEffect(() => {
+    if (viewKey !== "multiplayer") setLook(null);
+  }, [viewKey]);
 
   const main = useRef<HTMLElement>(null);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [viewKey]);
@@ -338,6 +353,8 @@ function AppBody({
                           onJoinLobby={joinLobbyNow}
                           joinLobby={joinLobby}
                           onJoinDismiss={() => setJoinLobby(null)}
+                          look={look}
+                          onLookDone={() => setLook(null)}
                         />
                       )}
                       {activeView === "theater" && (

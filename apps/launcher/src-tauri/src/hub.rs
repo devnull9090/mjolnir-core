@@ -2517,8 +2517,8 @@ pub fn check_conflicts() -> Result<serde_json::Value, String> {
 //
 // The key is stored in the launcher's config directory and only ever leaves
 // this process as an Authorization header — see `api` above. It carries
-// mods:read, ratings:write, comments:write and lobbies:write; it cannot
-// publish anything.
+// mods:read, ratings:write, comments:write and lobbies:write, and
+// looks:write where the hub has shared looks; it cannot publish a mod.
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct HubUser {
@@ -2697,6 +2697,24 @@ pub fn sign_out() -> Result<(), String> {
 /// sign-in.
 const REQUIRED_SCOPES: &[&str] = &["lobbies:write"];
 
+/// Scopes only one feature needs: sharing a look from the Armory
+/// (docs/armory.md). A key without one is still a good sign-in, so the state
+/// stays "ok" and `missing_scopes` names it for the page to explain.
+const FEATURE_SCOPES: &[&str] = &["looks:write"];
+
+/// Which of `wanted` the key in an /account/me reply does not carry. A hub
+/// from before that reply had scopes sends none: trust the key.
+fn missing_scopes(me: &serde_json::Value, wanted: &[&str]) -> Vec<String> {
+    let Some(scopes) = me["scopes"].as_array() else {
+        return vec![];
+    };
+    wanted
+        .iter()
+        .filter(|s| !scopes.iter().any(|v| v.as_str() == Some(s)))
+        .map(|s| s.to_string())
+        .collect()
+}
+
 /// Whether the stored sign-in still works, asked at startup and after each
 /// sign-in. The page decides whether `expires_at` is close enough to mention.
 #[derive(Debug, Serialize, Clone)]
@@ -2705,6 +2723,8 @@ pub struct HubSession {
     pub state: &'static str,
     pub user: Option<HubUser>,
     pub expires_at: Option<String>,
+    /// Set with "missing_scope" (`REQUIRED_SCOPES`), and with "ok" for what
+    /// only one feature needs (`FEATURE_SCOPES`).
     pub missing_scopes: Vec<String>,
 }
 
@@ -2739,21 +2759,13 @@ pub fn session_check() -> HubSession {
     }
     let me: serde_json::Value = resp.json().unwrap_or(serde_json::Value::Null);
     let expires_at = me["expires_at"].as_str().map(str::to_string);
-    // A hub from before /account/me reported scopes sends none: trust the key.
-    let missing: Vec<String> = match me["scopes"].as_array() {
-        Some(scopes) => REQUIRED_SCOPES
-            .iter()
-            .filter(|s| !scopes.iter().any(|v| v.as_str() == Some(s)))
-            .map(|s| s.to_string())
-            .collect(),
-        None => vec![],
-    };
+    let missing = missing_scopes(&me, REQUIRED_SCOPES);
     if !missing.is_empty() {
         return session("missing_scope", expires_at, missing);
     }
     // The key works: bring the cached name and avatar up to date while here.
     let user = refresh_user().or_else(|| Some(auth.user.clone()));
-    HubSession { state: "ok", user, expires_at, missing_scopes: vec![] }
+    HubSession { state: "ok", user, expires_at, missing_scopes: missing_scopes(&me, FEATURE_SCOPES) }
 }
 
 // ─── Signed code mods ───────────────────────────────────────────────────
@@ -3668,17 +3680,54 @@ fn pending_join_text(lobby: &str, at: u64) -> String {
     format!("lobby={lobby}\nat={at}\n")
 }
 
-/// Leave a join for MJOLNIRLobby to pick up at the main menu, in its
-/// `native` folder beside `auto_state.txt`. Written whole or not at all (a
-/// temporary file renamed over it), since the game polls for it.
-pub fn write_pending_join(lobby_dir: &Path, lobby: &str) -> Result<(), String> {
+/// Leave a request for the game to pick up, in MJOLNIRLobby's `native`
+/// folder beside `auto_state.txt`. Written whole or not at all (a temporary
+/// file renamed over it), since the game polls for it.
+fn write_pending(lobby_dir: &Path, name: &str, text: &str) -> Result<(), String> {
     let native = lobby_dir.join("native");
     fs::create_dir_all(&native).map_err(|e| format!("{}: {e}", native.display()))?;
-    let target = native.join("pending_join.txt");
-    let tmp = native.join("pending_join.txt.tmp");
-    fs::write(&tmp, pending_join_text(lobby, now_unix()))
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let target = native.join(name);
+    let tmp = native.join(format!("{name}.tmp"));
+    fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// Leave a join for MJOLNIRLobby to pick up at the main menu.
+pub fn write_pending_join(lobby_dir: &Path, lobby: &str) -> Result<(), String> {
+    write_pending(lobby_dir, "pending_join.txt", &pending_join_text(lobby, now_unix()))
+}
+
+// ─── Opening a shared look from a link ──────────────────────────────────
+
+/// The mod whose editor opens a shared look (docs/armory.md).
+const ARMORY_MOD: &str = "MJOLNIRArmory";
+
+/// Whether this PC can open a shared look: what multiplayer needs (the
+/// editor's screen is in the CE runtime pack and its hub calls go through
+/// MJOLNIRLobby), and the Armory. Judged from disk, as `multiplayer_ready`.
+/// Returns MJOLNIRLobby's folder, or what is missing.
+pub fn look_ready() -> Result<PathBuf, String> {
+    let lobby_dir = multiplayer_ready()?;
+    let (install, _) = crate::find_game_install().ok_or("The game was not found.")?;
+    multiplayer::check_mod(&crate::mods_dir(&install), ARMORY_MOD)?;
+    Ok(lobby_dir)
+}
+
+/// Install or switch on what `look_ready` found missing, from the signed set.
+pub fn prepare_look() -> Result<(), String> {
+    multiplayer::repair_with(ARMORY_MOD)
+}
+
+/// What the game reads from `native\pending_look.txt`: key=value lines as in
+/// `pending_join.txt`, the look's share code and when the link was clicked
+/// (unix seconds).
+fn pending_look_text(code: &str, at: u64) -> String {
+    format!("look={code}\nat={at}\n")
+}
+
+/// Leave a shared look for the game to preview, beside `pending_join.txt`.
+pub fn write_pending_look(lobby_dir: &Path, code: &str) -> Result<(), String> {
+    write_pending(lobby_dir, "pending_look.txt", &pending_look_text(code, now_unix()))
 }
 
 #[cfg(test)]
@@ -3803,6 +3852,45 @@ mod tests {
         assert!(!root.join("native/pending_join.txt.tmp").exists());
         assert_eq!(pending_join_text("x", 5), "lobby=x\nat=5\n");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_pending_look_is_written_whole_and_leaves_a_pending_join_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_pending_join(root, "0b6f3c1e-9a2d").unwrap();
+        let join = fs::read(root.join("native/pending_join.txt")).unwrap();
+        // A look from an earlier click is replaced, not appended to.
+        write_pending_look(root, "ABCDEFGH").unwrap();
+        write_pending_look(root, "K7QF2M9X").unwrap();
+
+        let text = fs::read_to_string(root.join("native/pending_look.txt")).unwrap();
+        let at: u64 = text
+            .strip_prefix("look=K7QF2M9X\nat=")
+            .and_then(|v| v.strip_suffix('\n'))
+            .and_then(|v| v.parse().ok())
+            .expect("the code, then an at= line of unix seconds");
+        assert!(at.abs_diff(now_unix()) < 60);
+        assert!(!root.join("native/pending_look.txt.tmp").exists());
+        assert_eq!(fs::read(root.join("native/pending_join.txt")).unwrap(), join);
+        assert_eq!(pending_look_text("K7QF2M9X", 5), "look=K7QF2M9X\nat=5\n");
+    }
+
+    #[test]
+    fn a_key_without_looks_write_is_still_a_good_sign_in() {
+        let old = serde_json::json!({
+            "scopes": ["mods:read", "ratings:write", "comments:write", "lobbies:write"]
+        });
+        assert!(missing_scopes(&old, REQUIRED_SCOPES).is_empty());
+        assert_eq!(missing_scopes(&old, FEATURE_SCOPES), ["looks:write"]);
+        let new = serde_json::json!({ "scopes": ["lobbies:write", "looks:write"] });
+        assert!(missing_scopes(&new, REQUIRED_SCOPES).is_empty());
+        assert!(missing_scopes(&new, FEATURE_SCOPES).is_empty());
+        // A hub that reports no scopes, or a reply that is not JSON.
+        for me in [serde_json::json!({}), serde_json::json!({ "scopes": null }), serde_json::Value::Null] {
+            assert!(missing_scopes(&me, REQUIRED_SCOPES).is_empty());
+            assert!(missing_scopes(&me, FEATURE_SCOPES).is_empty());
+        }
     }
 
     #[test]

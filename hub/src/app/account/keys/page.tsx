@@ -10,7 +10,7 @@ import { Copy, Fingerprint, KeyRound, Plus, Trash2 } from "lucide-react";
 
 import { PageShell } from "../../components/ui";
 
-const ALL_SCOPES = ["mods:read", "mods:write", "ratings:write", "comments:write"];
+const ALL_SCOPES = ["mods:read", "mods:write", "ratings:write", "comments:write", "looks:write"];
 
 interface Key {
   id: string;

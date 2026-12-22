@@ -48,6 +48,7 @@ mjolnir-core/
 │   ├── MJOLNIRLobby/            # MULTIPLAYER menu: host, find and join games, maps from the hub
 │   ├── MJOLNIRLevelLoader/      # Runtime half of custom levels and converted CE maps
 │   ├── MJOLNIRHud/              # Multiplayer HUD: kill feed, scoreboard, match chat
+│   ├── MJOLNIRArmory/           # Armor, helmet and weapon skin editor, saved and shared looks
 │   ├── MJOLNIRForge/            # Forge: the Monitor and its editor keys in a FORGE game
 │   ├── MJOLNIRFlyCam/           # Free debug camera on the numpad, mouse look, HUD toggle
 │   ├── MJOLNIRConsoleEnabler/   # Developer console enabler (~ only; Tab is the scoreboard)
@@ -158,6 +159,15 @@ records the match for the hub's match history. `mjolnir_hitches` logs frame hitc
 `mjolnir_bench` times what the foliage or a console variable costs a frame; its native half,
 built from `native/frame_times`, reads `stat unit`'s split for it. See
 [`docs/multiplayer_hud.md`](docs/multiplayer_hud.md).
+
+### MJOLNIRArmory
+Choose your armor set, helmet, armor color and weapon skins on a live preview of your Spartan. Mix
+one set's helmet with another's body, save looks on this PC, and share them on the hub with a
+picture. Everything you equip is something the game says you own. Open **ARMORY** from the
+[MJOLNIR panel](docs/mod_menu.md), your own player card in the lobby, or **Pause → MJOLNIR Tools**.
+Mixed helmets show to players who have MJOLNIR. Team games dress everyone in the team armor, so
+only weapon skins show there. Needs MJOLNIRLobby, MJOLNIRLevelLoader and the CE runtime pack. See
+[`docs/armory.md`](docs/armory.md).
 
 ### MJOLNIRForge
 Halo Reach's Forge, still inside the simulation. In a FORGE game (MJOLNIRLobby's game type of

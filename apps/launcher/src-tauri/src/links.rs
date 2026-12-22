@@ -1,11 +1,13 @@
 //! `mjolnir://` links: what a website hands the launcher.
 //!
-//! Four website forms, and Discord's fixed launch protocol:
+//! Five website forms, and Discord's fixed launch protocol:
 //!
 //!   mjolnir://mod/<slug>      that mod's page in Browse Hub
 //!   mjolnir://map/<CODE>      that map in Browse Hub's Maps tab
 //!   mjolnir://join/<lobby>    join a listed multiplayer game (`hub_join_lobby`)
 //!   mjolnir://replay/<id>     download and open a Hub Theater replay
+//!   mjolnir://look/<code>     open a shared look in the game's Armory
+//!                             (`hub_open_look`, docs/armory.md)
 //!   mjolnir://update          update everything, then start the game again:
 //!                             what the game's out-of-date prompt opens
 //!                             (docs/update_check.md)
@@ -22,7 +24,7 @@
 //! webview takes it (`take_pending_link`), and announced as `mjolnir-link`.
 //!
 //! A link is a web page's to write, so it is parsed as untrusted input: one
-//! of the four forms with a value the hub could have produced, or it is
+//! of the forms above with a value the hub could have produced, or it is
 //! dropped (and logged). `update` only ever starts an update and a launch,
 //! the same as the player's own Launch button, so a web page sending it can
 //! do nothing a click could not.
@@ -39,7 +41,8 @@ pub const EVENT: &str = "mjolnir-link";
 
 /// One understood link, as the webview receives it:
 /// `{ "kind": "mod", "slug": … }`, `{ "kind": "map", "code": … }` or
-/// `{ "kind": "join", "lobby": … }`, `{ "kind": "update" }`, or
+/// `{ "kind": "join", "lobby": … }`, `{ "kind": "look", "code": … }`,
+/// `{ "kind": "update" }`, or
 /// `{ "kind": "discordlaunch" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -48,6 +51,7 @@ pub enum Link {
     Map { code: String },
     Join { lobby: String },
     Replay { id: String },
+    Look { code: String },
     Update,
     DiscordLaunch,
 }
@@ -72,6 +76,20 @@ fn valid_slug(s: &str) -> bool {
 /// ids without a launcher release; the game looks it up in the list anyway.
 pub(crate) fn valid_lobby(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+/// What a hub share code is made of (hub/src/lib/api/lobby.ts `CODE_ALPHABET`
+/// and `CODE_LENGTH`): eight characters, none of them a look-alike.
+const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const CODE_LENGTH: usize = 8;
+
+/// A shared look's code as the hub stores it, in upper case. None for
+/// anything else: no dash, no space, no escape. What the code leads to is the
+/// game's to fetch and check.
+pub(crate) fn look_code(s: &str) -> Option<String> {
+    let code = s.to_ascii_uppercase();
+    (code.len() == CODE_LENGTH && code.bytes().all(|c| CODE_ALPHABET.contains(&c)))
+        .then_some(code)
 }
 
 /// Read one link. Discord's protocol accepts only an empty path. Website
@@ -108,6 +126,7 @@ pub fn parse(raw: &str) -> Option<Link> {
         "replay" if valid_lobby(value) => Some(Link::Replay {
             id: value.to_string(),
         }),
+        "look" => look_code(value).map(|code| Link::Look { code }),
         _ => None,
     }
 }
@@ -251,6 +270,64 @@ mod tests {
     }
 
     #[test]
+    fn a_look_is_a_share_code_and_nothing_else() {
+        let want = Some(Link::Look {
+            code: "K7QF2M9X".into(),
+        });
+        for raw in [
+            "mjolnir://look/K7QF2M9X",
+            "mjolnir://look/k7qf2m9x",
+            "MJOLNIR://Look/K7QF2M9X/",
+            " mjolnir://look/K7QF2M9X?ref=site#top\n",
+        ] {
+            assert_eq!(parse(raw), want, "{raw:?}");
+            // The deep-link plugin parses URLs before delivering them.
+            let url = tauri::Url::parse(raw).unwrap();
+            assert_eq!(parse(url.as_str()), want, "{raw:?} as a URL");
+        }
+        for raw in [
+            "mjolnir://look",
+            "mjolnir://look/",
+            "mjolnir://look/K7QF2M9",
+            "mjolnir://look/K7QF2M9XX",
+            "mjolnir://look/K7QF-2M9X",
+            // Look-alikes the hub never draws.
+            "mjolnir://look/K7QF2M90",
+            "mjolnir://look/K7QF2M9O",
+            "mjolnir://look/K7QF2M91",
+            "mjolnir://look/K7QF2M9I",
+            "mjolnir://look/K7QF2M9L",
+            // Extra lines or keys for the file the game reads.
+            "mjolnir://look/K7QF2M9X\nat=1",
+            "mjolnir://look/K7QF2M9\n",
+            "mjolnir://look/K7QF2M9%0a",
+            "mjolnir://look/K7QF2M9=",
+            // Paths, arguments and documents.
+            "mjolnir://look/../../x",
+            "mjolnir://look/..\\..\\xy",
+            "mjolnir://look/%2e%2e%2f%2e%2e",
+            "mjolnir://look/C:\\a.txt",
+            "mjolnir://look/K7QF2M9X/extra",
+            "mjolnir://look//K7QF2M9X",
+            "mjolnir://look/K7QF2M9X --install-map BGL",
+            "mjolnir://look/{\"a\":1}",
+            // Eight characters, or eight bytes, outside the alphabet.
+            "mjolnir://look/K7QF2M9\u{0425}",
+            "mjolnir://look/K7QF2M\u{0425}",
+            "mjolnir://look/K7QF2M9\0",
+            "mjolnir://look?code=K7QF2M9X",
+            "mjolnir:look/K7QF2M9X",
+            "https://mjolnircore.com/looks/K7QF2M9X",
+        ] {
+            assert_eq!(parse(raw), None, "{raw:?} must not parse");
+        }
+        assert_eq!(
+            parse(&format!("mjolnir://look/{}", "A".repeat(100_000))),
+            None
+        );
+    }
+
+    #[test]
     fn a_link_serializes_as_the_webview_reads_it() {
         let json = |l: Link| serde_json::to_value(l).unwrap();
         assert_eq!(
@@ -278,6 +355,12 @@ mod tests {
                 id: "rep-abc-123".into()
             }),
             serde_json::json!({ "kind": "replay", "id": "rep-abc-123" })
+        );
+        assert_eq!(
+            json(Link::Look {
+                code: "K7QF2M9X".into()
+            }),
+            serde_json::json!({ "kind": "look", "code": "K7QF2M9X" })
         );
         assert_eq!(json(Link::Update), serde_json::json!({ "kind": "update" }));
         assert_eq!(

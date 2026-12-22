@@ -485,6 +485,7 @@ scheme, which launcher 0.13.0 and newer register:
 | `mjolnir://map/<CODE>` | the map, ready to install (map cards and map pages) |
 | `mjolnir://mod/<slug>` | a mod's page in the launcher (mod pages) |
 | `mjolnir://join/<lobby id>` | joins a listed game (`/games`, and the live strip on `/matches`) |
+| `mjolnir://look/<code>` | a shared look in the game's [Armory](armory.md), previewed and not equipped |
 
 ## Phases
 

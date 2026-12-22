@@ -1002,4 +1002,52 @@ do
     Live.refreshEstimate()
     eq(dialog.event.eta, nil, "no old ETA in a silent download dialog")
 end
+-- A guest with the Armory over the lobby: the host's messages keep coming,
+-- and none may put a lobby on top of it. The game's own client lobby is
+-- still covered by ours.
+do
+    local clock, pushes, adopted, drawn, top = 1000, 0, 0, 0, nil
+    local function widget(class, id, active)
+        return { id = id, IsValid = function() return true end, IsActivated = function() return active end,
+            GetClass = function() return { GetFName = function() return { ToString = function() return class end } end } end }
+    end
+    local function lobby(active) setUpvalue(handlers.lobby, "Lobby", widget("WBP_MJOLNIRLobby_C", 1, active)) end
+    local kept = { layout = UI.layout, addressOf = UI.addressOf }
+    env.os = setmetatable({ clock = function() return clock end }, { __index = os })
+    UI.addressOf = function(w) return w and w.id end
+    UI.layout = function() return { ContentStack = { GetActiveWidget = function() return top end } } end
+    setUpvalue(handlers.lobby, "ourScreens", function() return true end)
+    setUpvalue(handlers.lobby, "pushScreen", function() pushes = pushes + 1 return widget("WBP_MJOLNIRLobby_C", 9, true) end)
+    setUpvalue(handlers.lobby, "adoptLobby", function() adopted = adopted + 1 end)
+    setUpvalue(handlers.lobby, "drawLobby", function() drawn = drawn + 1 end)
+    setUpvalue(handlers.lobby, "Post", nil)
+    local state = upvalue(handlers.lobby, "clientLobby")
+    state.dismissed, state.at, host = false, nil, false
+    local function message()
+        clock = clock + 3
+        handlers.lobby({ "BGL", "koth", "", "", "", "" })
+    end
+    lobby(false)
+    top = widget("WBP_MJOLNIRArmory_C", 2, true)
+    for _ = 1, 5 do message() end
+    eq(pushes, 0, "no lobby over the Armory")
+    eq(state.dismissed, false, "and the lobby is not given up")
+    eq(upvalue(handlers.lobby, "Game").mode.id, "koth", "the host's choice is kept meanwhile")
+    top = widget("WBP_MJOLNIRLobby_C", 1, false)
+    message()
+    eq(pushes, 0, "nor while the stack is still changing over")
+    lobby(true)
+    message()
+    eq(drawn, 1, "Back: the lobby draws what changed")
+    eq(pushes, 0)
+    lobby(false)
+    top = widget("WBP_ClientLobby_C", 3, true)
+    message()
+    eq(pushes, 1, "the game's client lobby is still covered")
+    eq(adopted, 1)
+    top = nil
+    message()
+    eq(pushes, 2, "an empty stack too")
+    UI.layout, UI.addressOf, env.os, host = kept.layout, kept.addressOf, nil, true
+end
 print("Lobby after a match: " .. checks .. " checks passed")

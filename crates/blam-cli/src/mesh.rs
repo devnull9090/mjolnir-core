@@ -247,9 +247,13 @@ struct MeshRow {
     skeletal: bool,
 }
 
+/// The bundled usmap with the layouts later builds changed put over it.
 pub(crate) fn usmap() -> Result<ue_asset::Usmap> {
     static BYTES: &[u8] = include_bytes!("../../../defs/ue/Meteorite-2607-CU3.usmap");
-    ue_asset::Usmap::parse(BYTES).context("the bundled usmap does not parse")
+    let mut usmap =
+        ue_asset::Usmap::parse(BYTES).context("the bundled usmap does not parse")?;
+    ue_asset::cu5::apply(&mut usmap);
+    Ok(usmap)
 }
 
 /// AABB over the first LOD that carries positions.

@@ -300,8 +300,13 @@ function M.new(deps)
         setText(s.PlayerCardCloseLabel,
             active.teamAction == "move" and ("MOVE TO " .. string.upper(active.otherTeam)) or "CLOSE")
 
+        -- Nobody kicks or bans themselves: on your own card that row's first
+        -- button opens the Armory, when MJOLNIRArmory is there.
         local canModerate = isHost and not p.isLocal
-        setShown(s.PlayerCardHostActions, canModerate)
+        active.armory = p.isLocal and deps.armory and deps.armory() or nil
+        setShown(s.PlayerCardHostActions, canModerate or active.armory ~= nil)
+        setShown(s.PlayerCardBan, canModerate)
+        if active.armory then setText(s.PlayerCardKickLabel, active.armory) end
         if canModerate then
             setText(s.PlayerCardKickLabel, "KICK FROM LOBBY")
             setText(s.PlayerCardBanLabel, active.banArmed and "CONFIRM BAN?" or "BAN FROM MY GAMES")
@@ -549,6 +554,11 @@ function M.new(deps)
             return true
         elseif event == "pcard_report" and active then
             openLobbyReport(active.player)
+            return true
+        elseif event == "pcard_kick" and active and active.armory then
+            -- The card goes first, so that Back finds the lobby as it was.
+            self.close()
+            deps.openArmory()
             return true
         elseif event == "pcard_kick" and active then
             if not (deps.isHost and deps.isHost()) or active.player.isLocal then return true end

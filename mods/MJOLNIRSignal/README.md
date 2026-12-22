@@ -17,6 +17,10 @@ Use **Pause → MJOLNIR Tools → Skip Scene** during a shot or **Stop Signal** 
 
 The console accepts `mjolnir_signal play standard a`, `mjolnir_signal play standard b`, `mjolnir_signal play amber a` or `mjolnir_signal play amber b`. Close the console after starting. Use `mjolnir_signal status`, `mjolnir_signal skip` during a shot, or `mjolnir_signal stop` to cancel. If a camera remains active after stopping, press **F8** once. Signal leaves the FlyCam body preference on **show**.
 
+## Play in a saved look
+
+With **MJOLNIRArmory** installed, `mjolnir_signal looks` lists your saved looks and `mjolnir_signal play look="Night Watch"` films one without equipping it. A stand-in wears it in both films; you walk as yourself in between. It holds a still pose with the assault rifle. The reply names any piece that is left out because you do not own it. If you own neither the armor nor the helmet in the look, the scene does not start. If you own only the helmet, the stand-in wears it on the armor you have equipped, where the two can be mixed.
+
 ## Runtime
 
 Signal reads the local Lobby and FlyCam status files. It uses a controller frame event while active, plays fixed paths under `/Game/MJOLNIR/Director/Signal`, and binds the player's controlled third-person body without animation or transform tracks. The game continues to drive the character. It stops when the player or world changes. The role check rejects ambiguous occupants. No developer bridge, video, compiler, editor, public match, separate animation service or network connection to a director is required.

@@ -27,11 +27,26 @@ The shortcuts are enough to play. With the in-game console available, press **~*
 | --- | --- |
 | `mjolnir_signal play standard a` | Start the white drone with take A. |
 | `mjolnir_signal play amber b` | Start the amber drone with take B. |
+| `mjolnir_signal looks` | List the looks saved in the Armory, each ready to paste after `play`. |
+| `mjolnir_signal play look="Night Watch"` | Play in a saved look without equipping it. Needs MJOLNIRSignal 1.1.0 and the Armory. |
 | `mjolnir_signal status` | Inspect the phase, frame and distance or the last setup message. |
 | `mjolnir_signal skip` | Skip the current shot. During gameplay, approach the drone to end the interaction. |
 | `mjolnir_signal stop` | Cancel and return to normal play. |
 
 Keep FlyCam shortcuts idle during playback. If the camera is still detached after stopping, press **F8** once. Signal leaves FlyCam's body preference on **show**.
+
+### Play in a saved look
+
+With **MJOLNIRArmory** installed, a scene can be tried or filmed in any look you saved there, without changing what you wear. `look=` goes anywhere after `play`, for example `mjolnir_signal play amber b look="Night Watch"`. Put a name with spaces in quotes. Capitals do not matter.
+
+- A stand-in plays the **Player** role in both films. It is the game's cinematic Spartan, dressed by the Armory. Between the films it is hidden and you walk as yourself, in your own armor.
+- The Armory asks the game what you own, every time. Rewards you have not earned are worn all the same; a piece from an edition you do not have is left out, and the reply to `play` says which. If you can wear neither the armor nor the helmet in the look, the scene does not start. If you can wear only the helmet, the stand-in wears it on the armor you have equipped, where the two can be mixed.
+- Two soft lights stand across from the sun and light the stand-in only, each a tenth as strong as the sun. Without them dark armor is a black shape from the shaded side. A map without a sun light gets none.
+- The stand-in holds one still pose and always carries the assault rifle, in the look's skin for it when you can wear that. It copies your position and direction at the start of each film, not your crouch, your weapon or your movement.
+- The scene waits up to twelve seconds for the armor to load before the camera moves. If you open a menu or another tool meanwhile, it waits for that to close. When the time is up, the scene ends with a message and nothing is filmed.
+- The stand-in is taken away when the scene finishes, is stopped or fails. Skipping hides it for the walk. A map change takes it with the old map. If the mods are reloaded in the middle of a scene, the next load removes what the scene had placed, returns the camera to first person and frees the FlyCam shortcuts. Parts of the HUD or your weapon can stay hidden after that. If they do, host the match again.
+
+Without `look=`, your own Spartan plays the role as before and the Armory is not needed.
 
 ## Open the project
 
@@ -82,6 +97,7 @@ The recordings use the original **64°** lens. In a separate test, we measured t
 Open a preview map and select its **Play to preview** Level Sequence actor. Under **Binding Overrides**, find the **Player** role. Each map supplies the scale guide at playback, so the row can appear unbound when you open the sequence by itself.
 
 - **Player** has no animation, visibility or transform tracks. In the match, the director finds the third-person body controlled by the local player and binds that same actor to both sequences. The game continues to animate the body and equip the armor, cloth, material finishes and weapon.
+- With `look=`, the director binds its stand-in to **Player** instead. Because the role has no tracks, any actor can fill it, and the sequence does not place, pose or show the performer: the director does. An animation track on **Player** would drive the live body and the stand-in differently, so leave it empty.
 - **Relay** is the animated drone. One `BP_Relay` actor carries its pose through the three sequences. Its hover mark is the origin. The player starts at X = −670 cm. The departure map uses X = −177 cm as an example endpoint. Allow room for momentum, slopes and different approach angles.
 
 ![The editor's departure stage places the scale guide near the drone for the closing camera.](https://releases.mjolnircore.com/workshops/signal/1.0.0/exit.png)
@@ -94,7 +110,7 @@ Watch [the editor and the game side by side](https://releases.mjolnircore.com/wo
 
 ## Connect a scene to gameplay
 
-The two preview maps rehearse framing independently. [MJOLNIRSignal](https://github.com/devnull9090/mjolnir-core/tree/main/mods/MJOLNIRSignal) connects the two shots in the match. Its four Lua scripts follow these steps.
+The two preview maps rehearse framing independently. [MJOLNIRSignal](https://github.com/devnull9090/mjolnir-core/tree/main/mods/MJOLNIRSignal) connects the two shots in the match. Its Lua scripts follow these steps.
 
 1. Cook the sequences, drone, materials and sounds with their bindings intact. Keep the preview levels and source art in the editor project.
 2. At the start, check the local player and controller. Bind the active third-person body to **Player** and the drone to **Relay**. Use the sequence cameras for arrival.
@@ -169,6 +185,7 @@ Confirm **SignalStudio** is gone. Relaunch and check the original take B. To rem
 | Nothing happens on the shortcut | Try the console command. Check UE4SS, the director, Lobby and FlyCam. Return to first person, leave any vehicle, and host a private match with one local player and no guests. |
 | The camera starts but a scene is missing | Confirm Signal Scenes is enabled in this profile. Remove any old SignalStudio override, then restart. |
 | My character looks different | Check the armor actually equipped in free-for-all. The director uses the live body. A team uniform can replace the profile selection. |
+| A look does not start | Read the console line after `not started`. Check the name with `mjolnir_signal looks`, and that the Armory shows the armor as yours. |
 | Build stops | Read the first error in the terminal. Check the tool versions, the standard UE 5.5 location and the saved template names. Use a short output path with `-OutputRoot`. Keep logs local. |
 | Check reports a private field or unexpected file | Reopen a fresh copy. Keep only the template's assets in the Signal folder and use relative source paths. Review the flagged asset before sharing. |
 | My edit does not appear | Confirm take B was saved, check the reported lens, run `dev list` against the same game folder and restart the game. A Share ZIP alone leaves the game unchanged. |

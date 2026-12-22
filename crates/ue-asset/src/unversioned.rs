@@ -103,7 +103,8 @@ pub fn native_struct_size(name: &str) -> Option<usize> {
         "Box" => Some(49),
         "Box3f" => Some(25),
         "Vector2D" => Some(16),
-        "Vector2f" => Some(8),
+        // Slate's own 2D vector writes itself as two floats.
+        "Vector2f" | "DeprecateSlateVector2D" => Some(8),
         "Vector4" | "Quat" | "Plane" => Some(32),
         "Vector4f" | "Quat4f" => Some(16),
         "Color" => Some(4),

@@ -16,6 +16,9 @@ use std::path::PathBuf;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 
+use ue_asset::props::Val;
+use ue_asset::usmap::PropType;
+
 use crate::Source;
 
 #[derive(Args)]
@@ -26,8 +29,13 @@ pub struct UeArgs {
 
 #[derive(Subcommand)]
 pub enum UeCommand {
-    /// List an export's properties as `path = value` rows.
+    /// List an export's properties as `path = value` rows; a data table's
+    /// rows follow, as `[row].path = value`.
     Get(GetArgs),
+    /// Read every data table: decode each one's rows, encode them again and
+    /// count the tables that come back byte for byte; with `--out-dir`, also
+    /// write each as JSON.
+    Tables(TablesArgs),
     /// Set one property by path and write an override container.
     Set(SetArgs),
     /// Overwrite bytes of a package at given offsets, checking what was
@@ -115,6 +123,22 @@ pub struct GetArgs {
     /// Only rows whose path contains this.
     #[arg(long)]
     pub filter: Option<String>,
+    /// Print the export as JSON instead, a data table's rows included.
+    #[arg(long, conflicts_with = "filter")]
+    pub json: bool,
+}
+
+#[derive(Args)]
+pub struct TablesArgs {
+    #[command(flatten)]
+    pub src: Source,
+    /// Packages whose path contains this (case-insensitive); all of them
+    /// when omitted, which takes a couple of minutes.
+    #[arg(long, default_value = "")]
+    pub package: String,
+    /// Write each table here as `<table>.json`.
+    #[arg(long)]
+    pub out_dir: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -276,6 +300,7 @@ pub struct CloneArgs {
 pub fn run(a: UeArgs) -> Result<()> {
     match a.command {
         UeCommand::Get(a) => get(a),
+        UeCommand::Tables(a) => tables(a),
         UeCommand::Set(a) => set(a),
         UeCommand::Patch(a) => patch(a),
         UeCommand::Roundtrip(a) => roundtrip(a),
@@ -284,6 +309,266 @@ pub fn run(a: UeArgs) -> Result<()> {
         UeCommand::Retarget(a) => retarget(a),
         UeCommand::Scan(a) => scan(a),
         UeCommand::Clone(a) => clone(a),
+    }
+}
+
+/// The bundled usmap with the layouts later builds changed put over it.
+pub(crate) fn usmap() -> Result<ue_asset::Usmap> {
+    let mut usmap = crate::mesh::usmap()?;
+    ue_asset::cu5::apply(&mut usmap);
+    Ok(usmap)
+}
+
+/// Where each package lives, by lowercase name. The first container to name
+/// one wins, as it does for the game.
+pub(crate) type PackageIndex = std::collections::HashMap<String, (usize, usize)>;
+
+pub(crate) fn package_index(containers: &[ue_iostore::Container]) -> PackageIndex {
+    let mut index = PackageIndex::new();
+    for (ci, c) in containers.iter().enumerate() {
+        for (rel, chunk) in &c.files {
+            let full = c.full_path(rel);
+            if !(full.ends_with(".uasset") || full.ends_with(".umap")) {
+                continue;
+            }
+            if let Some(name) = ue_asset::level::package_name_of(&full) {
+                index
+                    .entry(name.to_ascii_lowercase())
+                    .or_insert((ci, *chunk));
+            }
+        }
+    }
+    index
+}
+
+/// A data table's rows, and the name of the schema they are in: `usmap`
+/// gains it when the row struct is a user-defined one.
+pub(crate) fn table_rows(
+    containers: &[ue_iostore::Container],
+    index: &PackageIndex,
+    oodle: &[PathBuf],
+    pkg: &ue_asset::package::ZenPackage,
+    usmap: &mut ue_asset::Usmap,
+    scripts: &ue_asset::zen::ScriptObjects,
+    edit: &ue_asset::edit::ExportEdit,
+) -> std::result::Result<(String, Vec<ue_asset::datatable::Row>), String> {
+    let mut load = |name: &str| {
+        let (ci, chunk) = index
+            .get(&name.to_ascii_lowercase())
+            .ok_or_else(|| format!("no package {name}"))?;
+        let c = &containers[*ci];
+        ue_iostore::read_chunk(c, &c.chunks[*chunk], None, oodle).map_err(|e| e.to_string())
+    };
+    let row_struct = ue_asset::datatable::row_struct(pkg, usmap, scripts, edit, &mut load)?;
+    let rows = ue_asset::datatable::decode_exact(usmap, &row_struct, &edit.tail)
+        .map_err(|e| format!("{row_struct}: {e}"))?;
+    Ok((row_struct, rows))
+}
+
+/// Turns decoded values into JSON a person or a script can read: names,
+/// enum entries and object references by name rather than by index.
+pub(crate) struct Json<'a> {
+    pub(crate) pkg: &'a ue_asset::package::ZenPackage,
+    pub(crate) usmap: &'a ue_asset::Usmap,
+    pub(crate) scripts: &'a ue_asset::zen::ScriptObjects,
+}
+
+impl Json<'_> {
+    /// The object an `FPackageIndex` refers to. An import's object is known
+    /// by hash only; it is almost always the one the package is named for.
+    fn object(&self, index: i32) -> serde_json::Value {
+        if index == 0 {
+            return serde_json::Value::Null;
+        }
+        if index > 0 {
+            let export = self.pkg.export_map.get(index as usize - 1);
+            return export
+                .map(|e| format!("export:{}", self.pkg.mapped_name(e.name_index, e.name_number)))
+                .into();
+        }
+        if let Some(t) = ue_asset::tagwrap::resolve_import(self.pkg, index) {
+            let leaf = t.package.rsplit('/').next().unwrap_or("").to_string();
+            for name in [leaf.clone(), format!("{leaf}_C")] {
+                if ue_asset::package::public_export_hash(&name) == t.object_hash {
+                    return format!("{}.{name}", t.package).into();
+                }
+            }
+            return format!("{}#{:016x}", t.package, t.object_hash).into();
+        }
+        let id = self.pkg.import_map.get(-(index + 1) as usize);
+        match id.and_then(|id| self.scripts.paths.get(id)) {
+            Some(path) => path.clone().into(),
+            None => format!("import {}", -(index + 1)).into(),
+        }
+    }
+
+    fn block(&self, class: &str, block: &ue_asset::props::Block) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        for (slot, value) in &block.values {
+            let Some((_, prop)) = self.usmap.resolve(class, *slot) else {
+                continue;
+            };
+            let mut name = ue_asset::user_types::authored_name(&prop.name).to_string();
+            if out.contains_key(&name) {
+                name = prop.name.clone();
+            }
+            if prop.array_dim > 1 {
+                // `slot` counts from the class; the element index is how far
+                // it is from the first slot that resolves to this property.
+                let first = (0..*slot)
+                    .rev()
+                    .take_while(|s| {
+                        self.usmap
+                            .resolve(class, *s)
+                            .is_some_and(|(_, p)| std::ptr::eq(p, prop))
+                    })
+                    .count();
+                name = format!("{name}[{first}]");
+            }
+            out.insert(name, self.value(&prop.ty, value));
+        }
+        out.into()
+    }
+
+    fn enum_entry(&self, name: &str, value: i64) -> serde_json::Value {
+        self.usmap
+            .enums
+            .get(name)
+            .and_then(|e| e.iter().find(|(v, _)| *v == value))
+            .map(|(_, n)| n.clone().into())
+            .unwrap_or_else(|| value.into())
+    }
+
+    fn value(&self, ty: &PropType, v: &Val) -> serde_json::Value {
+        use serde_json::{json, Value};
+        let names = &self.pkg.names.names;
+        let text = || Value::String(ue_asset::edit::value_text(names, Some(ty), v));
+        match (ty, v) {
+            (PropType::Enum(_, name), _) => {
+                let n = match v {
+                    Val::Zeroed => Some(0),
+                    Val::Byte(n) => Some(*n as i64),
+                    Val::Int8(n) => Some(*n as i64),
+                    Val::Int16(n) => Some(*n as i64),
+                    Val::UInt16(n) => Some(*n as i64),
+                    Val::Int(n) => Some(*n as i64),
+                    Val::UInt32(n) => Some(*n as i64),
+                    Val::Int64(n) => Some(*n),
+                    _ => None,
+                };
+                n.map_or_else(text, |n| self.enum_entry(name, n))
+            }
+            // A single-name wrapper reads better as the name itself.
+            (PropType::Struct(name), Val::Struct(b)) if name == "GameplayTag" => {
+                match b.values.first() {
+                    Some((_, Val::Name(n))) => ue_asset::edit::name_text(names, *n).into(),
+                    _ => "None".into(),
+                }
+            }
+            (PropType::Struct(name), Val::Struct(b)) => self.block(name, b),
+            (PropType::Struct(name), Val::Native(b)) => match (name.as_str(), b.len()) {
+                ("LinearColor", 16) => {
+                    let f = |i: usize| f32::from_le_bytes(b[i * 4..][..4].try_into().unwrap());
+                    json!({"r": f(0), "g": f(1), "b": f(2), "a": f(3)})
+                }
+                // Stored as the packed DWORD, blue first.
+                ("Color", 4) => json!({"r": b[2], "g": b[1], "b": b[0], "a": b[3]}),
+                ("GameplayTagContainer", _) => b[4..]
+                    .chunks_exact(8)
+                    .map(|c| {
+                        let part = |i: usize| u32::from_le_bytes(c[i..i + 4].try_into().unwrap());
+                        let name = ue_asset::props::Name {
+                            index: part(0),
+                            number: part(4),
+                        };
+                        ue_asset::edit::name_text(names, name)
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+                _ => text(),
+            },
+            (PropType::Array(inner), Val::Array(items))
+            | (PropType::Set(inner), Val::Set(items)) => {
+                items.iter().map(|i| self.value(inner, i)).collect()
+            }
+            // Pairs, not an object: keys can be structs, and order matters.
+            (PropType::Map(key, value), Val::Map(pairs)) => pairs
+                .iter()
+                .map(|(k, v)| json!({"key": self.value(key, k), "value": self.value(value, v)}))
+                .collect(),
+            (_, Val::Object(i)) => self.object(*i),
+            (_, Val::Bool(b)) => (*b).into(),
+            (_, Val::Byte(n)) => (*n).into(),
+            (_, Val::Int8(n)) => (*n).into(),
+            (_, Val::Int16(n)) => (*n).into(),
+            (_, Val::UInt16(n)) => (*n).into(),
+            (_, Val::Int(n)) => (*n).into(),
+            (_, Val::UInt32(n)) => (*n).into(),
+            (_, Val::Int64(n)) => (*n).into(),
+            (_, Val::UInt64(n)) => (*n).into(),
+            (_, Val::Float(n)) => (*n).into(),
+            (_, Val::Double(n)) => (*n).into(),
+            (_, Val::Str(s)) => s.clone().into(),
+            (_, Val::Text(b)) => match ue_asset::props::read_text(b) {
+                Some(t) => match t.table {
+                    Some(table) => {
+                        json!({"table": ue_asset::edit::name_text(names, table), "key": t.key})
+                    }
+                    None if t.key.is_empty() => t.source.unwrap_or_default().into(),
+                    None => json!({"namespace": t.namespace, "key": t.key, "source": t.source}),
+                },
+                None => text(),
+            },
+            (ty, Val::Zeroed) => match ty {
+                PropType::Bool => false.into(),
+                PropType::Float | PropType::Double => 0.0.into(),
+                PropType::Str | PropType::Text => "".into(),
+                PropType::Name => "None".into(),
+                PropType::Struct(name) if name == "GameplayTag" => "None".into(),
+                PropType::Struct(_) => json!({}),
+                PropType::Array(_) | PropType::Set(_) | PropType::Map(..) => json!([]),
+                PropType::Object
+                | PropType::WeakObject
+                | PropType::Interface
+                | PropType::SoftObject
+                | PropType::AssetObject => Value::Null,
+                _ => 0.into(),
+            },
+            _ => text(),
+        }
+    }
+
+    /// One export: its class, its properties, and for a table its rows. A
+    /// property left out of a row is at its default.
+    pub(crate) fn export(
+        &self,
+        name: &str,
+        edit: &ue_asset::edit::ExportEdit,
+        table: Option<&(String, Vec<ue_asset::datatable::Row>)>,
+    ) -> serde_json::Value {
+        let mut out = serde_json::json!({
+            "package": name,
+            "export": edit.index,
+            "class": edit.class,
+            "properties": self.block(&edit.class, &edit.block),
+        });
+        if let Some((row_struct, rows)) = table {
+            let total = self.usmap.total_slots(row_struct);
+            let fields: Vec<_> = (0..total)
+                .filter_map(|s| self.usmap.resolve(row_struct, s))
+                .map(|(_, p)| serde_json::json!({"name": p.name, "type": format!("{:?}", p.ty)}))
+                .collect();
+            out["row_struct"] = row_struct.as_str().into();
+            out["fields"] = fields.into();
+            out["rows"] = rows
+                .iter()
+                .map(|r| {
+                    let name = ue_asset::edit::name_text(&self.pkg.names.names, r.name);
+                    serde_json::json!({"name": name, "values": self.block(row_struct, &r.block)})
+                })
+                .collect();
+        }
+        out
     }
 }
 
@@ -342,7 +627,7 @@ fn open_package(
     let (ci, chunk, name) = locate(&containers, want)?;
     let data = ue_iostore::read_chunk(&containers[ci], &chunk, None, &oodle)?;
     let pkg = ue_asset::package::ZenPackage::parse(&data)?;
-    let usmap = crate::mesh::usmap()?;
+    let usmap = usmap()?;
     let scripts = crate::mesh::script_objects(&containers, &oodle)?;
     Ok((containers, oodle, ci, chunk, name, data, pkg, usmap, scripts))
 }
@@ -389,7 +674,35 @@ fn open(
 }
 
 fn get(a: GetArgs) -> Result<()> {
-    let (_, _, _, _, name, _, pkg, usmap, scripts, edit) = open(&a.src, &a.package, a.export)?;
+    let (containers, oodle, _, _, name, _, pkg, mut usmap, scripts, edit) =
+        open(&a.src, &a.package, a.export)?;
+    let table = if ue_asset::datatable::is_table(&edit.class) {
+        let index = package_index(&containers);
+        Some(table_rows(
+            &containers,
+            &index,
+            &oodle,
+            &pkg,
+            &mut usmap,
+            &scripts,
+            &edit,
+        ))
+    } else {
+        None
+    };
+    if a.json {
+        let table = table
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("{name}: rows: {e}"))?;
+        let json = Json {
+            pkg: &pkg,
+            usmap: &usmap,
+            scripts: &scripts,
+        };
+        let out = json.export(&name, &edit, table.as_ref());
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
     println!("{name}");
     for (i, e) in pkg.export_map.iter().enumerate() {
         let class = ue_asset::edit::export_class(&pkg, &scripts, i)
@@ -401,17 +714,129 @@ fn get(a: GetArgs) -> Result<()> {
             if i == edit.index { "  <- shown" } else { "" }
         );
     }
-    let rows = ue_asset::edit::describe(&usmap, &edit.class, &pkg.names.names, &edit.block);
     let filter = a.filter.map(|f| f.to_ascii_lowercase());
-    for r in rows {
-        if let Some(f) = &filter {
-            if !r.path.to_ascii_lowercase().contains(f) {
-                continue;
-            }
+    let shown = |path: &str| {
+        filter
+            .as_ref()
+            .is_none_or(|f| path.to_ascii_lowercase().contains(f))
+    };
+    let names = &pkg.names.names;
+    for r in ue_asset::edit::describe(&usmap, &edit.class, names, &edit.block) {
+        if shown(&r.path) {
+            println!("  {} = {}   ({})", r.path, r.value, r.ty);
         }
-        println!("  {} = {}   ({})", r.path, r.value, r.ty);
     }
     println!("  native tail: {} bytes", edit.tail.len());
+    match table {
+        None => {}
+        Some(Err(e)) => println!("  rows: not decoded: {e}"),
+        Some(Ok((row_struct, rows))) => {
+            println!("  rows: {} of {row_struct}", rows.len());
+            for row in rows {
+                let key = ue_asset::edit::name_text(names, row.name);
+                let values = ue_asset::edit::describe(&usmap, &row_struct, names, &row.block);
+                if values.is_empty() && shown(&key) {
+                    println!("  [{key}]");
+                }
+                for r in values {
+                    let path = format!("[{key}].{}", r.path);
+                    if shown(&path) {
+                        println!("  {path} = {}   ({})", r.value, r.ty);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn tables(a: TablesArgs) -> Result<()> {
+    let containers = ue_iostore::load_all(&a.src.paks)?;
+    let oodle = a.src.oodle_roots();
+    let mut usmap = usmap()?;
+    let scripts = crate::mesh::script_objects(&containers, &oodle)?;
+    let index = package_index(&containers);
+    let want = a.package.to_ascii_lowercase();
+    if let Some(dir) = &a.out_dir {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let mut wanted: Vec<(&String, &(usize, usize))> =
+        index.iter().filter(|(n, _)| n.contains(&want)).collect();
+    // In container order, which reads a container front to back; the report
+    // is put in name order afterwards.
+    wanted.sort_by_key(|(_, at)| **at);
+    let mut report: Vec<String> = Vec::new();
+    let (mut found, mut exact, mut rows_total, mut unread) = (0usize, 0usize, 0usize, 0usize);
+    let mut written = std::collections::HashSet::new();
+    for (_, (ci, chunk)) in wanted {
+        let c = &containers[*ci];
+        let pkg = ue_iostore::read_chunk(c, &c.chunks[*chunk], None, &oodle)
+            .ok()
+            .and_then(|data| ue_asset::package::ZenPackage::parse(&data).ok());
+        let Some(pkg) = pkg else {
+            unread += 1;
+            continue;
+        };
+        let name = pkg.name();
+        for i in 0..pkg.export_map.len() {
+            let class = ue_asset::edit::export_class(&pkg, &scripts, i);
+            if !class.is_some_and(|c| ue_asset::datatable::is_table(&c)) {
+                continue;
+            }
+            found += 1;
+            let read = ue_asset::edit::open_export(&pkg, &usmap, &scripts, i).and_then(|edit| {
+                let rows = table_rows(
+                    &containers,
+                    &index,
+                    &oodle,
+                    &pkg,
+                    &mut usmap,
+                    &scripts,
+                    &edit,
+                )?;
+                Ok((edit, rows))
+            });
+            let (edit, table) = match read {
+                Ok(r) => r,
+                Err(e) => {
+                    report.push(format!("{name}  FAILED: {e}"));
+                    continue;
+                }
+            };
+            exact += 1;
+            rows_total += table.1.len();
+            report.push(format!("{name}  {} row(s) of {}", table.1.len(), table.0));
+            if let Some(dir) = &a.out_dir {
+                let json = Json {
+                    pkg: &pkg,
+                    usmap: &usmap,
+                    scripts: &scripts,
+                };
+                let leaf = name.rsplit('/').next().unwrap_or(&name);
+                // Two tables can share a leaf name; the second keeps its path.
+                let file = if written.insert(leaf.to_ascii_lowercase()) {
+                    leaf.to_string()
+                } else {
+                    name.trim_start_matches('/').replace('/', "__")
+                };
+                let path = dir.join(format!("{file}.json"));
+                let out = json.export(&name, &edit, Some(&table));
+                std::fs::write(&path, serde_json::to_string_pretty(&out)?)
+                    .with_context(|| format!("writing {}", path.display()))?;
+            }
+        }
+    }
+    report.sort();
+    for line in &report {
+        println!("{line}");
+    }
+    println!("{exact} of {found} table(s) byte-exact, {rows_total} row(s)");
+    if unread > 0 {
+        println!("{unread} package(s) could not be read");
+    }
+    if exact < found {
+        bail!("{} table(s) did not decode", found - exact);
+    }
     Ok(())
 }
 
@@ -643,7 +1068,7 @@ fn retarget(a: RetargetArgs) -> Result<()> {
     }
     let scripts = crate::mesh::script_objects(&containers, &oodle)?;
     let stock = stock_usmap()?;
-    let game = crate::mesh::usmap()?;
+    let game = usmap()?;
     let wanted = |c: &str| a.classes.iter().any(|w| w == c);
     let mut files: Vec<(&String, &usize)> = source
         .files
@@ -780,7 +1205,7 @@ fn menu_button(a: MenuButtonArgs) -> Result<()> {
     let (ci, chunk, name) = locate(&containers, &a.package)?;
     let data = ue_iostore::read_chunk(&containers[ci], &chunk, None, &oodle)?;
     let mut pkg = ue_asset::package::ZenPackage::parse(&data)?;
-    let usmap = crate::mesh::usmap()?;
+    let usmap = usmap()?;
     let scripts = crate::mesh::script_objects(&containers, &oodle)?;
     let spec = ue_asset::menu_button::MenuButton {
         name: &a.name,
@@ -883,7 +1308,7 @@ fn disasm(a: DisasmArgs) -> Result<()> {
 fn roundtrip(a: RoundtripArgs) -> Result<()> {
     let containers = ue_iostore::load_all(&a.src.paks)?;
     let oodle = a.src.oodle_roots();
-    let usmap = crate::mesh::usmap()?;
+    let usmap = usmap()?;
     let scripts = crate::mesh::script_objects(&containers, &oodle)?;
     let lower = a.filter.to_ascii_lowercase();
     let mut by_class: std::collections::BTreeMap<String, (usize, usize, usize)> =
@@ -955,7 +1380,7 @@ fn roundtrip(a: RoundtripArgs) -> Result<()> {
 fn scan(a: ScanArgs) -> Result<()> {
     let containers = ue_iostore::load_all(&a.src.paks)?;
     let oodle = a.src.oodle_roots();
-    let usmap = crate::mesh::usmap()?;
+    let usmap = usmap()?;
     let scripts = crate::mesh::script_objects(&containers, &oodle)?;
     let want = a.package.to_ascii_lowercase();
     let filter = a.filter.as_ref().map(|f| f.to_ascii_lowercase());

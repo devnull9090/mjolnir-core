@@ -77,6 +77,19 @@ pub fn check(dir: &Path) -> Result<(), String> {
     needs(dir, &load_state()).check()
 }
 
+/// Whether one more code mod is on disk and switched on, said as `check`
+/// says it.
+pub fn check_mod(dir: &Path, id: &'static str) -> Result<(), String> {
+    let mut plan = Needs::default();
+    let code = dir.join(id).join("Scripts/main.lua");
+    if !code.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+        plan.install.push(id);
+    } else if !crate::list_script_mods(dir).iter().any(|m| m.name == id && m.enabled) {
+        plan.enable.push(id);
+    }
+    plan.check()
+}
+
 /// A failure mounting an unrelated optional pack need not prevent launch.
 /// Do stop if the shared runtime couldn't be put back into the game.
 pub fn verify_runtime_mounts() -> Result<(), String> {
@@ -103,6 +116,18 @@ fn target() -> Result<PathBuf, String> {
 /// normal updates and repairs, so they can already have satisfied the plan.
 pub fn repair() -> Result<(), String> {
     repair_at(target)
+}
+
+/// `repair` where it is needed, then one more signed code mod.
+pub fn repair_with(id: &'static str) -> Result<(), String> {
+    let dir = target()?;
+    if check(&dir).is_err() {
+        repair()?;
+    }
+    if check_mod(&dir, id).is_err() {
+        ensure_code_mods(&[id])?;
+    }
+    check_mod(&dir, id)
 }
 
 fn repair_at(target: impl Fn() -> Result<PathBuf, String>) -> Result<(), String> {
@@ -213,6 +238,18 @@ mod tests {
             .unwrap()
             .contains("CustomScript : 0"));
         assert_eq!(fixed.check().unwrap_err(), "Install CE runtime.");
+    }
+
+    #[test]
+    fn one_more_mod_must_be_installed_and_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert_eq!(check_mod(dir, ARMORY_MOD).unwrap_err(), "Install MJOLNIRArmory.");
+        put(dir.join(ARMORY_MOD).join("Scripts/main.lua"));
+        fs::write(dir.join("mods.txt"), "MJOLNIRArmory : 0\n").unwrap();
+        assert_eq!(check_mod(dir, ARMORY_MOD).unwrap_err(), "Enable MJOLNIRArmory.");
+        crate::set_mod_enabled(dir, ARMORY_MOD, true).unwrap();
+        assert_eq!(check_mod(dir, ARMORY_MOD), Ok(()));
     }
 
     #[test]

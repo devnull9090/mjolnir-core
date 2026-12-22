@@ -19,7 +19,14 @@ PAGES = {
     "theater": ("build_theater_browser",),
     "postgame": ("build_post_game", "report"),
     "download": ("build_map_download",),
+    "armory": ("build_armory", "name", "share", "confirm"),
 }
+CATALOGS = "mods/MJOLNIRLobby/Scripts/menu_actions.lua", "mods/MJOLNIRArmory/Scripts/pages.lua"
+# Dragging the Spartan is mouse-only: a controller turns it with the triggers
+# and zooms with the right stick (PAD in the Armory's pages.lua).
+MOUSE_ONLY = {"armory": {"Grab"}}
+# Clicking outside a dialog is intentionally mouse-only.
+BACKDROPS = {"PlayerCardBackdrop", "ReportBackdrop", "SharePanelBackdrop", "ConfirmPanelBackdrop"}
 
 
 class Stub:
@@ -70,7 +77,7 @@ def builders():
 
 def catalog():
     script = r"""
-    for page, groups in pairs(dofile("mods/MJOLNIRLobby/Scripts/menu_actions.lua")) do
+    for page, groups in pairs(dofile(CATALOG)) do
         for _, group in ipairs(groups) do
             for _, s in ipairs(group) do
                 print(page, s.key, s.action or "", s.preview or "", s.leave or "", s.parent or "", s.scroll or "")
@@ -78,8 +85,12 @@ def catalog():
         end
     end
     """
-    result = subprocess.run([shutil.which("lua5.4") or "lua", "-"], input=script, text=True, capture_output=True, check=True)
-    return [row.split("\t") for row in result.stdout.splitlines()]
+    rows = []
+    for path in CATALOGS:
+        result = subprocess.run([shutil.which("lua5.4") or "lua", "-"], input=script.replace("CATALOG", f'"{path}"'),
+                                text=True, capture_output=True, check=True)
+        rows += [row.split("\t") for row in result.stdout.splitlines()]
+    return rows
 
 
 class TestMenuCatalog(unittest.TestCase):
@@ -130,11 +141,11 @@ class TestMenuCatalog(unittest.TestCase):
         for page, (builder, *dialogs) in PAGES.items():
             with self.subTest(page=page):
                 layout = module["ui"] = Layout()
-                args = ({},) if page in {"gametype", "postgame"} else ()
+                args = ({},) if page in {"gametype", "postgame", "armory"} else ()
                 module[builder](*args)
                 # Each keyboard/controller pair is rewritten in place as
                 # the active device changes. Older packages may omit one.
-                for i in range(3 if page in {"lobby", "theater"} else 2):
+                for i in range(6 if page == "armory" else 3 if page in {"lobby", "theater"} else 2):
                     for prefix in ("HintKey", "HintAct"):
                         self.assertIs(layout.widgets[f"{prefix}{i}"][0], ue.TextBlock)
                 seen = set()
@@ -155,10 +166,9 @@ class TestMenuCatalog(unittest.TestCase):
                     for event in (preview, leave):
                         if event:
                             self.assertIn(event, layout.events.values(), key)
-                # Clicking outside a dialog is intentionally mouse-only.
                 interactive = {k for k, (cls, _) in layout.widgets.items()
                                if cls in (ue.Button, ue.EditableTextBox, ue.MultiLineEditableTextBox)}
-                self.assertEqual(seen, interactive - {"PlayerCardBackdrop", "ReportBackdrop"})
+                self.assertEqual(seen, interactive - BACKDROPS - MOUSE_ONLY.get(page, set()))
                 count += len(seen)
         print(f"Menu catalog matches {count} controls across {len(PAGES)} screens")
 

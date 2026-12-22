@@ -88,6 +88,7 @@
 
 pub mod ai;
 pub mod animation;
+pub mod appearance;
 pub mod audio_fx;
 pub mod bitstream;
 pub mod bridge;

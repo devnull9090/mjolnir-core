@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
@@ -11,7 +12,15 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 // bindings are missing. MJ_REMOTE_BINDINGS=1 connects them to the real index.
 initOpenNextCloudflareForDev({ remoteBindings: process.env.MJ_REMOTE_BINDINGS === "1" });
 
+// The game's names for armor and weapon skins, when they have been generated
+// (src/lib/look-names.ts reads them back). Not an import, so that a checkout
+// without the file still builds.
+const looksCatalog = "src/generated/looks-catalog.json";
+
 const nextConfig: NextConfig = {
+  env: existsSync(looksCatalog)
+    ? { LOOKS_CATALOG: JSON.stringify(JSON.parse(readFileSync(looksCatalog, "utf8"))) }
+    : {},
   async headers() {
     return [
       {

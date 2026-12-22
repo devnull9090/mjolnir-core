@@ -258,6 +258,58 @@ do
     eq(#registered, 4, "armour: every hook in, none twice")
     eq(lookups, 0, "armour: no function looked up by path")
     eq(walks, 0, "armour: no object walk for the Spartans already there")
+
+    -- A free-for-all: a player's own color goes on the armor whose material
+    -- has a tint, a late mesh gets it too, and the next player to use the
+    -- actor does not keep it.
+    local Paint = dofile("mods/MJOLNIRLevelLoader/Scripts/armor_paint.lua")
+    eq(Paint.pack("#ff0000"), 127 << 14) eq(Paint.pack("#0000FF"), 127) eq(Paint.pack("red"), nil) eq(Paint.pack("#ff00000"), nil)
+    eq(Paint.tint(Paint.pack("#ffffff")).G, 4) eq(Paint.tint(0).R, 0) ok2 = Paint.tint(Paint.pack("#7f7f7f")).G assert(ok2 > 0.5 and ok2 < 0.65, "gray as the game has it") ok2 = nil
+    for _, hex in ipairs({ "#000000", "#ffffff", "#12ab9f", "#8000ff", "#ff8001", "#777777" }) do
+        eq(Paint.fromHsv(Paint.hsv(hex)), hex) eq(Paint.hex(Paint.color(hex)), hex)
+    end
+    FName = function(s) return { s = s, ToString = function() return s end } end
+    local function material(name, kind, parent, tints)
+        local m = { IsValid = function() return true end, GetFName = function() return FName(name) end, Parent = parent, VectorParameterValues = tints or {},
+            GetClass = function() return { GetFName = function() return FName(kind) end } end }
+        function m:SetVectorParameterValueByInfo(info, v) self.set = { info.Name.s, info.Association, info.Index, v.R, v.G, v.B } end
+        return m
+    end
+    local root = material("M", "Material")
+    local red = material("MI_Red", "MaterialInstanceConstant", material("MIP", "MaterialInstanceConstant", root, {
+        { ParameterInfo = { Name = FName("Color Tint"), Association = 0, Index = 0 }, ParameterValue = { R = 9, G = 9, B = 9, A = 1 } },
+        { ParameterInfo = { Name = FName("Color Tint"), Association = 1, Index = 0 }, ParameterValue = { R = 1, G = 2, B = 3, A = 1 } } }))
+    local plain = material("MI_Other", "MaterialInstanceConstant", root)
+    local function mesh(m)
+        return { m = m, IsValid = function() return true end, GetNumMaterials = function() return 1 end, GetMaterial = function(c) return c.m end,
+            SetMaterial = function(c, _, to) c.m = to end,
+            CreateDynamicMaterialInstance = function(c, _, from, name) c.m = material(name.s, "MaterialInstanceDynamic", from) return c.m end }
+    end
+    local plate, helmet, arms = mesh(red), mesh(plain), mesh(red)
+    local seat, given = 0x10003, { [3] = Paint.pack("#0000ff") }
+    local variant = "slayer"
+    spartan.BlamUnit = { GetControllingPlayerDatumIndex = function() return seat end }
+    pawn.GetBlamObjectActor = function() return spartan end
+    spartan.K2_GetComponentsByClass = function(_, c) return c == "Static" and { plate, helmet } or {} end
+    pawn.K2_GetComponentsByClass = function(_, c) return c == "Skeletal" and { arms } or {} end
+    Teams.colors(function(player) return given[player] end, Paint)
+    Teams.init({ Current = { furnished = true, level = { multiplayer = true } }, variant = function() return variant end,
+        getPawn = function() return pawn end, getWorld = function() return { GetAddress = function() return 7 end } end,
+        mayArm = function() return true end, Log = function(s) error(s) end,
+        findObject = function(path) return setmetatable({}, { __index = function(_, k) if k == "IsValid" then return function() return true end end end,
+            __eq = function(_, o) return false end }) and (path:find("Static") and "Static" or path:find("Skeletal") and "Skeletal") or nil end })
+    Teams.reset()
+    -- Classes are kept as given; a string has no IsValid of its own.
+    getmetatable("").__index.IsValid = function() return true end
+    Teams.armorTick() Teams.armorTick()
+    eq(table.concat(plate.m.set, " "), "Color Tint 1 0 0.0 0.0 4.0") eq(helmet.m, plain, "no tint, no paint") eq(arms.m.Parent, red, "the player's own view")
+    local first = plate.m
+    Teams.armorTick() eq(plate.m, first, "once") given[3] = Paint.pack("#ff0000") Teams.armorTick() eq(plate.m, first) eq(plate.m.set[4], 4)
+    plate.m = red Teams.armorTick() eq(plate.m.set[4], 4, "a new mesh")
+    seat = -1 given[3] = nil Teams.armorTick() eq(plate.m.set[4], 4, "a corpse keeps it")
+    seat = 5 Teams.armorTick() eq(plate.m, red, "the next player's is its own") eq(arms.m, red)
+    given[5] = 127 variant = "team_slayer" Teams.armorTick() eq(plate.m, red, "never in a team game")
+    getmetatable("").__index.IsValid = nil
     Teams.Bipeds = nil
     RegisterHook, FindAllOf, Log = saved.RegisterHook, saved.FindAllOf, saved.Log
 end

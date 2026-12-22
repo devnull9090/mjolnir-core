@@ -3,7 +3,7 @@
   "info": {
     "title": "MJOLNIR Hub API",
     "version": "1.0.0",
-    "description": "Open API for the MJOLNIR mod platform for Halo Campaign Evolved. Reads are public and unauthenticated. Browser sessions use Discord OAuth with an HttpOnly cookie; third-party tools authenticate with `Authorization: Bearer mjc_…` API keys carrying scopes (mods:read, mods:write, ratings:write, comments:write, lobbies:write), minted at /account/api-keys. Desktop clients with no browser session pair instead: /auth/device/start, show the user the code, and poll /auth/device/token for a scoped key. Any authenticated write may additionally answer 401 (no identity), 403 (missing scope), or 429 (per-subject hourly write budget) with the standard Error shape."
+    "description": "Open API for the MJOLNIR mod platform for Halo Campaign Evolved. Reads are public and unauthenticated. Browser sessions use Discord OAuth with an HttpOnly cookie; third-party tools authenticate with `Authorization: Bearer mjc_…` API keys carrying scopes (mods:read, mods:write, ratings:write, comments:write, lobbies:write, looks:write), minted at /account/api-keys. Desktop clients with no browser session pair instead: /auth/device/start, show the user the code, and poll /auth/device/token for a scoped key. Any authenticated write may additionally answer 401 (no identity), 403 (missing scope), or 429 (per-subject hourly write budget) with the standard Error shape."
   },
   "servers": [
     {
@@ -135,7 +135,8 @@
                 "mods:write",
                 "ratings:write",
                 "comments:write",
-                "lobbies:write"
+                "lobbies:write",
+                "looks:write"
               ]
             },
             "description": "What approval will grant — echoed back so a client can show it too."
@@ -178,7 +179,8 @@
                 "mods:write",
                 "ratings:write",
                 "comments:write",
-                "lobbies:write"
+                "lobbies:write",
+                "looks:write"
               ]
             },
             "description": "What the key carries. Sent with the key so a client can check it got what it asked for instead of failing later at the write."
@@ -1825,7 +1827,8 @@
                 "mods:write",
                 "ratings:write",
                 "comments:write",
-                "lobbies:write"
+                "lobbies:write",
+                "looks:write"
               ]
             }
           },
@@ -1893,7 +1896,8 @@
                 "mods:write",
                 "ratings:write",
                 "comments:write",
-                "lobbies:write"
+                "lobbies:write",
+                "looks:write"
               ]
             },
             "minItems": 1,
@@ -6238,6 +6242,679 @@
           "base_ms",
           "foliage_delta_ms"
         ]
+      },
+      "LookList": {
+        "type": "object",
+        "properties": {
+          "looks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "looks",
+          "next_cursor"
+        ]
+      },
+      "LookSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "example": "K7QF2M9X",
+            "description": "What its link ends in, and what a player types in game."
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "avatar_url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "avatar_url"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "hidden"
+            ]
+          },
+          "extended": {
+            "type": "boolean",
+            "description": "It uses a helmet that is not the set's own, which needs MJOLNIR to show."
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The render, hub-relative. Null until a moderator approves it, except to its owner and moderators."
+          },
+          "thumb_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same at 640x360."
+          },
+          "image_status": {
+            "type": "string",
+            "enum": [
+              "none",
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "description": "Only its owner and moderators see `pending` and `rejected`; everyone else sees `none`."
+          },
+          "like_count": {
+            "type": "integer"
+          },
+          "save_count": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "description",
+          "owner",
+          "visibility",
+          "status",
+          "extended",
+          "image_url",
+          "thumb_url",
+          "image_status",
+          "like_count",
+          "save_count",
+          "created_at",
+          "updated_at",
+          "published_at"
+        ]
+      },
+      "LookCreated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "share_url": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "hidden"
+            ]
+          },
+          "uploads": {
+            "type": "object",
+            "properties": {
+              "image": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "PUT"
+                    ]
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "Below /api/v1."
+                  },
+                  "max_bytes": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "method",
+                  "url",
+                  "max_bytes"
+                ]
+              },
+              "thumb": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "PUT"
+                    ]
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "Below /api/v1."
+                  },
+                  "max_bytes": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "method",
+                  "url",
+                  "max_bytes"
+                ]
+              }
+            },
+            "required": [
+              "image",
+              "thumb"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "share_url",
+          "name",
+          "visibility",
+          "status",
+          "uploads"
+        ]
+      },
+      "LookCreate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\p{C}]+$/u"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ],
+            "default": "private"
+          },
+          "look": {
+            "$ref": "#/components/schemas/LookDocument"
+          },
+          "remix_of": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The look this one was made from."
+          },
+          "game_build": {
+            "type": "string",
+            "pattern": "^[\\w.+-]{1,40}$"
+          },
+          "client_version": {
+            "type": "string",
+            "pattern": "^[\\w.+-]{1,40}$"
+          }
+        },
+        "required": [
+          "name",
+          "look"
+        ],
+        "additionalProperties": false
+      },
+      "LookDocument": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "armor": {
+            "type": "object",
+            "properties": {
+              "set": {
+                "type": "string",
+                "maxLength": 96,
+                "pattern": "^Blam\\.Customization\\.[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)?$",
+                "example": "Blam.Customization.MasterChief.Mkiv_001"
+              },
+              "helmet": {
+                "type": "string",
+                "maxLength": 96,
+                "pattern": "^Blam\\.Customization\\.[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)?$",
+                "example": "Blam.Customization.MasterChief.Mkiv_001"
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$",
+                "example": "#12ab9f"
+              }
+            },
+            "required": [
+              "set"
+            ],
+            "additionalProperties": false
+          },
+          "weapons": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 96,
+              "pattern": "^Blam\\.Customization\\.[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)?$",
+              "example": "Blam.Customization.MasterChief.Mkiv_001"
+            }
+          }
+        },
+        "required": [
+          "schema_version"
+        ],
+        "additionalProperties": false
+      },
+      "Look": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LookSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "look": {
+                "$ref": "#/components/schemas/LookDocument"
+              },
+              "remix_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "game_build": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "client_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "liked": {
+                "type": "boolean",
+                "description": "Whether the caller likes it; false when signed out."
+              },
+              "share_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "look",
+              "remix_of",
+              "game_build",
+              "client_version",
+              "liked",
+              "share_url"
+            ]
+          }
+        ]
+      },
+      "LookPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\p{C}]+$/u"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "look": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LookDocument"
+              },
+              {
+                "description": "Replacing the pieces removes the picture, which no longer shows them."
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LookImage": {
+        "type": "object",
+        "properties": {
+          "variant": {
+            "type": "string",
+            "enum": [
+              "full",
+              "thumb"
+            ]
+          },
+          "rev": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "image_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved"
+            ]
+          }
+        },
+        "required": [
+          "variant",
+          "rev",
+          "width",
+          "height",
+          "bytes",
+          "image_status"
+        ]
+      },
+      "LookLike": {
+        "type": "object",
+        "properties": {
+          "liked": {
+            "type": "boolean"
+          },
+          "like_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "liked",
+          "like_count"
+        ]
+      },
+      "LookReportCreate": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "nsfw",
+              "name",
+              "broken",
+              "stolen",
+              "spam",
+              "other"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "QueuedLook": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "hidden"
+            ]
+          },
+          "image_status": {
+            "type": "string",
+            "enum": [
+              "none",
+              "pending",
+              "approved",
+              "rejected"
+            ]
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thumb_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image_rev": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send both revs back with an image decision."
+          },
+          "thumb_rev": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "reporter": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "nsfw",
+                    "name",
+                    "broken",
+                    "stolen",
+                    "spam",
+                    "other"
+                  ]
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "reporter",
+                "reason",
+                "detail",
+                "created_at"
+              ]
+            }
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "description",
+          "owner",
+          "visibility",
+          "status",
+          "image_status",
+          "image_url",
+          "thumb_url",
+          "image_rev",
+          "thumb_rev",
+          "reports",
+          "updated_at"
+        ]
+      },
+      "LookDecision": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve_image",
+              "reject_image",
+              "hide",
+              "restore",
+              "remove",
+              "dismiss_reports"
+            ]
+          },
+          "image_rev": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thumb_rev": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -6447,7 +7124,8 @@
                         "mods:write",
                         "ratings:write",
                         "comments:write",
-                        "lobbies:write"
+                        "lobbies:write",
+                        "looks:write"
                       ]
                     },
                     "minItems": 1,
@@ -6602,7 +7280,8 @@
                           "mods:write",
                           "ratings:write",
                           "comments:write",
-                          "lobbies:write"
+                          "lobbies:write",
+                          "looks:write"
                         ]
                       }
                     }
@@ -6706,7 +7385,8 @@
                           "mods:write",
                           "ratings:write",
                           "comments:write",
-                          "lobbies:write"
+                          "lobbies:write",
+                          "looks:write"
                         ]
                       }
                     },
@@ -13878,6 +14558,1139 @@
           },
           "403": {
             "description": "Admins only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks": {
+      "get": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Browse shared looks",
+        "description": "Public looks without their pieces. A search by `q` or `item` is always newest first.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80,
+              "description": "Words of the name."
+            },
+            "required": false,
+            "description": "Words of the name.",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 96,
+              "pattern": "^Blam\\.Customization\\.[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)?$",
+              "example": "Blam.Customization.MasterChief.Mkiv_001",
+              "description": "Only looks that use this skin."
+            },
+            "required": false,
+            "description": "Only looks that use this skin.",
+            "name": "item",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 96,
+              "pattern": "^Blam\\.Customization\\.[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)?$",
+              "example": "Blam.Customization.AssaultRifle",
+              "description": "Only looks that dress this object."
+            },
+            "required": false,
+            "description": "Only looks that dress this object.",
+            "name": "subject",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "extended",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "A user id."
+            },
+            "required": false,
+            "description": "A user id.",
+            "name": "owner",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "liked",
+                "saved"
+              ],
+              "default": "newest"
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 48,
+              "default": 24
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 400
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of looks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad filter or cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Save or share a look",
+        "description": "Sending the same pieces again returns the look already saved, unchanged: PATCH it to rename or share it. Upload the picture and its thumbnail afterwards, as raw bytes.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Already saved by this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookCreated"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid look, or too many saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing looks:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks/mine": {
+      "get": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Every look the caller has saved, private ones included",
+        "responses": {
+          "200": {
+            "description": "Newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "looks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LookSummary"
+                      }
+                    }
+                  },
+                  "required": [
+                    "looks"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing looks:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks/{key}": {
+      "get": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "A look and its pieces, by code or id",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The look.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Look"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such look, or it is private.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes from this address this hour.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks/{id}": {
+      "patch": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Rename, share or change your look",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The look as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Look"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing looks:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of your looks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another of your looks has these pieces.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Delete your look, its picture included",
+        "description": "Moderators take one down with POST /moderation/looks/{id}.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing looks:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of your looks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks/{id}/image": {
+      "put": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Upload your look's picture or thumbnail",
+        "description": "Raw PNG or JPEG bytes. `full`: 16:9, 1280x720 to 2560x1440, at most 4 MiB. `thumb`: exactly 640x360, at most 512 KiB. Metadata is removed. Any new upload waits for a moderator again.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "thumb"
+              ],
+              "default": "full"
+            },
+            "required": false,
+            "name": "variant",
+            "in": "query"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookImage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a PNG or JPEG of an accepted size, or it carries private data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing looks:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of your looks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The look's pieces changed meanwhile, or it was deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Serve a look's picture or thumbnail",
+        "description": "Until a moderator approves it, only its owner and moderators get it; everyone else gets 404. With the current `rev` the answer may be kept for good, as a new picture has a new `rev`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "thumb"
+              ],
+              "default": "full"
+            },
+            "required": false,
+            "name": "variant",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 16
+            },
+            "required": false,
+            "name": "rev",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file bytes."
+          },
+          "404": {
+            "description": "No such picture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks/{id}/like": {
+      "put": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Like a look",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The look's likes now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookLike"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing looks:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such shared look.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Take your like back",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The look's likes now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookLike"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing looks:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such shared look.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks/{id}/saved": {
+      "post": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Count a look opened in the editor or saved",
+        "description": "An open beacon: one count per viewer per look per day.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counted, or already counted today.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such shared look.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/looks/{id}/reports": {
+      "post": {
+        "tags": [
+          "looks"
+        ],
+        "summary": "Report a look",
+        "description": "One report an account. Enough accounts with open reports hide it until a moderator decides.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookReportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "This account had already reported it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Filed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "You cannot report your own look.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such shared look.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/moderation/looks": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Looks awaiting a moderator",
+        "description": "`images`: pictures to review. `hidden`: looks out of public view. `reports`: open reports.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "images",
+                "hidden",
+                "reports"
+              ],
+              "default": "images"
+            },
+            "required": false,
+            "name": "queue",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "looks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/QueuedLook"
+                      }
+                    }
+                  },
+                  "required": [
+                    "looks"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Moderators only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/moderation/looks/{id}": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Decide on a look (moderators)",
+        "description": "`approve_image` and `reject_image` need the `image_rev` and `thumb_rev` that were reviewed, so a picture swapped meanwhile is not approved unseen. `hide` and `remove` uphold its open reports; `restore` and `dismiss_reports` dismiss them. Every decision lands in the audit log.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decided.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Moderators only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such look, or not in a state the action applies to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The picture was replaced since; review it again.",
             "content": {
               "application/json": {
                 "schema": {

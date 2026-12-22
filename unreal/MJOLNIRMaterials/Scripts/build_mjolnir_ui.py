@@ -32,6 +32,9 @@ Writes, under /Game/MJOLNIR/UI:
                          match (MJOLNIRLevelLoader Scripts/mixer.lua)
                      Both are layout only: MJOLNIRHud fills their text blocks
                      from Lua (`w.Line0:SetText(FText(...))`).
+  WBP_MJOLNIRArmory      the Armory (mods/MJOLNIRArmory, docs/armory.md): the
+                         player's Spartan, and the armor, helmets, weapon
+                         skins and looks to dress it in
   Brand/T_MJBrand_Logo   the MJOLNIR CORE emblem at the top right of every
                          menu screen (tools/ue/brand_logo.py)
   PAL_MJOLNIR_UI    the label that puts the folder in chunk 984
@@ -47,6 +50,8 @@ CommonUI's button and text classes, and every scene component, do not
 (docs/custom_ui.md).
 """
 import os
+import struct
+import zlib
 
 import unreal
 
@@ -744,13 +749,15 @@ def button_style(button, primary=False, padding=(36, 16, 36, 16)):
     button.set_editor_property("widget_style", style)
 
 
-def menu_button(bp, name, label, parent, size=30, events=None, align="left", padding=(36, 16, 36, 16)):
-    """A button with a text label (`<name>Label`), styled with Halo UNSC glass
-    and twin focus pips (Spartan gold for primary actions)."""
-    primary = name in ("Start", "Select", "Join", "Download", "ReportSend", "PlayFilm")
+def menu_button(bp, name, label, parent, size=30, events=None, align="left", padding=(36, 16, 36, 16),
+                suffix="Label"):
+    """A button with a text label (`<name>Label`, or another `suffix`), styled with
+    Halo UNSC glass and twin focus pips (Spartan gold for primary actions)."""
+    primary = name in ("Start", "Select", "Join", "Download", "ReportSend", "PlayFilm",
+                       "Equip", "ApplyLook", "NameOk", "SharePost", "ConfirmYes")
     button = widget(bp, unreal.Button, name, parent)
     button_style(button, primary=primary, padding=padding)
-    block = widget(bp, unreal.TextBlock, f"{name}Label", name)
+    block = widget(bp, unreal.TextBlock, f"{name}{suffix}", name)
     text_style(block, label, size, GOLD if primary else WHITE)
     h_align = (unreal.HorizontalAlignment.H_ALIGN_CENTER if align == "center"
                else unreal.HorizontalAlignment.H_ALIGN_LEFT)
@@ -787,7 +794,7 @@ BRAND_LOGO = 190   # the emblem's side at the top right of every menu screen
 DISCORD = (0.345, 0.396, 0.949)   # Discord's own blurple, for its button
 
 
-def screen_header(bp, title, subtitle, discord=False):
+def screen_header(bp, title, subtitle, discord=False, shade=True, line=840):
     """The screen's title at the top left, and at the top right `Brand`:
     the MJOLNIR CORE emblem (`Logo`, in the button `LogoButton`, whose click
     is MJ_Event("logo"): finish_screen binds it), with `discord` the lobby's
@@ -796,17 +803,20 @@ def screen_header(bp, title, subtitle, discord=False):
     MJ_Event("discord")) beside it. The emblem's button is HitTestInvisible
     until MJOLNIRLobby makes it clickable, so an older one, which opens
     nothing, shows no button. Every right-hand panel starts below 0.25,
-    under the emblem."""
-    shade = widget(bp, unreal.Border, "Shade", "Root")
-    shade.set_editor_property("brush_color", unreal.LinearColor(0.0, 0.008, 0.02, 0.40))
-    stretch(shade)
+    under the emblem. `shade` darkens the whole screen behind the panels; the
+    Armory, whose own picture is there, goes without. `line` is the width of
+    the rule under the title."""
+    if shade:
+        dark = widget(bp, unreal.Border, "Shade", "Root")
+        dark.set_editor_property("brush_color", unreal.LinearColor(0.0, 0.008, 0.02, 0.40))
+        stretch(dark)
     head = widget(bp, unreal.VerticalBox, "Header", "Root")
     place(head, (0.06, 0.07), (0.0, 0.0))
     text_style(widget(bp, unreal.TextBlock, "Subtitle", "Header"), subtitle + "  /  MJOLNIR", 20, ACCENT)
     heading = widget(bp, unreal.TextBlock, "Title", "Header")
     text_style(heading, title, 72, WHITE)
     gap(heading, top=10, bottom=18)
-    sized(bp, "HeaderRuleWidth", "Header", width=840)
+    sized(bp, "HeaderRuleWidth", "Header", width=line)
     rule(bp, "HeaderRule", "HeaderRuleWidth", ACCENT, 10, fade=True)
     brand = widget(bp, unreal.HorizontalBox, "Brand", "Root")
     place(brand, (0.94, 0.045), (1.0, 0.0))
@@ -839,14 +849,20 @@ def screen_header(bp, title, subtitle, discord=False):
     image.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
 
 
-def footer(bp, hints=()):
-    foot = sized(bp, "FooterSize", "Root", width=2250)
+def footer(bp, hints=(), width=2250, height=None):
+    """The status line, `width` wide and cut off at `height` if given, and the
+    bar of key hints under it. A hint with no key starts collapsed: a spare
+    one for Lua to fill."""
+    foot = sized(bp, "FooterSize", "Root", width=width, height=height)
     place(foot, (0.06, 0.884), (0, 0))
     widget(bp, unreal.VerticalBox, "Footer", "FooterSize")
     gap(rule(bp, "FooterRule", "Footer"), bottom=12)
     status = widget(bp, unreal.TextBlock, "Status", "Footer")
     text_style(status, "", 20, (0.62, 0.76, 0.85, 1.0))
     wrapped(status)
+    if height:
+        fill(status, 1)
+        cut_short(status)
 
     # Full-width native-style bottom hotkey bar matching Halo Campaign Evolved's main menu.
     bar_wrap = sized(bp, "FooterBarWrap", "Root", width=2560, height=66)
@@ -864,6 +880,8 @@ def footer(bp, hints=()):
         chip = widget(bp, unreal.HorizontalBox, f"Hint{idx}", row.get_name())
         chip.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 34, 0))
         middle(chip)
+        if not key:
+            chip.set_visibility(unreal.SlateVisibility.COLLAPSED)
         cap = widget(bp, unreal.Border, f"HintCap{idx}", chip.get_name())
         if CHROME.get("Keycap"):
             cap.set_editor_property("background", box_brush(CHROME["Keycap"], (0.20, 0.25, 0.20, 0.25)))
@@ -4066,6 +4084,543 @@ def build_theater_browser():
     finish_screen(bp, name)
 
 
+# The Armory (docs/armory.md): the player's Spartan, drawn by the game into a
+# render target, with the pieces to choose from at its left and the chosen
+# one's details at its right. Neither side may cover the figure, which stands
+# between them: 894 to 1766 of the 2560 design width.
+ARMORY_LIST = 740          # the left panel's width
+ARMORY_DETAILS = 640       # the right panel's
+ARMORY_HEIGHT = 940        # both, from 0.208 down
+ARMORY_CELLS = (4, 6)      # columns, rows: 24 a page, the hub's page size too
+ARMORY_CELL = (169, 112)
+ARMORY_PICTURE = (160, 80)  # the game's own previews are 2048x1024
+ARMORY_SWATCHES = (8, 3)   # columns, rows
+ARMORY_SWATCH = (65, 48)
+ARMORY_TABS = (("TabArmor", "ARMOR"), ("TabHelmet", "HELMET"), ("TabWeapons", "WEAPONS"),
+               ("TabLooks", "MY LOOKS"), ("TabHub", "HUB"))
+ARMORY_HINTS = 6           # the footer's key hints: the first two shown, the rest for Lua
+ARMORY_ZOOM = 320          # how far the wheel turns, from all of the figure to its helmet
+ARMORY_SHARE = (800, 450)  # the picture that will be shared, 16:9
+
+
+def armory_icons():
+    """The Armory's three textures, as T_MJArmory_<Name>: `Lock` and `Check`,
+    white glyphs an Image tints, and `Clear`, which draws nothing. An Image
+    with no texture is a white block, so every picture Lua fills in starts as
+    Clear. Shapes this plain are drawn here, into Intermediate, and imported
+    from there."""
+    side, fine = 64, 4
+
+    def box(x, y, x0, y0, x1, y1, r):
+        dx = max(x0 + r - x, 0, x - (x1 - r))
+        dy = max(y0 + r - y, 0, y - (y1 - r))
+        return dx * dx + dy * dy <= r * r
+
+    def lock(x, y):
+        """A closed padlock: the shackle, the body, and its keyhole."""
+        if box(x, y, 0.18, 0.44, 0.82, 0.92, 0.07):
+            return not box(x, y, 0.45, 0.59, 0.55, 0.77, 0.05)
+        return y < 0.5 and box(x, y, 0.28, 0.08, 0.72, 0.9, 0.22) and not box(x, y, 0.38, 0.18, 0.62, 0.9, 0.12)
+
+    def check(x, y):
+        """A tick: two strokes with round ends."""
+        for x0, y0, x1, y1 in ((0.16, 0.54, 0.40, 0.78), (0.40, 0.78, 0.86, 0.24)):
+            dx, dy = x1 - x0, y1 - y0
+            t = min(1, max(0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
+            if (x - x0 - t * dx) ** 2 + (y - y0 - t * dy) ** 2 <= 0.075 ** 2:
+                return True
+        return False
+
+    folder = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_intermediate_dir()),
+                          "ArmoryIcons")
+    os.makedirs(folder, exist_ok=True)
+    for name, shape in (("Lock", lock), ("Check", check), ("Clear", lambda x, y: False)):
+        rows = bytearray()
+        for py in range(side):
+            rows.append(0)   # this row is not filtered
+            for px in range(side):
+                hits = sum(bool(shape((px + (i + 0.5) / fine) / side, (py + (j + 0.5) / fine) / side))
+                           for i in range(fine) for j in range(fine))
+                rows += bytes((255, 255, 255, round(255 * hits / fine ** 2)))
+        png = b"\x89PNG\r\n\x1a\n"
+        for kind, body in ((b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 6, 0, 0, 0)),
+                           (b"IDAT", zlib.compress(bytes(rows))), (b"IEND", b"")):
+            png += struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+        with open(os.path.join(folder, name + ".png"), "wb") as f:
+            f.write(png)
+    # Shown at a third of their size and less: mips keep the edges clean.
+    return import_hud_icons(folder, f"{ROOT}/Armory", "T_MJArmory_", mips=True)
+
+
+def armory_button(bp, name, label, parent, events, size=20, padding=(16, 12, 16, 12), chrome=True,
+                  mark=False):
+    """A button, its centred text `<name>Text`, and its three events: a menu
+    button (gold when it is a primary), or without `chrome` a row button.
+    With `mark` it is one of a set, and `<name>Mark` is the gold bar that
+    shows it chosen."""
+    if chrome:
+        button = menu_button(bp, name, label, parent, size=size, align="center", padding=padding, suffix="Text")
+    else:
+        button = widget(bp, unreal.Button, name, parent)
+        row_button_style(button, padding=(0, 0, 0, 0))
+        face = widget(bp, unreal.Overlay, f"{name}Face", name)
+        over(face, "FILL", "FILL")
+        block = widget(bp, unreal.TextBlock, f"{name}Text", face.get_name())
+        text_style(block, label, size, WHITE)
+        over(block, "CENTER", "CENTER", padding)
+        if mark:
+            # In from the glass, whose edge is drawn 2 inside the button's.
+            over(armory_mark(bp, f"{name}Mark", face.get_name()), "FILL", "BOTTOM", (3, 0, 3, 3))
+    armory_events(events, name)
+    return button
+
+
+def armory_events(events, name):
+    """A click sends the button's own name."""
+    events += [(name, "OnClicked", name), (name, "OnHovered", f"btn_hover:{name}"),
+               (name, "OnUnhovered", f"btn_unhover:{name}")]
+
+
+def armory_field(bp, name, parent, hint, events, size=20):
+    """A text box `<name>` in its frame `<name>Field`, which is returned."""
+    field = widget(bp, unreal.Border, f"{name}Field", parent)
+    if CHROME.get("PanelSubtle"):
+        field.set_editor_property("background", box_brush(CHROME["PanelSubtle"], (0.08, 0.12, 0.08, 0.12)))
+        field.set_editor_property("brush_color", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
+    else:
+        rounded(field, 8, (0.005, 0.018, 0.03, 0.82))
+    field.set_editor_property("padding", unreal.Margin(14, 3, 10, 3))
+    box = widget(bp, unreal.EditableTextBox, name, field.get_name())
+    box.set_editor_property("hint_text", unreal.Text(hint))
+    box.set_editor_property("clear_keyboard_focus_on_commit", False)
+    text_input_style(box, size)
+    events += [(name, "OnTextChanged", f"{name}:changed"), (name, "OnTextCommitted", f"{name}:committed")]
+    return field
+
+
+def over(w, horizontal, vertical, padding=(0, 0, 0, 0)):
+    """Where an Overlay or a Button puts its child."""
+    slot = w.get_editor_property("slot")
+    slot.set_horizontal_alignment(getattr(unreal.HorizontalAlignment, f"H_ALIGN_{horizontal}"))
+    slot.set_vertical_alignment(getattr(unreal.VerticalAlignment, f"V_ALIGN_{vertical}"))
+    slot.set_padding(unreal.Margin(*padding))
+
+
+def one_line(block):
+    """Text cut to its own width with an ellipsis. Slate measures that against
+    the clipping rectangle, so the block clips to itself. Its slot centers it,
+    not its justification, which would cut a long text at both ends."""
+    block.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+    block.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
+
+
+def any_words(block):
+    """Wrapped text from outside, such as a hub look's name (any 60 characters,
+    spaces or not) or a server's answer: a word wider than the line breaks."""
+    wrapped(block)
+    block.set_editor_property("wrapping_policy", unreal.TextWrappingPolicy.ALLOW_PER_CHARACTER_WRAPPING)
+
+
+def cut_short(block):
+    """any_words() in a box of fixed size: what does not fit ends in an
+    ellipsis."""
+    any_words(block)
+    block.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.MULTILINE_ELLIPSIS)
+    block.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
+
+
+def armory_image(bp, name, parent, icon, width, height, tint=None):
+    """An Image `<name>` in a SizeBox `<name>Size`, which is returned."""
+    size = sized(bp, f"{name}Size", parent, width=width, height=height)
+    image = widget(bp, unreal.Image, name, size.get_name())
+    image.set_brush_from_texture(icon, False)
+    image.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
+    if tint:
+        image.set_color_and_opacity(unreal.LinearColor(*tint))
+    return size
+
+
+def armory_mark(bp, name, parent, height=4):
+    """A gold bar along the foot of a choice, hidden until Lua shows it."""
+    size = sized(bp, f"{name}Size", parent, height=height)
+    ink = widget(bp, unreal.Border, name, size.get_name())
+    ink.set_editor_property("brush_color", unreal.LinearColor(*GOLD))
+    ink.set_visibility(unreal.SlateVisibility.HIDDEN)
+    return size
+
+
+def armory_cell(bp, i, parent, icons, events):
+    """One choice: its picture over its name, the lock at its top right, the
+    equipped mark at its top left, `CellPick<i>` lit behind them while it is
+    the one shown on the figure. The box around the button keeps its place
+    in the grid when Lua hides the button."""
+    key = f"Cell{i}"
+    size = sized(bp, f"{key}Size", parent, width=ARMORY_CELL[0], height=ARMORY_CELL[1])
+    if i % ARMORY_CELLS[0]:
+        size.get_editor_property("slot").set_padding(unreal.Margin(8, 0, 0, 0))
+    button = widget(bp, unreal.Button, key, size.get_name())
+    row_button_style(button, padding=(0, 0, 0, 0))
+    armory_events(events, key)
+    face = widget(bp, unreal.Overlay, f"{key}Face", key)
+    over(face, "FILL", "FILL")
+    # The chosen cell's light: a brighter tint on the button does not show.
+    pick = widget(bp, unreal.Image, f"CellPick{i}", face.get_name())
+    pick.set_editor_property("brush", box_brush(CHROME.get("RowCyanPress"), (0.06, 0.16, 0.06, 0.16)))
+    pick.set_visibility(unreal.SlateVisibility.HIDDEN)
+    over(pick, "FILL", "FILL")
+    # Lua narrows a hub look's box to its 16:9 picture.
+    picture = armory_image(bp, f"CellImage{i}", face.get_name(), icons.get("Clear"), *ARMORY_PICTURE)
+    over(picture, "CENTER", "TOP", (0, 5, 0, 0))
+    name = widget(bp, unreal.TextBlock, f"CellName{i}", face.get_name())
+    text_style(name, "", 14, WHITE)
+    one_line(name)
+    over(name, "CENTER", "BOTTOM", (7, 0, 7, 5))
+    for part, icon, tint, side in (("Lock", "Lock", GREY, "RIGHT"), ("Mark", "Check", GOLD, "LEFT")):
+        badge = armory_image(bp, f"Cell{part}{i}", face.get_name(), icons.get(icon), 22, 22, tint)
+        over(badge, side, "TOP", (9, 8, 9, 0))
+        badge.get_content().set_visibility(unreal.SlateVisibility.HIDDEN)
+
+
+def armory_list(bp, icons, events):
+    """The left column: the tabs, and under them the page of choices."""
+    column = sized(bp, "BrowseSize", "Root", width=ARMORY_LIST, height=ARMORY_HEIGHT)
+    place(column, (0.06, 0.208), (0.0, 0.0))
+    widget(bp, unreal.VerticalBox, "Browse", column.get_name())
+    if CHROME.get("LeftRail"):
+        rail = sized(bp, "BrowseRailSize", "Root", width=10, height=ARMORY_HEIGHT)
+        place(rail, (0.048, 0.208), (0.5, 0.0))
+        image = widget(bp, unreal.Image, "BrowseRail", rail.get_name())
+        image.set_brush_from_texture(CHROME["LeftRail"], False)
+        image.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
+
+    tabs_size = sized(bp, "TabsSize", "Browse", height=56)
+    # The glass below is drawn 7 inside its panel.
+    tabs_size.get_editor_property("slot").set_padding(unreal.Margin(7, 7, 7, 1))
+    widget(bp, unreal.HorizontalBox, "Tabs", tabs_size.get_name())
+    for i, (key, label) in enumerate(ARMORY_TABS):
+        tab = widget(bp, unreal.Button, key, "Tabs")
+        flat_style(tab, MODE_TAB_TINT, (0.12, 0.32, 0.43, 0.8), (0.20, 0.48, 0.60, 0.95))
+        fill(tab, 1)
+        tab.get_editor_property("slot").set_padding(unreal.Margin(0 if i == 0 else 2, 0, 0, 0))
+        armory_events(events, key)
+        face = widget(bp, unreal.Overlay, f"{key}Face", key)
+        over(face, "FILL", "FILL")
+        text = widget(bp, unreal.TextBlock, f"{key}Text", face.get_name())
+        text_style(text, label, 18, WHITE)
+        over(text, "CENTER", "CENTER")
+        over(armory_mark(bp, f"{key}Mark", face.get_name()), "FILL", "BOTTOM")
+
+    listing = panel(bp, "ListPanel", "Browse", padding=(20, 16, 20, 16))
+    fill(listing, 1)
+    widget(bp, unreal.VerticalBox, "ListStack", listing.get_name())
+    # One line: what is listed, and at its right what the tab adds to it.
+    head_size = sized(bp, "ListHeadSize", "ListStack", height=50)
+    gap(head_size, bottom=10)
+    widget(bp, unreal.HorizontalBox, "ListHead", head_size.get_name())
+    title = widget(bp, unreal.TextBlock, "ListTitle", "ListHead")
+    text_style(title, "ARMOR SETS", 24, WHITE)
+    one_line(title)
+    fill(title, 1)
+    middle(title)
+
+    weapons = sized(bp, "WeaponBar", "ListHead", width=440)
+    weapons.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    widget(bp, unreal.HorizontalBox, "WeaponRow", weapons.get_name())
+    armory_button(bp, "WeaponPrev", "<", "WeaponRow", events, size=22, padding=(20, 6, 20, 6), chrome=False)
+    weapon = widget(bp, unreal.TextBlock, "WeaponName", "WeaponRow")
+    text_style(weapon, "", 21, ACCENT)
+    one_line(weapon)
+    fill(weapon, 1)
+    weapon.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_CENTER)
+    middle(weapon)
+    armory_button(bp, "WeaponNext", ">", "WeaponRow", events, size=22, padding=(20, 6, 20, 6), chrome=False)
+
+    hub = sized(bp, "HubBar", "ListHead", width=520)
+    hub.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    widget(bp, unreal.HorizontalBox, "HubRow", hub.get_name())
+    fill(armory_field(bp, "SearchBox", "HubRow", "SEARCH LOOKS", events, size=18), 1)
+    for key, label in (("SortNew", "NEWEST"), ("SortLiked", "LIKED")):
+        sort = armory_button(bp, key, label, "HubRow", events, size=16, padding=(16, 6, 16, 6), chrome=False,
+                             mark=True)
+        sort.get_editor_property("slot").set_padding(unreal.Margin(8, 0, 0, 0))
+
+    area = widget(bp, unreal.Overlay, "GridArea", "ListStack")
+    fill(area, 1)
+    grid = widget(bp, unreal.VerticalBox, "Grid", area.get_name())
+    over(grid, "FILL", "FILL")
+    columns_, rows = ARMORY_CELLS
+    for r in range(rows):
+        line = widget(bp, unreal.HorizontalBox, f"GridRow{r}", "Grid")
+        gap(line, bottom=8)
+        for c in range(columns_):
+            armory_cell(bp, r * columns_ + c, line.get_name(), icons, events)
+    empty = widget(bp, unreal.TextBlock, "ListEmpty", area.get_name())
+    text_style(empty, "", 22, GREY)
+    empty.set_editor_property("justification", unreal.TextJustify.CENTER)
+    any_words(empty)
+    over(empty, "FILL", "CENTER", (60, 0, 60, 60))
+    empty.set_visibility(unreal.SlateVisibility.COLLAPSED)
+
+    widget(bp, unreal.HorizontalBox, "Pager", "ListStack")
+    armory_button(bp, "PagePrev", "PREVIOUS", "Pager", events, size=17, padding=(20, 9, 20, 9), chrome=False)
+    page = widget(bp, unreal.TextBlock, "PageText", "Pager")
+    text_style(page, "", 18, (0.64, 0.78, 0.87, 1.0))
+    page.set_editor_property("justification", unreal.TextJustify.CENTER)
+    fill(page, 1)
+    middle(page)
+    armory_button(bp, "PageNext", "NEXT", "Pager", events, size=17, padding=(20, 9, 20, 9), chrome=False)
+
+
+def armory_details(bp, events):
+    """The right panel: the chosen piece, its colors, a look's name while it
+    is being named, and what can be done with it."""
+    details = panel(bp, "Details", "Root", padding=(32, 26, 32, 26))
+    place(details, (0.94, 0.208), (1.0, 0.0))
+    inner = ARMORY_DETAILS - 64
+    sized(bp, "DetailsSize", "Details", width=inner, height=ARMORY_HEIGHT - 52)
+    widget(bp, unreal.VerticalBox, "DetailsStack", "DetailsSize")
+    top_rule(bp, "DetailsRule", "DetailsStack")
+    name = widget(bp, unreal.TextBlock, "ItemName", "DetailsStack")
+    text_style(name, "", 38, WHITE)
+    any_words(name)
+    state = widget(bp, unreal.TextBlock, "ItemState", "DetailsStack")
+    text_style(state, "", 19, ACCENT)
+    any_words(state)
+    gap(state, top=8, bottom=14)
+    gap(rule(bp, "ItemRule", "DetailsStack"), bottom=14)
+    colors = widget(bp, unreal.VerticalBox, "ColorPanel", "DetailsStack")
+    gap(colors, top=4, bottom=18)
+    head = widget(bp, unreal.HorizontalBox, "ColorHead", colors.get_name())
+    gap(head, bottom=12)
+    text_style(widget(bp, unreal.TextBlock, "ColorTitle", head.get_name()), "ARMOR COLOR", 17, ACCENT, "Bold")
+    color_name = widget(bp, unreal.TextBlock, "ColorName", head.get_name())
+    text_style(color_name, "", 17, WHITE)
+    color_name.set_editor_property("justification", unreal.TextJustify.RIGHT)
+    fill(color_name, 1)
+    columns_, rows = ARMORY_SWATCHES
+    for r in range(rows):
+        line = widget(bp, unreal.HorizontalBox, f"SwatchRow{r}", colors.get_name())
+        gap(line, bottom=8)
+        for c in range(columns_):
+            key = f"Swatch{r * columns_ + c}"
+            size = sized(bp, f"{key}Size", line.get_name(), width=ARMORY_SWATCH[0], height=ARMORY_SWATCH[1])
+            if c:
+                size.get_editor_property("slot").set_padding(unreal.Margin(8, 0, 0, 0))
+            button = widget(bp, unreal.Button, key, size.get_name())
+            flat_style(button, (0.30, 0.52, 0.64, 0.35), ACCENT, WHITE, padding=(3, 3, 3, 3))
+            armory_events(events, key)
+            face = widget(bp, unreal.Overlay, f"{key}Face", key)
+            over(face, "FILL", "FILL")
+            # No texture: a plain block, whose color Lua sets.
+            ink = widget(bp, unreal.Image, key.replace("Swatch", "SwatchFill"), face.get_name())
+            ink.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
+            ink.set_color_and_opacity(unreal.LinearColor(0.10, 0.14, 0.17, 1.0))
+            over(ink, "FILL", "FILL")
+            over(armory_mark(bp, key.replace("Swatch", "SwatchMark"), face.get_name(), height=6), "FILL", "BOTTOM")
+
+    armory_custom(bp, colors.get_name(), events)
+
+    # The text has the room that is left: under the colors, or the whole panel
+    # for the pieces of a look, and less of it while a look is being named.
+    text = widget(bp, unreal.TextBlock, "ItemText", "DetailsStack")
+    text_style(text, "", 20, (0.64, 0.78, 0.87, 1.0))
+    cut_short(text)
+    fill(text, 1)
+    gap(text, bottom=18)
+
+    naming = widget(bp, unreal.VerticalBox, "NamePanel", "DetailsStack")
+    gap(naming, bottom=18)
+    naming.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    caption = widget(bp, unreal.TextBlock, "NameTitle", naming.get_name())
+    text_style(caption, "NAME THIS LOOK", 17, ACCENT, "Bold")
+    gap(caption, bottom=10)
+    gap(armory_field(bp, "NameBox", naming.get_name(), "LOOK NAME", events, size=22), bottom=10)
+    armory_row(bp, "NameActions", naming.get_name(), (("NameOk", "SAVE"), ("NameCancel", "CANCEL")), events)
+
+    # Of the first line, Lua shows the one that fits: an owned piece is
+    # equipped, a locked one leads to where it is earned or bought, a look
+    # is applied.
+    armory_row(bp, "MainActions", "DetailsStack",
+               (("Equip", "EQUIP"), ("GetItem", "HOW TO GET IT"), ("ApplyLook", "APPLY LOOK")), events,
+               size=25, padding=(24, 14, 24, 14), hidden=("GetItem", "ApplyLook"))
+    armory_row(bp, "LookActions", "DetailsStack",
+               (("SaveLook", "SAVE LOOK"), ("ShareLook", "SHARE"), ("DeleteLook", "DELETE")), events,
+               hidden=("DeleteLook",))
+
+
+def armory_custom(bp, parent, events):
+    """A color of the player's own, under the swatches while it is chosen: a
+    line each for hue, saturation and brightness, `<Key>Down`, the slider
+    `<Key>Bar` (0..1, Lua reads it on `<Key>Bar:changed`) and `<Key>Up`, whose
+    buttons are what a controller presses; and the color itself, `HexBox`."""
+    stack = widget(bp, unreal.VerticalBox, "CustomPanel", parent)
+    stack.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    for key, label in (("Hue", "HUE"), ("Sat", "SATURATION"), ("Light", "BRIGHTNESS")):
+        line = widget(bp, unreal.HorizontalBox, f"{key}Row", stack.get_name())
+        gap(line, bottom=4)
+        words = sized(bp, f"{key}NameSize", line.get_name(), width=140)
+        middle(words)
+        text_style(widget(bp, unreal.TextBlock, f"{key}Name", words.get_name()), label, 16, (0.64, 0.78, 0.87, 1.0))
+        armory_button(bp, f"{key}Down", "-", line.get_name(), events, size=20, padding=(18, 4, 18, 4), chrome=False)
+        bar = widget(bp, unreal.Slider, f"{key}Bar", line.get_name())
+        mixer_slider(bar)
+        fill(bar, 1)
+        middle(bar)
+        bar.get_editor_property("slot").set_padding(unreal.Margin(14, 0, 14, 0))
+        events.append((f"{key}Bar", "OnValueChanged", f"{key}Bar:changed"))
+        armory_button(bp, f"{key}Up", "+", line.get_name(), events, size=20, padding=(18, 4, 18, 4), chrome=False)
+    line = widget(bp, unreal.HorizontalBox, "HexRow", stack.get_name())
+    words = sized(bp, "HexNameSize", line.get_name(), width=140)
+    middle(words)
+    text_style(widget(bp, unreal.TextBlock, "HexName", words.get_name()), "COLOR CODE", 16, (0.64, 0.78, 0.87, 1.0))
+    fill(armory_field(bp, "HexBox", line.get_name(), "#RRGGBB", events, size=18), 1)
+
+
+def armory_row(bp, name, parent, buttons, events, size=20, padding=(16, 12, 16, 12), hidden=()):
+    """Menu buttons that share a line's width, whichever of them are shown;
+    `hidden` start collapsed."""
+    row = widget(bp, unreal.HorizontalBox, name, parent)
+    for key, label in buttons:
+        button = armory_button(bp, key, label, row.get_name(), events, size=size, padding=padding)
+        fill(button, 1)
+        if key in hidden:
+            button.set_visibility(unreal.SlateVisibility.COLLAPSED)
+
+
+def armory_grab(bp, events):
+    """What the mouse holds over the figure, under every panel: `Zoom`, a
+    scroll box without a bar whose offset is the wheel's place (its start is
+    all the way in, its end all the way out), and in it `Grab`, an unseen
+    button for the drag, which keeps the mouse until it is let go."""
+    zoom = widget(bp, unreal.ScrollBox, "Zoom", "Root")
+    stretch(zoom)
+    zoom.set_scroll_bar_visibility(unreal.SlateVisibility.COLLAPSED)
+    zoom.set_allow_overscroll(False)
+    zoom.set_animate_wheel_scrolling(False)
+    zoom.set_editor_property("allow_right_click_drag_scrolling", False)
+    size = sized(bp, "ZoomSize", "Zoom", height=1440 + ARMORY_ZOOM)
+    grab = widget(bp, unreal.Button, "Grab", size.get_name())
+    flat_style(grab, *(((0.0, 0.0, 0.0, 0.0),) * 3))
+    grab.set_editor_property("is_focusable", False)
+    events += [("Zoom", "OnUserScrolled", "Zoom:changed"),
+               ("Grab", "OnPressed", "TurnGrab"), ("Grab", "OnReleased", "TurnDrop")]
+
+
+def armory_modal(bp, name, title, width, cancel, events):
+    """A card over the whole screen: `<name>` holds the card and the shade
+    behind it, so showing or hiding that one widget is enough. Clicking the
+    shade sends `cancel`. Returns the card's stack."""
+    layer = widget(bp, unreal.Overlay, name, "Root")
+    stretch(layer)
+    layer.get_editor_property("slot").set_z_order(20)
+    layer.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    backdrop = widget(bp, unreal.Button, f"{name}Backdrop", name)
+    flat_style(backdrop, *(((0.0, 0.005, 0.014, 0.74),) * 3))
+    over(backdrop, "FILL", "FILL")
+    events.append((f"{name}Backdrop", "OnClicked", cancel))
+    frame = widget(bp, unreal.Overlay, f"{name}Frame", name)
+    over(frame, "CENTER", "CENTER")
+    # The glass lets the text behind it show through its own: a solid ground
+    # under it, as far in from the edges as the glass is drawn.
+    ground = widget(bp, unreal.Border, f"{name}Ground", frame.get_name())
+    ground.set_editor_property("brush_color", unreal.LinearColor(0.001, 0.004, 0.008, 1.0))
+    over(ground, "FILL", "FILL", (8, 8, 8, 8))
+    card = panel(bp, f"{name}Card", frame.get_name(), alpha=1.0, padding=(44, 36, 44, 36), modal=True)
+    over(card, "FILL", "FILL")
+    sized(bp, f"{name}Size", card.get_name(), width=width)
+    stack = widget(bp, unreal.VerticalBox, f"{name}Stack", f"{name}Size")
+    kicker = widget(bp, unreal.TextBlock, f"{name}Title", stack.get_name())
+    text_style(kicker, title, 18, ACCENT, "Bold")
+    gap(kicker, bottom=18)
+    return stack
+
+
+def armory_share(bp, icons, events):
+    """What will be public, before it is: the picture, the name, and who can
+    find it."""
+    stack = armory_modal(bp, "SharePanel", "SHARE THIS LOOK ON THE HUB", 1400, "ShareCancel", events)
+    body = widget(bp, unreal.HorizontalBox, "ShareBody", stack.get_name())
+    frame = widget(bp, unreal.Border, "ShareImageFrame", body.get_name())
+    frame.set_editor_property("brush_color", unreal.LinearColor(0.0, 0.0, 0.0, 1.0))
+    frame.set_editor_property("padding", unreal.Margin(0))
+    frame.get_editor_property("slot").set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_TOP)
+    armory_image(bp, "ShareImage", frame.get_name(), icons.get("Clear"), *ARMORY_SHARE)
+    words = widget(bp, unreal.VerticalBox, "ShareWords", body.get_name())
+    words.get_editor_property("slot").set_padding(unreal.Margin(40, 0, 0, 0))
+    fill(words, 1)
+    for key, label, top in (("ShareNameTitle", "NAME", 0), ("ShareWhoTitle", "WHO CAN FIND IT", 26)):
+        caption = widget(bp, unreal.TextBlock, key, words.get_name())
+        text_style(caption, label, 17, ACCENT, "Bold")
+        gap(caption, top=top, bottom=10)
+        if key == "ShareNameTitle":
+            armory_field(bp, "ShareName", words.get_name(), "LOOK NAME", events, size=24)
+    who = widget(bp, unreal.HorizontalBox, "ShareWho", words.get_name())
+    for i, (key, label) in enumerate((("SharePublic", "EVERYONE"), ("ShareUnlisted", "ONLY WITH THE LINK"))):
+        choice = armory_button(bp, key, label, who.get_name(), events, size=18, padding=(12, 13, 12, 13),
+                               chrome=False, mark=True)
+        fill(choice, 1)
+        choice.get_editor_property("slot").set_padding(unreal.Margin(8 if i else 0, 0, 0, 0))
+    text = widget(bp, unreal.TextBlock, "ShareText", words.get_name())
+    text_style(text, "", 19, (0.64, 0.78, 0.87, 1.0))
+    wrapped(text)
+    gap(text, top=24)
+    gap(rule(bp, "ShareRule", stack.get_name()), top=28, bottom=18)
+    foot = widget(bp, unreal.HorizontalBox, "ShareFoot", stack.get_name())
+    state = widget(bp, unreal.TextBlock, "ShareState", foot.get_name())
+    text_style(state, "", 19, GREY)
+    any_words(state)
+    fill(state, 1)
+    middle(state)
+    for key, label in (("SharePost", "SHARE"), ("ShareCancel", "CANCEL")):
+        button = armory_button(bp, key, label, foot.get_name(), events, size=24, padding=(48, 14, 48, 14))
+        button.get_editor_property("slot").set_padding(unreal.Margin(12, 0, 0, 0))
+
+
+def build_armory(icons):
+    """The Armory (docs/armory.md; the widgets are listed in
+    docs/custom_ui.md). `Stage` is the picture behind everything: Lua gives
+    it the render target the Spartan is drawn into. A button's event is its
+    own name; `btn_hover:<name>` and `btn_unhover:<name>` come before and
+    after; a text box sends `<name>:changed` and `<name>:committed`."""
+    name = "WBP_MJOLNIRArmory"
+    bp = fresh_widget(name, unreal.CommonActivatableWidget)
+    screen_canvas(bp)
+    # Past the design's edges on a wider or taller screen: the color the
+    # picture's own ground has.
+    behind = widget(bp, unreal.Border, "StageBack", "Viewport")
+    behind.set_editor_property("brush_color", unreal.LinearColor(0.0, 0.0, 0.0, 1.0))
+    stretch(behind)
+    behind.get_editor_property("slot").set_z_order(-1)
+    stage = widget(bp, unreal.Image, "Stage", "Root")
+    stage.set_brush_from_texture(icons.get("Clear"), False)
+    stage.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
+    stretch(stage)
+    events = []
+    armory_grab(bp, events)
+    screen_header(bp, "ARMORY", "YOUR SPARTAN", shade=False, line=ARMORY_LIST)
+    armory_list(bp, icons, events)
+    armory_details(bp, events)
+    # The status line keeps to the list's width, off the figure's feet, and
+    # above the key bar.
+    hints = (("ENTER", "SELECT"), ("ESC", "BACK")) + (("", ""),) * (ARMORY_HINTS - 2)
+    text_style(footer(bp, hints=hints, width=ARMORY_LIST, height=98), "", 20, GREY)
+    armory_share(bp, icons, events)
+    stack = armory_modal(bp, "ConfirmPanel", "ARE YOU SURE?", 760, "ConfirmNo", events)
+    question = widget(bp, unreal.TextBlock, "ConfirmText", stack.get_name())
+    text_style(question, "", 26, WHITE)
+    any_words(question)
+    gap(question, bottom=30)
+    armory_row(bp, "ConfirmActions", stack.get_name(), (("ConfirmYes", "YES"), ("ConfirmNo", "NO")), events, size=24,
+               padding=(34, 14, 34, 14))
+
+    if not ui.compile_widget(bp):
+        fail(f"{name} does not compile (widget tree)")
+    if not ui.add_string_function(bp, "MJ_Event", "Name", ""):
+        fail("MJ_Event")
+    bind_events(bp, events)
+    finish_screen(bp, name)
+
+
 def build_label():
     full = f"{ROOT}/PAL_MJOLNIR_UI"
     if eal.does_asset_exist(full):
@@ -4103,6 +4658,7 @@ build_chat()
 build_sound_mixer()
 build_theater_hud()
 build_theater_browser()
+build_armory(armory_icons())
 build_label()
 build_forge_hud(import_hud_icons("ForgeIcons", FORGE_ICON_ROOT, "T_MJForge_"))
 build_forge_label()

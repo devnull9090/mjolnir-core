@@ -249,4 +249,43 @@ local calls = #hubCalls
 pc.onEvent("roster_click:FFA:1")
 check(not pc.isOpen() and #hubCalls == calls, "no account fetch or moderation for a split-screen guest")
 
+-- Your own card opens the Armory from the row that moderates others.
+lobby.PlayerCardKick, lobby.PlayerCardBan = fakeWidget(), fakeWidget()
+local armory, opened, cardUp = nil, 0, nil
+local own = Card.new({
+    playerText = PlayerText,
+    valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
+    getLobby = function() return lobby end,
+    isHost = function() return isHost end,
+    teamOf = function() return "Red" end,
+    armory = function() return armory end,
+    openArmory = function() opened, cardUp = opened + 1, lobby.PlayerCard.vis == 0 end,
+    remotePlayers = function() return { { name = "SpartanTwo" } } end,
+    kick = function(rp) kicked[#kicked + 1] = { rp = rp } return true end,
+    noKeyBind = true,
+})
+own.setRoster({
+    ["FFA:0"] = { name = "DevNull", userId = "u-self", group = "FFA", isLocal = true, isHost = true },
+    ["FFA:1"] = { name = "SpartanTwo", userId = "u-guest", group = "FFA", isLocal = false },
+})
+local before = #kicked
+own.onEvent("roster_click:FFA:0")
+check(lobby.PlayerCardHostActions.vis == 1, "no row without the Armory mod")
+check(own.onEvent("pcard_kick") and opened == 0 and #kicked == before, "and nothing to press")
+armory = "ARMORY"
+for _, host in ipairs({ true, false }) do
+    isHost = host
+    own.onEvent("roster_click:FFA:0")
+    check(lobby.PlayerCardHostActions.vis == 0 and lobby.PlayerCardBan.vis == 1, "one button on your own card")
+    check(lobby.PlayerCardKickLabel.text == "ARMORY", "named as the mod named it")
+    check(lobby.PlayerCardReportLabel.text == "JOIN BLUE TEAM", "beside the team button")
+end
+check(own.onEvent("pcard_kick") and opened == 1 and #kicked == before, "it opens the Armory and kicks nobody")
+check(cardUp == false and not own.isOpen(), "after the card has closed")
+isHost = true
+own.onEvent("roster_click:FFA:1")
+check(lobby.PlayerCardHostActions.vis == 0 and lobby.PlayerCardBan.vis == 0, "the host's row for others is whole again")
+check(lobby.PlayerCardKickLabel.text == "KICK FROM LOBBY", "with its own label")
+check(own.onEvent("pcard_kick") and opened == 1 and #kicked == before + 1, "and still kicks")
+
 print(string.format("Player card: %d checks passed", checks))

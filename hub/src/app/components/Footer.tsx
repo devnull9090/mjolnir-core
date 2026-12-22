@@ -12,6 +12,7 @@ const columns: { title: string; links: { href: string; label: string; external?:
       { href: "/games", label: "Games" },
       { href: "/matches", label: "Matches" },
       { href: "/mods", label: "Mods" },
+      { href: "/looks", label: "Looks" },
       { href: "/tools", label: "Tools" },
       { href: "/changelog", label: "Changelog" },
     ],
