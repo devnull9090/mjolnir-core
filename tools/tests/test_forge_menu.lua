@@ -477,6 +477,7 @@ do
             if path:match("forge_labels%.txt$") then return { read = function() return "ctf_flag_return\nkoth_hill\n" end, close = function() end } end
         end },
         RegisterKeyBind = function(key, _, cb) binds[key] = cb end,
+        ExecuteInGameThread = function(cb) cb() end,
         FindAllOf = function() return { chat } end,
         ExecuteInGameThreadWithDelay = function(d, cb) queued[d] = cb end,
         LoopAsync = function(_, cb) async = cb end,

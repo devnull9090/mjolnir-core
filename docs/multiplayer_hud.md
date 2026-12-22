@@ -40,6 +40,12 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 The console opens on `~` only. `MJOLNIRConsoleEnabler` takes Tab out of
 `InputSettings.ConsoleKeys`, as Halo CE on PC had it.
 
+While the console is open the keyboard is its own: chat, menus, Forge, FlyCam
+and the other mods ask MJOLNIRCore's `Controls.console()` when a key arrives
+and leave it alone. A mod with its own key must ask too, but not inside a
+console command: the console is still open while it runs one. The console
+closes when the level changes. It does not open over a menu that has focus.
+
 ## Match shortcuts
 
 Hold **View** for scores, tap a direction, then release both buttons.

@@ -309,12 +309,16 @@ function Map.new(deps)
     end
 
     function self.bind()
-        if RegisterKeyBind then RegisterKeyBind(0x4D,{},function()
-            local ok,err=pcall(self.toggle); if not ok then deps.log("tactical map key: "..tostring(err)) end
-        end)
-        RegisterKeyBind(0x4E,{},function()
-            local ok,err=pcall(self.cycleZoom); if not ok then deps.log("tactical map zoom: "..tostring(err)) end
-        end) end
+        if not RegisterKeyBind then return end
+        -- UE4SS calls a bind on its own thread; the map is a widget.
+        local function key(code,name,fn)
+            local function run()
+                local ok,err=pcall(fn); if not ok then deps.log("tactical map "..name..": "..tostring(err)) end
+            end
+            RegisterKeyBind(code,{},function() ExecuteInGameThread(run) end)
+        end
+        key(0x4D,"key",self.toggle)
+        key(0x4E,"zoom",self.cycleZoom)
     end
     return self
 end

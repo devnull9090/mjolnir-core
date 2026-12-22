@@ -37,6 +37,7 @@ local Path = dofile(scriptDirectory .. "/camera_path.lua")
 local Json = dofile(scriptDirectory .. "/json.lua")
 local Shots = dofile(scriptDirectory .. "/shots.lua").init(Json)
 local Flight = dofile(scriptDirectory .. "/flight.lua")
+local Body = dofile(scriptDirectory .. "/body.lua")
 local Panel = dofile(scriptDirectory .. "/panel.lua")
 local mods = modDirectory .. "/.."
 local hasControls, Controls = pcall(dofile, mods .. "/MJOLNIRCore/Scripts/Controls.lua")
@@ -267,33 +268,11 @@ end
 local LocalBiped = nil
 local SavedThird = {}        -- { {comp=<obj>, actor=<weapon actor or nil>} } shown by us
 
-local function ShadowLocation(pawn)
-    local loc = nil
-    ForEachPrimitiveComponent(pawn, function(c)
-        if c:GetFName():ToString():find("ShadowSkeletal") then loc = c:K2_GetComponentLocation() end
-    end)
-    return loc
-end
-
-local function Near(a, b, limit)
-    return a and b and math.abs(a.X - b.X) + math.abs(a.Y - b.Y) + math.abs(a.Z - b.Z) < limit
-end
-
 -- A full object scan (~20 ms): only when FlyCam turns on or after a respawn.
 local function FindLocalBiped(at)
-    local best, bestD = nil, nil
     local ok, actors = pcall(function() return FindAllOf("BlamObjectActor") end)
     if not ok or type(actors) ~= "table" then return nil end
-    for _, a in ipairs(actors) do
-        pcall(function()
-            if a:GetClass():GetFName():ToString():find("Biped") then
-                local l = a:K2_GetActorLocation()
-                local d = math.abs(l.X - at.X) + math.abs(l.Y - at.Y) + math.abs(l.Z - at.Z)
-                if d < 300 and (not bestD or d < bestD) then best, bestD = a, d end
-            end
-        end)
-    end
-    return best
+    return Body.nearest(actors, at)
 end
 
 local function ShowActorMeshes(actor, weapon)
@@ -307,12 +286,12 @@ end
 --- true when the real body is showing (so the proxy can go).
 local function ShowThirdPersonBody(pawn)
     if bBodyHidden then return false end
-    local at = ShadowLocation(pawn)
+    local at = Body.anchor(pawn)
     if not at then return false end
     local current = nil
     if IsValid(LocalBiped) then
         local ok, l = pcall(function() return LocalBiped:K2_GetActorLocation() end)
-        if ok and Near(l, at, 300) then current = LocalBiped end
+        if ok and Body.near(l, at, Body.SAME) then current = LocalBiped end
     end
     LocalBiped = current or FindLocalBiped(at)
     if not LocalBiped then return false end
@@ -1513,21 +1492,27 @@ local function CameraCommand(args)
     end
 end
 
--- Synchronous RegisterKeyBind: callbacks run on the game thread. The async
--- variant + ExecuteInGameThread deadlocks once the per-frame tick hook is
--- registered — the keybind thread holds the mod's Lua lock while waiting for
--- a game thread that is itself waiting for that lock to run the tick hook.
+-- UE4SS calls a key bind on its own thread, not the game's. An actor or widget
+-- made there is marked as still loading and is never collected: FlyCam's
+-- camera kept its whole level in memory, and loading that map again crashed.
+-- So the callback only queues. Keep the bind synchronous: RegisterKeyBindAsync
+-- with ExecuteInGameThread deadlocks against the per-frame tick hook.
+local function OnKey(key, fn)
+    if Controls and Controls.console() then return end
+    local owner = Controls and Controls.owner()
+    if paused or cinematic or (owner and owner ~= "flycam") or (Controls and Controls.feature("signalLive")) then return end
+    if not bEnabled then
+        if key ~= Key.F8 and key ~= Key.F7 then return end
+        local pc = EngineLocalController()
+        if pc and not IsValid(pc.Pawn) then return end
+    end
+    fn()
+end
+
 local function BindKey(key, fn)
     pcall(function()
         RegisterKeyBind(key, {}, function()
-            local owner = Controls and Controls.owner()
-            if paused or cinematic or (owner and owner ~= "flycam") or (Controls and Controls.feature("signalLive")) then return end
-            if not bEnabled then
-                if key ~= Key.F8 and key ~= Key.F7 then return end
-                local pc = EngineLocalController()
-                if pc and not IsValid(pc.Pawn) then return end
-            end
-            fn()
+            ExecuteInGameThread(function() OnKey(key, fn) end)
         end)
     end)
 end

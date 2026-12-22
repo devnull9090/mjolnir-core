@@ -25,6 +25,29 @@ function Controls.route(split)
     return 1
 end
 
+local engine
+local function viewport()
+    if not engine or not engine:IsValid() then engine = FindFirstOf("GameEngine") end
+    return engine.GameViewport
+end
+
+-- True while Unreal's console takes the keyboard. MJOLNIRConsoleEnabler
+-- makes the console and declares MJConsoleState on its class, the engine's
+-- own state name as a number. Anything but the two open states is closed,
+-- so a build that moves the field only loses this check.
+-- Ask it where a key press arrives, never where a command runs: the console
+-- is still open while it runs what was typed.
+local openStates
+function Controls.console()
+    local ok, state = pcall(function() return viewport().ViewportConsole.MJConsoleState end)
+    if not ok or type(state) ~= "number" or state == 0 then return false end
+    if not openStates then
+        openStates = {}
+        for _, name in ipairs({ "Typing", "Open" }) do openStates[FName(name):GetComparisonIndex()] = true end
+    end
+    return openStates[state] == true
+end
+
 function Controls.new(read)
     return setmetatable({ read = read, pad = 0, keys = 0, oldPad = 0, oldKeys = 0 }, Input)
 end
@@ -80,7 +103,10 @@ function Input:step(now, pad, keys, slot)
     return true
 end
 
+-- The sampler reads keys below Unreal, so it also sees what is typed in the
+-- console. Enter there must not press the button behind it.
 function Input:poll(now, route, digitalOnly)
+    if Controls.console() then return self:step(now, nil) end
     return self:step(now, self.read(route or 0, digitalOnly == true))
 end
 
@@ -120,6 +146,7 @@ end
 -- A missing foreground sample is different from a missing controller.
 local shareKey
 function Input:gameplay(now, pc, buttons, route, share)
+    if Controls.console() then return self:step(now, nil) end
     local keyboard = 0
     if self.read then
         local pad, keysDown, slot = self.read(route or 0, true)
@@ -133,10 +160,8 @@ function Input:gameplay(now, pc, buttons, route, share)
     return self:sample(now, pc, buttons, keyboard)
 end
 
-local engine
 local function primary()
-    if not engine or not engine:IsValid() then engine = FindFirstOf("GameEngine") end
-    local players = engine.GameViewport.GameInstance.LocalPlayers
+    local players = viewport().GameInstance.LocalPlayers
     local pc = players[1].PlayerController
     if pc and pc:IsValid() then return pc, #players > 1 end
 end

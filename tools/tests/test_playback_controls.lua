@@ -19,6 +19,7 @@ ModRef = {
 }
 Key = {}
 function RegisterKeyBind(key, _, fn) assert(not bindings[key]); bindings[key] = fn end
+function ExecuteInGameThread(fn) fn() end
 function ExecuteInGameThreadWithDelay(_, fn) assert(not nextTick); nextTick = fn end
 function Controls.menu()
     return Controls.new(function(route, digitalOnly)

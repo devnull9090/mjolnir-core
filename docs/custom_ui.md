@@ -187,7 +187,11 @@ w:SetVisibility(1)                          -- Collapsed; never RemoveFromParent
   (3840×2160 here), which is how the click was tested.
 - Text input: chat's `ChatInput` is an `EditableTextBox` that Lua focuses
   (`SetKeyboardFocus`); a UE4SS `RegisterKeyBind` on ENTER reads it with
-  `GetText()`, so no delegate binding is needed. Keys the box does not use
+  `GetText()`, so no delegate binding is needed. UE4SS runs that callback on
+  its own thread: do the work in `ExecuteInGameThread`. An actor or widget
+  made on another thread is never collected, keeps its level loaded, and the
+  next load of that map crashes (`tools/tests/test_key_binds.lua` checks every
+  mod). Keys the box does not use
   bubble up to the game viewport, which feeds the simulation, so while the
   box is open the game is in UI-only input (`SetInputMode_UIOnlyEx`;
   `mods/MJOLNIRHud/Scripts/chat.lua`).

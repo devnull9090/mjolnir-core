@@ -32,6 +32,36 @@ assert(input:pressed("a") and not input:padPressed("a"), "keyboard works without
 sample(2.2, 4096, 0)
 assert(not input:pressed("a"), "changing input source while held is not a second click")
 
+-- Unreal's console on top: no mod acts on a key typed there, a mod can still
+-- let go of the keyboard, and Enter held as it closes presses nothing.
+do
+    local index, vars, console = { Typing = 11, Open = 12 }, {}, {}
+    local engine = { IsValid = function() return true end, GameViewport = { ViewportConsole = console } }
+    local old = { FindFirstOf, FName, ModRef }
+    FindFirstOf = function() return engine end
+    FName = function(name) return { GetComparisonIndex = function() return index[name] end } end
+    ModRef = { SetSharedVariable = function(_, k, v) vars[k] = v end,
+        GetSharedVariable = function(_, k) return vars[k] end }
+    local C = dofile(core .. "Controls.lua")
+    assert(not C.console() and C.owner() == nil, "no declared state is a closed console")
+    for _, closed in ipairs({ 0, 99 }) do
+        console.MJConsoleState = closed
+        assert(not C.console(), "only the two open states count")
+    end
+    local pad = C.new(function() return 0, 4096, 0 end)
+    assert(C.capture("lobby", true) and C.owner() == "lobby")
+    console.MJConsoleState = 12
+    assert(C.console() and C.owner() == "lobby", "a typed command sees only the mods' own tools")
+    assert(not C.capture("chat", true), "the console does not free another mod's keyboard")
+    assert(C.capture("lobby", false) and vars["MJOLNIR.controls.owner"] == "", "a mod can let go meanwhile")
+    console.MJConsoleState = 11
+    assert(not pad:poll(1) and not pad:gameplay(1.1, nil, {}) and not pad:down("a"), "Enter belongs to the console")
+    console.MJConsoleState = 0
+    assert(pad:poll(1.2) and not pad:pressed("a"), "the Enter that closed it presses nothing")
+    assert(C.owner() == nil)
+    FindFirstOf, FName, ModRef = table.unpack(old, 1, 3)
+end
+
 local keyboard = Keyboard.new()
 local now = 3
 local function edit(button, value, limit)
@@ -96,6 +126,7 @@ local env = setmetatable({
     FName = identity, FText = identity, StaticFindObject = function() return lib end,
     StaticConstructObject = widget, RegisterHook = noop,
     RegisterKeyBind = function(key, _, fn) registrations[key] = fn end,
+    ExecuteInGameThread = function(fn) fn() end,
     io = { open = function(path, mode)
         assert(path:find("chat_rules.txt", 1, true))
         if mode == "wb" then return { write = function(_, value) saved = value end, close = noop } end

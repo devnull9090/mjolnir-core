@@ -57,7 +57,7 @@ function panel:hideToast() message = nil end
 function panel:showToast(_, m, h) message, hint = m, h end
 function panel:showCard(_, m) menu = m end
 function panel:tick() end
-local logs = {}
+local logs, queued = {}, {}
 local env
 env = setmetatable({
     print = function(line) logs[#logs + 1] = line end,
@@ -74,6 +74,7 @@ env = setmetatable({
     end,
     RegisterConsoleCommandHandler = function(_, fn) command = fn end,
     ExecuteInGameThreadWithDelay = function(_, fn) fn() end,
+    ExecuteInGameThread = function(fn) queued[#queued + 1] = fn end,
     ModRef = {
         SetSharedVariable = function(_, k, value) shared[k] = value end,
         GetSharedVariable = function(_, k) return shared[k] end,
@@ -111,6 +112,15 @@ local function tap(button)
     raw[button] = false
     frame()
 end
+-- UE4SS calls a key bind on its own thread. A camera made there is never
+-- collected and keeps its level loaded, so the bind may only queue.
+local function press(key)
+    local before, n = pc.target, #queued
+    binds[key]()
+    eq(pc.target, before, key .. " acts on the key bind's own thread")
+    eq(#queued, n + 1, key .. " was not handed to the game thread")
+    while queued[1] do table.remove(queued, 1)() end
+end
 local function hold()
     frame(.1)
     raw.Special_Left, raw.RightThumbstick = true, true
@@ -124,13 +134,13 @@ command(nil, { "map", "LAB" })
 players[2] = {}
 hold()
 eq(pc.target, nil, "no activation on a paired machine")
-binds.F8()
+press("F8")
 eq(pc.target, nil, "F8 cannot block the second player's input")
 command(nil, { "on" })
 eq(pc.target, nil, "same restriction on a console start")
 players[2] = nil
 shared[owner] = "chat"
-hold(); binds.F8()
+hold(); press("F8")
 eq(pc.target, nil)
 shared[owner] = ""
 hold()
@@ -184,7 +194,7 @@ eq(pc.MyHUD.bShowHUD, true)
 pause(nil, ctx(true))
 local before = camera.yaw
 axes = { RightX = 1 }
-tap("FaceButton_Right"); binds.F8()
+tap("FaceButton_Right"); press("F8")
 eq(pc.target, camera); near(camera.yaw, before)
 pause(nil, ctx(false))
 axes = { dx = 5 }
@@ -195,12 +205,12 @@ assert(camera.x > original)
 keys.W = false
 tap("FaceButton_Right")
 eq(pc.target, pawn); eq(shared[owner], "")
-binds.F8(); eq(pc.target, camera)
-binds.F8(); eq(pc.target, pawn)
+press("F8"); eq(pc.target, camera)
+press("F8"); eq(pc.target, pawn)
 shared["MJOLNIR.controls.cutscene"] = "1"
 command(nil, { "on" })
 axes = { RightX = 1 }
-tap("FaceButton_Right"); binds.F8()
+tap("FaceButton_Right"); press("F8")
 eq(pc.target, camera, "Signal retains camera through manual input")
 near(camera.yaw, 0)
 command(nil, { "off" })

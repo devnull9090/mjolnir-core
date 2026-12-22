@@ -170,6 +170,7 @@ local function keyHarness(overrides, legacy)
             if path:match("keys%.txt$") then return { read = function() return overrides or "" end, close = function() end } end
         end },
         RegisterKeyBind = function(key, _, callback) binds[key] = callback end,
+        ExecuteInGameThread = function(callback) callback() end,
         FindAllOf = function() return { chat } end,
         ExecuteInGameThreadWithDelay = function(delay, callback) delayed[delay] = callback end,
         LoopAsync = function(_, callback) pumps[#pumps + 1] = callback end,

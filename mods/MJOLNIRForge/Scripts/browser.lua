@@ -386,8 +386,7 @@ function Browser.new(opts)
     end
 
     function self:close(silent)  -- luacheck: ignore 431
-        -- Never touch UMG widgets here: close() may run off the game thread
-        -- from RegisterKeyBind; sync() collapses the widget on the game thread.
+        -- State only: sync() collapses the widget on its next pass.
         local was = self.openState
         self.openState = false
         if was and not silent then play("Back") end

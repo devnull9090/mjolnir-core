@@ -232,6 +232,7 @@ end
 -- 4. End-to-end main.lua: controller UI ring events, set_ui_capture heartbeat, notify_kbm, Browser <-> Inspector!
 do
     local now = 10.0
+    local pressing = false
     local binds, nativeCalls, async, queued = {}, {}, nil, {}
     local pendingUiEvents = {}
     local captureCalls, shared, suspended, pause = {}, {}
@@ -246,14 +247,19 @@ do
             if path:match("forge_state%.txt$") then return { read = function() return stateText end, close = function() end } end
             if path:match("forge_palette%.txt$") then return { read = function() return paletteText end, close = function() end } end
         end },
-        RegisterKeyBind = function(key, _, cb) binds[key] = cb end,
+        RegisterKeyBind = function(key, _, cb)
+            binds[key] = function() pressing = true; cb(); pressing = false end
+        end,
         RegisterHook = function(name, fn) if name:find("SetUIActive") then pause = fn end end,
         ModRef = {
             SetSharedVariable = function(_, name, value) shared[name] = value end,
             GetSharedVariable = function(_, name) return shared[name] end,
         },
         FindAllOf = function() return {} end,
-        ExecuteInGameThread = function() error("must never allocate recurring ExecuteInGameThread closures") end,
+        ExecuteInGameThread = function(cb) -- a key press may, once; a loop may not
+            assert(pressing, "must never allocate recurring ExecuteInGameThread closures")
+            cb()
+        end,
         ExecuteInGameThreadWithDelay = function(d, cb) queued[d] = cb end,
         LoopAsync = function(_, cb) async = cb end,
         package = { loadlib = function(_, name)

@@ -883,9 +883,9 @@ function Chat.init(deps)
         deps.log("chat: slash commands not loaded: " .. tostring(loaded))
     end
     if not (Key and RegisterKeyBind) then return end
-    -- Synchronous binds: their callbacks run on the game thread
-    -- (MJOLNIRFlyCam). A bind fires whatever has focus, so each checks the
-    -- box first.
+    -- UE4SS calls a bind on its own thread, and the box is a widget: a widget
+    -- made there is never collected and keeps its level loaded. So a bind only
+    -- queues. It fires whatever has focus, so each checks the box first.
     local binds = {
         { Key.T, once("T", function() openBox("all", "t") end) },
         { Key.Y, once("Y", function() openBox("team", "y") end) },
@@ -903,7 +903,7 @@ function Chat.init(deps)
         { Key.TAB, once("TAB", function() if open then complete() end end) },
     }
     for _, b in ipairs(binds) do
-        if b[1] then pcall(RegisterKeyBind, b[1], {}, b[2]) end
+        if b[1] then pcall(RegisterKeyBind, b[1], {}, function() ExecuteInGameThread(b[2]) end) end
     end
 end
 

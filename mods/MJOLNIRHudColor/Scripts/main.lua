@@ -622,7 +622,8 @@ local function registerHooks()
                 ExecuteInGameThread(function()
                     -- Forge owns F5 for Save Layout. The pause menu can
                     -- still cycle colors there without saving a layout.
-                    if settings.enable_hotkey and not (Controls and (Controls.owner() or Controls.feature("editing"))) then
+                    local taken = Controls and (Controls.console() or Controls.owner() or Controls.feature("editing"))
+                    if settings.enable_hotkey and not taken then
                         cyclePreset()
                     end
                 end)

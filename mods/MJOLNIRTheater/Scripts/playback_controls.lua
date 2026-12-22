@@ -171,7 +171,11 @@ function Playback.new(d)
             -- F7 is sampled with the pad. Keyboard auto-repeat must
             -- never satisfy both presses of a confirmation.
             pcall(RegisterKeyBind, (spec[1] and Key[spec[1]]) or spec[2], {}, function()
-                self.press(which, false, os.clock())
+                -- UE4SS's own thread: note the time, act on the game's.
+                local at = os.clock()
+                ExecuteInGameThread(function()
+                    if not (controls and controls.console()) then self.press(which, false, at) end
+                end)
             end)
         end
     end

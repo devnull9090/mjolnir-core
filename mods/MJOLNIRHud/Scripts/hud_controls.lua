@@ -88,7 +88,7 @@ function Hud.new(controls, keyboard, input, deps)
     end
 
     function self.busy()
-        return controls.owner() ~= nil
+        return controls.owner() ~= nil or controls.console()
     end
 
     function self.modal(t, w, rules)
