@@ -54,6 +54,13 @@ fn with_bitm_root<T>(cache: &Cache, datum: u32, f: impl FnOnce(Struct<'_>) -> T)
     cache.map.tag(datum).map(|(_, root)| f(root))
 }
 
+/// Whether a Custom Edition map carries this bitmap itself, rather than taking
+/// it from the game's shared `bitmaps.map`: its author's own, made for Custom
+/// Edition. Stock maps take every bitmap from there. Always false for MCC.
+pub fn map_owned(cache: &Cache, datum: u32) -> bool {
+    !cache.map.header.is_mcc && cache.map.entry(datum).is_some_and(|e| !e.externally_indexed)
+}
+
 /// Read all submap descriptors from a Halo 1 `bitm` tag.
 pub fn submaps(cache: &Cache, datum: u32) -> Vec<SubmapInfo> {
     with_bitm_root(cache, datum, |root| {
