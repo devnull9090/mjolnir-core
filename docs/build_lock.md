@@ -61,7 +61,7 @@ The verified comparison is Steam `27077504` to `27436018` on CU5. The executable
 
 ### Shader loading on the test host
 
-On the hotfix, the DirectX cache for the game fell from 55,503 entries to two early in a normal launch. A second trace with reduced warmup went from 27,323 entries to two. Both traces show the application version changing from `281474977885009` (low 32 bits `1174353`) to zero and back. The compiler ID stayed constant. This explains why a large cache on disk can coincide with a long shader screen. The traces do not identify who resets the version or prove how CU4 differed.
+On the hotfix, the DirectX cache for the game fell from 55,503 entries to two early in a normal launch. A second trace with reduced warmup went from 27,323 entries to two. Both traces show the application version changing from `281474977885009` (low 32 bits `1174353`) to zero and back. The compiler ID stayed constant. This explains why a large cache on disk can coincide with a long shader screen. The cause and the fix are in [shader_cache.md](shader_cache.md).
 
 For development timing we launched solo Blood Gulch from the usual menu. With `r.ShaderPipelineCache.OnlyOpenUserCache=1` the repeat run reached a ready menu at 47 seconds and a first-person view by 126 seconds. With `r.PSOPrecaching=0` as well, two runs reached a ready menu in 40–42 seconds and showed gameplay by 65 seconds from launch. These are observed times including menu navigation. A pawn can exist while the shader screen still covers the world. Reducing precaching can cause first-use hitches. We restored the original settings after testing.
 

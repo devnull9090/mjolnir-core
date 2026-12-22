@@ -182,6 +182,7 @@
         "hub_architecture.md",
         "contributing_code_mods.md",
         "performance.md",
+        "shader_cache.md",
         "security_advisory_arrayref.md"
       ]
     }

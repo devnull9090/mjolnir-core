@@ -17,6 +17,7 @@ interface LauncherSettings {
   install_path: string | null;
   show_ue4ss_console: boolean;
   skip_intro: boolean;
+  keep_shader_cache: boolean;
 }
 
 interface BuildInfo {
@@ -59,6 +60,7 @@ export default function Settings() {
     install_path: null,
     show_ue4ss_console: false,
     skip_intro: true,
+    keep_shader_cache: true,
   });
   const [buildInfo, setBuildInfo] = useState<BuildInfo | null>(null);
   const launchEdited = useRef(false);
@@ -156,6 +158,20 @@ export default function Settings() {
     try {
       await invoke("set_skip_intro", { skip });
       setSettings((prev) => ({ ...prev, skip_intro: skip }));
+    } catch (err) {
+      setConsoleError(String(err));
+    } finally {
+      setConsoleSaving(false);
+    }
+  };
+
+  const handleShaderCacheToggle = async () => {
+    const keep = !settings.keep_shader_cache;
+    setConsoleSaving(true);
+    setConsoleError(null);
+    try {
+      await invoke("set_keep_shader_cache", { keep });
+      setSettings((prev) => ({ ...prev, keep_shader_cache: keep }));
     } catch (err) {
       setConsoleError(String(err));
     } finally {
@@ -271,6 +287,11 @@ export default function Settings() {
             <div>Skip intro videos<small>Open the main menu directly. This setting saves immediately.</small></div>
             <button role="switch" aria-checked={settings.skip_intro} aria-label="Skip intro videos"
               onClick={handleIntroToggle} disabled={consoleSaving || saving || !buildInfo} className="switch shrink-0" />
+          </div>
+          <div className="setting-row">
+            <div>Keep shaders between launches<small>Stop CU5 from rebuilding every shader each time it starts. Applies from the next start of the game, including from Steam.</small></div>
+            <button role="switch" aria-checked={settings.keep_shader_cache} aria-label="Keep shaders between launches"
+              onClick={handleShaderCacheToggle} disabled={consoleSaving || saving || !buildInfo} className="switch shrink-0" />
           </div>
         </div>
       </section>
