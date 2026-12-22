@@ -7,8 +7,9 @@
 
 Windows keeps a Direct3D shader cache for each game under
 `%LOCALAPPDATA%\D3DSCache`. Each cache stores the application version it was
-filled with. When a device is created with a different version, the runtime
-empties the cache.
+filled with. In our traces, setting a version on a cache stored as version 0
+kept its contents. Creating a device with version 0 on a cache that had a
+version emptied it.
 
 The game creates Direct3D 12 devices in this order, in both builds:
 
@@ -39,19 +40,45 @@ of these runs had mods:
 ## Fix
 
 The second plugin sets an identity only if `ApplicationGuid` in
-`[AdvancedShaderDelivery]` is a valid GUID. This override in
-`%LOCALAPPDATA%\Unreal Engine\Engine\Config\UserEngine.ini` stops it:
+`[AdvancedShaderDelivery]` is a valid GUID. This override in Unreal's per-user
+`UserEngine.ini` stops it:
 
 ```ini
 [AdvancedShaderDelivery]
 ApplicationGuid=Disabled
 ```
 
-The version then stays 0, as on CU4. The first start after the change empties
+| Build | File |
+|---|---|
+| Steam | `%LOCALAPPDATA%\Unreal Engine\Engine\Config\UserEngine.ini` |
+| Xbox app / Game Pass | `Documents\Unreal Engine\Engine\Config\UserEngine.ini` |
+
+The Xbox app's build ignored the `%LOCALAPPDATA%` file in our tests.
+
+The version then stays 0, as on CU4 (1 on the Xbox app's build). The first start after the change empties
 the cache once more. Later starts keep it. The launcher writes this file
 (**Settings > Keep shaders between launches**, on by default) and removes it
 when the option is turned off or the mods are uninstalled. It changes no game
 files.
+
+## Measurements
+
+Steam CU5 install with mods, from process start until the shader counter
+reached 0:
+
+| Start | Time |
+|---|---|
+| With the fix, filling the empty cache | 303 s |
+| With the fix, next two starts | 25 s, 24 s |
+| Without the fix | 354 s, 320 s |
+
+The Xbox app's build has the same fault when started inside its package with
+`-noeac`: 4,689 entries fell to 9. With the fix they grew over three starts,
+3,669 to 4,137 to 4,551.
+
+Not tested: starts through Easy Anti-Cheat, and AMD or Intel graphics cards.
+
+## Limits
 
 The same lines in the game's own `Saved\Config\Windows\Engine.ini` work for
 one start only, because the game deletes them.

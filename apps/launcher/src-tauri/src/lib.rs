@@ -753,8 +753,9 @@ fn set_skip_intro(skip: bool) -> Result<(), String> {
     apply_intro(&settings)
 }
 
-/// Unreal's per-user engine settings, below `%LOCALAPPDATA%`. The game reads
-/// this file at start-up and never writes it. It deletes an override put in
+/// Unreal's per-user engine settings, below `%LOCALAPPDATA%` for the Steam
+/// build and below Documents for the Xbox app's (a file in `%LOCALAPPDATA%` had
+/// no effect there). The game reads it at start-up and never writes it. It deletes an override put in
 /// its own `Saved/Config/Windows/Engine.ini`.
 const USER_ENGINE_INI: &str = "Unreal Engine/Engine/Config/UserEngine.ini";
 const SHADER_ID_SECTION: &str = "AdvancedShaderDelivery";
@@ -803,8 +804,8 @@ fn without_shader_override(ini: &str) -> String {
 /// runtime (1.619.1) kept version 0 throughout; CU5's (1.619.5) does not.
 /// With no valid GUID the game never sets an identity and the version stays
 /// 0, as on CU4. See docs/shader_cache.md.
-fn set_shader_cache_kept(local: &Path, keep: bool) -> Result<(), String> {
-    let path = local.join(USER_ENGINE_INI);
+fn set_shader_cache_kept(base: &Path, keep: bool) -> Result<(), String> {
+    let path = base.join(USER_ENGINE_INI);
     let ini = match fs::read_to_string(&path) {
         Ok(ini) => ini,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -819,8 +820,15 @@ fn set_shader_cache_kept(local: &Path, keep: bool) -> Result<(), String> {
         return Ok(());
     }
     if updated.trim().is_empty() {
-        return fs::remove_file(&path)
-            .map_err(|e| format!("Failed to remove {}: {}", path.display(), e));
+        fs::remove_file(&path)
+            .map_err(|e| format!("Failed to remove {}: {}", path.display(), e))?;
+        // Config, Engine, Unreal Engine: `remove_dir` only takes empty ones.
+        for dir in path.ancestors().skip(1).take(3) {
+            if fs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
+        return Ok(());
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("Failed to create {}: {}", dir.display(), e))?;
@@ -833,8 +841,16 @@ fn apply_shader_cache_fix(keep: bool) -> Result<(), String> {
     if !cfg!(windows) {
         return Ok(());
     }
+    let xbox_build = find_game_install().is_some_and(|(root, _)| root.join(BINARIES_DIRS[1]).is_dir());
+    let documents = match dirs::document_dir() {
+        // Nothing goes into a Steam player's Documents. Taking it out again
+        // does not depend on which build is installed now.
+        Some(documents) if xbox_build || !keep => set_shader_cache_kept(&documents, keep),
+        None if xbox_build => Err("Cannot locate the Documents folder.".to_string()),
+        _ => Ok(()),
+    };
     let local = dirs::data_local_dir().ok_or("Cannot locate local application data.")?;
-    set_shader_cache_kept(&local, keep)
+    set_shader_cache_kept(&local, keep).and(documents)
 }
 
 /// Save the shader cache choice on its own and apply it at once, so it holds
@@ -2864,9 +2880,11 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), ours, "applying twice changes nothing");
         set_shader_cache_kept(&root, false).unwrap();
         assert!(!path.exists(), "a file with only our override goes away");
+        assert!(root.is_dir() && !root.join("Unreal Engine").exists(), "and so do its empty folders");
 
         // An Unreal developer's own settings survive both directions.
         let own = "[Core.Log]\r\nLogTemp=Verbose\r\n\r\n[SystemSettings]\r\nr.VSync=0\r\n";
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, own).unwrap();
         set_shader_cache_kept(&root, true).unwrap();
         let both = fs::read_to_string(&path).unwrap();
