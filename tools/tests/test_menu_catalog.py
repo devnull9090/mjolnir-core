@@ -22,6 +22,9 @@ PAGES = {
     "armory": ("build_armory", "name", "share", "confirm"),
 }
 CATALOGS = "mods/MJOLNIRLobby/Scripts/menu_actions.lua", "mods/MJOLNIRArmory/Scripts/pages.lua"
+# Dragging the Spartan is mouse-only: a controller turns it with the triggers
+# and zooms with the right stick (PAD in the Armory's pages.lua).
+MOUSE_ONLY = {"armory": {"Grab"}}
 # Clicking outside a dialog is intentionally mouse-only.
 BACKDROPS = {"PlayerCardBackdrop", "ReportBackdrop", "SharePanelBackdrop", "ConfirmPanelBackdrop"}
 
@@ -165,7 +168,7 @@ class TestMenuCatalog(unittest.TestCase):
                             self.assertIn(event, layout.events.values(), key)
                 interactive = {k for k, (cls, _) in layout.widgets.items()
                                if cls in (ue.Button, ue.EditableTextBox, ue.MultiLineEditableTextBox)}
-                self.assertEqual(seen, interactive - BACKDROPS)
+                self.assertEqual(seen, interactive - BACKDROPS - MOUSE_ONLY.get(page, set()))
                 count += len(seen)
         print(f"Menu catalog matches {count} controls across {len(PAGES)} screens")
 
