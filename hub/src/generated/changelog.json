@@ -182,6 +182,30 @@
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.79.0"
     },
     {
+      "product": "tag-editor",
+      "productName": "MJOLNIR Tag Editor",
+      "version": "0.27.0",
+      "tag": "tag-editor-v0.27.0",
+      "title": "Export many textures at once",
+      "date": "2026-12-22",
+      "summary": "Save every texture in the game, or every one that matches a search, to a folder from the textures tab.",
+      "body": "### Added\n\n- **Export all textures…** is under the search box in the textures tab. Search first to export only what matches.\n- Choose PNG, TIFF or DDS, and full size or smaller to save disk space.\n- The export runs in the background with its progress shown, and you can stop it at any time.\n- Textures that cannot be exported are listed with the reason at the end.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Export all textures… is under the search box in the textures tab. Search first to export only what matches.",
+            "Choose PNG, TIFF or DDS, and full size or smaller to save disk space.",
+            "The export runs in the background with its progress shown, and you can stop it at any time.",
+            "Textures that cannot be exported are listed with the reason at the end."
+          ]
+        }
+      ],
+      "path": "/changelog/tag-editor/0.27.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.27.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.27.0"
+    },
+    {
       "product": "cli",
       "productName": "MJOLNIR CLI",
       "version": "0.16.1",

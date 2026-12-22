@@ -808,6 +808,26 @@ export const mockApi = {
     missing: [],
   }),
   exportTexture: async () => 0,
+  countTextures: async (query: string) => (await mockApi.listTextures(query)).length,
+  exportTextures: async () => {
+    // Slow enough that the running state and Cancel are visible in a browser.
+    textureExportCancelled = false;
+    for (let i = 0; i < 20 && !textureExportCancelled; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return {
+      written: textureExportCancelled ? 0 : 1,
+      bytes: textureExportCancelled ? 0 : 5_923_794,
+      other: 0,
+      skipped: textureExportCancelled
+        ? []
+        : [["characters/GuiltySpark/Textures/T_GuiltySpark_D", "PF_R16F is not supported yet"]],
+      cancelled: textureExportCancelled,
+    };
+  },
+  cancelTextureExport: async () => {
+    textureExportCancelled = true;
+  },
   swapTexture: async (index: number) => {
     const path =
       index === 0
@@ -1408,6 +1428,7 @@ export const mockApi = {
 let mockProject: { name: string; slug: string; version: string; summary: string } | null = null;
 
 /** Textures the mock mod replaces, by path, holding the replacement image. */
+let textureExportCancelled = false;
 const swappedTextures = new Map<string, string>();
 /** Tags the mock project adds, keyed `group:tag`. */
 const newTags = new Map<string, NewTagView>();

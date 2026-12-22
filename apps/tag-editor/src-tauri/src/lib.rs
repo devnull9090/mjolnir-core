@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::{Manager, State};
 
 pub mod bnk;
+pub mod bulk_export;
 pub mod cache_browser;
 pub mod catalog;
 pub mod census;
@@ -4936,28 +4937,12 @@ fn export_texture(index: usize, dest: String, state: State<'_, AppState>) -> Res
 /// the cooked pixel format and every mip, `.tif`/`.tiff` and `.png` decode
 /// the largest mip to RGBA.
 fn export_texture_bytes(c: &Catalog, index: usize, dest: &str) -> Result<Vec<u8>, String> {
-    let ext = std::path::Path::new(dest)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "dds" => {
-            let uasset = c.read_texture_uasset(index)?;
-            let header = textures::zen_header_size(&uasset).ok_or("not a zen package")?;
-            let tex = textures::parse_texture(&uasset[header..])?;
-            let ubulk = c.read_texture_ubulk(index).unwrap_or_default();
-            textures::dds::write_dds(&tex, &ubulk)
-        }
-        "tif" | "tiff" => {
-            let (_, img) = decode_texture(c, index, u32::MAX)?;
-            textures::to_tiff(&img)
-        }
-        _ => {
-            let (_, img) = decode_texture(c, index, u32::MAX)?;
-            textures::to_png(&img)
-        }
-    }
+    let uasset = c.read_texture_uasset(index)?;
+    let header = textures::zen_header_size(&uasset).ok_or("not a zen package")?;
+    let tex = textures::parse_texture(&uasset[header..])?;
+    let ubulk = c.read_texture_ubulk(index).unwrap_or_default();
+    let format = textures::export::Format::of(std::path::Path::new(dest));
+    textures::export::encode(&tex, &ubulk, format, 0).map(|(bytes, _)| bytes)
 }
 
 /// A mesh as glTF binary: every LOD, a primitive per section named after its
@@ -6433,6 +6418,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .manage(bulk_export::BulkExport::default())
         .manage(live::Live::default())
         .manage(viewport::ViewportManager::default())
         .manage(level_studio::RadiosityPreviewCache::default())
@@ -6505,6 +6491,9 @@ pub fn run() {
             set_scripts,
             revert_scripts,
             export_texture,
+            bulk_export::count_textures,
+            bulk_export::export_textures,
+            bulk_export::cancel_texture_export,
             export_mesh,
             export_level,
             swap_texture,

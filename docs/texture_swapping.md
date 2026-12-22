@@ -108,7 +108,8 @@ flat, so an area you paint maps to wherever that area sits on the model.
 
 ### Export many at once
 
-Give a directory instead of a file, and a filter instead of one asset:
+In the tag editor, open the **textures** tab and press **Export all textures…** under the
+search box. On the command line, give a directory instead of a file, and a filter instead of one asset:
 
 ```bash
 mjolnir texture export --out-dir textures --filter AssaultRifle/default
