@@ -152,6 +152,10 @@ pub struct BakeArgs {
     /// still host the level; the codename is a new launchable scenario name.
     #[arg(long, value_name = "CODE")]
     pub standalone: Option<String>,
+    /// Write the map and its registration record for `map pack`. Leave
+    /// the shared registration container to the launcher at install time.
+    #[arg(long, requires = "standalone", conflicts_with = "install_test")]
+    pub pack_only: bool,
     /// With `--standalone`: give structure BSP `INDEX` of the canvas
     /// scenario its own tag under the codename's folder, carrying `PAYLOAD`
     /// (a scenario_structure_bsp tag file, e.g. a collision transplant), and
@@ -5215,11 +5219,9 @@ fn bake(a: BakeArgs) -> Result<()> {
     // simulation's map registry is built from at boot
     // (`blam_pack::scenario`). The scenario package alone launches nothing.
     let mut undo = format!("the three {name}.* files");
+    let mut registration = None;
     if let Some(code) = &a.standalone {
         let code = code.to_uppercase();
-        let oodle = a.src.oodle_roots();
-        let usmap = crate::mesh::usmap()?;
-        let scripts = crate::mesh::script_objects(&idx.containers, &oodle)?;
         let reg = blam_pack::scenario::Registration {
             code: code.clone(),
             from: scen.to_uppercase(),
@@ -5235,6 +5237,15 @@ fn bake(a: BakeArgs) -> Result<()> {
             std::fs::write(&record, serde_json::to_vec_pretty(&reg)?)?;
             println!("  wrote    {}", record.display());
         }
+        if !a.pack_only {
+            registration = Some(reg);
+        }
+    }
+    if let Some(reg) = registration {
+        let code = &reg.code;
+        let oodle = a.src.oodle_roots();
+        let usmap = crate::mesh::usmap()?;
+        let scripts = crate::mesh::script_objects(&idx.containers, &oodle)?;
         // Every installed map shares one registration container (the table
         // and the campaign asset are single shipped packages), so the
         // container is built from this map plus every map recorded beside the
@@ -5371,6 +5382,8 @@ fn bake(a: BakeArgs) -> Result<()> {
         );
         println!("  not cold-start the simulation on current builds).");
         println!("  To undo: delete {undo}.");
+    } else if a.pack_only {
+        println!("\n  Ready for map pack. The launcher registers this map on install.");
     } else {
         println!("\n  Install: copy both files plus a stub .pak sibling into the game's");
         println!("  Paks folder, or re-run with --install-test.");
@@ -5854,6 +5867,23 @@ fn append_forge_preloads(data: &[u8], targets: &[String], usmap: &ue_asset::Usma
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pack_only_requires_a_standalone_bake_and_cannot_install() {
+        use clap::Args;
+        let parse = |options: &[&str]| {
+            super::BakeArgs::augment_args(clap::Command::new("bake"))
+                .try_get_matches_from(
+                    ["bake", "map.json", "--paks", "Paks", "--pack-only"]
+                        .iter()
+                        .chain(options)
+                        .copied(),
+                )
+        };
+        assert!(parse(&["--standalone", "MAP"]).is_ok());
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--standalone", "MAP", "--install-test"]).is_err());
+    }
+
     /// A baked water state of the first format, written and read back.
     #[test]
     fn a_baked_water_state_says_how_deep_a_point_is() {

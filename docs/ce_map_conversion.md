@@ -988,6 +988,32 @@ A rebuilt map needs a loader that adds the filters: on an older loader a game
 type whose spawns are all in hidden sets has none (Slayer on Blood Gulch).
 So the mods release comes first, then the maps.
 
+When updating a published pack, use the current CLI and a fresh level made
+with the same transform. Set `HCE_PAKS` to the canvas build the pack used.
+The updater stops if the rebake changes a package outside the scenario.
+For example, with the matching `<CODE>.level.json` in `levels/`, run
+
+```sh
+python tools/level/add_netgame.py map-1.0.0.mjolnir --levels levels --spawns-only --work work --out packs
+```
+
+This updates both `blam.player_starts` and the generated `player_spawn`
+scenery, including split points, team labels and visibility. It keeps the
+other scenery, pickups, vehicle timings, kits and their shared filters.
+The rebake uses `level bake --standalone CODE --pack-only` because a pack
+ships a registration record and the launcher builds the shared registry
+at install time. The command neither installs nor publishes the pack.
+For older packs that used internal compression, the updater compares the
+other containers with a separate repack of the originals to account for
+the current writer's uncompressed IoStore blocks.
+
+If the tool reports missing starts, check the source teams and transform
+before proceeding. For example, Boarding Action has five CTF-only starts
+for teams outside red and blue. To accept reviewed removals for one map,
+pass `--removed-starts points.json` with the exact list of those
+`{"pos": [x, y, z], "yaw": angle}` rows in their original order. Subsequent
+runs need no removal list.
+
 Halo 2's starts carry a spawn type per game type (0 both, 1 initial spawn
 only, 2 respawn only), staged as `spawn_types` and not used yet: the initial
 spawn flag the simulation needs for a first spawn is the scenery tag's
@@ -1207,7 +1233,7 @@ installed releases:
   sentinel gun, the ammo box, and battle rifle and shotgun ammo.
 
 `tools/level/add_netgame.py` carries all of this into a published pack: it
-takes the weapons, equipment, vehicle times, sets and kits of a freshly
+takes the player starts, weapons, equipment, vehicle times, sets and kits of a freshly
 generated level, keeps everything else the pack ships, and rebakes the
 scenario alone.
 

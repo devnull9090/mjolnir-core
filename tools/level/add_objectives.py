@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import zipfile
 
 import ce_objectives
@@ -215,7 +216,9 @@ def repack(p, level, a, bots):
         sys.exit(f"{code}: {len(bsps)} BSPs in the map container, expected one: {bsps}")
     shipped = packages(src, stem, a.paks)
     worlds = [p for p in shipped if p.startswith("Levels/") and p.endswith(".umap")]
-    bake = [CLI, "level", "bake", bake_file, "--paks", a.paks, "--standalone", code,
+    # A repack preserves map/registration.json. The launcher's shared
+    # registry is installation-specific and never goes into the archive.
+    bake = [CLI, "level", "bake", bake_file, "--paks", a.paks, "--standalone", code, "--pack-only",
             "--bsp", f"{index}={bsps[0]}", "--out-dir", os.path.join(w, "bake")]
     if len(worlds) == 1:
         world = os.path.join(w, os.path.basename(worlds[0]))
@@ -262,6 +265,33 @@ def repack(p, level, a, bots):
         compared += 1
     print(f"  {compared} other package(s) of the map container unchanged", flush=True)
     return release(p, level, a, os.path.join(w, "bake"), bots_file if has_bots else None)
+
+
+def same_member(first, second, name):
+    """Check large cooked files without holding both copies in memory."""
+    if first.getinfo(name).file_size != second.getinfo(name).file_size:
+        return False
+    with first.open(name) as a, second.open(name) as b:
+        while data := a.read(1024 * 1024):
+            if data != b.read(len(data)):
+                return False
+    return True
+
+
+def repacked_containers(content, archive, unexpected):
+    """Older packs stored compressed IoStore blocks. Today's packer makes
+    them inspectable before zipping. Pack the *original* content separately
+    through the same writer, and accept only byte-identical results."""
+    candidates = {n for n in unexpected if n.startswith("content/") and n.endswith((".utoc", ".ucas"))}
+    if not candidates:
+        return set()
+    with tempfile.TemporaryDirectory() as temp:
+        control = os.path.join(temp, "control.mjolnir")
+        # map runtime writes all the container pairs from one folder, with
+        # no level or registration inputs. This local control is unsigned.
+        run([CLI, "map", "runtime", content, "--version", "0.0.0", "--out", control])
+        with zipfile.ZipFile(control) as expected:
+            return {n for n in candidates if n in expected.namelist() and same_member(expected, archive, n)}
 
 
 def release(p, level, a, container, bots_file, bots_may_change=True, added=frozenset()):
@@ -346,6 +376,7 @@ def release(p, level, a, container, bots_file, bots_may_change=True, added=froze
     allowed = {f"content/{stem}.ucas", f"content/{stem}.utoc", "map/level.json"} | set(added)
     if bots_may_change:
         allowed.add("map/bots.json")
+    allowed.update(repacked_containers(content, nz, (changed - allowed) & old.keys() & got.keys()))
     if (set(old) & set(added) or set(old) | set(added) != set(got) or "map/level.json" not in changed
             or changed - allowed):
         sys.exit(f"{code}: the new pack differs from the old in {changed}")
