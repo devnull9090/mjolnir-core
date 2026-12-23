@@ -1298,9 +1298,21 @@ Halo 1 and Halo 2 place a pickup from an item collection: a list of items
 with weights, of which the engine draws one by weight every time the spot
 spawns. Most collections hold one item. Halo 1's `shield-invisibility`
 (Blood Gulch, Ice Fields: active camouflage 50, over shield 50) and
-Coagulation's powerups (overshield 90, active camouflage 70) hold two. A
-fixed placement can only be one of them, so such a pickup is a spot the game
-variant's script draws at (#469; not yet tested in game):
+Coagulation's powerups (overshield 90, active camouflage 70) hold two.
+For these collections the game variant draws an item independently at
+each spot, including on respawn (#469).
+
+Coagulation 1.8.0 uses this feature with CE runtime 1.37.0 and code mods
+0.80.0. Private CU5 Slayer matches opened with two overshields, two
+active camouflage pickups, or one of each. To check a respawn, walk over
+a powerup and activate it from the equipment slot. The original
+object can still appear at the spot in `mjolnir live objects` while the
+player has it.
+
+In one match an overshield raised shields to 200% and its spot drew
+another overshield. At the other spot, active camouflage wore off and
+an overshield appeared about 95 seconds later. The first spot kept its
+replacement throughout that second draw.
 
 - The Halo 2 stager uses `collection_permutations` and Halo 1 uses `permutations`
   (`asset`, `tag_class`, `weight`). `gen_ce_level.py` places a netgame
@@ -1401,17 +1413,11 @@ variant's script draws at (#469; not yet tested in game):
   weight picks the item whose share holds it, and Create Object makes it at
   the spot. The item is an ordinary pickup: anyone may take it. A respawn
   time past 546 s (the countdown's 16 bits at 60 ticks) is cut to that.
-- The first draw may not differ between matches. Every spot draws at the
-  first tick, and Random Number is the host's generator, whose seed may
-  repeat from launch to launch (the reason Warfare's warmup draws a number
-  every tick before its pick). A session has a `random-seed` parameter, but
-  whether it seeds the generator Random Number reads, and whether it differs
-  between matches, is not traced, and the pool has nothing of the match to
-  stir the generator with before its first draw. So a host may open every
-  match on a map with the same items; this is a known limit, not yet
-  measured in game. Each spot also draws a number every tick and throws it
-  away, so every later draw depends on how long the match has run: only the
-  opening items can repeat.
+- Every spot draws on the first tick from the host's random number
+  generator. Whether the session's `random-seed` sets that generator's
+  initial state is unknown. Each spot also draws and discards a number
+  every tick, so later draws depend on how long the match has run. A
+  fresh draw can choose the same item again.
 - The pool costs every variant one of its 16 object filters, whether the map
   has spots or not: Infinity's 14 above is 15 with it.
 - Health packs share an actor class with battle rifle ammunition (the pack's
@@ -1427,7 +1433,7 @@ variant's script draws at (#469; not yet tested in game):
   longer list (`pakchunk990-MJOLNIRMOTL_P`). On an older runtime its game
   types would lose their whole script, so the tools refuse to pack it for
   one: each entry of `object-types.json` a runtime release added names that
-  release (`runtime`, targeting 1.37.0 for the new entries),
+  release (`runtime`, 1.37.0 for entries 21-32),
   and `mjolnir map pack`, `add_netgame.py`, `add_objectives.py` (which keeps
   a pack's old range unless `--runtime` names another) and
   `pack_remastered.py` stop when the pack's runtime range admits an older
