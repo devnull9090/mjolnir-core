@@ -1248,10 +1248,14 @@ rebuild splices those lanes into the base level the same way
 this, the next rebuild of any of these maps would have shipped without
 kits or pickup sets (#474).
 
-Not done: CE's weapon sets are not in GAME SETTINGS, which also change a
-generic kit (Classic Rockets starts everyone with a rocket launcher); Halo
-2's "random" starting weapon is not offered, the value being untried; and
-bots keep the weapons their squads were baked with.
+[Bots](bots.md) start with their squad weapons. In a private Ivory Tower
+Slayer match with GENERIC selected (mods 0.80.0, 2026-12-23), both the
+host and the guest received `kit=1` and started with the map's SMG and two
+frag grenades. All three Spartan bots started with assault rifles.
+
+GAME SETTINGS still lacks CE's weapon sets, which also change a generic
+kit (Classic Rockets starts everyone with a rocket launcher). Halo 2's
+random starting weapon remains untested.
 
 FORGE runs the sandbox engine's own variant, which the loader does not
 patch. A FORGE player still spawns with the kit baked into the scenario's
