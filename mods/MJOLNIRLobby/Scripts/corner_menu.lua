@@ -3,10 +3,29 @@
 local Corner = {}
 local PAGE_SIZE = 4
 
+-- Only a finished HUD match is history. The lobby's saved selection can
+-- change without playing, and the game's Resume panel belongs to campaign.
+local function caption(value, limit)
+    if type(value) ~= "string" then return nil end
+    value = value:gsub("[%c%s]+", " "):match("^%s*(.-)%s*$")
+    local length = utf8.len(value)
+    if not length or length == 0 then return nil end
+    if length > limit then return value:sub(1, utf8.offset(value, limit) - 1) .. "…" end
+    return value
+end
+
+function Corner.lastMultiplayer(r, now)
+    if not r or not r.endedAt or r.endedAt <= 0 or r.endedAt > now then return nil end
+    if not r.variant or r.variant == "" or r.variant == "forge" or r.variant == "theater" then return nil end
+    local map = caption(r.title, 32) or caption(r.code, 8)
+    local mode = caption(r.modeTitle, 24)
+    if map and mode then return "LAST MULTIPLAYER\n" .. map .. "   /   " .. mode end
+end
+
 function Corner.new(ui, viewClass, api, env)
     local self = {}
     local split, opts = ui.split, ui.split.options
-    local view, watching, failedMenu, gamepad
+    local view, watching, failedMenu, gamepad, lastMultiplayer
     local page, number, folded = "menu", 1, false
     local items, first, note, locked, shortcut = {}, 1
 
@@ -75,7 +94,8 @@ function Corner.new(ui, viewClass, api, env)
     local function draw()
         items, first = compose()
         local message = note or (page == "settings" and "MJOLNIR menus   /   This session" or nil)
-        view:draw(items, message, first, env.multiplayer(view.menu))
+        local history = page == "menu" and not folded and not message and lastMultiplayer or nil
+        view:draw(items, message, first, env.multiplayer(view.menu), history)
     end
 
     local function back()
@@ -224,6 +244,9 @@ function Corner.new(ui, viewClass, api, env)
         if not watching then
             reset()
             gamepad = view:gamepad()
+            -- Once per return to the menu. No disk reads in the focus loop.
+            local ok, result = pcall(env.lastMatch)
+            lastMultiplayer = ok and Corner.lastMultiplayer(result, os.time()) or nil
         end
         draw()
         watch()

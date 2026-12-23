@@ -110,10 +110,10 @@ do
     end
 end
 
-local function readFile(path)
+local function readFile(path, firstLine)
     local f = io.open(path, "rb")
     if not f then return nil end
-    local data = f:read("*a")
+    local data = f:read(firstLine and "*l" or "*a")
     f:close()
     return data
 end
@@ -3691,9 +3691,10 @@ end
 --- kills, assists, deaths, team, you, userId, hubName, reports} } } in standing order
 --- (scoreboard.lua, Board.results). A HUD from before hub identities writes
 --- no account fields; the lobby's roster may still know the player.
-local function readResults()
-    local raw = readFile(RESULTS)
+local function readResults(headerOnly)
+    local raw = readFile(RESULTS, headerOnly)
     if not raw then return nil end
+    if headerOnly and not raw:match("^match\t") then return nil end
     local r = { teams = {}, players = {} }
     for line in raw:gmatch("[^\r\n]+") do
         local f = {}
@@ -3703,6 +3704,7 @@ local function readResults()
             r.code, r.variant, r.title, r.modeTitle, r.winner = f[2], f[3], f[4], f[5], f[6]
             r.endedAt = tonumber(f[7])
             r.matchId = f[8] and f[8]:match("^%x+$") or nil
+            if headerOnly then return r end
         elseif f[1] == "team" then
             r.teams[#r.teams + 1] = { team = f[2], total = tonumber(f[3]) or 0 }
         elseif f[1] == "player" then
@@ -5993,6 +5995,7 @@ local function initialize()
     UI.corner = dofile(MOD_DIR .. "\\Scripts\\corner_menu.lua").new(UI,
         dofile(MOD_DIR .. "\\Scripts\\corner_view.lua"), dofile(MOD_DIR .. "\\Scripts\\menu_api.lua"), {
             ready = UI.cornerReady, back = Games.menuBack,
+            lastMatch = function() return readResults(true) end,
             theater = Pick.theater.open, theaterAvailable = Pick.theater.availableFn,
             multiplayer = function(menu)
                 if nativeEntry(menu) then return menu.MultiplayerButton end

@@ -486,6 +486,12 @@ results = table.concat({ "match", "BGL", "slayer", "Blood Gulch", "Slayer", "dev
     .. "player\tJun\t1\t1\t7\t-\t0\n"
     .. "clock\t240\n"
 local withMedals = readResults()
+local header = readResults(true)
+eq(header.title, "Blood Gulch")
+eq(header.modeTitle, "Slayer")
+eq(#header.players, 0, "the main menu only needs the result header")
+eq(dofile("mods/MJOLNIRLobby/Scripts/corner_menu.lua").lastMultiplayer(header, os.time()),
+    "LAST MULTIPLAYER\nBlood Gulch   /   Slayer")
 eq(#withMedals.players, 3, "three players")
 eq(withMedals.players[1].assists, "3")
 eq(withMedals.players[2].assists, "0", "older standings have no assist tally")
