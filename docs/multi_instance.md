@@ -284,6 +284,10 @@ players by slot (0, 1, 2), so every other player is on another team.
   ([multiplayer_postgame.md](multiplayer_postgame.md));
   `MJOLNIR_STRANDED_AFTER=100000` in `up`'s environment keeps the game's
   own two minutes.
+- **A copy made before a game update can crash at startup** with
+  `AsyncLoading2.cpp` line 2126: `mirror` adds the new files but leaves the old
+  ones. Rename its folder (`instances\<n>`) and let `mirror` make a new one
+  (copies 3 and 4, 2026-12-22).
 - **No rejoin tests.** After a copy leaves (or crashes out of) the host's
   PlayFab lobby, that lobby refuses every join (`JoinLobbyCompleted
   0x89236226`) until both restart, likely because the one account's leave

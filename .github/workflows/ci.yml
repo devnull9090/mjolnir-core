@@ -312,6 +312,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-net-stats.ps1
 
+      - name: Test the host endpoint (another player leaving does not drop a joiner)
+        shell: pwsh
+        run: .\native\lobby\test-host-endpoint.ps1
+
       - name: Test the lobby team picker (teams kept at the start, the desired team sent, #516)
         shell: pwsh
         run: .\native\lobby\test-teams.ps1

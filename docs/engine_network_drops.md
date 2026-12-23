@@ -193,6 +193,57 @@ leaving machine sent its connect-closed, the link under it was gone. The
 peer's reason shows when one side closes a channel whose link still works:
 at a match end **[live]**, and as in the 2026-11-28 drops.
 
+## A player leaving drops another: the host's endpoint
+
+A drop that starts above the simulation, in the game's PlayFab socket layer.
+One player leaves a match, and in the same second another player's game goes
+back to the main menu, with the host still there and every connection healthy
+(playtest 2026-12-22, and once before in the same player's log).
+
+**Why it happens** (CU5; RVAs are Steam 27436018, then Game Pass 1174353):
+
+- The socket layer remembers one endpoint id as the host's, at `+0x180`
+  (`0xffff` for none). **[traced]**
+- Its handler for a new endpoint (`0x7185bd0`, `0x6cd6e00`) fills an empty
+  one with the first endpoint of another device, on a client, without asking
+  whose it is. **[traced]**
+- Joining a lobby with other players in it, that can be another client's. In
+  the logged joins the devices came in order of endpoint id, so a player with
+  lower ids than the host's is the one mistaken for it. **[live]**
+- Its handler for a destroyed endpoint (`0x7185e00`, `0x6cd7030`) lets Unreal
+  close its own connection if the endpoint is that connection's. If it is not,
+  and the id is the remembered one, it reports the network failure "Host
+  PlayFab endpoint destroyed - UE connection not yet established", and the
+  game returns to the main menu. **[traced]**
+
+**In a client's log:** the leaving player's last `party: EndpointDestroyed`,
+then `session: LeaveSession asked` in the same second, with no `close:` line
+before it. The host's log shows only a player lost.
+
+**The fix** (`native/lobby/host_endpoint.h`, MJOLNIRLobby 0.51.2): the lobby
+publishes the host's endpoint as `HOSTCONNECTINFO` (`PlayFab.48`). Before the
+destroyed handler runs on a client, a remembered id that differs becomes that
+one. The host really leaving is then still seen, at once, while a joiner is
+loading. The id is never cleared instead: an empty one is filled by the next
+player to join.
+
+**Tested 2026-12-22 (Steam, four copies in one match on one PC).** The host
+joined every list first, so the game guessed right by itself; a test build put
+the leaver's id in its place. **[live]**
+
+- One player's game was closed. The client without the correction left for the
+  main menu in the same second Party reported the departure. The one with it
+  stayed in the match.
+- Then the host's game was closed: the corrected client left at once, as it
+  should.
+
+**On Game Pass, the same day,** as a joiner in a Steam player's match (two PCs,
+two accounts): the hook went in, a whole match and the return to the lobby ran
+as before, and when the host's game closed it read the lobby's id (45) and put
+it back over the wrong ones a test build had written (46 and 47). The game then
+left, as it should. **[live]** A wrong guess the game made by itself, with a
+third account's player leaving, has not been tried.
+
 ## Open questions
 
 | Question | Why it matters | How to settle it |
