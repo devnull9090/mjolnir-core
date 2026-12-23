@@ -27,7 +27,7 @@ Relay.WINDOW = 2.5
 Relay.MAX = 16 -- incidents in one message
 
 local CARRIED = {
-    kill = true, suicide = true, death = true, first_blood = true, flag_scored = true,
+    kill = true, assist = true, suicide = true, death = true, first_blood = true, flag_scored = true,
     player_joined = true, player_rejoined = true, player_quit = true, player_booted_player = true,
     ball_taken = true, hill_controlled = true,
     -- The hill line's place in the rotation: nobody is its player, so a

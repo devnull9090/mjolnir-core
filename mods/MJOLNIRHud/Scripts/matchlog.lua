@@ -192,6 +192,7 @@ local function encode(match, scoreboard, localPlayer, how, at)
                 -- a betrayal takes below 0. The hub refuses a report with kills
                 -- under 0, and the whole match with it; `score` above may be negative.
                 '"kills":' .. int(p.rawKills),
+                '"assists":' .. int(p.assists),
                 '"deaths":' .. int(p.deaths),
                 '"suicides":' .. int(p.suicides),
                 '"captures":' .. int(p.captures),

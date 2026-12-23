@@ -1,5 +1,5 @@
 {
-  "version": "0.35.1",
+  "version": "0.36.0",
   "summary": "Match HUD with individual feeds, medals, scores and respawn timers for each local player. Hold Tab or View for standings. Hold View and press D-pad Left for chat or Right for team chat.",
   "category": "multiplayer",
   "settings": [

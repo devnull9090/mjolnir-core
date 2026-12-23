@@ -26,10 +26,14 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
   On a drop or return the marker follows the loose objective again.
 - **`WBP_MJOLNIRScoreboard`**: shown while **Tab** (or the gamepad's View
   button) is held. It has the game type and map, the score to win (or the
-  team scores in CTF and Team Slayer), and up to 16 players with score, kills
-  and deaths. Team games have separate Red and Blue sections. Each team's row
+  team scores in CTF and Team Slayer), and up to 16 players with score, kills,
+  assists and deaths. Team games have separate Red and Blue sections. Each team's row
   gives its player count ("RED TEAM / 2 PLAYERS"), its score, and its
-  players' total kills and deaths, still counting players who left (#495).
+  players' total kills, assists and deaths, still counting players who left (#495).
+  Older UI packs show kills and assists together under **K / A**.
+  An assist adds no Slayer points. The host relays each base `assist` as it
+  arrives so the guest can count it once even when the medal queue promotes
+  its **Assist** callout to an assist spree (#252).
   Players without a reported team appear under Awaiting assignment. Each
   section is sorted by score. A gold YOU marker identifies the local player
   in addition to the row highlight.

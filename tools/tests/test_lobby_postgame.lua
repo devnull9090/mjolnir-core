@@ -475,6 +475,7 @@ Report.medalInfoFn = function(name)
 end
 results = table.concat({ "match", "BGL", "slayer", "Blood Gulch", "Slayer", "devnull", tostring(os.time()), "-" }, "\t")
     .. "\nplayer\tdevnull\t9\t9\t2\t-\t1\n"
+    .. "assists\t3\n"
     .. "medals\theadshot_kill=4\tmultikill_x2=2\trevenge_kill=1\t5_in_a_row=1\n"
     .. "series\t0,2,5,9\n"
     .. "killsat\t0,2,5,9\n"
@@ -486,6 +487,8 @@ results = table.concat({ "match", "BGL", "slayer", "Blood Gulch", "Slayer", "dev
     .. "clock\t240\n"
 local withMedals = readResults()
 eq(#withMedals.players, 3, "three players")
+eq(withMedals.players[1].assists, "3")
+eq(withMedals.players[2].assists, "0", "older standings have no assist tally")
 eq(withMedals.players[1].medalCount, 8)
 eq(withMedals.players[1].medals[1].name, "headshot_kill"); eq(withMedals.players[1].medals[1].count, 4)
 eq(withMedals.players[2].medalCount, 11)

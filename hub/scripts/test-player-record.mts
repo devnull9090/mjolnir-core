@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { nameAccount, playerMapMarks, playerRecord, type RecordMatch } from "../src/lib/api/player-record.js";
+import type { MatchDetail, MatchSummary } from "../src/lib/api/matches.js";
 import { medalTotal, personalBests, runningRatio, styleShares, styleTitle, winRate } from "../src/app/players/_components/record.js";
 import { hub } from "./hub-harness.mjs";
 
@@ -73,6 +74,8 @@ event("m1", "kill", 0, 1, { weapon: "Shotgun", causeAt: [7, 8, 9], effectAt: [1,
 event("m1", "kill", 1, 0, { weapon: "Melee", causeAt: [2, 2, 2], effectAt: [3, 3, 3] });
 event("m1", "first_blood", 1, 0); // Someone else's medal.
 event("m1", "assist", 0, 1);
+// The scoreboard has one more assist than the truncated event log.
+sqlite.exec("UPDATE match_players SET assists = 2 WHERE match_id = 'm1' AND player_index = 0");
 event("m1", "kill", 0, 0, { weapon: "FragGrenade", causeAt: [0, 0, 0], effectAt: [0, 0, 0] }); // A suicide.
 
 // Match two, on Prisoner, later: the same rival account under another name.
@@ -96,8 +99,67 @@ test("spokes are the matches fought in, oldest first", async () => {
 test("a medal counts once, and only the earner's", async () => {
   const r = await playerRecord(db, { name: "Chief" });
   assert.deepEqual(r.medals, { first_blood: 1, headshot_kill: 1 });
-  assert.equal(r.assists, 1);
+  assert.equal(r.assists, 2);
   assert.equal(medalTotal(r), 2);
+});
+
+test("kill assists survive report, detail, history and profile without scoring twice", async () => {
+  const h = hub();
+  const host = await h.account("helper");
+  const report = {
+    host_match_id: "0123456789abcdef",
+    lobby_id: "lobby-assists",
+    map_code: "BGL",
+    game_type: "slayer",
+    started_at: Math.floor(Date.now() / 1000) - 180,
+    duration_ms: 150000,
+    end_reason: "game_over",
+    host_index: 0,
+    players: [
+      { index: 0, name: "Helper", score: 0, assists: 4 },
+      { index: 1, name: "Killer", score: 1, kills: 1, assists: 0 },
+      { index: 2, name: "Victim", score: 0, deaths: 1 },
+    ],
+    events: [
+      { t_ms: 1000, type: "kill", cause: 1, effect: 2 },
+      { t_ms: 1000, type: "assist", cause: 0, effect: 2 },
+      { t_ms: 1000, type: "assist_5x", cause: 0, effect: 2 },
+      { t_ms: 1000, type: "assist_comm", cause: 0, effect: 2 },
+      { t_ms: 2000, type: "assist", cause: 0, effect: -1 },
+      { t_ms: 3000, type: "assist", cause: 0, effect: 0 },
+      { t_ms: 4000, type: "assist", cause: 1, effect: 0 },
+    ],
+  };
+  for (const invalid of [-1, 1.5, 100001]) {
+    const bad = { ...report, players: [{ ...report.players[0], assists: invalid }] };
+    assert.equal((await h.call("POST", "/matches", host, bad)).status, 400);
+  }
+  const sent = await h.call("POST", "/matches", host, report);
+  assert.equal(sent.status, 201);
+  const detail = await h.call("GET", `/matches/${sent.body.id}`, null);
+  assert.equal(detail.status, 200);
+  const players = (detail.body as MatchDetail).players;
+  assert.deepEqual(players.map((p) => [p.index, p.assists, p.score]), [[1, 0, 1], [0, 4, 0], [2, 0, 0]]);
+  const history = await h.call("GET", "/matches?user=helper", null);
+  const [game] = history.body.matches as MatchSummary[];
+  assert.equal(game.player?.assists, 4);
+  assert.equal(game.podium[1].assists, 4);
+  // A pre-upgrade host only sends events. Same victim, two distinct
+  // assists. Ignore spree medals, self and missing seats.
+  const legacy = {
+    ...report,
+    host_match_id: "0123456789abcdea",
+    players: report.players.map((p) => ({ ...p, assists: undefined })),
+    events: [...report.events, { t_ms: 5000, type: "assist", cause: 0, effect: 2 }],
+  };
+  assert.equal((await h.call("POST", "/matches", host, legacy)).status, 201);
+  assert.equal((await h.call("POST", "/matches", host, legacy)).status, 200);
+  assert.equal((await h.call("GET", "/players/Helper/stats", null)).body.assists, 6);
+  assert.equal((await h.call("GET", "/users/helper/match-stats", null)).body.assists, 6);
+  assert.equal((await h.call("GET", "/players/Killer/stats", null)).body.assists, 1);
+  const record = await playerRecord(h.env.DB as never, { user: "helper" });
+  assert.equal(record.assists, 6);
+  assert.equal(record.medals.assist, undefined);
 });
 
 test("weapons count kills, not siblings or suicides", async () => {

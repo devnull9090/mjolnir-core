@@ -590,7 +590,7 @@ local nextRosterRefresh = 0
 local function stats(index)
     local p = Match.players[index]
     if not p then
-        p = { index = index, kills = 0, rawKills = 0, deaths = 0, suicides = 0, captures = 0, name = nil }
+        p = { index = index, kills = 0, rawKills = 0, assists = 0, deaths = 0, suicides = 0, captures = 0, name = nil }
         Match.players[index] = p
     end
     return p
@@ -656,7 +656,7 @@ local function refreshNames()
                     -- nothing, as the game's own score does (#236).
                     if p.arriving and p.leftName and name ~= p.leftName then
                         Log(string.format("seat %d: %s took %s's seat; its tallies start again", index, name, p.leftName))
-                        p.kills, p.rawKills, p.deaths, p.suicides, p.captures = 0, 0, 0, 0, 0
+                        p.kills, p.rawKills, p.assists, p.deaths, p.suicides, p.captures = 0, 0, 0, 0, 0, 0
                         p.objectiveScore, p.medals = nil, nil
                         p.display, p.userId, p.reports, p.team = nil, nil, nil, nil
                         boardDirty = true
@@ -790,6 +790,18 @@ HANDLERS.kill = function(inc)
         accent = nameColor(killer, LOCAL_PLAYER), you = killer == LOCAL_PLAYER or victim == LOCAL_PLAYER,
         label = Icons.label(Icons.damageType(inc.damage)),
     })
+    boardDirty = true
+end
+
+-- Count the base incident once, after the relay has removed duplicates.
+-- The native medal queue handles the toast and can replace it with a
+-- higher award. Neither that replacement nor an assist changes the score.
+HANDLERS.assist = function(inc)
+    local helper, victim = inc.cause, inc.effect
+    if type(helper) ~= "number" or helper < 0 or helper == victim then return end
+    if type(victim) ~= "number" or victim < 0 then return end
+    local p = stats(helper)
+    p.assists = (p.assists or 0) + 1
     boardDirty = true
 end
 
@@ -1309,7 +1321,7 @@ local function drain()
             if not skip and (inc.name == "round_over" or inc.name == "game_over") then
                 MedalBook.settle(outgoing, true)
             end
-            -- A medal crosses once settled (below); a capture as it comes.
+            -- Tallies (including assists) cross as they come, other medals once settled.
             if not skip and not inc.relayed and Match.host and not Match.over
                 and (Relay.raw(inc.name) or not MedalBook.known(inc.name)) then
                 outgoing[#outgoing + 1] = inc
@@ -1802,6 +1814,10 @@ local function drawBoard()
     refreshNames()
     local totals = Scoreboard.totals(Match)
     local rows = Scoreboard.rows(Match.players, mode, totals)
+    -- Older UI packs have only two combat columns.
+    local readHeader, hasAssists = pcall(function() return Board.AssistsH:IsValid() end)
+    local separate = readHeader and hasAssists
+    if not separate then setText(Board.KillsH, "K / A") end
     local count = 0
     for _, r in ipairs(rows) do if r.player then count = count + 1 end end
     setText(Board.PlayerCount, tostring(count) .. (count == 1 and " PLAYER" or " PLAYERS"))
@@ -1836,7 +1852,10 @@ local function drawBoard()
             setText(Board["Marker" .. i], dead and "DEAD" or marker)
             setText(Board["Score" .. i], p and (mode.teamOnlyScore and "-" or tostring(score(p))) or (entry.total and tostring(entry.total) or ""))
             -- A team row: its players' totals, those who left included (#495).
-            setText(Board["Kills" .. i], p and tostring(p.kills) or (entry.kills and tostring(entry.kills) or ""))
+            local tallies = p or entry
+            local kills, assists = tostring(tallies.kills or 0), tostring(tallies.assists or 0)
+            setText(Board["Kills" .. i], separate and kills or (kills .. " / " .. assists))
+            if separate then setText(Board["Assists" .. i], assists) end
             setText(Board["Deaths" .. i], p and tostring(p.deaths) or (entry.deaths and tostring(entry.deaths) or ""))
             local color = you and ROW_YOU or ((i % 2 == 0) and ROW_EVEN or ROW_ODD)
             if tint then color = { R = tint.R, G = tint.G, B = tint.B, A = entry.team and 0.24 or (you and 0.20 or 0.06) } end
@@ -2293,6 +2312,7 @@ local BOARD_FONT_ROLES = {
     { "NameH", "Oxanium", "Bold", 110 },
     { "ScoreH", "Oxanium", "Bold", 110 },
     { "KillsH", "Oxanium", "Bold", 110 },
+    { "AssistsH", "Oxanium", "Bold", 110 },
     { "DeathsH", "Oxanium", "Bold", 110 },
     { "PlayerCount", "Oxanium", "Medium", 80 },
     { "BoardHint", "Oxanium", "Medium", 80 },
@@ -2300,6 +2320,7 @@ local BOARD_FONT_ROLES = {
     { "Name", "NormativePro", "Medium", 0, 20 },
     { "Score", "Oxanium", "SemiBold", 25, 20 },
     { "Kills", "Oxanium", "Regular", 20, 20 },
+    { "Assists", "Oxanium", "Regular", 20, 20 },
     { "Deaths", "Oxanium", "Regular", 20, 20 },
 }
 
@@ -2621,7 +2642,7 @@ local function setBots(count, kind, level)
         for _, seat in ipairs(Bots.seats()) do
             local p = stats(seat.index)
             -- The seat is someone else's when it is taken again.
-            p.left, p.kills, p.rawKills, p.deaths, p.suicides = true, 0, 0, 0, 0
+            p.left, p.kills, p.rawKills, p.assists, p.deaths, p.suicides = true, 0, 0, 0, 0, 0
         end
         startBots(count, kind, level)
     else

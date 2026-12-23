@@ -73,6 +73,9 @@ const MatchPlayerInputSchema = z
     team: z.enum(["red", "blue"]).nullable().optional(),
     score: z.number().int().min(-1000).max(100000).default(0),
     kills: z.number().int().min(0).max(100000).default(0),
+    assists: z.number().int().min(0).max(100000).optional().openapi({
+      description: "Kill assists. If omitted, counted from the report's assist events.",
+    }),
     deaths: z.number().int().min(0).max(100000).default(0),
     suicides: z.number().int().min(0).max(100000).default(0),
     captures: z.number().int().min(0).max(100000).default(0),
@@ -169,6 +172,7 @@ const MatchPlayerSchema = z
     team: z.enum(["red", "blue"]).nullable(),
     score: z.number(),
     kills: z.number(),
+    assists: z.number(),
     deaths: z.number(),
     suicides: z.number(),
     captures: z.number(),
@@ -187,6 +191,7 @@ const PodiumSeatSchema = z
     team: z.enum(["red", "blue"]).nullable(),
     score: z.number(),
     kills: z.number(),
+    assists: z.number(),
     deaths: z.number(),
     place: z.number(),
     outcome: z.enum(OUTCOMES).nullable(),
@@ -292,6 +297,7 @@ const PlayerTotalsSchema = z
     losses: z.number(),
     draws: z.number(),
     kills: z.number(),
+    assists: z.number(),
     deaths: z.number(),
     suicides: z.number(),
     captures: z.number(),
@@ -384,6 +390,7 @@ function playerFromRow(r: Row): Omit<MatchPlayer, "user"> {
     team: (r.team as "red" | "blue" | null) ?? null,
     score: r.score as number,
     kills: r.kills as number,
+    assists: r.assists as number,
     deaths: r.deaths as number,
     suicides: r.suicides as number,
     captures: r.captures as number,
@@ -404,7 +411,7 @@ const SUMMARY_COLUMNS = `
    ORDER BY md.position, md.created_at LIMIT 1) AS map_cover_id,
   (SELECT json_group_array(json_object(
             'index', pp.player_index, 'name', pp.name, 'team', pp.team, 'score', pp.score,
-            'kills', pp.kills, 'deaths', pp.deaths, 'place', pp.place, 'outcome', pp.outcome,
+            'kills', pp.kills, 'assists', pp.assists, 'deaths', pp.deaths, 'place', pp.place, 'outcome', pp.outcome,
             'u_id', pu.id, 'u_display_name', pu.display_name, 'u_username', pu.discord_username,
             'u_avatar', pu.discord_avatar))
    FROM (SELECT * FROM match_players WHERE match_id = m.id ORDER BY place, player_index LIMIT 3) pp
@@ -432,6 +439,7 @@ function podiumFromJson(json: unknown): MatchPodiumSeat[] {
     team: (r.team as "red" | "blue" | null) ?? null,
     score: r.score as number,
     kills: r.kills as number,
+    assists: r.assists as number,
     deaths: r.deaths as number,
     place: r.place as number,
     outcome: (r.outcome as (typeof OUTCOMES)[number] | null) ?? null,
@@ -620,7 +628,7 @@ export async function playerTotals(db: Db, who: { name: string } | { user: strin
               SUM(p.outcome = 'win') AS wins,
               SUM(p.outcome = 'loss') AS losses,
               SUM(p.outcome = 'draw') AS draws,
-              SUM(p.kills) AS kills, SUM(p.deaths) AS deaths,
+              SUM(p.kills) AS kills, SUM(p.assists) AS assists, SUM(p.deaths) AS deaths,
               SUM(p.suicides) AS suicides, SUM(p.captures) AS captures,
               MAX(m.ended_at) AS last_played
        FROM match_players p JOIN matches m ON m.id = p.match_id
@@ -643,6 +651,7 @@ export async function playerTotals(db: Db, who: { name: string } | { user: strin
     losses: n(t.losses),
     draws: n(t.draws),
     kills: n(t.kills),
+    assists: n(t.assists),
     deaths: n(t.deaths),
     suicides: n(t.suicides),
     captures: n(t.captures),
@@ -664,12 +673,24 @@ function reportStatements(db: Db, id: string, userId: string, body: MatchReport)
   const teamScores = body.team_game
     ? body.team_scores ?? { red: sum(body.players, "red"), blue: sum(body.players, "blue") }
     : null;
+  // Legacy hosts sent just the incidents (see migration 0034). Prefer a
+  // supplied tally, including zero after a seat changed hands. The event
+  // log can also reach its cap before the end of the match.
+  const legacyAssists = new Map<number, number>();
+  if (body.players.some((p) => p.assists === undefined)) {
+    for (const e of body.events) {
+      if (e.type === "assist" && e.cause >= 0 && e.effect >= 0 && e.cause !== e.effect) {
+        legacyAssists.set(e.cause, (legacyAssists.get(e.cause) ?? 0) + 1);
+      }
+    }
+  }
   const seats = body.players.map((p) => ({
     index: p.index,
     name: p.name,
     team: body.team_game ? p.team ?? null : null,
     score: p.score,
     kills: p.kills,
+    assists: p.assists ?? legacyAssists.get(p.index) ?? 0,
     deaths: p.deaths,
     suicides: p.suicides,
     captures: p.captures,
@@ -716,11 +737,11 @@ function reportStatements(db: Db, id: string, userId: string, body: MatchReport)
       body.client_version ?? null,
     ),
     db.prepare(
-      `INSERT INTO match_players (match_id, player_index, name, team, score, kills, deaths, suicides,
+      `INSERT INTO match_players (match_id, player_index, name, team, score, kills, assists, deaths, suicides,
          captures, place, outcome, left_early, is_host, user_id)
        SELECT ?1, json_extract(s.value, '$.index'), json_extract(s.value, '$.name'),
               json_extract(s.value, '$.team'), json_extract(s.value, '$.score'),
-              json_extract(s.value, '$.kills'), json_extract(s.value, '$.deaths'),
+              json_extract(s.value, '$.kills'), json_extract(s.value, '$.assists'), json_extract(s.value, '$.deaths'),
               json_extract(s.value, '$.suicides'), json_extract(s.value, '$.captures'),
               json_extract(s.value, '$.place'), json_extract(s.value, '$.outcome'),
               json_extract(s.value, '$.left'), json_extract(s.value, '$.host'),

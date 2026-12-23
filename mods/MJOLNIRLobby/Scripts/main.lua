@@ -3688,7 +3688,7 @@ end
 
 --- MJOLNIRHud's standings: { code, variant, title, modeTitle, winner,
 --- endedAt, matchId, teams = { {team, total} }, players = { {name, score,
---- kills, deaths, team, you, userId, hubName, reports} } } in standing order
+--- kills, assists, deaths, team, you, userId, hubName, reports} } } in standing order
 --- (scoreboard.lua, Board.results). A HUD from before hub identities writes
 --- no account fields; the lobby's roster may still know the player.
 local function readResults()
@@ -3706,7 +3706,7 @@ local function readResults()
         elseif f[1] == "team" then
             r.teams[#r.teams + 1] = { team = f[2], total = tonumber(f[3]) or 0 }
         elseif f[1] == "player" then
-            local p = { name = f[2], score = f[3], kills = f[4], deaths = f[5],
+            local p = { name = f[2], score = f[3], kills = f[4], assists = "0", deaths = f[5],
                 team = f[6] ~= "-" and f[6] or nil, you = f[7] == "1",
                 userId = f[8] and f[8]:match("^%x[%x%-]+$") or nil, hubName = f[9] ~= "" and f[9] ~= "-" and f[9] or nil,
                 reports = tonumber(f[10] or ""), seat = f[11] }
@@ -3714,6 +3714,8 @@ local function readResults()
             local known = p.seat ~= "P2" and not p.userId and Identity.lookup(p.name)
             if known then p.userId, p.hubName, p.reports = known.id, known.name, known.reports end
             r.players[#r.players + 1] = p
+        elseif f[1] == "assists" and #r.players > 0 then
+            r.players[#r.players].assists = (f[2] or ""):match("^%d+$") or "0"
         elseif f[1] == "medals" and #r.players > 0 then
             -- The player just above's medals: { { name, count } } by the
             -- medal's incident name, most earned first (a HUD from before
@@ -3991,6 +3993,9 @@ local function drawResults()
         for _, p in ipairs(r.players) do rows[#rows + 1] = { player = p } end
     end
     Post.rowPlayers = {}
+    local okA, hasAssists = pcall(function() return s.AssistsH:IsValid() end)
+    local separate = okA and hasAssists
+    if not separate then setText(s.KillsH, "K / A") end
     for i = 0, RESULT_ROWS - 1 do
         local item, row = rows[i + 1], s["Row" .. i]
         setShown(row, item ~= nil)
@@ -4009,7 +4014,8 @@ local function drawResults()
             pcall(function() s["RowButton" .. i]:SetIsEnabled(reportable and true or false) end)
             setText(s["Marker" .. i], p and (p.seat or (p.you and "YOU")) or "")
             setText(s["Score" .. i], p and p.score or (item.total and tostring(item.total) or ""))
-            setText(s["Kills" .. i], p and p.kills or "")
+            setText(s["Kills" .. i], p and (separate and p.kills or (p.kills .. " / " .. p.assists)) or "")
+            if separate then setText(s["Assists" .. i], p and p.assists or "") end
             setText(s["Deaths" .. i], p and p.deaths or "")
             -- A column a UI container from before the pages does not have.
             setText(s["Medals" .. i], p and ((p.medalCount or 0) > 0 and tostring(p.medalCount) or "-") or "")
