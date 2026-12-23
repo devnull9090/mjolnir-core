@@ -343,7 +343,7 @@ export function DocsSearch({
           </button>
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto border-b border-border px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Search in">
+        <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-border px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Search in">
           {SCOPES.map(({ id, label }) => (
             <button
               key={id}
