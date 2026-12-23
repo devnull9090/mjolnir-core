@@ -97,6 +97,7 @@ enum {
     SCAN_LG_REMOVE,
     SCAN_LG_WALK,
     SCAN_LG_WALK5,
+    SCAN_ENDPOINT_DESTROYED,
     SCAN_CHANNEL_CLOSE,
     SCAN_PROPS_REG,
     SCAN_VIEW_SET_MODE,
@@ -7633,6 +7634,7 @@ __declspec(dllexport) int mjolnir_scans_start(void *L) {
 }
 
 #include "listener_guard.h"
+#include "host_endpoint.h"
 
 __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     (void)L;
@@ -7702,6 +7704,7 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     fireteam_log("PreClientTravel (a client's Blam start): %s", hook_pre_client_travel_slots());
     fireteam_log("world listeners (one destroyed in its tracker leaves before it is called, #262): %s",
                  hook_listener_guard());
+    fireteam_log("host endpoint (another player leaving is not the host leaving): %s", hook_host_endpoint());
     fireteam_log("setup: the fireteam and session hooks took %.2f ms on the game thread", qpc_ms(started));
     return 0;
 }
@@ -8861,6 +8864,7 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_EXE2(SCAN_LG_REMOVE, "world tracker remove", LG_REMOVE, NULL, LG_REMOVE_CU5, NULL),
     SCAN_EXE(SCAN_LG_WALK, "world tracker update pass", LG_WALK, NULL),
     SCAN_EXE2(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL, LG_WALK5_CU5, NULL),
+    SCAN_EXE(SCAN_ENDPOINT_DESTROYED, "endpoint destroyed handler", HE_DESTROYED, HE_DESTROYED_MASK),
     SCAN_SIM2(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL, CHANNEL_CLOSE_CU5, NULL),
     SCAN_SIM2(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK, PROPS_REG_CU5, PROPS_REG_MASK),
     SCAN_SIM(SCAN_VIEW_SET_MODE, "view mode setter", VIEW_SET_MODE, NULL),
