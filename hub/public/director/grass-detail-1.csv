@@ -1,0 +1,18 @@
+first_frame,last_frame,frames,shot,direction,sound,sample_frame,wide_x_cm,wide_y_cm,wide_z_cm,wide_pitch_deg,wide_yaw_deg,wide_roll_deg,wide_hfov_deg,portrait_x_cm,portrait_y_cm,portrait_z_cm,portrait_pitch_deg,portrait_yaw_deg,portrait_roll_deg,portrait_hfov_deg
+0,31,32,Dew,Pull focus to one drop on the blade.,Open on canyon ambience and the greeting.,17,25337.66,51947.59,57.53,18.94,-34.44,-2.41,29.59,25337.66,51947.59,57.53,18.94,-34.44,-2.41,18.59
+32,75,44,Valley,Pull back from the two Spartans to reveal the gulch.,Keep the question going across the cut.,55,12581.09,24632.09,769.35,2.26,64.46,0,67.91,12581.09,24632.09,769.35,-0.54,65.19,0,35.91
+76,137,62,Question,Hold both helmets wide. Isolate the spotter in portrait.,Leave room for the pause before clearer.,105,12885.84,25308.97,667.75,2.46,-114.61,0,43.34,12830.88,25208.81,684.91,0.13,-127.53,0,22.12
+138,202,65,Answer,Push in as Mac answers.,Anchor the answer at the blue helmet.,175,12952.97,25195.76,691.3,1.66,-125.9,-0.7,25.58,12952.97,25195.76,691.3,-1.03,-127.09,0,20.44
+203,253,51,Crossing,Rise over Blue Base and travel to Red Base.,Carry the last words of the answer across the valley.,233,20342.57,41237.94,1399.8,-5.91,64.67,-4.75,48.03,20342.57,41237.94,1399.8,-5.91,64.67,-4.75,30.62
+254,288,35,Inspection,Find the blade beside the orange boot.,Leave a beat for the spotter.,274,25322.29,51935.43,68.71,-5.73,-6.26,0,45,25322.29,51935.43,68.71,-5.73,-6.26,0,26
+289,329,41,Reveal,Tilt up to Orange and the parked Warthog.,Let the instruction suggest the wrong target.,320,25053.43,51652.67,177.19,1.03,32.51,0,34.95,25053.43,51652.67,177.19,-1.62,34.16,0,18.95
+330,359,30,Raise,Arc toward the muzzle as both hands raise the Magnum.,Finish the instruction just before the flash.,348,12916.76,25185.16,686.62,1.68,-123.87,-1.59,38.65,12916.76,25185.16,686.62,0.52,-121.24,-1.59,22.55
+360,375,16,Flash,Cut to the muzzle and move focus toward the ejection port.,Sync the Magnum report to frame 360.,360,12778.96,25124.5,699.85,-5.19,-55.85,-2.3,58,12819.97,25162.75,710.85,-7.9,-87.27,-2.3,38
+376,392,17,Brass,Track the case as it spins free.,Let the echo decay.,382,12786.3,25047.42,702.02,-11.65,-15.02,-0.41,40,12786.3,25047.42,702.02,-11.65,-15.02,-0.41,29
+393,518,126,Flight,Orbit the moving prop. Shift focus from the bullet to Orange by frame 508.,Stretch the flight across the slow motion.,465,19807.74,40043.55,675.68,-1.84,-10.7,16.29,43.25,19805.52,40044.1,675.76,-1.86,-13.12,11.73,32.22
+519,565,47,Snip,Split the blade on frame 528 and let the tip fall.,Place the snip at 17.60 seconds.,536,25321.19,51937.28,66.53,-4.81,-7.89,0,70,25321.19,51937.28,66.53,-4.81,-7.89,0,33
+566,635,70,Reaction,Let Orange look down and then back toward Blue Base.,Let Orange call across the gulch.,605,25197.62,51734.1,178.41,4.67,37.72,0,39.01,25197.62,51734.1,178.41,4.85,39.39,0,22.56
+636,664,29,Reply,Hold on Mac for the short reply.,Leave space after the question.,650,12913,25200.5,706.5,-1.42,-118.01,0,30,12913,25200.5,706.5,-5.55,-118.01,0,22
+665,735,71,Quote,Pull back to reveal the parked Warthog.,Land the request to mow the base.,711,25040.44,51587.82,192.46,-1.23,35.46,0,39,25040.44,51587.82,192.46,-3.53,36.15,0,27.78
+736,833,98,Condition,Hold a beat and let Mac lower the pistol.,Finish the line before the card.,810,12916.16,25198.55,686.02,1.42,-119.65,0,29.49,12916.16,25198.55,686.02,-1.15,-119.65,0,21.49
+834,893,60,End card,Hold the workshop QR still for two seconds.,Start the Warthog under the card.,,,,,,,,,,,,,,,

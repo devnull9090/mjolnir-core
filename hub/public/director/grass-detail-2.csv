@@ -1,0 +1,15 @@
+first_frame,last_frame,frames,shot,direction,sound,sample_frame,wide_x_cm,wide_y_cm,wide_z_cm,wide_pitch_deg,wide_yaw_deg,wide_roll_deg,wide_hfov_deg,portrait_x_cm,portrait_y_cm,portrait_z_cm,portrait_pitch_deg,portrait_yaw_deg,portrait_roll_deg,portrait_hfov_deg
+0,89,90,Driver,Move from the tire to Orange at the wheel.,Start the engine under the question.,37,26059.24,52308.7,263.59,-2.75,1.67,-0.02,35.67,26059.24,52308.7,263.59,-4.69,1.76,-0.02,25.68
+90,174,85,Hands,Close the gap between the palms and shift them together.,Time the narrowing to hair and the shift to left.,138,12851.18,25194.43,686.71,1.43,-135.52,-0.33,36.03,12851.18,25194.43,686.71,1.43,-135.52,-0.33,18.56
+175,206,32,Spin,Cut low to the spinning rear wheel.,Raise the engine and tire slip together.,191,26046.83,52318.77,184.69,-13.12,-0.61,-2.1,59,26057.38,52327.7,140.8,4.44,-3.26,-2.1,42
+207,231,25,Exit,Follow the slide past Red Base.,Keep the engine moving through the stereo field.,219,24707.7,52104.46,248.84,-3.64,-62.72,1.12,51,24707.7,52104.46,248.84,-3.16,-62.72,1.12,41
+232,244,13,Ridge,Skip the run-up and show the lip of the ridge.,Carry the rev across the time cut.,241,20206.23,50543.23,1264.54,6.79,132.3,-4.85,44,20206.23,50543.23,1264.54,6.79,132.3,-4.85,36
+245,306,62,Orbit,Sweep under the chassis and roll through vertical.,Lower the engine pitch with the flight clock.,281,21075.36,51955.52,771.75,61.89,-55.66,146.07,98.81,21038.89,52001.25,665.01,61.79,-54.9,146.76,60.87
+307,330,24,Impact,Front wheels touch at 310 and rear wheels at 313.,Separate the suspension hits by 0.10 seconds.,311,23733.5,52611.82,312.46,-0.05,-133.46,1.72,49,23733.5,52611.82,312.46,-0.05,-133.46,1.72,43
+331,395,65,Slide,Track the skid until the Warthog stops.,Put the spotter on radio over the slide.,346,26307.78,52632.88,332.73,-3.43,-160.28,-3.77,37.08,26307.78,52632.88,332.73,-3.43,-160.28,-3.77,29.54
+396,479,84,Nod,Push through the dust to the driver.,Let the idle sit below the question.,432,25068.48,52005.04,219.64,2.88,33,0.91,38.57,25068.48,52005.04,219.64,1,33.05,0.91,25.29
+480,568,89,Complaint,Lower the Magnum and move focus up to Mac.,Bring the local helmet voice forward.,533,12916.33,25219.84,690.72,1.75,-116.01,-0.16,30.81,12916.33,25219.84,690.72,-0.9,-116.01,-0.16,23.4
+569,609,41,Lawn,Look past Orange from the passenger seat.,Pause after Mac's name.,585,25438.06,52234.22,256.9,-6.72,-139.81,-2.5,66,25438.06,52234.22,256.9,-6.79,-146.3,-2.5,45
+610,689,80,One blade,Hold on Orange and follow the downward glance.,Stress one and leave room for the cut.,642,25174.81,52057.03,274.42,-7.74,38.96,0.64,33,25174.81,52057.03,274.42,-10.27,39.02,0.64,24
+690,833,144,Release,Rack to the pinned stem. Reverse 2.54 cm by frame 795.,Use helmet radio for Mac and a small pip for the spring.,796,25312.03,51883.85,65.35,-5.62,46.04,0.4,40,25312.03,51883.85,65.35,-5.62,46.04,0.4,32
+834,893,60,End card,Hold the workshop QR still for two seconds.,Let the final effect fade.,,,,,,,,,,,,,,,
