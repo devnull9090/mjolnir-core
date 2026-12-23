@@ -111,13 +111,17 @@ jobs:
           echo "version=$version" >> $env:GITHUB_OUTPUT
           Get-Content $checksumFile
 
-      - name: Upload checksums to release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          draft: false
-          files: checksums-${{ github.ref_name }}.txt
-          body: |
+      # gh, because action-gh-release looks a release up by its tag, which never
+      # finds a draft. It made a second draft, then deleted that one along with
+      # the notes, and every release page kept the placeholder text.
+      - name: Write the release notes and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          CHECKSUMS: checksums-${{ github.ref_name }}.txt
+          # Through the environment: notes are prose, and would break a script.
+          NOTES: |
             ## ${{ steps.changelog.outputs.title }}
 
             ${{ steps.changelog.outputs.summary }}
@@ -144,6 +148,12 @@ jobs:
             ```
 
             Compare the output with the checksums above. They must match exactly.
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP/notes.md", $env:NOTES)
+          gh release upload $env:TAG $env:CHECKSUMS --clobber
+          gh release edit $env:TAG --notes-file "$env:RUNNER_TEMP/notes.md" --draft=false
 
       - name: Upload to R2 (releases.mjolnircore.com)
         shell: pwsh
