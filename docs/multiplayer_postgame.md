@@ -160,9 +160,12 @@ native `game_over`.
 6. **A joiner the host starts without** (a map it lacks, or another release
    of it; `starting`, or the host's `kick`) leaves the fireteam, and the
    game itself says only CONNECTION LOST. Since MJOLNIRLobby 0.23.0 the
-   joiner's own lobby then opens the map's download screen with why: which
-   map and game type, that this PC doesn't have it, and that DOWNLOAD gets
-   it without a restart (`Live.leaveFor`, `Live.showNotice`). A kick for
+   joiner's own lobby then opens the map's download screen. Dismiss
+   CONNECTION LOST to see the map, game type and reason for leaving.
+   The button reads DOWNLOAD for a missing map and UPDATE for a different
+   release (`Live.leaveFor`, `Live.showNotice`). In a private Slayer test
+   with mods 0.80.0, the host started Coagulation 1.8.0 and the guest
+   returned to the menu with an UPDATE offer from 1.7.0 to 1.8.0. A kick for
    another reason shows the host's reason. Leaving the fireteam loads the
    frontend again, so since MJOLNIRLobby 0.23.1 the screen waits for that
    fresh frontend (or 12 s) before its 3 s delay; before, a kick from the

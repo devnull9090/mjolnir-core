@@ -110,10 +110,11 @@ the game's respawns do for players, in order:
 
 In Free for All everyone is an enemy, so a bot comes in away from all of
 them. The first bots wait up to 5 s for the humans' first spawn. A bot
-starts each life with what a player starts with: the hub's `bots.json` gives
-every Spartan squad the assault rifle (the default multiplayer loadout),
-elites the plasma rifle and grunts and jackals the plasma pistol. Anything
-better it picks up off the ground, as a player would. (Until 2026-11 a
+starts each life with its squad's weapon. The hub's `bots.json` gives
+Spartans the assault rifle, Elites the plasma rifle and Grunts and Jackals
+the plasma pistol. STARTING EQUIPMENT controls player kits. It leaves the
+squad weapons in place so each kind of bot starts with a weapon its AI
+can use. Bots can still pick up weapons on the map. (Until 2026-11 a
 Spartan's squad carried one of a mixed list, so bots came in with snipers and
 rockets.) On Blood Gulch Team Slayer (PC 1, 2026-10-31) the red host spawned
 at the north base: the three red bots came in beside him and the five blue
