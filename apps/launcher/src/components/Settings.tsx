@@ -1,6 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Folder, Info, LifeBuoy, Play } from "lucide-react";
 import { ErrorNote } from "@mjolnir/hub-kit";
 import Sections from "./Sections";
@@ -10,11 +9,9 @@ import michroma from "@fontsource/michroma/LICENSE?raw";
 import lucide from "../../node_modules/lucide-react/LICENSE?raw";
 import GameLocation from "./GameLocation";
 import CrashReports from "./CrashReports";
+import LaunchMethod from "./LaunchMethod";
 
 interface LauncherSettings {
-  launch_method: "steam" | "steam_protected" | "gamepass" | "exe";
-  custom_exe_path: string | null;
-  install_path: string | null;
   show_ue4ss_console: boolean;
   skip_intro: boolean;
   keep_shader_cache: boolean;
@@ -45,28 +42,16 @@ interface VerifyResult {
   missing: string[];
 }
 
-const methods = [
-  { value: "steam_protected", name: "Launch via Steam", detail: "For protected play on CU5, set aside mods in Home’s play options first." },
-  { value: "gamepass", name: "Launch via Game Pass", detail: "Open the Xbox app for a Game Pass or Microsoft Store installation." },
-  { value: "exe", name: "Launch EXE directly", detail: "Play MJOLNIR lobbies and solo mods with Easy Anti-Cheat off (-noeac). Steam handles sign-in on CU5." },
-] as const;
 type Tab = "launch" | "install" | "support" | "about";
 
 export default function Settings() {
   const [tab, setTab] = useState<Tab>("launch");
   const [settings, setSettings] = useState<LauncherSettings>({
-    launch_method: "steam",
-    custom_exe_path: null,
-    install_path: null,
     show_ue4ss_console: false,
     skip_intro: true,
     keep_shader_cache: true,
   });
   const [buildInfo, setBuildInfo] = useState<BuildInfo | null>(null);
-  const launchEdited = useRef(false);
-  const viaSteam = settings.launch_method === "steam" || settings.launch_method === "steam_protected";
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Verify state
@@ -89,7 +74,6 @@ export default function Settings() {
         invoke<BuildInfo>("get_build_info"),
       ]);
       setSettings(s);
-      launchEdited.current = false;
       setBuildInfo(b);
     } catch (err) {
       setError(String(err));
@@ -100,42 +84,8 @@ export default function Settings() {
     loadData();
   }, [loadData]);
 
-  const handleSave = async () => {
-    setSaving(true);
-    setSaved(false);
-    setError(null);
-    try {
-      await invoke("save_settings", { settings });
-      launchEdited.current = false;
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleBrowse = async () => {
-    try {
-      const selected = await open({
-        multiple: false,
-        filters: [{ name: "Executable", extensions: ["exe"] }],
-      });
-      if (selected) {
-        launchEdited.current = true;
-        setSettings((prev) => ({
-          ...prev,
-          custom_exe_path: selected as string,
-        }));
-      }
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-
   // Saved on its own, straight away, so it also holds when the game is
-  // started from Steam — and so it does not save an unsaved launch-method edit.
+  // started from Steam.
   const handleConsoleToggle = async () => {
     const show = !settings.show_ue4ss_console;
     setConsoleSaving(true);
@@ -227,71 +177,17 @@ export default function Settings() {
       {consoleError && <ErrorNote>{consoleError}</ErrorNote>}
 
       <section hidden={tab !== "launch"}>
-        <div className="space-y-3" onChangeCapture={() => { launchEdited.current = true; setSaved(false); }}>
-          {methods.map((method) => {
-            const selected = method.value === "steam_protected" ? viaSteam : settings.launch_method === method.value;
-            return (
-              <label key={method.value}
-                className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-colors ${
-                  selected ? "bg-surface-card border-mjolnir-gold/50" : "bg-surface-secondary border-border-subtle hover:border-text-secondary/50"
-                }`}
-              >
-                <input type="radio" name="launch_method" value={method.value} checked={selected}
-                  disabled={saving || !buildInfo}
-                  onChange={() => setSettings((prev) => ({ ...prev, launch_method: method.value }))}
-                  className="mt-1 accent-mjolnir-gold" />
-                <div>
-                  <span className="text-sm font-medium">{method.name}</span>
-                  <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">{method.detail}</p>
-                </div>
-              </label>
-            );
-          })}
-          {/* EXE path input */}
-          {settings.launch_method === "exe" && (
-            <div className="ml-7 mt-1 flex items-center gap-2">
-              <input
-                type="text" aria-label="Custom game executable"
-                value={settings.custom_exe_path ?? ""}
-                onChange={(e) =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    custom_exe_path: e.target.value || null,
-                  }))
-                }
-                placeholder="Auto-detect HaloCampaignEvolved.exe"
-                className="flex-1 px-3 py-2 rounded-lg text-sm bg-surface-primary border border-border-subtle
-                  text-text-primary placeholder-text-secondary/50
-                  focus:outline-none focus:border-mjolnir-gold/50 focus:ring-1 focus:ring-mjolnir-gold/20
-                  transition-all duration-150"
-              />
-              <button
-                onClick={handleBrowse}
-                className="px-3 py-2 rounded-lg text-sm font-medium bg-surface-hover border border-border-subtle
-                  text-text-secondary hover:text-text-primary hover:border-mjolnir-gold/40
-                  transition-all duration-150 cursor-pointer whitespace-nowrap"
-              >
-                Browse…
-              </button>
-            </div>
-          )}
-        </div>
-        <div className="my-4 flex items-center justify-end gap-3">
-          {saved && <span role="status" className="text-xs text-accent-green">Launch settings saved</span>}
-          <button onClick={handleSave} disabled={saving || consoleSaving || !buildInfo} className="gold-button">
-            {saving ? "Saving…" : "Save launch settings"}
-          </button>
-        </div>
+        <LaunchMethod shown={tab === "launch"} onInstallation={() => setTab("install")} onChanged={() => void loadData()} />
         <div className="setting-list">
           <div className="setting-row">
             <div>Skip intro videos<small>Open the main menu directly. This setting saves immediately.</small></div>
             <button role="switch" aria-checked={settings.skip_intro} aria-label="Skip intro videos"
-              onClick={handleIntroToggle} disabled={consoleSaving || saving || !buildInfo} className="switch shrink-0" />
+              onClick={handleIntroToggle} disabled={consoleSaving || !buildInfo} className="switch shrink-0" />
           </div>
           <div className="setting-row">
             <div>Keep shaders between launches<small>Stop CU5 from rebuilding every shader each time it starts. Applies from the next start of the game, including from Steam.</small></div>
             <button role="switch" aria-checked={settings.keep_shader_cache} aria-label="Keep shaders between launches"
-              onClick={handleShaderCacheToggle} disabled={consoleSaving || saving || !buildInfo} className="switch shrink-0" />
+              onClick={handleShaderCacheToggle} disabled={consoleSaving || !buildInfo} className="switch shrink-0" />
           </div>
         </div>
       </section>
@@ -300,18 +196,7 @@ export default function Settings() {
         {/* ── Game Location ── */}
         <div className="mb-8">
           <GameLocation
-            onChanged={(status) => {
-              setSettings((prev) => ({
-                ...prev,
-                install_path: status.source === "manual" ? status.install_path : null,
-              }));
-              // A newly located CU5 install can change the default. Preserve
-              // any launch method or EXE path the player is still editing.
-              void invoke<LauncherSettings>("get_settings").then((next) => {
-                if (!launchEdited.current) setSettings(next);
-              }).catch((err) => setError(String(err)));
-              void invoke<BuildInfo>("get_build_info").then(setBuildInfo).catch(() => {});
-            }}
+            onChanged={() => void loadData()}
           />
         </div>
         {/* ── Installation Management ── */}
@@ -448,7 +333,7 @@ export default function Settings() {
               <small>Open the log beside the game next launch. A copy is always saved to <code>ue4ss/UE4SS.log</code>.</small>
             </div>
             <button role="switch" aria-checked={settings.show_ue4ss_console} aria-label="Show UE4SS console"
-              onClick={handleConsoleToggle} disabled={consoleSaving || saving || !buildInfo} className="switch shrink-0" />
+              onClick={handleConsoleToggle} disabled={consoleSaving || !buildInfo} className="switch shrink-0" />
           </div>
         </div>
         <CrashReports />
