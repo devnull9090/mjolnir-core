@@ -92,6 +92,7 @@ The lines start with `net:`, and their logic is `native/lobby/net_stats_core.h`.
 | `view: view … (type 4, channel … state 5) killed in mode 5, reason 1 (its channel closed), at sim+4dc2bc; from …` | each kill, at most 16 in 30 s | the simulation gave up on another machine and says why; the channel is the one the `close:` lines name. The machine that decides is usually the host, so the host's log has the reason. Also writes the 10 s lines at once (from MJOLNIRLobby 0.39.1) |
 | `view: view … mode 5 -> 4 (id 1), at sim+4fccaa; from …` | each mode change, at most 48 in 30 s | a view changed state: a client's view of the host climbs 1 to 5 as it joins; 5 to 4 is a drop back to joining; `5 -> 0 without a reason` is an ordinary teardown when someone leaves |
 | `sim: send connect-closed (size 12) ids … reason 9 (unreachable), from …` | each send, at most 24 in 30 s | the closing side tells the peer why |
+| `host endpoint: the game had 3, the lobby says 48: corrected as endpoint 3 went (this would have ended the match here)` | when another player leaves | a joiner's game had taken that player's endpoint for the host's, and would have gone back to the main menu (from MJOLNIRLobby 0.51.2, [why](engine_network_drops.md#a-player-leaving-drops-another-the-hosts-endpoint)) |
 | `net: Party not pumped for 1.3 s (a hitch or a load); quiet times leave it out` | a stall of 0.5 s or more | messages are timed when the game takes them from Party, so a stall is taken out of the quiet times rather than read as everyone going quiet |
 | `net: game ping: devnull9090 0 ms, venushellstrom 236 ms` | every 10 s of a match with others | each player's ping as the game measures it (`PlayerState.CompressedPing`, kept in steps of 4 ms; the host's own reads 0). It follows lag as it happens, where Party's "avg rtt" does not. From MJOLNIRLobby's Lua (`Live.logPings`) through `mjolnir_net_note`, at most one line in 5 s |
 
@@ -209,14 +210,14 @@ Admins only, not moderators. The page is the Logs tab of `/moderation`
 
 ### Storage
 
-A `log_reports` row per send (migration 0029), and the zip in R2 MODS_BUCKET
-under `logs/<id>/bundle.zip`. Nothing serves that bucket directly.
+A `log_reports` row per send (migration 0029), and the zip in R2 PRIVATE_BUCKET
+(`mjolnir-private`) under `logs/<id>/bundle.zip`. Nothing serves that bucket directly.
 
 Each new report sweeps up to 50 reports older than 90 days, rows and
 objects. As for crashes, set an R2 lifecycle rule on the `logs/` prefix
 (about 100 days) as a backstop:
 
-    wrangler r2 bucket lifecycle add mjolnir-mods logs-expiry logs/ --expire-days 100
+    wrangler r2 bucket lifecycle add mjolnir-private logs-expiry logs/ --expire-days 100
 
 ## The admins' email
 
