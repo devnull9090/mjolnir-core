@@ -1088,10 +1088,10 @@ first was still in hand. It is an override of a shipped tag, so a game update
 that changes the battle rifle needs the runtime rebuilt, as for the object
 type list.
 
-A collection of several permutations is drawn from by weight at every spawn
-(Coagulation's two `group_all_powerups`: overshield 90, camouflage 70). One
-placement here is one object, so the likeliest goes in; the staging keeps the
-rest (`collection_permutations`).
+Collections with several items draw by weight on every spawn. Each of
+Coagulation's two `group_all_powerups` spots draws overshield with weight
+90 and active camouflage with weight 70. See [Random items](#random-items)
+for the runtime requirement and conversion limits.
 
 ### Starting equipment
 
@@ -1291,6 +1291,155 @@ variant the loader ships carries CE's health packs as Megalo script
 
 The actions are Reach's (54/55 get shields/health, 64/65 modify, 66 get
 distance), at the same numbers in CU4's decoder.
+
+### Random items
+
+Halo 1 and Halo 2 place a pickup from an item collection: a list of items
+with weights, of which the engine draws one by weight every time the spot
+spawns. Most collections hold one item. Halo 1's `shield-invisibility`
+(Blood Gulch, Ice Fields: active camouflage 50, over shield 50) and
+Coagulation's powerups (overshield 90, active camouflage 70) hold two. A
+fixed placement can only be one of them, so such a pickup is a spot the game
+variant's script draws at (#469; not yet tested in game):
+
+- The Halo 2 stager uses `collection_permutations` and Halo 1 uses `permutations`
+  (`asset`, `tag_class`, `weight`). `gen_ce_level.py` places a netgame
+  equipment entry whose collection has two or more different items of weight
+  above 0 as a spot: the health pack spot's scenery, labelled `random_item`,
+  where the fixed pickup would start (lifted the same; a script-made item is
+  not a placement, so `levitate` only keeps the spot unlifted). The
+  collection is read before the placement's own item, which is only its
+  likeliest: a spot is placed even when that one item stands for nothing in
+  this game.
+- The spots that draw the same items at the same weights, with the same
+  respawn time, in the same game types are a group. A group has a number
+  (`order`, 1 to 100), and a spot's spawn order is its group's number. The
+  level lists the groups as `random_items`: `order`, `slot`, `families`,
+  `respawn_seconds` (the placement's own time, else its collection's, else
+  30, without the spread; 0 for a pickup that never comes back),
+  `collection`, `limited` (true when some game types do not play with it),
+  and each item's `type`, `section`, `object_type`, `weight` and
+  `tag_weight`.
+- A variant has 8 slots of up to 4 items, and only the groups of the game
+  type's family are written into them. So `slot` is the lowest one that no
+  group sharing a family with this one has: a CTF-only group and a
+  Slayer-only group take the same slot, since no game type plays with both,
+  and a map may have more than 8 groups. Slots are given as groups turn up
+  and never moved, so a family plays with at most 8 groups and sometimes
+  fewer (a group in two families needs a slot free in both). Sharing is safe
+  because a slot also holds its group's number: a spot of a group that is
+  not written in matches no slot and stays empty.
+- A group that does not fit (the groups its families already play with
+  leave it no slot, or the map already has 100) is not a group: its spots stay fixed
+  pickups of the collection's likeliest item in every game type they are in,
+  hidden outside those game types as any limited pickup is, and the
+  conversion says which collection, why and how many spots on stderr. No
+  game type gets both a fixed pickup and a random one at a spot.
+- A script creates an object by its index in the multiplayer object type
+  list, so an item must be in that list. `defs/level/object-types.json` is
+  the list: entries 0-17 are the game's weapons, 18-20 the flags and the
+  health pack, and 21 on the game's own powerups, grenades and ammunition,
+  which `build_ctf_flag.sh` appends in the CE runtime pack (append only: a
+  released entry keeps its index). An item is matched to an entry by the tag
+  its type places. When an item of a collection resolves to nothing here, or
+  to something outside the list, the spot stays a fixed pickup of the
+  likeliest item, and the conversion says which collection and item on
+  stderr.
+- Weights become whole numbers in the same ratio (50 and 50 are 1 and 1; 90
+  and 70 are 9 and 7). Weights that are not whole after multiplying by 1 to
+  1000 are scaled to a total of 10000 and rounded, at least 1 each.
+- The variants are every map's, and the groups are one map's. So every
+  variant a release builds carries a pool
+  (`crates/blam-megalo/src/random_items.rs`): one label, 8 slots, each
+  slot's numbers (the group's number, respawn ticks, total weight, running
+  weights, object types) 16-bit constants that are 0 as written, and
+  `<mode>.layout.json` lists the bit each sits at (`random_items.slots`) and
+  the bits they all lie between (`extent`). When a match starts
+  MJOLNIRLevelLoader writes the level's groups for the game type's family
+  into them, once (`random_items.lua`), as it adds the spawn and vehicle
+  filters. Every machine writes the same numbers from the same level file.
+  `megalo write --random-items <level file>` writes one map's groups into a
+  variant directly, for a variant made for one map and for the tests;
+  `--no-random-items` leaves the pool out.
+- The loader leaves out only a group it cannot write (a slot the pool
+  lacks or that is filled, a number that is no spawn order or another
+  group's, bad weights, a type the script cannot create) and logs it once;
+  the other groups go in. It refuses the whole variant, with the reason in
+  the log, when the layout is not that variant's: a field outside the
+  pool's extent or the file, or a pool that is not idle (every field and
+  every type bit the layout names must read 0 before anything is written).
+  Nothing is written then, and the spots stay empty.
+- Every game type has a family: Slayer, CTF (and Assault), King, Oddball,
+  Race and, from Halo 2 on, Juggernaut. A game type without one of its own
+  plays with Slayer's groups, as it takes Slayer's spawn points
+  (`VehicleSets.spawnFamily`), and that is Warfare. Warfare's script uses
+  all 12 global numbers, so its pool keeps its two working numbers on each
+  spot (object numbers 1 and 2) instead; the other variants use two global
+  numbers. Only the test variants (`empty`, `tick`, `trait-test`) have no
+  pool.
+- A variant declares the object types it uses as a bitset of fixed width
+  (64 words of 32 bits, one bit per list entry; a clear bit is a type not
+  declared), and the simulation drops the whole script of a variant that
+  declares an entry the installed list lacks. The pool as written declares
+  none: a variant declares what it did before the pool (19, and the flags'
+  18 and 20), so the shared variants run on a CE runtime pack whose list
+  ends at 20. The layout lists the bit of each type a slot may name
+  (`object_type_bits`, beside `object_types`), and the loader sets the bits
+  of the types the groups it writes can create, in the same pass; `megalo
+  write --random-items` declares the same ones. The file's length does not
+  change. The script still holds a Create Object for every type a slot may
+  name; one runs only when a slot names its type.
+- Each tick, per spot: an item it made that is gone (a powerup is used up),
+  or more than 10 feet (one world unit, by Get Distance) from the spot,
+  starts the group's countdown. When the countdown runs out, an earlier item
+  that still exists is deleted if nobody has it: Get Carrier names no
+  player, and no player's biped is within 10 feet of it (which spares a
+  weapon on a player's back, should Get Carrier not report one; that is not
+  yet checked in game). Otherwise the spot only lets go of it. So an item
+  that slid down a slope is replaced and not joined by a second, and an item
+  a player has is never taken away. Then Random Number below the total
+  weight picks the item whose share holds it, and Create Object makes it at
+  the spot. The item is an ordinary pickup: anyone may take it. A respawn
+  time past 546 s (the countdown's 16 bits at 60 ticks) is cut to that.
+- The first draw may not differ between matches. Every spot draws at the
+  first tick, and Random Number is the host's generator, whose seed may
+  repeat from launch to launch (the reason Warfare's warmup draws a number
+  every tick before its pick). A session has a `random-seed` parameter, but
+  whether it seeds the generator Random Number reads, and whether it differs
+  between matches, is not traced, and the pool has nothing of the match to
+  stir the generator with before its first draw. So a host may open every
+  match on a map with the same items; this is a known limit, not yet
+  measured in game. Each spot also draws a number every tick and throws it
+  away, so every later draw depends on how long the match has run: only the
+  opening items can repeat.
+- The pool costs every variant one of its 16 object filters, whether the map
+  has spots or not: Infinity's 14 above is 15 with it.
+- Health packs share an actor class with battle rifle ammunition (the pack's
+  tag is a clone of it), and a spot can draw that ammunition, as a level can
+  place it. The loader dresses an actor of that class as a pack only when
+  the nearest place the level makes one (a `ce_health_pack` spot) is no
+  farther than the nearest place it makes the ammunition (a placement, or a
+  spot whose group draws it), asked once as the actor appears
+  (`health_packs.lua`). A level with no such ammunition dresses every one,
+  as before.
+- Release order: only a map with `random_items` makes a variant declare
+  entries 21-32, so only such a map needs the CE runtime pack with the
+  longer list (`pakchunk990-MJOLNIRMOTL_P`). On an older runtime its game
+  types would lose their whole script, so the tools refuse to pack it for
+  one: each entry of `object-types.json` a runtime release added names that
+  release (`runtime`, targeting 1.37.0 for the new entries),
+  and `mjolnir map pack`, `add_netgame.py`, `add_objectives.py` (which keeps
+  a pack's old range unless `--runtime` names another) and
+  `pack_remastered.py` stop when the pack's runtime range admits an older
+  runtime than a group's types need, naming the group, the type and the
+  runtime (`tools/level/runtime_needs.py`). The mods release may ship before
+  or after that runtime pack. On older mods a spot is empty, where the fixed
+  pickup used to be.
+- `release_loss.py` counts a group's items as placed only when the level has
+  a spot with the group's number, and a limited pickup that became a
+  `limited` group as still limited.
+- Forge runs the sandbox engine, not these variants, so a spot is empty
+  there.
 
 ## King and Oddball
 

@@ -89,6 +89,9 @@ mjolnir="${MJOLNIR:-$repo/target/release/mjolnir}"
 # Every game type a level can offer, with the release's defaults; SCORE is
 # Slayer's. --vehicle-label-pool also writes each variant's layout.json, the
 # one MJOLNIRLevelLoader needs to add the map's vehicle filters.
+# Every variant also carries the random item pool, its slots idle: the
+# variants are every map's, so a map's own item collections stay in its level
+# file (`random_items`) and the loader writes them in when a match starts.
 write_variants() {
   "$mjolnir" megalo write --mode slayer --score "${SCORE:-25}" --vehicle-label-pool --out "$1/slayer.mglo"
   local mode

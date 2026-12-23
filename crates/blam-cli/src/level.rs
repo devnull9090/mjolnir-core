@@ -288,6 +288,12 @@ pub struct LevelFile {
     /// the bake.
     #[serde(default)]
     pub spawn_sets: Option<serde_json::Value>,
+    /// The item collections a map's random item spots draw from
+    /// (tools/level/gen_ce_level.py `random_items`): each group's number and slot,
+    /// families, respawn time and items, which the loader writes into the
+    /// game variant at match start; opaque to the bake.
+    #[serde(default)]
+    pub random_items: Option<serde_json::Value>,
     /// Halo 2's lifts, jump pads and vents (tools/level/gen_ce_level.py
     /// `h2_lifts`), which the loader's lifts.lua pushes players with;
     /// opaque to the bake. Without it Coagulation's level file (its grav
@@ -5992,6 +5998,19 @@ mod tests {
         assert_eq!(level.spawn_sets.unwrap(), document["spawn_sets"]);
         document["spawn_setss"] = serde_json::json!([]);
         assert!(serde_json::from_value::<LevelFile>(document).is_err());
+    }
+
+    #[test]
+    fn converted_random_items_are_accepted() {
+        let document = serde_json::json!({
+            "schema_version": 1, "name": "random items",
+            "canvas": { "scenario": "b30", "origin": [0, 0, 0] },
+            "random_items": [{"slot": 0, "order": 1, "label": "random_item", "families": ["slayer"], "respawn_seconds": 60, "limited": true,
+                "items": [{"type": "overshield", "section": "equipment", "object_type": 21, "weight": 1, "tag_weight": 50.0},
+                          {"type": "active_camouflage", "section": "equipment", "object_type": 22, "weight": 1, "tag_weight": 50.0}]}]
+        });
+        let level: LevelFile = serde_json::from_value(document.clone()).unwrap();
+        assert_eq!(level.random_items.unwrap(), document["random_items"]);
     }
 
     #[test]

@@ -160,8 +160,10 @@ pub struct WriteArgs {
     /// before the blue flag tag, for a CE runtime pack without
     /// `pakchunk990-MJOLNIRFLAGB_P`: the simulation drops a variant whose
     /// object types the installed list lacks, rules and all. With
-    /// `--tick-rate 30` as well (the old default) it writes the ctf.mglo
-    /// released before, but for the flag's corrected waypoint icon.
+    /// `--tick-rate 30` and `--no-random-items` as well it writes the
+    /// ctf.mglo released before, but for the flag's corrected waypoint icon
+    /// (the idle random item pool declares no object type, so it needs no
+    /// newer pack either).
     #[arg(long)]
     pub single_flag: bool,
     /// CTF: seconds a dropped flag lies before it resets.
@@ -188,6 +190,29 @@ pub struct WriteArgs {
     /// Leave health packs out.
     #[arg(long)]
     pub no_health_packs: bool,
+    /// Random item spots (blam_megalo::random_items): fill the pool's slots
+    /// from this level file's `random_items` (or a JSON list of such
+    /// groups), taking the groups whose families include this mode's. For a
+    /// variant made for one map, and for tests: the shared variants are
+    /// written without it, their slots idle, and MJOLNIRLevelLoader fills
+    /// them from the level when a match starts.
+    #[arg(long, value_name = "FILE")]
+    pub random_items: Option<PathBuf>,
+    /// How far from its spot a random item may lie and still be the spot's,
+    /// in feet (ten to a world unit); farther, the spot counts down to its
+    /// next draw.
+    #[arg(long, default_value_t = 10)]
+    pub random_item_reach_feet: i16,
+    /// How near a player's biped a random item that left its spot counts as
+    /// that player's, in feet: the spot then does not delete it when it
+    /// draws again.
+    #[arg(long, default_value_t = 10)]
+    pub random_item_held_feet: i16,
+    /// Leave the random item pool out. The idle pool declares no object
+    /// type, so this is not needed for an older CE runtime pack; only a
+    /// variant written with `--random-items` declares its groups' types.
+    #[arg(long)]
+    pub no_random_items: bool,
     /// Simulation ticks per second, by which `--reset-seconds` and
     /// `--health-respawn-seconds` become the tick counts the script counts
     /// down. The simulation runs 60 (its game options' tick rate, 0x3c;
@@ -319,6 +344,189 @@ pub const VEHICLE_SET_RANKS: u8 = 10;
 /// Spawn set labels (`spawn_set_<k>`, 0..SPAWN_SET_POOL), as
 /// tools/level/gen_ce_level.py gives a map's hidden spawn points (#360).
 pub const SPAWN_SET_POOL: u8 = 16;
+
+/// The multiplayer object type list by index (entries 0-17 the game's, the
+/// rest tools/level/build_ctf_flag.sh's).
+const OBJECT_TYPES: &str = include_str!("../../../defs/level/object-types.json");
+
+/// The object types a random item spot can create: the list's `random_item`
+/// entries.
+pub fn random_item_types() -> Result<Vec<u16>> {
+    let table: serde_json::Value =
+        serde_json::from_str(OBJECT_TYPES).context("defs/level/object-types.json")?;
+    let rows = table["object_types"]
+        .as_array()
+        .context("object-types.json: no object_types")?;
+    let mut out = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        anyhow::ensure!(
+            row["index"].as_u64() == Some(i as u64),
+            "object-types.json: entry {i} is out of order"
+        );
+        if row["random_item"].as_bool() == Some(true) {
+            out.push(i as u16);
+        }
+    }
+    Ok(out)
+}
+
+/// The lowest version a dependency range admits, as the launcher reads
+/// ranges (`semver` requirements; a bare full version is an exact pin). 0.0.0
+/// for a range with no lower bound. `>1.32.0` counts from 1.32.0: nothing
+/// between it and the next release is told apart.
+pub fn range_floor(range: &str) -> Result<semver::Version> {
+    let range = range.trim();
+    let normalized = if semver::Version::parse(range).is_ok() {
+        format!("={range}")
+    } else {
+        range.to_string()
+    };
+    let req = semver::VersionReq::parse(&normalized)
+        .with_context(|| format!("unsupported runtime range {range:?}"))?;
+    let mut floor = semver::Version::new(0, 0, 0);
+    for c in &req.comparators {
+        if matches!(c.op, semver::Op::Less | semver::Op::LessEq) {
+            continue;
+        }
+        let low = semver::Version::new(c.major, c.minor.unwrap_or(0), c.patch.unwrap_or(0));
+        floor = floor.max(low);
+    }
+    Ok(floor)
+}
+
+/// Why a level cannot go into a pack that asks for the CE runtime range
+/// `runtime`: a line for each random item group and object type whose entry
+/// of the multiplayer object type list a later runtime added (its `runtime`
+/// in defs/level/object-types.json) than the range's lowest. The loader
+/// declares those types in the game variant, and the simulation of a
+/// runtime without them drops the variant's whole script. Empty when the
+/// level can be packed. tools/level/runtime_needs.py is the same check for
+/// the tools that bake before they pack.
+pub fn random_item_runtime_problems(level: &serde_json::Value, runtime: &str) -> Result<Vec<String>> {
+    let Some(groups) = level["random_items"].as_array().filter(|g| !g.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let table: serde_json::Value =
+        serde_json::from_str(OBJECT_TYPES).context("defs/level/object-types.json")?;
+    let rows = table["object_types"]
+        .as_array()
+        .context("object-types.json: no object_types")?;
+    let floor = range_floor(runtime)?;
+    let mut out = Vec::new();
+    for group in groups {
+        let mut name = format!("random_items group {}", group["order"]);
+        if let Some(collection) = group["collection"].as_str() {
+            name += &format!(" ({collection})");
+        }
+        for item in group["items"].as_array().into_iter().flatten() {
+            let row = item["object_type"].as_u64().and_then(|i| rows.get(i as usize));
+            let Some(row) = row else {
+                out.push(format!(
+                    "{name}: object type {} is not in the multiplayer object type list (defs/level/object-types.json)",
+                    item["object_type"]
+                ));
+                continue;
+            };
+            let Some(needs) = row["runtime"].as_str() else {
+                continue;
+            };
+            let version = semver::Version::parse(needs)
+                .with_context(|| format!("object-types.json: entry {}'s runtime", row["index"]))?;
+            if version > floor {
+                out.push(format!(
+                    "{name}: {} (object type {}) needs CE runtime {needs} or later; the pack's runtime range {runtime} admits {floor}",
+                    row["name"].as_str().unwrap_or("?"),
+                    row["index"]
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The family a game type takes a map's pickups as, on a map from `game`
+/// (`halo1`, `halo2`, ...): MJOLNIRLevelLoader's `VehicleSets.spawnFamily`,
+/// which gives a game type it has no family for (Warfare) Slayer's. None for
+/// the test variants, which no release builds; every other variant carries
+/// the random item pool.
+pub fn item_family(mode: Mode, game: Option<&str>) -> Option<&'static str> {
+    Some(match mode {
+        Mode::Slayer | Mode::TeamSlayer | Mode::Warfare => "slayer",
+        Mode::Ctf | Mode::Assault => "ctf",
+        Mode::Koth | Mode::CrazyKing | Mode::TeamKoth => "king",
+        Mode::Oddball | Mode::TeamOddball | Mode::Stalker | Mode::ReverseTag => "oddball",
+        // Halo 2 on has Juggernaut placements of its own; CE's plays as Oddball.
+        Mode::Juggernaut => match game {
+            None | Some("halo1") => "oddball",
+            Some(_) => "juggernaut",
+        },
+        Mode::Race | Mode::TeamRace | Mode::Rally | Mode::TeamRally => "race",
+        Mode::Empty | Mode::Tick | Mode::TraitTest => return None,
+    })
+}
+
+/// A level's `random_items` groups that `family` plays with, as slots.
+/// `respawn_seconds` 0 is a pickup that never comes back; a time past what
+/// the script's 16-bit countdown holds is cut to it (546 s at 60 ticks).
+pub fn random_item_groups(
+    file: &std::path::Path,
+    mode: Mode,
+    tick_rate: u16,
+) -> Result<Vec<blam_megalo::random_items::Group>> {
+    use blam_megalo::random_items::{Entry, Group};
+    let text =
+        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let doc: serde_json::Value =
+        serde_json::from_str(&text).with_context(|| format!("{}: not JSON", file.display()))?;
+    let (rows, game) = match &doc {
+        serde_json::Value::Array(rows) => (rows.clone(), None),
+        level => (
+            level["random_items"].as_array().cloned().unwrap_or_default(),
+            level["game"].as_str(),
+        ),
+    };
+    let Some(family) = item_family(mode, game) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let at = || format!("{}: random_items[{i}]", file.display());
+        let families = row["families"].as_array().with_context(|| format!("{}: no families", at()))?;
+        if !families.iter().any(|f| f.as_str() == Some(family)) {
+            continue;
+        }
+        let slot = row["slot"].as_u64().with_context(|| format!("{}: no slot", at()))? as usize;
+        // The spawn order the group's spots carry.
+        let order = row["order"]
+            .as_i64()
+            .and_then(|n| i16::try_from(n).ok())
+            .with_context(|| format!("{}: no order", at()))?;
+        let seconds = row["respawn_seconds"]
+            .as_u64()
+            .with_context(|| format!("{}: no respawn_seconds", at()))?;
+        let mut items = Vec::new();
+        for item in row["items"].as_array().with_context(|| format!("{}: no items", at()))? {
+            let number = |key: &str| {
+                item[key]
+                    .as_u64()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .with_context(|| format!("{}: an item's {key} is not a whole number", at()))
+            };
+            items.push(Entry {
+                object_type: number("object_type")?,
+                weight: number("weight")?,
+            });
+        }
+        let ticks = (seconds * u64::from(tick_rate)).min(i16::MAX as u64) as i16;
+        out.push(Group {
+            slot,
+            order,
+            items,
+            respawn_ticks: (seconds > 0).then_some(ticks),
+        });
+    }
+    Ok(out)
+}
 
 pub fn run(a: MegaloArgs) -> Result<()> {
     match a.command {
@@ -503,6 +711,51 @@ pub fn run(a: MegaloArgs) -> Result<()> {
                     anyhow::bail!("{} strings; the table holds at most 127", v.strings.len());
                 }
             }
+            // The random item pool goes in last: its numbers' places in the
+            // stream, which the layout lists, depend on everything before
+            // them.
+            let mut random_layout = None;
+            if w.random_items.is_some() && w.no_random_items {
+                anyhow::bail!("--random-items with --no-random-items");
+            }
+            if !w.no_random_items && item_family(w.mode, None).is_some() {
+                use blam_megalo::random_items as ri;
+                let pool = ri::RandomItems {
+                    object_types: random_item_types()?,
+                    reach_feet: w.random_item_reach_feet,
+                    held_feet: w.random_item_held_feet,
+                    groups: match &w.random_items {
+                        Some(file) => random_item_groups(file, w.mode, w.tick_rate)?,
+                        None => Vec::new(),
+                    },
+                };
+                let slots = ri::layout(&v, &pool).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let type_bits = ri::type_bits(&v, &pool).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let (first_bit, end_bit) = ri::extent(&slots);
+                random_layout = Some(serde_json::json!({
+                    "label": ri::SPOT_LABEL,
+                    "tick_rate": w.tick_rate,
+                    "bits": ri::FIELD_BITS,
+                    "never": ri::NEVER,
+                    "items": ri::ITEMS,
+                    "max_order": ri::MAX_ORDER,
+                    // The bits the slots' fields lie in, first to past the
+                    // last: the loader writes a field nowhere else.
+                    "extent": [first_bit, end_bit],
+                    // The types a slot may name, and the bit of the stream
+                    // that declares each (set for the types a map's groups use).
+                    "object_types": pool.object_types,
+                    "object_type_bits": type_bits,
+                    "slots": slots.iter().map(|s| serde_json::json!({
+                        "order": s.order,
+                        "respawn": s.respawn,
+                        "total": s.total,
+                        "thresholds": s.thresholds,
+                        "types": s.types,
+                    })).collect::<Vec<_>>(),
+                }));
+                v = v.with_random_items(&pool).map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
             if v.filters.len() > MAX_FILTERS {
                 anyhow::bail!(
                     "{} object filters; the simulation holds at most {MAX_FILTERS}",
@@ -511,12 +764,17 @@ pub fn run(a: MegaloArgs) -> Result<()> {
             }
             let (bytes, filters_at) = v.write_layout().map_err(|e| anyhow::anyhow!("{e}"))?;
             if w.vehicle_label_pool {
-                let layout = serde_json::json!({
+                let mut layout = serde_json::json!({
                     "filters_at": filters_at,
                     "max_filters": MAX_FILTERS,
                     "filters": v.filters.iter().map(|f| serde_json::json!({"label": f.label, "team": f.team})).collect::<Vec<_>>(),
                     "labels": pool,
                 });
+                // Where MJOLNIRLevelLoader writes a map's random item groups
+                // (random_items.lua).
+                if let Some(r) = random_layout {
+                    layout["random_items"] = r;
+                }
                 let path = w.out.with_extension("layout.json");
                 std::fs::write(&path, serde_json::to_string_pretty(&layout)?)
                     .with_context(|| format!("writing {}", path.display()))?;
@@ -616,4 +874,180 @@ fn dump(file: &std::path::Path) -> Result<String> {
         Err(e) => format!("round trip: FAILS: {e}"),
     });
     blam_megalo::dump::dump(&tree, &notes).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        write: WriteArgs,
+    }
+
+    fn write(args: &[&str], out: &std::path::Path) {
+        let mut argv = vec!["megalo-write"];
+        argv.extend_from_slice(args);
+        argv.extend(["--out", out.to_str().unwrap()]);
+        run(MegaloArgs {
+            command: MegaloCommand::Write(Cli::parse_from(argv).write),
+        })
+        .unwrap();
+    }
+
+    /// tools/tests/fixtures/random_items, which the loader's Lua test
+    /// (tools/tests/test_random_items.lua) writes a level's groups into, are
+    /// what this writer makes now. After a change to the script, write them
+    /// again: `MJOLNIR_UPDATE_FIXTURES=1 cargo test -p blam-cli fixtures`.
+    #[test]
+    fn the_random_item_fixtures_are_what_the_writer_makes() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/tests/fixtures/random_items");
+        let dir = std::env::temp_dir().join(format!("mjolnir-random-items-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let level = fixtures.join("level.json");
+        let level = level.to_str().unwrap();
+        let update = std::env::var_os("MJOLNIR_UPDATE_FIXTURES").is_some();
+        let mut stale = Vec::new();
+        for mode in ["slayer", "ctf", "warfare"] {
+            write(&["--mode", mode, "--vehicle-label-pool"], &dir.join(format!("{mode}.mglo")));
+            write(
+                &["--mode", mode, "--vehicle-label-pool", "--random-items", level],
+                &dir.join(format!("{mode}_filled.mglo")),
+            );
+            for name in [
+                format!("{mode}.mglo"),
+                format!("{mode}.layout.json"),
+                format!("{mode}_filled.mglo"),
+            ] {
+                let made = std::fs::read(dir.join(&name)).unwrap();
+                // A checkout may change a text file's line ends.
+                let same = |kept: &Vec<u8>| match name.ends_with(".json") {
+                    true => {
+                        serde_json::from_slice::<serde_json::Value>(kept).ok()
+                            == serde_json::from_slice(&made).ok()
+                    }
+                    false => *kept == made,
+                };
+                if std::fs::read(fixtures.join(&name)).ok().is_some_and(|k| same(&k)) {
+                    continue;
+                }
+                if update {
+                    std::fs::write(fixtures.join(&name), &made).unwrap();
+                } else {
+                    stale.push(name);
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            stale.is_empty(),
+            "{stale:?} under tools/tests/fixtures/random_items differ from what `megalo write` makes; \
+             write them again with MJOLNIR_UPDATE_FIXTURES=1"
+        );
+    }
+
+    /// Every variant a release builds takes a map's pickups as the family
+    /// the loader gives its game type (vehicle_sets.lua's MODE_FAMILY, with
+    /// Slayer's for a game type it does not list), and so carries the pool.
+    #[test]
+    fn every_built_variant_has_the_loaders_family() {
+        let lua = include_str!("../../../mods/MJOLNIRLevelLoader/Scripts/vehicle_sets.lua");
+        let table = lua.split("local MODE_FAMILY = {").nth(1).unwrap();
+        let table = table.split('}').next().unwrap();
+        let loader: std::collections::HashMap<&str, &str> = table
+            .split(',')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(loader["team_koth"], "king");
+        for &mode in Mode::value_variants() {
+            let name = mode.to_possible_value().unwrap().get_name().replace('-', "_");
+            let family = item_family(mode, Some("halo1"));
+            if matches!(mode, Mode::Empty | Mode::Tick | Mode::TraitTest) {
+                assert_eq!(family, None, "{name}");
+                continue;
+            }
+            let wanted = loader.get(name.as_str()).copied().unwrap_or("slayer");
+            assert_eq!(family, Some(wanted), "{name}");
+        }
+        assert_eq!(item_family(Mode::Juggernaut, Some("halo2")), Some("juggernaut"));
+    }
+
+    #[test]
+    fn a_range_starts_at_its_lowest_version() {
+        let floor = |range| range_floor(range).unwrap().to_string();
+        assert_eq!(floor("^1.8.0"), "1.8.0");
+        assert_eq!(floor("1.33.0"), "1.33.0");
+        assert_eq!(floor(">=1.33.0, <2.0.0"), "1.33.0");
+        assert_eq!(floor("~1.32"), "1.32.0");
+        assert_eq!(floor(">1.32.4"), "1.32.4");
+        assert_eq!(floor("<2.0.0"), "0.0.0");
+        assert_eq!(floor("*"), "0.0.0");
+        assert_eq!(floor("1.*"), "1.0.0");
+        assert!(range_floor("the latest").is_err());
+    }
+
+    #[test]
+    fn a_level_is_not_packed_for_a_runtime_older_than_its_random_items() {
+        let table: serde_json::Value = serde_json::from_str(OBJECT_TYPES).unwrap();
+        let rows = table["object_types"].as_array().unwrap();
+        // The entries a runtime release added say which, and the ones every
+        // released runtime has (the game's, the flags, the health pack) do not.
+        let first_new = rows.iter().position(|r| r["runtime"].is_string()).unwrap();
+        assert!(rows[first_new..].iter().all(|r| r["runtime"].is_string()));
+        let needs = rows[first_new]["runtime"].as_str().unwrap();
+        let needs = semver::Version::parse(needs).unwrap();
+        let older = format!("^{}.{}.0", needs.major, needs.minor - 1);
+        let level = |a: usize, b: usize| {
+            serde_json::json!({"random_items": [
+                {"slot": 0, "order": 1, "collection": "item collections/old", "items": [{"object_type": 4}, {"object_type": 6}]},
+                {"slot": 1, "order": 2, "collection": "item collections/new", "items": [{"object_type": a}, {"object_type": b}]},
+            ]})
+        };
+        // Weapons the game's list has always had: any runtime.
+        assert_eq!(random_item_runtime_problems(&level(3, 5), "^1.0.0").unwrap(), Vec::<String>::new());
+        assert!(random_item_runtime_problems(&serde_json::json!({}), "^1.0.0").unwrap().is_empty());
+        // An added entry: refused for a range that admits an older runtime,
+        // naming the group, the type and the runtime.
+        let problems = random_item_runtime_problems(&level(first_new, 4), &older).unwrap();
+        assert_eq!(problems.len(), 1);
+        for part in [
+            "random_items group 2 (item collections/new)".to_string(),
+            format!("{} (object type {first_new})", rows[first_new]["name"].as_str().unwrap()),
+            format!("needs CE runtime {needs} or later"),
+            format!("range {older} admits {}.{}.0", needs.major, needs.minor - 1),
+        ] {
+            assert!(problems[0].contains(&part), "{} lacks {part}", problems[0]);
+        }
+        assert!(random_item_runtime_problems(&level(first_new, rows.len() - 1), "^1.0.0").unwrap().len() == 2);
+        // And packed for one that starts at it.
+        for range in [format!("^{needs}"), format!(">={needs}"), needs.to_string()] {
+            assert!(random_item_runtime_problems(&level(first_new, rows.len() - 1), &range).unwrap().is_empty());
+        }
+        // An entry the list does not have at all.
+        let problems = random_item_runtime_problems(&level(rows.len(), 4), &format!("^{needs}")).unwrap();
+        assert!(problems[0].contains("is not in the multiplayer object type list"));
+    }
+
+    #[test]
+    fn a_levels_groups_for_a_family() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/tests/fixtures/random_items/level.json");
+        let slots = |mode| -> Vec<(usize, i16)> {
+            random_item_groups(&fixtures, mode, 60)
+                .unwrap()
+                .iter()
+                .map(|g| (g.slot, g.order))
+                .collect()
+        };
+        // Slayer's and CTF's own groups share slot 1; a spot's spawn order
+        // tells them apart.
+        assert_eq!(slots(Mode::Slayer), vec![(0, 1), (1, 3), (7, 4)]);
+        assert_eq!(slots(Mode::Warfare), slots(Mode::Slayer));
+        assert_eq!(slots(Mode::Ctf), vec![(0, 1), (1, 2)]);
+        assert_eq!(slots(Mode::Empty), vec![]);
+    }
 }

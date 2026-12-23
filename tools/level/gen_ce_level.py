@@ -1476,6 +1476,140 @@ HEALTH_SPOT_LABEL = "ce_health_pack"
 HEALTH_PACK_MESH = {"mesh": "/Game/MJOLNIR/CE/Powerups/SM_CE_HealthPack.SM_CE_HealthPack",
                     "pos": [0.0, 0.0, 12.2], "scale": 0.6096}
 
+# Random items (#469). Halo 1 and Halo 2 place a pickup from an item
+# collection and draw one of its items by weight each time the spot spawns
+# (Blood Gulch's shield-invisibility: active camouflage 50, over shield 50).
+# A collection of several items is placed as a spot, the health pack spot's
+# scenery under this label, and the variants' script makes the draw
+# (blam_megalo::random_items). The spots that draw from the same items, with
+# the same respawn time, in the same game types are a group; a spot's spawn
+# order is its group's number (`order`, 1 on), and the level lists the groups
+# (`random_items`), which MJOLNIRLevelLoader writes into the variant when a
+# match starts. A variant has 8 slots, and only the groups of the game type's
+# family are written, so a group takes the lowest slot no group sharing a
+# family with it has: groups no family shares take the same slot.
+RANDOM_ITEM_LABEL = "random_item"
+RANDOM_ITEM_ORDER = "multiplayer data.spawn order"
+RANDOM_ITEM_SLOTS = 8        # blam_megalo::random_items::SLOTS
+RANDOM_ITEM_MAX = 4          # blam_megalo::random_items::ITEMS
+RANDOM_ITEM_MAX_ORDER = 100  # blam_megalo::random_items::MAX_ORDER
+RANDOM_WEIGHT_TOTAL = 10000
+# The multiplayer object type list by index: a script creates an object by
+# its entry, so only what the list holds can be drawn.
+OBJECT_TYPES = os.path.join(ROOT, "defs", "level", "object-types.json")
+
+
+def random_item_types(path=OBJECT_TYPES):
+    """The object types a random item spot can draw, as {(tag group, tag
+    path in lower case): index in the multiplayer object type list}."""
+    with open(path, encoding="utf-8") as f:
+        rows = json.load(f)["object_types"]
+    out = {}
+    for i, row in enumerate(rows):
+        if row["index"] != i:
+            raise SystemExit(f"{path}: entry {i} is out of order")
+        if row.get("random_item"):
+            group, tag = row["object"].split(":", 1)
+            out[(group, tag.lower())] = i
+    return out
+
+
+def whole_weights(weights):
+    """Item collection weights (floats, each above 0) as the whole numbers
+    the script draws with. Weights that are whole after multiplying by 1 to
+    1000 keep their ratio exactly, reduced to lowest terms: 50 and 50 are 1
+    and 1, 90 and 70 are 9 and 7, 0.5 and 0.25 are 2 and 1. Anything else is
+    scaled to a total of 10000 and rounded, at least 1 each, so a share is
+    off by at most one part in 10000 of the draw."""
+    for scale in range(1, 1001):
+        scaled = [w * scale for w in weights]
+        whole = [round(s) for s in scaled]
+        if all(n >= 1 and abs(s - n) <= 1e-6 * n for s, n in zip(scaled, whole)):
+            if sum(whole) > RANDOM_WEIGHT_TOTAL:
+                break
+            common = 0
+            for n in whole:
+                common = math.gcd(common, n)
+            return [n // common for n in whole]
+    total = sum(weights)
+    return [max(1, round(w * RANDOM_WEIGHT_TOTAL / total)) for w in weights]
+
+
+def random_items(entry, lookup):
+    """What a netgame equipment placement draws from: `(items, None)`, each
+    item {type, section, object_type, weight, tag_weight} in the collection's
+    order, or `(None, why)` when it has to stay one fixed pickup. `(None,
+    None)` is a collection that is one item anyway.
+
+    `lookup(asset, tag_class)` resolves a permutation to `({type, section,
+    object_type}, None)` or `(None, why)`. A weight of 0 or less is never
+    drawn and is left out; an item listed twice counts once with both
+    weights."""
+    # Halo 2 and Halo 1 stage the same rows under different keys.
+    perms = entry.get("collection_permutations") or entry.get("permutations") or []
+    perms = [p for p in perms if isinstance(p, dict) and (p.get("weight") or 0) > 0]
+    if len(perms) < 2:
+        return None, None
+    items = []
+    for p in perms:
+        found, why = lookup(p.get("asset", ""), p.get("tag_class"))
+        if found is None:
+            return None, f"{p.get('asset')}: {why}"
+        same = next((i for i in items if i["object_type"] == found["object_type"]), None)
+        if same:
+            same["tag_weight"] += float(p["weight"])
+        else:
+            items.append(dict(found, tag_weight=float(p["weight"])))
+    if len(items) < 2:
+        return None, None
+    if len(items) > RANDOM_ITEM_MAX:
+        return None, f"{len(items)} different items; a random item spot draws from at most {RANDOM_ITEM_MAX}"
+    for item, weight in zip(items, whole_weights([i["tag_weight"] for i in items])):
+        item["weight"] = weight
+    return items, None
+
+
+def random_item_group(groups, items, seconds, families, collection=None, limited=False):
+    """The group that draws `items` every `seconds` (0: once, never again) in
+    `families`, added to `groups` (the level's `random_items`) if it is new:
+    its `order` is the spawn order its spots carry, its `slot` the variant's
+    slot it is written into. `limited` marks a group some game types do not
+    play with, as a fixed pickup's label would.
+
+    `(None, why)` when it cannot be added: the groups its families already
+    play with leave it no slot (one family has all of them, or several
+    families' groups between them do), or the map has more groups than a
+    spawn order can number. Its spots then stay fixed pickups
+    in every game type it is in, so none of them has both."""
+    families = sorted(families)
+    drawn = [(i["object_type"], i["weight"]) for i in items]
+    for group in groups:
+        if (group["families"] == families and group["respawn_seconds"] == seconds
+                and [(i["object_type"], i["weight"]) for i in group["items"]] == drawn):
+            return group, None
+    taken = {g["slot"] for g in groups if set(g["families"]) & set(families)}
+    slot = next((k for k in range(RANDOM_ITEM_SLOTS) if k not in taken), None)
+    if slot is None:
+        full = sorted(f for f in families
+                      if sum(1 for g in groups if f in g["families"]) >= RANDOM_ITEM_SLOTS)
+        if full:
+            return None, (f"{', '.join(full)} already play{'s' if len(full) == 1 else ''} with {RANDOM_ITEM_SLOTS} "
+                          "random item groups, as many as the variants have slots")
+        # No family has all eight, but the groups of its families between
+        # them do: slots are given as groups turn up and never moved.
+        return None, (f"the groups {', '.join(families)} already play with have every one of the variants' "
+                      f"{RANDOM_ITEM_SLOTS} slots between them")
+    if len(groups) >= RANDOM_ITEM_MAX_ORDER:
+        return None, f"the map already has {RANDOM_ITEM_MAX_ORDER} random item groups, as many as a spawn order numbers"
+    group = {"slot": slot, "order": len(groups) + 1, "label": RANDOM_ITEM_LABEL, "families": families,
+             "respawn_seconds": seconds, "items": [dict(i) for i in items]}
+    if limited:
+        group["limited"] = True
+    if collection:
+        group["collection"] = collection
+    groups.append(group)
+    return group, None
+
 
 # Lens flares: the glow of a light a placed object carries (Danger Canyon's
 # and Blood Gulch's base beacons). Each flare is a sphere at the light's
@@ -4891,6 +5025,33 @@ def main():
         })
 
     vehicles, weapons, equipment, health_spots = [], [], [], []
+    random_spots, random_groups, random_kept = [], [], collections.Counter()
+    object_types = random_item_types()
+
+    def random_lookup(perm_asset, tag_class):
+        """An item collection permutation as a random item: its type here
+        and its entry in the multiplayer object type list, or None and why."""
+        perm_asset = norm(perm_asset)
+        spec = equipment_meta.get(perm_asset)
+        if perm_asset == HEALTH_PACK or (spec and spec.get("powerup_type_name") == "health"):
+            return None, "a health pack is placed as a health pack spot"
+        if perm_asset in tag_map["weapons"]:
+            section = "weapons"
+        elif perm_asset in tag_map["equipment"]:
+            section = "equipment"
+        elif tag_class == "weap" or perm_asset in weapons_meta:
+            section = "weapons"
+        else:
+            section = "equipment"
+        kind, custom_tag = resolve_entry(section, perm_asset, allow_infer=tag_class in ("weap", "eqip"))
+        if not kind:
+            return None, "nothing in this game stands in for it"
+        tag = custom_tag or palette[section].get(kind)
+        index = object_types.get(("weap" if section == "weapons" else "eqip", str(tag or "").lower()))
+        if index is None:
+            return None, f"{kind} is not in the multiplayer object type list (defs/level/object-types.json)"
+        return {"type": kind, "section": section, "object_type": index}, None
+
     vehicle_sets = []
     hidden_items = 0
     ground = collision_triangles(a.staging)
@@ -4989,7 +5150,27 @@ def main():
                     or e["kind"] in ("weapon", "equipment")
                 ),
             )
-            if not kind:
+            # A collection of several items: a spot the variant's script
+            # draws at, where the fixed pickup would start. Looked at before
+            # the placement's own item, which is only the likeliest of them
+            # and need not resolve for the rest to. The group keeps the
+            # respawn time itself, without the spread a fixed placement's
+            # takes (the draws already differ), and 0 for a pickup that never
+            # comes back.
+            group = None
+            if e["kind"] == "netgame_equipment":
+                drawn, why = random_items(e, random_lookup)
+                if drawn:
+                    never = spawn_time(e, 0) == "0"
+                    group, why = random_item_group(random_groups, drawn,
+                                                   0 if never else spawn_seconds(e) or DEFAULT_RESPAWN,
+                                                   families, e.get("item_collection"),
+                                                   limited=families != all_families(halo2))
+                if why:
+                    kept = ("place the collection's likeliest item only" if kind
+                            else "place nothing: its likeliest item stands for nothing in this game either")
+                    random_kept[(f"{e.get('item_collection') or asset}: {why}", kept)] += 1
+            if not kind and not group:
                 continue
             lift = 0.0 if e.get("levitate") else ITEM_LIFT
             if lift and ground and e.get("model"):
@@ -4999,8 +5180,21 @@ def main():
                 rise = round(ground_rise(ground, e["pos"], reaches[model]), 3)
                 if rise > 0:
                     lift += rise
-                    raised.append((rise, kind, e["pos"]))
+                    raised.append((rise, kind or RANDOM_ITEM_LABEL, e["pos"]))
             pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
+            if group:
+                # A script-made item is not a placement, so `levitate`
+                # reaches it only as the unlifted position.
+                random_spots.append({
+                    "tag": HEALTH_SPOT_SCENERY,
+                    "group": "scenery",
+                    "pos": to_ue(pos),
+                    "rot": [0, yaw_ue(e.get("rot", [0, 0, 0])), 0],
+                    "set": {"multiplayer data.owner team": MARKER_TEAM,
+                            "multiplayer data.megalo label": RANDOM_ITEM_LABEL,
+                            RANDOM_ITEM_ORDER: str(group["order"])},
+                })
+                continue
             item = {"type": kind, "pos": to_ue(pos), "yaw": yaw_ue(e.get("rot", [0, 0, 0]))}
             if custom_tag:
                 item["tag"] = custom_tag
@@ -5024,6 +5218,8 @@ def main():
     if len(object_sets) > SPAWN_SET_POOL:
         raise SystemExit(f"{len(object_sets)} spawn and pickup sets; the variants carry {SPAWN_SET_POOL} labels for them")
     spawn_sets = [{"label": label, "families": sorted(families)} for families, label in object_sets.items()]
+    for (what, kept), n in sorted(random_kept.items()):
+        print(f"random pickup {what}; {n} spot(s) {kept}", file=sys.stderr)
 
     # What a player spawns holding (the scenario's starting equipment). CE's
     # staging keeps it beside the placements, written from the map by
@@ -5353,7 +5549,7 @@ def main():
             "weapons": weapons,
             "equipment": equipment,
             "objects": ([] if a.no_spawn_points else spawns) + teleporters + flag_stands + health_spots
-                       + objectives + sim_machines,
+                       + random_spots + objectives + sim_machines,
             "world_bounds": [world_bounds],
             # A CE multiplayer map is a multiplayer scenario. The type does not
             # gate a launch (a multiplayer-typed map still starts under the
@@ -5429,6 +5625,10 @@ def main():
         level["health_pack"] = dict(HEALTH_PACK_MESH, materials=[ce_model_material("healthpack.png")])
     if vehicle_sets:
         level["vehicle_sets"] = vehicle_sets
+    if random_groups:
+        # What each slot's spots draw from, for the loader to write into the
+        # variant in the game types the group is in.
+        level["random_items"] = random_groups
     if spawn_sets:
         # The labels of the hidden spawn points and pickups, and the
         # families each set serves; the loader adds a filter for each label
@@ -5581,7 +5781,8 @@ def main():
         f"{len(spawn_sets)} spawn and pickup sets), {len(vehicles)} vehicles, {len(weapons)} weapons, "
         f"{len(equipment)} equipment ({hidden_items} pickups in some game types only), "
         f"{len(teleporters)} teleporter ends, {len(flag_stands)} flag stands, "
-        f"{len(markers)} markers, {len(decor)} decor ({len(flares)} lens flares), {len(health_spots)} health packs"
+        f"{len(markers)} markers, {len(decor)} decor ({len(flares)} lens flares), {len(health_spots)} health packs, "
+        f"{len(random_spots)} random item spots in {len(random_groups)} group(s)"
     )
     for kit in kits:
         print(f"  starting equipment for {', '.join(kit['families'])}: {' + '.join(kit['weapons']) or 'no weapon'}, "

@@ -17,7 +17,8 @@ drop the map's squads. Then only these may differ from the old pack:
 - `map/bots.json`, if the bake moved a squad, which is reported.
 
 The script stops otherwise. The runtime range stays the pack's own unless
---runtime names another. Set MJOLNIR and EXTRACT_FILE if the tools are not in
+--runtime names another; a level whose random item groups need a later
+runtime than the range admits is refused (runtime_needs.py). Set MJOLNIR and EXTRACT_FILE if the tools are not in
 this tree's target folder.
 
 Work goes to <work>/<CODE>/; packs to <out>/<slug>-<version>.mjolnir.
@@ -35,6 +36,7 @@ import zipfile
 
 import ce_objectives
 import ce_place_vehicles
+import runtime_needs
 from add_bots import BAKE_KEYS, BOTS, CLI, EXTRACT, MACHINE, REPO, bump, container_dir, flux_members, packages, run, sha
 from ce_place_vehicles import ce_scenario
 
@@ -173,6 +175,9 @@ def repack(p, level, a, bots):
     the bots' starts. Returns the new archive (None with --bake-only)."""
     z, manifest, m, code = p.z, p.manifest, p.manifest["map"], p.code
     slug, version, runtime, w, unpacked, names = p.slug, p.version, p.runtime, p.w, p.unpacked, p.names
+    # The pack's own runtime range, kept unless --runtime names another, may
+    # be older than the object types the level's random item groups name.
+    runtime_needs.check(level, runtime, p.code)
     water, foliage = p.water, p.foliage
 
     # The bake input. Keys only the loader reads stay out, koth_hills and
@@ -304,6 +309,9 @@ def release(p, level, a, container, bots_file, bots_may_change=True, added=froze
     with --bake-only)."""
     z, manifest, m, code = p.z, p.manifest, p.manifest["map"], p.code
     slug, version, runtime, w, unpacked, names = p.slug, p.version, p.runtime, p.w, p.unpacked, p.names
+    # The pack's own runtime range, kept unless --runtime names another, may
+    # be older than the object types the level's random item groups name.
+    runtime_needs.check(level, runtime, p.code)
     water, foliage = p.water, p.foliage
     has_bots = "map/bots.json" in names
     content = os.path.join(unpacked, "content")

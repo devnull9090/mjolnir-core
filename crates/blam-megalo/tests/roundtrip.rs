@@ -86,6 +86,172 @@ fn mjolnir_variants_round_trip() {
     }
 }
 
+/// Every game type has the variables, filters and room left for health packs
+/// and the random item pool together, as `megalo write` adds them.
+#[test]
+fn every_mode_carries_health_packs_and_the_random_item_pool() {
+    use blam_megalo::random_items::{Entry, Group, RandomItems, ITEMS, SLOTS};
+    let ctf = blam_megalo::ctf::Ctf {
+        flag_type: 18,
+        blue_flag_type: Some(20),
+        score_to_win: 3,
+        reset_ticks: 1800,
+        assault: None,
+        debug: false,
+    };
+    let health = blam_megalo::powerups::HealthPacks {
+        object_type: 19,
+        respawn_ticks: 1800,
+        reach_feet: 8,
+    };
+    // Every slot full, of every type the runtime's list gives the pool.
+    let pool = RandomItems {
+        object_types: (0..18).chain(21..33).collect(),
+        reach_feet: 10,
+        held_feet: 10,
+        groups: (0..SLOTS)
+            .map(|slot| Group {
+                slot,
+                order: slot as i16 + 1,
+                items: (0..ITEMS as u16)
+                    .map(|i| Entry {
+                        object_type: 21 + i,
+                        weight: 1 + i,
+                    })
+                    .collect(),
+                respawn_ticks: Some(3600),
+            })
+            .collect(),
+    };
+    let modes = [
+        ("slayer", Variant::slayer(25)),
+        ("team_slayer", Variant::team_slayer(50)),
+        ("ctf", Variant::ctf(ctf)),
+        (
+            "assault",
+            Variant::ctf(blam_megalo::ctf::Ctf {
+                assault: Some(18000),
+                ..ctf
+            }),
+        ),
+        ("oddball", Variant::oddball(120, 18, 60, 1800)),
+        ("team_oddball", Variant::team_oddball(120, 18, 60, 1800)),
+        ("juggernaut", Variant::juggernaut(15)),
+        ("stalker", Variant::stalker(10)),
+        ("reverse_tag", Variant::reverse_tag(120, 60)),
+        ("koth", Variant::koth(120, 60)),
+        ("crazy_king", Variant::crazy_king(120, 60, 3600)),
+        ("team_koth", Variant::team_koth(120, 60, 3600)),
+        ("race", Variant::race(3)),
+        ("team_race", Variant::team_race(6)),
+        ("rally", Variant::rally(15)),
+        ("team_rally", Variant::team_rally(15)),
+    ];
+    let modes = modes.map(|(name, v)| {
+        let v = v
+            .with_time_limit()
+            .with_health_packs(health)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        (name, v)
+    });
+    // Warfare is written without the round's time limit and health packs
+    // (`mjolnir megalo write --mode warfare`), and takes the pool too.
+    let warfare = Variant::warfare(blam_megalo::warfare::Warfare {
+        score_to_win: 500,
+        tick_rate: 60,
+        minimum_players: 2,
+        warmup_seconds: 20,
+        insertion_seconds: 30,
+        capture_seconds: 10,
+        covenant_capture_seconds: 20,
+        allow_mounted_capture: true,
+        match_minutes: 20,
+        covenant_hold_seconds: 60,
+    })
+    .unwrap();
+    for (name, v) in modes.into_iter().chain([("warfare", warfare)]) {
+        let v = v
+            .with_random_items(&pool)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let bytes = v.write().unwrap_or_else(|e| panic!("{name}: {e}"));
+        Variant::validate(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut read_back = v.clone();
+        read_back.object_types.sort_unstable();
+        assert_eq!(Variant::read(&bytes).unwrap(), read_back, "{name}");
+        // The groups' types and the mode's own, no other of the pool's.
+        let pool_only: Vec<u16> = v.object_types.iter().copied().filter(|t| *t > 20).collect();
+        assert_eq!(pool_only, vec![21, 22, 23, 24], "{name}");
+        check_mglo(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // One filter for the pool, and room for a map's spawn and vehicle sets.
+        assert!(v.filters.len() <= 8, "{name}: {} filters", v.filters.len());
+    }
+}
+
+/// A variant whose pool is idle declares the object types it declared before
+/// the pool existed (the flags' 18 and 20 and the health pack's 19, as the
+/// mode and health pack scripts, unchanged since a56c7fc9, declare them), so
+/// it loads on a runtime whose object type list ends at entry 20.
+#[test]
+fn an_idle_pool_declares_no_object_type() {
+    use blam_megalo::random_items::RandomItems;
+    let ctf = blam_megalo::ctf::Ctf {
+        flag_type: 18,
+        blue_flag_type: Some(20),
+        score_to_win: 3,
+        reset_ticks: 1800,
+        assault: None,
+        debug: false,
+    };
+    let health = blam_megalo::powerups::HealthPacks {
+        object_type: 19,
+        respawn_ticks: 1800,
+        reach_feet: 8,
+    };
+    let pool = RandomItems {
+        object_types: (0..12).chain(13..17).chain(21..33).collect(),
+        reach_feet: 10,
+        held_feet: 10,
+        groups: Vec::new(),
+    };
+    let modes: [(&str, Variant, &[u16]); 16] = [
+        ("slayer", Variant::slayer(25), &[19]),
+        ("team_slayer", Variant::team_slayer(50), &[19]),
+        ("ctf", Variant::ctf(ctf), &[18, 19, 20]),
+        (
+            "assault",
+            Variant::ctf(blam_megalo::ctf::Ctf {
+                assault: Some(18000),
+                ..ctf
+            }),
+            &[18, 19, 20],
+        ),
+        ("oddball", Variant::oddball(120, 18, 60, 1800), &[18, 19]),
+        (
+            "team_oddball",
+            Variant::team_oddball(120, 18, 60, 1800),
+            &[18, 19],
+        ),
+        ("juggernaut", Variant::juggernaut(15), &[19]),
+        ("stalker", Variant::stalker(10), &[19]),
+        ("reverse_tag", Variant::reverse_tag(120, 60), &[19]),
+        ("koth", Variant::koth(120, 60), &[19]),
+        ("crazy_king", Variant::crazy_king(120, 60, 3600), &[19]),
+        ("team_koth", Variant::team_koth(120, 60, 3600), &[19]),
+        ("race", Variant::race(3), &[19]),
+        ("team_race", Variant::team_race(6), &[19]),
+        ("rally", Variant::rally(15), &[19]),
+        ("team_rally", Variant::team_rally(15), &[19]),
+    ];
+    for (name, v, recorded) in modes {
+        let before = v.with_time_limit().with_health_packs(health).unwrap();
+        let after = before.clone().with_random_items(&pool).unwrap();
+        assert_eq!(after.object_types, before.object_types, "{name}");
+        let declared = |v: &Variant| Variant::read(&v.write().unwrap()).unwrap().object_types;
+        assert_eq!(declared(&before), recorded, "{name}: before the pool");
+        assert_eq!(declared(&after), recorded, "{name}: with the idle pool");
+    }
+}
+
 /// The listing shows each set's values by the grammar's names, and names the
 /// set an action applies.
 #[test]

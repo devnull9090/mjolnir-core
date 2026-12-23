@@ -193,6 +193,8 @@ jobs:
           lua5.4 tools/tests/test_variant_settings.lua
           lua5.4 tools/tests/test_game_settings.lua
           lua5.4 tools/tests/test_vehicle_sets.lua
+          lua5.4 tools/tests/test_random_items.lua
+          lua5.4 tools/tests/test_health_packs.lua
 
       - name: Test team colours (CTF flags and team armour)
         run: lua5.4 tools/tests/test_teams.lua
@@ -460,6 +462,7 @@ jobs:
       - name: Netgame equipment, custom CE weapon, custom tag, and shader/VFX tests
         run: |
           python -m unittest discover -s tools/level -p test_netgame_items.py
+          python -m unittest discover -s tools/level -p test_random_items.py
           python -m unittest discover -s tools/level -p test_upgrade_netgame.py
           python -m unittest discover -s tools/level -p test_ce_weapon.py
           python -m unittest discover -s tools/level -p test_ce_flag_pole.py

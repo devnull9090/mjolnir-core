@@ -33,11 +33,17 @@
 #   pakchunk990-MJOLNIRFLAG_P, -FLAGB_P, -STAND_P, -MOTL_P
 #                                    the red and blue CTF flags, their stand,
 #                                    and the object type list that adds them
-#                                    (entries 18 and 20; build_ctf_flag.sh).
-#                                    Release this pack before, or with, the
-#                                    mods release whose ctf.mglo creates type
-#                                    20: the simulation wipes a variant naming
-#                                    a type the installed list lacks
+#                                    (entries 18 and 20; build_ctf_flag.sh),
+#                                    and the pickups a random item spot draws
+#                                    (entries 21-32). Release this pack
+#                                    before, or with, the mods release whose
+#                                    ctf.mglo creates type 20, and before
+#                                    the maps with random item groups (the
+#                                    loader declares a group's types in the
+#                                    variant; the shared variants declare
+#                                    none of 21-32): the simulation wipes a
+#                                    variant naming a type the installed
+#                                    list lacks
 #   pakchunk994-MJOLNIRSPAWN_P, 993-MJOLNIRTELES_P, 992-MJOLNIRTELER_P,
 #   991-MJOLNIRTELE2_P               spawn point and teleporter scenery
 #                                    (build_spawn_point.sh)

@@ -19,7 +19,9 @@ netgame lanes are taken; everything a later tool gave the published pack
   abandonment times, and only when the rows are the same kinds one for one;
 - the generated player starts and their spawn scenery are refreshed together;
   the fresh spawn sets must begin with the shipped sets (pickups share them);
-- `starting_equipment` and `generic_equipment` are added.
+- `starting_equipment` and `generic_equipment` are added;
+- `random_items` and the random item spots among `blam.objects` (the
+  pickups drawn from an item collection of several items) are replaced.
 
 Use --spawns-only to leave the shipped equipment, vehicles and kits alone.
 The script stops if anything else would change, or skips the pack if it
@@ -36,17 +38,22 @@ import os
 import sys
 
 import add_objectives
+import runtime_needs
 from add_bots import BOTS, CLI, EXTRACT, REPO
-from gen_ce_level import HIDE_UNLESS_REQUIRED, SPAWN_SCENERY
+from gen_ce_level import HIDE_UNLESS_REQUIRED, RANDOM_ITEM_LABEL, SPAWN_SCENERY
 
 SPAWN = "multiplayer data.spawn time"
 ABANDON = "multiplayer data.abandonment time"
 # What this script may write at the top of a level file and in `blam`.
-LEVEL_KEYS = {"spawn_sets", "starting_equipment", "generic_equipment"}
+LEVEL_KEYS = {"spawn_sets", "starting_equipment", "generic_equipment", "random_items"}
 BLAM_KEYS = {"weapons", "equipment", "vehicles"}
 LABEL = "multiplayer data.megalo label"
 FLAGS = "multiplayer data.spawn flags"
 OWNER = "multiplayer data.owner team"
+
+
+def random_spot(o):
+    return (o.get("set") or {}).get(LABEL) == RANDOM_ITEM_LABEL
 
 
 def is_spawn(row):
@@ -132,15 +139,27 @@ def splice(shipped, fresh, *, spawns_only=False, removed=None):
     # pack ships is still where the fresh level puts one (a level made with
     # another transform would move them all). Only across the ground: a
     # newer gen_ce_level may start a pickup higher (its slope lift).
+    # A fixed pickup the fresh level draws at random stands where its spot does.
     spot = lambda r: tuple(round(v) for v in r.get("pos", ())[:2])
     fresh_spots = {spot(r) for lane in ("weapons", "equipment") for r in new.get(lane, [])}
-    moved = [r for lane in ("weapons", "equipment") for r in shipped["blam"].get(lane, []) if spot(r) not in fresh_spots]
+    fresh_spots |= {spot(o) for o in new.get("objects", []) if random_spot(o)}
+    old_pickups = [r for lane in ("weapons", "equipment") for r in shipped["blam"].get(lane, [])]
+    old_pickups.extend(o for o in shipped["blam"].get("objects", []) if random_spot(o))
+    moved = [r for r in old_pickups if spot(r) not in fresh_spots]
     if moved:
         return None, (f"{len(moved)} shipped pickup(s) are nowhere in the fresh level (first: {moved[0]}): "
                       "it is not this pack's conversion")
     for key in ("starting_equipment", "generic_equipment"):
         if fresh.get(key):
             level[key] = copy.deepcopy(fresh[key])
+    # The random item spots and their groups go together: a spot's spawn
+    # order is its group's number. Disjoint mode families may share a slot.
+    spots = [copy.deepcopy(o) for o in new.get("objects", []) if random_spot(o)]
+    if spots or any(random_spot(o) for o in blam.get("objects", [])):
+        blam["objects"] = [o for o in blam.get("objects", []) if not random_spot(o)] + spots
+    level.pop("random_items", None)
+    if fresh.get("random_items"):
+        level["random_items"] = copy.deepcopy(fresh["random_items"])
     return level, None
 
 
@@ -149,7 +168,8 @@ def rest(level, spawns_only=False):
     skip = {"spawn_sets"} if spawns_only else LEVEL_KEYS
     out = {k: v for k, v in level.items() if k not in skip}
     out["blam"] = {k: v for k, v in level["blam"].items() if k != "player_starts" and (spawns_only or k not in BLAM_KEYS)}
-    out["blam"]["objects"] = [r for r in level["blam"].get("objects", []) if not is_spawn(r)]
+    out["blam"]["objects"] = [r for r in level["blam"].get("objects", [])
+                              if not is_spawn(r) and (spawns_only or not random_spot(r))]
     if spawns_only:
         return out
     out["blam"]["vehicles"] = [{**v, "set": {k: x for k, x in v.get("set", {}).items() if k not in (SPAWN, ABANDON)}}
@@ -176,6 +196,9 @@ def one(pack, a, bots):
         return None
     if rest(level, a.spawns_only) != rest(p.level, a.spawns_only):
         sys.exit(f"{p.code}: more than the netgame lanes would change")
+    # Random item groups may name object types the pack's runtime range is
+    # too old for; said here, before the summary and the bake.
+    runtime_needs.check(level, p.runtime, p.code)
     print(f"== {p.code} ({p.slug}) {p.manifest['version']} -> {p.version}", flush=True)
     for description, data in (("old", p.level), ("new", level)):
         points = [r for r in data["blam"].get("objects", []) if is_spawn(r)]
