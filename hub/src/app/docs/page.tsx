@@ -8,6 +8,7 @@ import {
   Braces,
   Crosshair,
   Database,
+  Film,
   FlaskConical,
   Hammer,
   Map as MapIcon,
@@ -116,7 +117,8 @@ const evidenceLevels: Array<{ level: EvidenceLevel; meaning: string }> = [
 
 export default function DocsPage() {
   const sections = getDocSections();
-  const guides = sections.find((section) => section.kind === "guide");
+  const guides = sections.find((section) => section.id === "guides");
+  const director = sections.find((section) => section.id === "director");
   const topics = sections.filter((section) => section.kind !== "guide");
 
   return (
@@ -132,6 +134,26 @@ export default function DocsPage() {
           <DocsSearchButton variant="hero" />
         </div>
       </header>
+
+      {director && (
+        <section className="border-b border-border py-8" aria-labelledby="director-heading">
+          <h2 id="director-heading" className="text-xl font-bold">
+            <Link href="/director" className="inline-flex items-center gap-2 hover:text-gold">
+              <Film aria-hidden className="size-5 text-gold" />
+              {director.title}
+              <ArrowRight aria-hidden className="size-4 text-gold" />
+            </Link>
+          </h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-text-muted">{director.blurb}</p>
+          <div className="mt-3 grid gap-x-6 text-sm font-semibold text-gold sm:grid-cols-2">
+            {director.docs.map((guide) => (
+              <Link key={guide.slug} href={docHref(director, guide)} className="py-2 hover:underline">
+                {guide.title}
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       {guides && (
         <section className="py-10" aria-labelledby="guides-heading">

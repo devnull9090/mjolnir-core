@@ -24,8 +24,19 @@
         "forge_guide.md",
         "forge_pack_authoring.md",
         "theater_guide.md",
-        "signal_workshop.md",
         "game_automation.md"
+      ]
+    },
+    {
+      "id": "director",
+      "kind": "guide",
+      "title": "Director",
+      "blurb": "Film your own scene in Blood Gulch, compare both Grass Detail edits and change a playable cutscene in Unreal.",
+      "docs": [
+        "director_first_film.md",
+        "director_grass_detail.md",
+        "director_warthog.md",
+        "signal_workshop.md"
       ]
     },
     {
