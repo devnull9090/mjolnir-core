@@ -21,7 +21,11 @@ is named. The kinds:
 - a vehicle's own tag;
 - a type of weapon or pickup placed (`battle_rifle`: a rebuild through a
   stale tag map turns a map's battle rifles back into assault rifles), and
-  pickups placed in some game types only;
+  pickups placed in some game types only. A type a random item spot can draw
+  is placed too, when the level has a spot of its group (an object labelled
+  `random_item` whose spawn order is the group's `order`): a rebuild that
+  turns a fixed pickup into such a spot has not lost it, nor its limit to
+  some game types when the group is `limited` as the pickup was;
 - a file under `map/` (`map/vehicle_sounds.json`), or a folder of them;
 - a family of containers: `MJOLNIRMACH`, `MJOLNIRVMESH`, ... (a container's
   name less its chunk number and the map's code).
@@ -36,6 +40,8 @@ import zipfile
 
 LABEL = "multiplayer data.megalo label"
 TEAM = "multiplayer data.owner team"
+ORDER = "multiplayer data.spawn order"
+RANDOM_ITEM_LABEL = "random_item"   # gen_ce_level.py
 # A shipped level names its bots only when they are its own; the squads a
 # pack plays are in map/bots.json, which is a file like any other here.
 UNCOMPARED_BLAM = {"bots"}
@@ -87,6 +93,18 @@ def kinds(names, level):
                 out[(lane, kind)] = f"the {what} {kind}"
             if (row.get("set") or {}).get(LABEL):
                 out[("limited", lane)] = f"{lane} placed in some game types only"
+    # A random item group places its items only where a spot draws from it.
+    spots = {str((o.get("set") or {}).get(ORDER)) for o in blam.get("objects") or []
+             if (o.get("set") or {}).get(LABEL) == RANDOM_ITEM_LABEL}
+    for group in level.get("random_items") or []:
+        if str(group.get("order")) not in spots:
+            continue
+        for item in group.get("items") or []:
+            lane = item.get("section")
+            if lane in ("weapons", "equipment") and item.get("type"):
+                out[(lane, item["type"])] = f"the {'weapon' if lane == 'weapons' else 'pickup'} {item['type']}"
+                if group.get("limited"):
+                    out[("limited", lane)] = f"{lane} placed in some game types only"
     for name in names:
         entry = map_entry(name)
         if entry:

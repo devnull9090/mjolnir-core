@@ -510,13 +510,14 @@ def build_kill_feed(icons):
 
 
 # The scoreboard: a title, a subtitle (the score to win, or the team scores),
-# a header and SCORE_ROWS player rows of name, score, kills and deaths.
+# a header and SCORE_ROWS player rows of name, score, kills, assists and deaths.
 # MJOLNIRHud fills it, sorted, and hides the rows it does not use.
 SCORE_ROWS = 19  # sixteen players and up to three team headings
 SCORE_AVATAR = 36
 COLUMNS = (("Name", "PLAYER", 5.0, unreal.TextJustify.LEFT),
            ("Score", "SCORE", 1.5, unreal.TextJustify.CENTER),
            ("Kills", "KILLS", 1.5, unreal.TextJustify.CENTER),
+           ("Assists", "ASSISTS", 1.5, unreal.TextJustify.CENTER),
            ("Deaths", "DEATHS", 1.5, unreal.TextJustify.CENTER))
 
 

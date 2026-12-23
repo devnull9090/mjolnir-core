@@ -233,7 +233,7 @@ end
 
 -- Use the normal main-menu focus group on the left. Upper entries still
 -- navigate right into the fireteam. A hidden row is never a focus target.
-function View:draw(rows, note, start, multiplayer)
+function View:draw(rows, note, start, multiplayer, history)
     local changed = self.count ~= #rows or self.start ~= start
         or self.ui.addressOf(self.multiplayer) ~= self.ui.addressOf(multiplayer)
     local focused
@@ -264,10 +264,14 @@ function View:draw(rows, note, start, multiplayer)
             changed = true
         end
     end
-    if note ~= self.noteText then
-        self.noteText = note
-        if note then put(self.message, note) end
-        self.note:SetVisibility(note and PASS or COLLAPSED)
+    -- Share the non-interactive footer. A notice always takes precedence.
+    if note ~= self.noteText or history ~= self.history then
+        self.noteText, self.history = note, history
+        if note or history then
+            self.message:SetColorAndOpacity({ SpecifiedColor = note and WARN or TEXT, ColorUseRule = 0 })
+            put(self.message, note or history)
+        end
+        self.note:SetVisibility((note or history) and PASS or COLLAPSED)
     end
     if not changed then return end
     self.count, self.start, self.multiplayer = #rows, start, multiplayer

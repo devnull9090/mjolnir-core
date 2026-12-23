@@ -86,6 +86,33 @@ checkpoints. `CoreSave_0/1.sav` and `Progress.sav` were compared against a
 backup after a launch, after spawning and play, and after quitting: all
 three unchanged. The menu therefore skips that popup.
 
+## Last multiplayer on the main menu
+
+On CU4 and CU5, **Last Played** belongs to campaign Resume. The cooked
+`WBP_MainMenu` calls `GetLatestSaveSlotCampaignUIInfoAsync` and passes the
+result to `ResumeCampaignInfoPanel.SetCampaignUIInfo`. That function writes
+`LastModeRichText`, `LastMapRichText` and the difficulty icon from the save.
+`OnMenuItemSelected` shows the panel for the Campaign, Remix and DLC Resume
+buttons. Each still resumes its own game. A late save callback can overwrite
+the labels even after the menu has appeared.
+
+The [MJOLNIR panel](mod_menu.md) therefore shows a separate **Last
+multiplayer** line (#256). It reads the first line of
+`MJOLNIRHud\last_match.txt` when the menu becomes active. That line holds
+the map and mode titles from the last finished match on this PC. It stays
+accurate as multiplayer history even after a later campaign session.
+`MJOLNIRLobby\last_game.txt` only remembers the host's selection. Forge,
+Theater and missing or incomplete results leave the footer empty. The
+footer takes no focus and changes no save, Resume button or chunk 985.
+
+To check the bindings against a new build, set `HCE_PAKS` and run
+
+```sh
+mjolnir ue disasm --package WBP_MainMenu --export ExecuteUbergraph_WBP_MainMenu
+mjolnir ue disasm --package WBP_MainMenu --export OnMenuItemSelected
+mjolnir ue disasm --package WBP_ResumeCampaignInfoPanel --export SetCampaignUIInfo
+```
+
 ## Our own screens
 
 Use the D-pad, left stick or arrow keys to move focus. **A** or **Enter**

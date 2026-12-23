@@ -44,7 +44,9 @@ native `game_over`.
    machine freezes its tallies, shows the scoreboard as the final standings
    (winner, game type, map, "RETURNING TO THE LOBBY"), and writes them to
    `MJOLNIRHud\last_match.txt` (`Scoreboard.results`). The round the game
-   resets behind the standings does not score. With them go each player's
+   resets behind the standings does not score. An optional `assists` line
+   after each player records their kill assists for the scoreboard. Older
+   results without the line count as zero. With them go each player's
    medals (a `medals` line after the player's, by the medal's incident name:
    `headshot_kill=4`, `multikill_x2=2` ..., most earned first), their score
    and kills at 48 evenly spaced moments of the match (`series`, `killsat`;

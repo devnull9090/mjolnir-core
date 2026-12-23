@@ -3547,6 +3547,12 @@
             "maximum": 100000,
             "default": 0
           },
+          "assists": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "Kill assists. If omitted, counted from the report's assist events."
+          },
           "deaths": {
             "type": "integer",
             "minimum": 0,
@@ -4068,6 +4074,9 @@
               "kills": {
                 "type": "number"
               },
+              "assists": {
+                "type": "number"
+              },
               "deaths": {
                 "type": "number"
               },
@@ -4105,6 +4114,7 @@
               "team",
               "score",
               "kills",
+              "assists",
               "deaths",
               "suicides",
               "captures",
@@ -4170,6 +4180,9 @@
           "kills": {
             "type": "number"
           },
+          "assists": {
+            "type": "number"
+          },
           "deaths": {
             "type": "number"
           },
@@ -4220,6 +4233,7 @@
           "team",
           "score",
           "kills",
+          "assists",
           "deaths",
           "place",
           "outcome",
@@ -4429,6 +4443,9 @@
           "kills": {
             "type": "number"
           },
+          "assists": {
+            "type": "number"
+          },
           "deaths": {
             "type": "number"
           },
@@ -4491,6 +4508,7 @@
           "team",
           "score",
           "kills",
+          "assists",
           "deaths",
           "suicides",
           "captures",
@@ -4694,6 +4712,9 @@
           "kills": {
             "type": "number"
           },
+          "assists": {
+            "type": "number"
+          },
           "deaths": {
             "type": "number"
           },
@@ -4735,6 +4756,7 @@
           "losses",
           "draws",
           "kills",
+          "assists",
           "deaths",
           "suicides",
           "captures",

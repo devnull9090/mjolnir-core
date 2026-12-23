@@ -1,0 +1,372 @@
+{
+  "filters": [
+    {
+      "label": 0,
+      "team": null
+    },
+    {
+      "label": 1,
+      "team": null
+    },
+    {
+      "label": 2,
+      "team": null
+    },
+    {
+      "label": 3,
+      "team": null
+    },
+    {
+      "label": 4,
+      "team": null
+    },
+    {
+      "label": 5,
+      "team": null
+    },
+    {
+      "label": 92,
+      "team": null
+    }
+  ],
+  "filters_at": 58925,
+  "labels": {
+    "ce_banshee_1": 46,
+    "ce_banshee_10": 55,
+    "ce_banshee_2": 47,
+    "ce_banshee_3": 48,
+    "ce_banshee_4": 49,
+    "ce_banshee_5": 50,
+    "ce_banshee_6": 51,
+    "ce_banshee_7": 52,
+    "ce_banshee_8": 53,
+    "ce_banshee_9": 54,
+    "ce_ghost_1": 36,
+    "ce_ghost_10": 45,
+    "ce_ghost_2": 37,
+    "ce_ghost_3": 38,
+    "ce_ghost_4": 39,
+    "ce_ghost_5": 40,
+    "ce_ghost_6": 41,
+    "ce_ghost_7": 42,
+    "ce_ghost_8": 43,
+    "ce_ghost_9": 44,
+    "ce_other_1": 66,
+    "ce_other_10": 75,
+    "ce_other_2": 67,
+    "ce_other_3": 68,
+    "ce_other_4": 69,
+    "ce_other_5": 70,
+    "ce_other_6": 71,
+    "ce_other_7": 72,
+    "ce_other_8": 73,
+    "ce_other_9": 74,
+    "ce_rwarthog_1": 16,
+    "ce_rwarthog_10": 25,
+    "ce_rwarthog_2": 17,
+    "ce_rwarthog_3": 18,
+    "ce_rwarthog_4": 19,
+    "ce_rwarthog_5": 20,
+    "ce_rwarthog_6": 21,
+    "ce_rwarthog_7": 22,
+    "ce_rwarthog_8": 23,
+    "ce_rwarthog_9": 24,
+    "ce_scorpion_1": 26,
+    "ce_scorpion_10": 35,
+    "ce_scorpion_2": 27,
+    "ce_scorpion_3": 28,
+    "ce_scorpion_4": 29,
+    "ce_scorpion_5": 30,
+    "ce_scorpion_6": 31,
+    "ce_scorpion_7": 32,
+    "ce_scorpion_8": 33,
+    "ce_scorpion_9": 34,
+    "ce_turret_1": 56,
+    "ce_turret_10": 65,
+    "ce_turret_2": 57,
+    "ce_turret_3": 58,
+    "ce_turret_4": 59,
+    "ce_turret_5": 60,
+    "ce_turret_6": 61,
+    "ce_turret_7": 62,
+    "ce_turret_8": 63,
+    "ce_turret_9": 64,
+    "ce_warthog_1": 6,
+    "ce_warthog_10": 15,
+    "ce_warthog_2": 7,
+    "ce_warthog_3": 8,
+    "ce_warthog_4": 9,
+    "ce_warthog_5": 10,
+    "ce_warthog_6": 11,
+    "ce_warthog_7": 12,
+    "ce_warthog_8": 13,
+    "ce_warthog_9": 14,
+    "spawn_set_0": 76,
+    "spawn_set_1": 77,
+    "spawn_set_10": 86,
+    "spawn_set_11": 87,
+    "spawn_set_12": 88,
+    "spawn_set_13": 89,
+    "spawn_set_14": 90,
+    "spawn_set_15": 91,
+    "spawn_set_2": 78,
+    "spawn_set_3": 79,
+    "spawn_set_4": 80,
+    "spawn_set_5": 81,
+    "spawn_set_6": 82,
+    "spawn_set_7": 83,
+    "spawn_set_8": 84,
+    "spawn_set_9": 85
+  },
+  "max_filters": 16,
+  "random_items": {
+    "bits": 16,
+    "extent": [
+      36200,
+      47620
+    ],
+    "items": 4,
+    "label": "random_item",
+    "max_order": 100,
+    "never": -2,
+    "object_type_bits": [
+      56908,
+      56907,
+      56906,
+      56905,
+      56904,
+      56903,
+      56902,
+      56901,
+      56900,
+      56899,
+      56898,
+      56897,
+      56895,
+      56894,
+      56893,
+      56892,
+      56887,
+      56886,
+      56885,
+      56884,
+      56883,
+      56882,
+      56881,
+      56880,
+      56879,
+      56878,
+      56877,
+      56940
+    ],
+    "object_types": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      13,
+      14,
+      15,
+      16,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32
+    ],
+    "slots": [
+      {
+        "order": [
+          36200,
+          36337
+        ],
+        "respawn": 44961,
+        "thresholds": [
+          36539,
+          36605,
+          36671
+        ],
+        "total": [
+          45010,
+          45043
+        ],
+        "types": [
+          45098,
+          45147,
+          45196,
+          45245
+        ]
+      },
+      {
+        "order": [
+          36738,
+          36875
+        ],
+        "respawn": 45298,
+        "thresholds": [
+          37077,
+          37143,
+          37209
+        ],
+        "total": [
+          45347,
+          45380
+        ],
+        "types": [
+          45435,
+          45484,
+          45533,
+          45582
+        ]
+      },
+      {
+        "order": [
+          37276,
+          37413
+        ],
+        "respawn": 45635,
+        "thresholds": [
+          37615,
+          37681,
+          37747
+        ],
+        "total": [
+          45684,
+          45717
+        ],
+        "types": [
+          45772,
+          45821,
+          45870,
+          45919
+        ]
+      },
+      {
+        "order": [
+          37814,
+          37951
+        ],
+        "respawn": 45972,
+        "thresholds": [
+          38153,
+          38219,
+          38285
+        ],
+        "total": [
+          46021,
+          46054
+        ],
+        "types": [
+          46109,
+          46158,
+          46207,
+          46256
+        ]
+      },
+      {
+        "order": [
+          38352,
+          38489
+        ],
+        "respawn": 46309,
+        "thresholds": [
+          38691,
+          38757,
+          38823
+        ],
+        "total": [
+          46358,
+          46391
+        ],
+        "types": [
+          46446,
+          46495,
+          46544,
+          46593
+        ]
+      },
+      {
+        "order": [
+          38890,
+          39027
+        ],
+        "respawn": 46646,
+        "thresholds": [
+          39229,
+          39295,
+          39361
+        ],
+        "total": [
+          46695,
+          46728
+        ],
+        "types": [
+          46783,
+          46832,
+          46881,
+          46930
+        ]
+      },
+      {
+        "order": [
+          39428,
+          39565
+        ],
+        "respawn": 46983,
+        "thresholds": [
+          39767,
+          39833,
+          39899
+        ],
+        "total": [
+          47032,
+          47065
+        ],
+        "types": [
+          47120,
+          47169,
+          47218,
+          47267
+        ]
+      },
+      {
+        "order": [
+          39966,
+          40103
+        ],
+        "respawn": 47320,
+        "thresholds": [
+          40305,
+          40371,
+          40437
+        ],
+        "total": [
+          47369,
+          47402
+        ],
+        "types": [
+          47457,
+          47506,
+          47555,
+          47604
+        ]
+      }
+    ],
+    "tick_rate": 60
+  }
+}

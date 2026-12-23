@@ -20,10 +20,12 @@ eq(rows[7].player.index, 0)
 -- as the team's score keeps what they earned (#495).
 local quit = player(3, "Red", 5, 0, 4)
 quit.left = true
+quit.assists = 3
 rows = model.rows({ player(4, "Red", 3, 0, 2), player(1, "Red", 9, 0, 1), player(7, "Blue", 20, 0, 6), quit },
     model.modes.team_slayer, { Red = 17, Blue = 20 })
 eq(rows[1].team, "Red"); eq(rows[1].count, 2); eq(rows[1].kills, 17); eq(rows[1].deaths, 7)
 eq(rows[4].team, "Blue"); eq(rows[4].kills, 20); eq(rows[4].deaths, 6)
+eq(rows[1].assists, 3); eq(rows[4].assists, 0)
 eq(#rows, 5)
 -- Both empty teams remain legible. Unknown/non-player teams are never Red.
 eq(#model.rows({}, model.modes.ctf, {}), 2)
@@ -354,6 +356,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                     if ui.textFeed then rawset(w, "FeedEdge0", absent) end
                 end
                 if ui.flatBars then rawset(w, "ScoreLeftTip", { IsValid = function() return false end }) end
+                if ui.oldBoard then rawset(w, "AssistsH", { IsValid = function() return false end }) end
                 widgets[#widgets + 1] = w
                 return w
             end }
@@ -645,6 +648,8 @@ do
     local ui = { names = { "Alpha", "Bravo", "Charlie" }, indices = { 0, 1, 2 } }
     local ids = "Alpha\t0000-a\tA Hub\t0\nCharlie\t0000-c\tC Hub\t0\n"
     local h = runHUD("slayer", false, nil, "lobby-swap", ids, ui)
+    h.incident("assist", 0, 1, 0)
+    eq(h.board.Assists0.text, "1")
     h.burst({ { "player_quit", 0, -1, 0 }, { "player_quit", 2, -1, 0 } })
     ui.indices = { 2, 1, -1 }
     h.burst({ { "player_rejoined", 0, -1, 0 }, { "player_rejoined", 2, -1, 0 } })
@@ -661,6 +666,7 @@ do
     ui.indices[3] = 0
     h.poll()
     eq(h.board.Name0.text, "C Hub", "new identity arrives")
+    eq(h.board.Assists0.text, "0", "a reused seat starts fresh")
     assert(h.board.Avatar0.brush.file:find("av_0000%-c%.png$"), "the replacement's avatar")
     h.incident("round_over", -1, -1, 0)
     local record = assert(h.file("^match_%x+%.json$"))
@@ -1104,6 +1110,31 @@ local function hear(h, text)
         { get = function() return { ToString = function() return text end } end },
         { get = function() return { ToString = function() return "MJOLNIR" end } end })
     h.poll()
+end
+-- Three seats, one kill. The sim's base assist drives the tally even if
+-- a higher medal wins. The relay and the local copy describe one event.
+do
+    local host = runHUD("slayer")
+    for _ = 1, 3 do host.poll() end
+    host.burst({ { "assist", 1, 0, 0 }, { "kill", 2, 0, 0 } })
+    eq(host.feed.CalloutTitle.text, "ASSIST")
+    eq(host.board.Name2.text, "Bravo"); eq(host.board.Assists2.text, "1")
+    eq(host.board.Score2.text, "0"); eq(host.board.Kills2.text, "0")
+    local wire = table.concat(host.remote.sent, "\n")
+    local _, count = wire:gsub("assist,1,0,", "")
+    eq(count, 1, "one raw assist, no second relay after medal settlement")
+    local guest = runHUD("slayer", true)
+    hear(guest, "MJOLNIR|feed|assist,1,0,0,0,")
+    guest.incident("assist", 1, 0, 0)
+    eq(guest.board.Assists1.text, "1")
+    guest.burst({ { "assist", 1, 2, 0 }, { "assist_5x", 1, 2, 0 }, { "assist_comm", 1, 2, 0 },
+        { "assist", 1, -1, 0 }, { "assist", 1, 1, 0 }, { "assist", -1, 1, 0 } })
+    eq(guest.board.Assists1.text, "2")
+    local old = runHUD("slayer", false, nil, nil, nil, { oldBoard = true })
+    old.incident("assist", 1, 2, 0)
+    eq(old.board.KillsH.text, "K / A"); eq(old.board.Kills1.text, "0 / 1")
+    host.incident("round_over", -1, -1, 0)
+    assert(host.written():find("\nassists\t1\n", 1, true))
 end
 do
     local guest = runHUD("slayer", true)
@@ -1715,6 +1746,7 @@ local current = pub.file("^match_current%.txt$")
 assert(current and current:match("^%x+$"), "no match being recorded")
 pub.incident("player_spawn", 0, -1, 0)
 pub.incident("Kill", 2, 0, 0)
+pub.incident("assist", 1, 0, 0)
 pub.incident("respawn_tick", 0, -1, 0) -- the countdown is not kept
 pub.incident("round_over", -1, -1, 0)
 eq(pub.board.Title.text, "CHARLIE WINS") -- the HUD's own end is untouched
@@ -1731,7 +1763,9 @@ for _, want in ipairs({
     '{"t_ms":0,"type":"player_spawn","cause":0,"effect":-1,"value":0,"cause_pos":[0.0,1.0,2.0]}',
     '"type":"kill","cause":2,"effect":0,"value":0,"cause_pos":[200.0,1.0,2.0],"effect_pos":[0.0,1.0,2.0]}',
     '"type":"round_over","cause":-1,"effect":-1,"value":0}',
-    '{"index":2,"name":"Charlie","team":null,"score":1,"kills":1,"deaths":0,"suicides":0,"captures":0,"left":false}',
+    '"type":"assist","cause":1,"effect":0',
+    '{"index":1,"name":"Bravo","team":null,"score":0,"kills":0,"assists":1,"deaths":0',
+    '{"index":2,"name":"Charlie","team":null,"score":1,"kills":1,"assists":0,"deaths":0,"suicides":0,"captures":0,"left":false}',
 }) do
     assert(record:find(want, 1, true), "record lacks " .. want .. "\n" .. record)
 end

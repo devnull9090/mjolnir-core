@@ -40,6 +40,16 @@ except the respawn countdown (`respawn_tick`, `respawn_final_tick`): kills,
 deaths, suicides, spawns (with the spawn point), medals and commendations,
 flags, joins and quits, the end.
 
+Each player row includes a kill assist count. The simulation identifies the
+helper and victim in the base `assist` incident. In six public matches with
+three to eight players, all 65 such incidents matched another player's kill
+of the same victim within 500 ms. A spree or commendation adds no extra
+assist. The scoreboard tally survives the event limit and resets when
+someone else takes the seat. Apply migration `0034_match_assists.sql` before
+deploying the Hub changes. It fills historical totals from base incidents
+with distinct, valid seats. Reports from older hosts use the same fallback.
+Match pages and profiles use the stored count once (#252).
+
 Positions are the map's Unreal world space, in centimetres, Z up. They are
 real biped positions (checked 2026-10-03 on Blood Gulch: a bot standing still
 died a few centimetres from where it spawned). The cause object can be a

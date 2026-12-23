@@ -15,7 +15,7 @@ const OUTCOME_STYLE: Record<string, string> = {
 
 /**
  * A list of matches. With `seat`, each row carries that player's line
- * (place, score, kills/deaths, outcome) instead of the match's winner.
+ * (place, score, kills/assists/deaths, outcome) instead of the match's winner.
  */
 export function MatchTable({ matches, seat = false }: { matches: MatchSummary[]; seat?: boolean }) {
   if (matches.length === 0) {
@@ -38,7 +38,7 @@ export function MatchTable({ matches, seat = false }: { matches: MatchSummary[];
                 <th className="text-left px-4 py-3">Result</th>
                 <th className="text-right px-4 py-3">Place</th>
                 <th className="text-right px-4 py-3">Score</th>
-                <th className="text-right px-4 py-3">K / D</th>
+                <th className="text-right px-4 py-3">K / A / D</th>
               </>
             ) : (
               <>
@@ -88,7 +88,7 @@ export function MatchTable({ matches, seat = false }: { matches: MatchSummary[];
                   </td>
                   <td className="px-4 py-3 text-right text-foreground">{m.player.score}</td>
                   <td className="px-4 py-3 text-right text-text-muted">
-                    {m.player.kills} / {m.player.deaths}
+                    {m.player.kills} / {m.player.assists} / {m.player.deaths}
                   </td>
                 </>
               ) : (
@@ -146,6 +146,7 @@ export function PlayerTotalsStrip({ totals, reports }: { totals: PlayerTotals; r
     ["Wins", String(totals.wins), true],
     ["Losses", String(totals.losses)],
     ["Kills", String(totals.kills)],
+    ["Assists", String(totals.assists)],
     ["Deaths", String(totals.deaths)],
     ["K/D", kd(totals.kills, totals.deaths), true],
   ];

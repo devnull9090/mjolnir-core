@@ -168,7 +168,7 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
   const [span, recent, medals, weapons, rivals, maps] = await db.batch([
     db.prepare(
       `SELECT SUM(m.duration_ms) AS played, MIN(m.ended_at) AS first_played,
-              SUM(p.kills > 0 OR p.deaths > 0) AS fought
+              SUM(p.kills > 0 OR p.deaths > 0) AS fought, SUM(p.assists) AS assists
        FROM match_players p JOIN matches m ON m.id = p.match_id
        WHERE p.${where}`,
     ).bind(key),
@@ -186,7 +186,7 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
        SELECT e.type, COUNT(*) AS n
        FROM seat s
        JOIN match_events e ON e.match_id = s.match_id AND e.cause = s.player_index
-       WHERE e.type IN (${medalList}, 'assist') AND ${hiddenClause()}
+       WHERE e.type IN (${medalList}) AND ${hiddenClause()}
        GROUP BY e.type`,
     ).bind(key),
     db.prepare(
@@ -234,12 +234,11 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
   const s = (span.results[0] ?? {}) as Row;
   const counts: Record<string, number> = {};
   for (const r of medals.results as Row[]) counts[r.type as string] = num(r.n);
-  const { assist = 0, ...medalCounts } = counts;
 
   return {
     time_played_ms: num(s.played),
     first_played: (s.first_played as string) ?? null,
-    assists: assist,
+    assists: num(s.assists),
     fought: num(s.fought),
     matches: (recent.results as Row[])
       .map((r) => ({
@@ -254,7 +253,7 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
         outcome: (r.outcome as RecordMatch["outcome"]) ?? null,
       }))
       .reverse(),
-    medals: medalCounts,
+    medals: counts,
     weapons: (weapons.results as Row[]).map((w) => ({
       weapon: w.weapon as string,
       kills: num(w.kills),

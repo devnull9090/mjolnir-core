@@ -41,6 +41,41 @@
     {
       "product": "cli",
       "productName": "MJOLNIR CLI",
+      "version": "0.18.0",
+      "tag": "cli-v0.18.0",
+      "title": "Prepare standalone maps and weighted pickups",
+      "date": "2026-12-22",
+      "summary": "Map makers can bake a standalone map for packaging, build weighted pickup groups and catch incompatible runtime versions before sharing a map.",
+      "body": "### Added\n\n- Add `--standalone CODE --pack-only` to `mjolnir level bake` to write a map and its registration record for packaging. The launcher handles shared registration when someone installs the map.\n- Use `mjolnir megalo write --random-items <file>` to build a game type that draws from a map's weighted item collections.\n- `mjolnir map pack` checks that the map's minimum CE runtime includes the items its collections can draw. If a type is missing, the error identifies the group and the version it needs.\n\n### Fixed\n\n- When staging a custom Halo CE map, the CLI identifies the map's own bump maps so the converter can leave them out of baked lighting.\n\n### Known issues\n\n- The new weighted powerup types need a separate CE runtime pack and updated maps. This release leaves installed maps unchanged.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Add --standalone CODE --pack-only to mjolnir level bake to write a map and its registration record for packaging. The launcher handles shared registration when someone installs the map.",
+            "Use mjolnir megalo write --random-items <file> to build a game type that draws from a map's weighted item collections.",
+            "mjolnir map pack checks that the map's minimum CE runtime includes the items its collections can draw. If a type is missing, the error identifies the group and the version it needs."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "When staging a custom Halo CE map, the CLI identifies the map's own bump maps so the converter can leave them out of baked lighting."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "The new weighted powerup types need a separate CE runtime pack and updated maps. This release leaves installed maps unchanged."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.18.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.18.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.18.0"
+    },
+    {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
       "version": "0.17.0",
       "tag": "cli-v0.17.0",
       "title": "Export many textures at once",
@@ -88,6 +123,36 @@
       "path": "/changelog/launcher/0.31.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.31.0.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.31.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.80.0",
+      "tag": "mods-v0.80.0",
+      "title": "See your assists and last multiplayer game",
+      "date": "2026-12-22",
+      "summary": "Both scoreboards show kill assists, and the main menu remembers the map and game type from your last finished multiplayer match.",
+      "body": "### Added\n\n- Check your assists during a match and on the results screen. On older scoreboards, the two numbers under **K / A** are kills and assists. An assist leaves your Slayer score unchanged.\n- Public match reports now include each player's assist count. The Hub also counts assists from older matches that recorded those events.\n- Look below the actions in the expanded **MJOLNIR** panel for your last finished multiplayer map and game type. Leaving a match early keeps the previous result. Campaign Resume still opens your campaign.\n- The level loader and game types now support maps that draw a new pickup by weight when a spot refills.\n\n### Known issues\n\n- Existing maps keep their current pickups and spawn points until their map updates arrive. Weighted powerups also need an updated CE runtime pack.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Check your assists during a match and on the results screen. On older scoreboards, the two numbers under K / A are kills and assists. An assist leaves your Slayer score unchanged.",
+            "Public match reports now include each player's assist count. The Hub also counts assists from older matches that recorded those events.",
+            "Look below the actions in the expanded MJOLNIR panel for your last finished multiplayer map and game type. Leaving a match early keeps the previous result. Campaign Resume still opens your campaign.",
+            "The level loader and game types now support maps that draw a new pickup by weight when a spot refills."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Existing maps keep their current pickups and spawn points until their map updates arrive. Weighted powerups also need an updated CE runtime pack."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.80.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.80.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.80.0"
     },
     {
       "product": "mods",

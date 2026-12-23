@@ -17,7 +17,8 @@ drop the map's squads. Then only these may differ from the old pack:
 - `map/bots.json`, if the bake moved a squad, which is reported.
 
 The script stops otherwise. The runtime range stays the pack's own unless
---runtime names another. Set MJOLNIR and EXTRACT_FILE if the tools are not in
+--runtime names another; a level whose random item groups need a later
+runtime than the range admits is refused (runtime_needs.py). Set MJOLNIR and EXTRACT_FILE if the tools are not in
 this tree's target folder.
 
 Work goes to <work>/<CODE>/; packs to <out>/<slug>-<version>.mjolnir.
@@ -30,10 +31,12 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import zipfile
 
 import ce_objectives
 import ce_place_vehicles
+import runtime_needs
 from add_bots import BAKE_KEYS, BOTS, CLI, EXTRACT, MACHINE, REPO, bump, container_dir, flux_members, packages, run, sha
 from ce_place_vehicles import ce_scenario
 
@@ -172,6 +175,9 @@ def repack(p, level, a, bots):
     the bots' starts. Returns the new archive (None with --bake-only)."""
     z, manifest, m, code = p.z, p.manifest, p.manifest["map"], p.code
     slug, version, runtime, w, unpacked, names = p.slug, p.version, p.runtime, p.w, p.unpacked, p.names
+    # The pack's own runtime range, kept unless --runtime names another, may
+    # be older than the object types the level's random item groups name.
+    runtime_needs.check(level, runtime, p.code)
     water, foliage = p.water, p.foliage
 
     # The bake input. Keys only the loader reads stay out, koth_hills and
@@ -215,7 +221,9 @@ def repack(p, level, a, bots):
         sys.exit(f"{code}: {len(bsps)} BSPs in the map container, expected one: {bsps}")
     shipped = packages(src, stem, a.paks)
     worlds = [p for p in shipped if p.startswith("Levels/") and p.endswith(".umap")]
-    bake = [CLI, "level", "bake", bake_file, "--paks", a.paks, "--standalone", code,
+    # A repack preserves map/registration.json. The launcher's shared
+    # registry is installation-specific and never goes into the archive.
+    bake = [CLI, "level", "bake", bake_file, "--paks", a.paks, "--standalone", code, "--pack-only",
             "--bsp", f"{index}={bsps[0]}", "--out-dir", os.path.join(w, "bake")]
     if len(worlds) == 1:
         world = os.path.join(w, os.path.basename(worlds[0]))
@@ -264,6 +272,33 @@ def repack(p, level, a, bots):
     return release(p, level, a, os.path.join(w, "bake"), bots_file if has_bots else None)
 
 
+def same_member(first, second, name):
+    """Check large cooked files without holding both copies in memory."""
+    if first.getinfo(name).file_size != second.getinfo(name).file_size:
+        return False
+    with first.open(name) as a, second.open(name) as b:
+        while data := a.read(1024 * 1024):
+            if data != b.read(len(data)):
+                return False
+    return True
+
+
+def repacked_containers(content, archive, unexpected):
+    """Older packs stored compressed IoStore blocks. Today's packer makes
+    them inspectable before zipping. Pack the *original* content separately
+    through the same writer, and accept only byte-identical results."""
+    candidates = {n for n in unexpected if n.startswith("content/") and n.endswith((".utoc", ".ucas"))}
+    if not candidates:
+        return set()
+    with tempfile.TemporaryDirectory() as temp:
+        control = os.path.join(temp, "control.mjolnir")
+        # map runtime writes all the container pairs from one folder, with
+        # no level or registration inputs. This local control is unsigned.
+        run([CLI, "map", "runtime", content, "--version", "0.0.0", "--out", control])
+        with zipfile.ZipFile(control) as expected:
+            return {n for n in candidates if n in expected.namelist() and same_member(expected, archive, n)}
+
+
 def release(p, level, a, container, bots_file, bots_may_change=True, added=frozenset()):
     """Pack the next release of a pack: its map container from the folder
     `container`, `level` as its level file and `bots_file` as its bots'
@@ -274,6 +309,9 @@ def release(p, level, a, container, bots_file, bots_may_change=True, added=froze
     with --bake-only)."""
     z, manifest, m, code = p.z, p.manifest, p.manifest["map"], p.code
     slug, version, runtime, w, unpacked, names = p.slug, p.version, p.runtime, p.w, p.unpacked, p.names
+    # The pack's own runtime range, kept unless --runtime names another, may
+    # be older than the object types the level's random item groups name.
+    runtime_needs.check(level, runtime, p.code)
     water, foliage = p.water, p.foliage
     has_bots = "map/bots.json" in names
     content = os.path.join(unpacked, "content")
@@ -346,6 +384,7 @@ def release(p, level, a, container, bots_file, bots_may_change=True, added=froze
     allowed = {f"content/{stem}.ucas", f"content/{stem}.utoc", "map/level.json"} | set(added)
     if bots_may_change:
         allowed.add("map/bots.json")
+    allowed.update(repacked_containers(content, nz, (changed - allowed) & old.keys() & got.keys()))
     if (set(old) & set(added) or set(old) | set(added) != set(got) or "map/level.json" not in changed
             or changed - allowed):
         sys.exit(f"{code}: the new pack differs from the old in {changed}")
