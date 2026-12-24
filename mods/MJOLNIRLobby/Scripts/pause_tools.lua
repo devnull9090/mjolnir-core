@@ -82,7 +82,9 @@ function Tools.new(ui, c, env)
                 if tries < 10 then ExecuteInGameThreadWithDelay(50, resume) end
                 return
             end
-            menu:DeactivateWidget()
+            -- Deactivating the pause widget alone leaves Blam's UI gate
+            -- up on CU5. Resume releases it and closes the widget (#635).
+            menu:ResumeGame()
             tries = 0
             local function launch()
                 if not live() or current ~= menu then return end

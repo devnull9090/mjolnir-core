@@ -73,7 +73,16 @@ local menu = { active = true, owner = pc }
 function menu:GetOwningPlayer() return self.owner end
 function menu:GetOuter() return self end
 function menu:IsActivated() return self.active end
-function menu:DeactivateWidget() self.active = false; pause(false) end
+-- On CU5 dismissing the widget alone keeps SetUIActive true. Only the
+-- game's Resume action releases the player, possibly a few frames later.
+local resumes = 0
+function menu:DeactivateWidget() self.active = false end
+function menu:ResumeGame()
+    eq(self.active, true)
+    resumes = resumes + 1
+    self:DeactivateWidget()
+    pause(false)
+end
 local host, restart, quit = {}, {}, {}
 local container = { host, restart, quit }
 function container:GetChildrenCount() return #self end
@@ -119,12 +128,14 @@ pushed.buttons[1].onClick()
 pushed.buttons[1].onClick()
 eq(#ran, 0)
 finish()
+eq(resumes, 1)
 eq(#ran, 1)
 eq(ran[1], "mjolnir_sounds")
 open()
 pushed.buttons[1].onClick()
 world = {}
 finish()
+eq(resumes, 1)
 eq(#ran, 1)
 open()
 pushed.buttons[3].onClick()
@@ -150,8 +161,10 @@ local pops, listed = 0, pushed
 local pop = ui.pop
 ui.pop = function(rec) pops = pops + 1 return pop(rec) end
 eq(pushed.buttons[1].label, "ARMORY")
+local beforeArmory = resumes
 pushed.buttons[1].onClick()
 finish()
+eq(resumes, beforeArmory)
 eq(#ran, 2)
 eq(ran[2], "mjolnir_armory open")
 eq(pops, 0)
@@ -170,6 +183,19 @@ pushed.buttons[2].onClick()
 pushed.buttons[1].onClick()
 finish()
 eq(pops, 1)
+eq(resumes, beforeArmory + 1)
 eq(#ran, 4)
 eq(ran[4], "mjolnir_sounds")
+-- Resume can close the menu before the input subsystem clears the gate.
+open()
+local resume = menu.ResumeGame
+function menu:ResumeGame() self:DeactivateWidget() end
+pushed.buttons[2].onClick()
+table.remove(queued, 1)() -- resume
+table.remove(queued, 1)() -- first launch attempt
+eq(#ran, 4)
+pause(false)
+finish()
+eq(ran[5], "mjolnir_sounds")
+menu.ResumeGame = resume
 print("Pause tools: " .. checks .. " checks passed")
