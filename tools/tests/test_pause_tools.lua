@@ -73,8 +73,9 @@ local menu = { active = true, owner = pc }
 function menu:GetOwningPlayer() return self.owner end
 function menu:GetOuter() return self end
 function menu:IsActivated() return self.active end
--- On CU5 dismissing the widget alone keeps SetUIActive true. Only the
--- game's Resume action releases the player, possibly a few frames later.
+-- Dismissing the widget alone keeps SetUIActive true: the pause background
+-- stays up. Only the game's Resume action releases the player, possibly a
+-- few frames later.
 local resumes = 0
 function menu:DeactivateWidget() self.active = false end
 function menu:ResumeGame()
@@ -89,8 +90,10 @@ function container:GetChildrenCount() return #self end
 function container:GetChildAt(index) return self[index + 1] end
 function container:ReplaceButtonContainerChildAt(i, w) self[i + 1] = w end
 menu.PauseButtonContainer, menu.RestartMissionButton = container, restart
+local logs = {}
 local ui = {
     valid = function(w) return w ~= nil end, addressOf = function(w) return w end,
+    log = function(line) logs[#logs + 1] = line end,
     label = function(button, text) button.widget.text = text end,
     playerController = function() return pc end,
     split = { active = function() return paired end },
@@ -198,4 +201,41 @@ pause(false)
 finish()
 eq(ran[5], "mjolnir_sounds")
 menu.ResumeGame = resume
+-- The match ends between Resume and the tool: it never starts.
+open()
+pushed.buttons[2].onClick()
+table.remove(queued, 1)() -- resume
+local here = world
+world = {}
+finish()
+eq(#ran, 5)
+world = here
+eq(#logs, 0)
+-- The input never comes back: the wait ends, and the log says so.
+open()
+function menu:ResumeGame() self:DeactivateWidget() end
+pushed.buttons[2].onClick()
+finish()
+eq(#ran, 5)
+eq(#logs, 1)
+eq(logs[1], "pause tools: gave up on mjolnir_sounds, a menu still has the input")
+menu.ResumeGame = resume
+-- The pause menu comes back a few frames after the list closes, or never.
+local popNow = ui.pop
+ui.pop = function(rec) popNow(rec) menu.active = false end
+open()
+pushed.buttons[2].onClick()
+for _ = 1, 3 do table.remove(queued, 1)() end
+eq(#ran, 5)
+menu.active = true
+finish()
+eq(#ran, 6)
+local before = resumes
+open()
+pushed.buttons[2].onClick()
+finish()
+eq(resumes, before)
+eq(#ran, 6)
+eq(logs[2], "pause tools: gave up on mjolnir_sounds, the pause menu did not come back")
+ui.pop = popNow
 print("Pause tools: " .. checks .. " checks passed")
