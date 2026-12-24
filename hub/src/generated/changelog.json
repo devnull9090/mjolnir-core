@@ -41,6 +41,35 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.82.0",
+      "tag": "mods-v0.82.0",
+      "title": "Drop out, come back, and keep your score and your name",
+      "date": "2026-12-24",
+      "summary": "Players who drop out and rejoin a match get the full scoreboard and post-game results back. They also no longer show up as \"Player 8\" or \"Player 9\".",
+      "body": "### Fixed\n\n- **Scoreboard and results starting again from zero after a rejoin.** Your game now asks the host for the match so far: everyone's kills, assists, deaths and medals, the team scores, the time played and the post-game charts. If you join a match late for the first time, you get all of that too.\n- **Players shown as \"Player 8\" or \"Player 9\" after a rejoin.** When players dropped and came back into each other's places, the game could lose track of who was who. The host now sorts out the names and tells everyone.\n- The host and the player coming back both need this update.\n\n### Known issues\n\n- If you come back into a place that belonged to another player, your own score starts from zero, as the game's own score does.\n\n### Mod versions\n\nHUD 0.38.0",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Scoreboard and results starting again from zero after a rejoin. Your game now asks the host for the match so far: everyone's kills, assists, deaths and medals, the team scores, the time played and the post-game charts. If you join a match late for the first time, you get all of that too.",
+            "Players shown as \"Player 8\" or \"Player 9\" after a rejoin. When players dropped and came back into each other's places, the game could lose track of who was who. The host now sorts out the names and tells everyone.",
+            "The host and the player coming back both need this update."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "If you come back into a place that belonged to another player, your own score starts from zero, as the game's own score does."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.82.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.82.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.82.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.81.0",
       "tag": "mods-v0.81.0",
       "title": "See who is playing and the score on a live game's page",
