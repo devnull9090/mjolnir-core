@@ -4,6 +4,8 @@ How do you take a sip through a sealed helmet? In Overlook, Red does it in full 
 
 The [original clip](https://x.com/gamingnostaIgia/status/2135424533247017284/video/1) shared by [@gamingnostaIgia](https://x.com/gamingnostaIgia) on X inspired this remake. We kept the slow push across the canyon and added the close-up of the can opening.
 
+[Watch in 4K](https://www.youtube.com/watch?v=lqVq5vxoajU) · [Watch the Short](https://www.youtube.com/shorts/ZIY5R_ZKxuI)
+
 [Compare the wide and portrait cameras](/director#overlook) · [Download the shot list](/director/overlook.csv)
 
 ![Frame 48. Red lifts the tab as the scored panel folds inward and the first drops rise through the opening.](images/director/overlook-48.webp)
