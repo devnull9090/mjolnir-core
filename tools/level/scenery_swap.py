@@ -412,9 +412,29 @@ def swap_rule(entry, staging, snow=False):
     return next((r for k, r in rules if any(k.replace(" ", "_") in sh for sh in shaders)), None)
 
 
-# cm a Halo 2 instance tree's stand-in sinks below the instance's lowest
-# point, so its root flare meets the ground.
+# Extra cover for the downhill side of a replacement tree's root flare (cm).
 INSTANCE_SINK = 20.0
+
+
+def instance_tree_z(surface, x, y, z, base, recipe, bounds, scale):
+    """Seat the replacement trunk on the landscape under a Halo 2 instance."""
+    if surface is not None:
+        # Coagulation's cedars have their origin partway up the trunk.
+        # Only accept ground between the model bottom and that origin,
+        # with a small margin for sampling, to avoid snapping to other floors.
+        ground = surface.surface_z_at(
+            x, y, z + base / 2, max_delta=abs(base) / 2 + INSTANCE_SINK)
+        if ground is not None:
+            return ground - INSTANCE_SINK
+
+    # Over a hole or without a landscape, keep matching the model bottoms.
+    # This can put the trunk metres too high on pines with long roots (#634).
+    lows = []
+    for part in recipe["parts"]:
+        mesh = part["mesh"].split(".")[0]
+        if mesh in bounds:
+            lows.append(part["off"][2] + bounds[mesh]["min"][2])
+    return z + base - min(lows, default=0.0) * scale - INSTANCE_SINK
 
 
 def model_box(path, cache={}):
@@ -530,6 +550,10 @@ def make_effects(fol, sea, trees):
 
 def swap(a):
     staging = a.staging or os.path.join(a.scene, "staging")
+    surface = None
+    if getattr(a, "landscape", None):
+        from scatter_foliage import LandscapeSurface
+        surface = LandscapeSurface.load(a.landscape)
     placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
     unit = placement.get("world_unit_meters", 3.048) * 100.0
     recipes = json.load(open(a.recipes, encoding="utf-8"))
@@ -567,25 +591,15 @@ def swap(a):
         yaw = -math.degrees(e["rot"][0])
         key = f"{asset}|{n}"
         width = max(ext[0], ext[1])
-        instance_tree = kind == "tree" and e.get("instance") is not None
         if kind == "tree":
             variant = pinned[len(trees) % len(pinned)] if pinned else pick(
                 [v for v in options or [] if v in recipes] or list(recipes), key)
             r = recipes[variant]
             leaf_meshes.add(r.get("leaf_mesh", LEAVES))
             s = ext[2] / max(r["height"], 1.0)
-            if instance_tree:
-                # A Halo 2 instance (instance_scenery.py) stands on its
-                # lowest point, not its origin: Coagulation's cedars have
-                # their origin 4.4 m up the trunk, and a pine planted there
-                # hung in the air (2026-11-14). The stand-in's own lowest
-                # point (its parts' bounds, roots and all) goes there, a
-                # little under. A CE tree's origin is its ground point (its
-                # roots run up to 5 m below it, into the terrain): it stays.
-                lows = [(p["off"][2] + bounds[k]["min"][2]) * s for p in r["parts"]
-                        for k in (p["mesh"], p["mesh"].split(".")[0]) if k in bounds][:len(r["parts"])]
-                low = min(lows) if lows else 0.0
-                z = z + base - low - INSTANCE_SINK
+            # Ordinary placed trees already have their origin at ground level.
+            if e.get("instance") is not None:
+                z = instance_tree_z(surface, x, y, z, base, r, bounds, s)
             trees.append((x, y, z, ext[2]))
             if pinned:
                 print(f"  tree {len(trees)} at ({x / 100:.1f}, {y / 100:.1f}) m: {variant}")
@@ -754,6 +768,7 @@ def main():
                    help="a placed scenery tag path to take out of the map, nothing in its place; repeatable")
     s.add_argument("--authored-decor",help="Source JSON of explicitly placed native meshes in Unreal cm")
     s.add_argument("--foliage", help="the map's foliage.json (its foliage.bin beside it): place the effects")
+    s.add_argument("--landscape", help="landscape.json from build_landscape.py for grounding instance trees")
     s.add_argument("--sea", type=float, help="the sea's height (cm)")
     s.add_argument("--staging", help="the conversion's staging folder (placement.json, models/) when it is not "
                                      "<scene dir>/staging")

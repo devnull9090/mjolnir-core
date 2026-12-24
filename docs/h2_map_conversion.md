@@ -1106,7 +1106,12 @@ and the level takes the map's name.
   `instance_swap: {"redcedar": "tree_pine"}` has
   `tools/level/instance_scenery.py` turn the instances with such a shader
   into scenery entries for the swap: its three red cedars stand as A30's
-  pines, sized to each cedar's height, their Halo 2 slots hidden.
+  pines, sized to each cedar's height, their Halo 2 slots hidden. The swap
+  plants the trunk just below the rendered landscape. A pine's longest
+  roots reach several metres below its trunk. Over a hole or where no
+  landscape crosses the source root span, the swap uses the model bounds.
+  Rebuild collision and baked foliage after moving a tree so its trunk,
+  branches and leaf clusters stay together.
 - **Chunk 1001.** Halo 2 remasters take numbers from 1001 up
   (docs/chunk_numbering.md). The landscape container's library holds the
   same two shader maps as every CE remaster's, so a textured landscape on
