@@ -47,6 +47,7 @@ local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
 local Icons = dofile(MOD_DIR .. "\\Scripts\\hudicons.lua")
 local Relay = dofile(MOD_DIR .. "\\Scripts\\relay.lua")
 local Leave = dofile(MOD_DIR .. "\\Scripts\\leave.lua")
+local Standings = dofile(MOD_DIR .. "\\Scripts\\standings.lua")
 local Hitches = dofile(MOD_DIR .. "\\Scripts\\hitches.lua")
 local Bench = dofile(MOD_DIR .. "\\Scripts\\bench.lua")
 local Chat = dofile(MOD_DIR .. "\\Scripts\\chat.lua")
@@ -608,6 +609,15 @@ local function arrive(p, moved)
     p.left = false
 end
 
+--- The seat of player state `ps`: what its player and the host agreed on
+--- (Scripts/standings.lua), else what the state says.
+function Standings.stateSeat(ps)
+    local index = ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
+    if not (Match and Match.seats) or next(Match.seats) == nil then return index end
+    local ok, id = pcall(function() return ps:GetPlayerId() end)
+    return Standings.seatOf(Match.seats, ok and id or nil, index)
+end
+
 --- Player names, by absolute index, from the game state's player states
 --- (each BlamPlayerState's BlamPlayerStateComponent carries the index).
 local function refreshNames()
@@ -629,7 +639,7 @@ local function refreshNames()
         players:ForEach(function(_, element)
             local ps = element:get()
             local okI, index, address = pcall(function()
-                return ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex, ps:GetAddress()
+                return Standings.stateSeat(ps), ps:GetAddress()
             end)
             if okI and guest and guest == address then index = Match.second.index end
             if okI and type(index) == "number" and index >= 0 and index < Roster.SEATS and index % 1 == 0 then
@@ -1234,6 +1244,14 @@ local function syncTeams()
     if message then pcall(Relay.syncTeams, message) end
 end
 
+--- The seats whose player states are wrong, to everyone who has not had them.
+function Standings.sync()
+    if not (Match and Match.host and Match.relayArmed) then return end
+    if next(Match.seats) == nil and not Match.seatsSent then return end
+    Match.seatsSent = true
+    pcall(Relay.syncSeats, Standings.encodeSeats(Match.seats))
+end
+
 --- Put the winning medals on the wire before the end marker. The
 --- marker freezes both local and guest tallies in finishMatch.
 function MedalBook.settle(outgoing, final)
@@ -1283,6 +1301,19 @@ local function drain()
         end
     end
     for i, inc in ipairs(queued) do
+        if inc.standings then
+            if Match and not Match.host and not Match.over then
+                Standings.apply(Match, inc.standings, stats, now())
+                Standings.forgetOwn(Match.recent)
+                MedalBook.reset()
+                held = {}
+                Match.standings.heard, Match.standings.seat = true, inc.standings.seat
+                boardDirty = true
+                Log(string.format("standings: the match so far from the host (%d player(s), %.0f s in)",
+                    inc.standings.count, inc.standings.elapsed))
+            end
+            goto continue
+        end
         -- Keep local observation data out of the relay, match log and medals.
         local observed = inc.pve
         inc.pve = nil
@@ -1430,6 +1461,7 @@ end
 --- The host's bot names (Relay.syncBots sends them once): kept until this
 --- machine's match is up, which can be after the host sees it arrive.
 local HeardBots, HeardSides = nil, nil
+local StandingsHeard = {}
 
 local function applyBotNames()
     if not (HeardBots and Match) or Match.host then return end
@@ -1454,6 +1486,22 @@ local function relayed(text)
         if Match and Match.host then return end
         HeardTeams = teams
         if applyHeardTeams() then boardDirty = true end
+        return
+    end
+    local seats = Standings.decodeSeats(text)
+    if seats then
+        if Match and not Match.host then
+            Match.seats = seats
+            nextRosterRefresh = 0
+        end
+        return
+    end
+    local ours, snap = Standings.take(StandingsHeard, text)
+    if ours then
+        -- In its place among the incidents: those before it are in it.
+        if snap and Match and not Match.host then
+            Queue[#Queue + 1] = { name = "standings", cause = -1, effect = -1, at = now(), relayed = true, standings = snap }
+        end
         return
     end
     local roster, sides = Relay.decodeBots(text)
@@ -1901,11 +1949,61 @@ end
 --- RPC itself, as a leaving player's controller may not last the tick.
 local function settledSeat(pc)
     local index, name
-    pcall(function() index = pc.PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex end)
+    pcall(function() index = Standings.stateSeat(pc.PlayerState) end)
     pcall(function() name = pc.PlayerState:GetPlayerName():ToString() end)
     local p = type(index) == "number" and index ~= LOCAL_PLAYER and Match.players[index]
     if p and p.name and p.name == name then return index, name end
     return nil, index
+end
+
+--- On the host: a client asks for the match so far, and says which seat its
+--- simulation has it in (Scripts/standings.lua).
+function Standings.answer(pc, claimed)
+    if not (Match and Match.host and Match.relayArmed) or Match.over or not pc:IsValid() then return end
+    local ps = pc.PlayerState
+    if not (ps and ps:IsValid()) then return end
+    local id = ps:GetPlayerId()
+    Match.answered = Match.answered or {}
+    if now() - (Match.answered[id] or -math.huge) < Standings.ANSWER_SECONDS then return end
+    Match.answered[id] = now()
+    local seat
+    if claimed then
+        local states = {}
+        pc:GetWorld().GameState.PlayerArray:ForEach(function(_, element)
+            local other = element:get()
+            states[#states + 1] = { id = other:GetPlayerId(), index = other.BlamPlayerStateComponent.BlamAbsolutePlayerIndex }
+        end)
+        local index = ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
+        local before = Match.seats[id]
+        if Standings.claim(Match.seats, id, index, claimed, states, PlayerRoster.read(), Match.players) then
+            seat = claimed
+            if Match.seats[id] and Match.seats[id] ~= before then
+                Log(string.format("standings: a player state says seat %s, its player is in seat %d", tostring(index), claimed))
+                refreshNames()
+            end
+        end
+    end
+    local kind = FName("MJOLNIR")
+    -- With every answer: Standings.sync's copy can come while the asker's map
+    -- is still loading, before their HUD has a match to put it in.
+    pc:ClientMessage(Standings.encodeSeats(Match.seats), kind, 0)
+    for _, message in ipairs(Standings.encode(Match, Scoreboard, seat, now())) do pc:ClientMessage(message, kind, 0) end
+    Log(string.format("standings: sent to player %d (seat %s)", id, tostring(seat or "not settled")))
+end
+
+--- On a client, each poll: the seat the simulation has this player in, and
+--- the ask for the match so far.
+function Standings.tick(pc)
+    if Match.host or Match.leaving then return end
+    local s = Match.standings
+    if now() >= (s.nextSeat or 0) then
+        s.nextSeat = now() + 1
+        s.own = Standings.ownSeat(PlayerRoster.read())
+    end
+    if s.own then LOCAL_PLAYER, presencePlayerKnown = s.own, true end
+    if not Match.over and Standings.due(s, s.own, now()) then
+        pcall(function() pc:ServerExecRPC(Standings.ask(s.own)) end)
+    end
 end
 
 --- A client's word about its own leaving (Scripts/leave.lua), on the host.
@@ -1971,6 +2069,16 @@ local function hookMatchLog()
                 heardLeaveWord(self:get(), text)
                 return
             end
+            local asks, claimed = false, nil
+            if okM then asks, claimed = Standings.parseAsk(text) end
+            if asks then
+                local asker = self:get()
+                ExecuteInGameThread(function()
+                    local ok, err = pcall(Standings.answer, asker, claimed)
+                    if not ok then Log("standings: " .. tostring(err)) end
+                end)
+                return
+            end
             if okM and Chat.heardSay(self:get(), text) then return end
             if okM and WarfareJump.take and WarfareJump.take(text) then return end
             -- A fireteam player asking for the bots' names (Relay.BOTS_ASK).
@@ -1990,7 +2098,7 @@ local function hookMatchLog()
             ExecuteInGameThread(function()
                 if not (Match and pc:IsValid()) then return end
                 local seat = {}
-                pcall(function() seat.index = pc.PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex end)
+                pcall(function() seat.index = Standings.stateSeat(pc.PlayerState) end)
                 pcall(function() seat.name = pc.PlayerState:GetPlayerName():ToString() end)
                 -- Answer only with the asker's own seat, as recorded: a player
                 -- joining a match under way reads index 0 (the host's) for a
@@ -2226,6 +2334,10 @@ local function startMatch(running, world)
         title = running.title,
         mode = modeFor(running.variant),
         players = {},
+        -- PlayerId -> seat where the player state is wrong, and this
+        -- client's ask for the match so far (Scripts/standings.lua).
+        seats = {},
+        standings = {},
         feed = Rows.new(),
         second = Split.new(Engine, Rows, Anim),
         pve = Pve.new(Settings.load("MJOLNIRHud", { pve_feed = "off" }).pve_feed),
@@ -2749,6 +2861,7 @@ local function tick()
     Steps.mark("frame hook")
     refreshLocalPlayer()
     Match.host = isHostWorld(pc)
+    Standings.tick(pc)
     Steps.mark("local player")
     pcall(findBipeds)
     Steps.mark("bipeds")
@@ -2784,6 +2897,7 @@ local function tick()
         Match.nextBotRoster = now() + 1
         syncBotNames()
         syncTeams()
+        Standings.sync()
         Steps.mark("bot names and teams")
     end
     if now() >= nextRosterRefresh then
