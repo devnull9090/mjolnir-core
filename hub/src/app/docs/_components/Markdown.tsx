@@ -81,8 +81,15 @@ function makeLink(source?: string): Components["a"] {
   return function MarkdownLink({ children, href, title }: Kids & { href?: string; title?: string }) {
     if (!href) return <>{children}</>;
     const resolved = resolveHref(href, source);
+    // The router can append a film's initial hash again on the way back
+    // from its guide. Use a native anchor and keep its tap target together.
+    const filmLink = resolved.href.startsWith("/director#");
     const link = resolved.external ? (
       <a href={resolved.href} target="_blank" rel="noreferrer" className={linkStyle}>
+        {children}
+      </a>
+    ) : filmLink ? (
+      <a href={resolved.href} className={`${linkStyle} inline-block`}>
         {children}
       </a>
     ) : (
