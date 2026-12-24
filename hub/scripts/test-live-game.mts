@@ -119,6 +119,10 @@ test("a scoreboard out of bounds is dropped, and the heartbeat still counts", as
   // Fields a newer mod adds are not kept.
   await call("POST", `/lobbies/${body.id}/heartbeat`, null, { token: body.token, live: { ...LIVE, secret: "x" } });
   assert.equal(String(stored(body.id)).includes("secret"), false);
+  // How a hub from before `live` meets it: an unknown field is ignored.
+  const newer = await call("POST", `/lobbies/${body.id}/heartbeat`, null, { token: body.token, players: 4, future: { a: 1 } });
+  assert.equal(newer.status, 200);
+  assert.equal((await findListedLobby(db, body.id as string, nowhere))?.players, 4);
 });
 
 test("a private game's scoreboard is neither stored nor shown", async () => {
