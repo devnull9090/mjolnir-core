@@ -371,6 +371,45 @@ share uses the same list. The first send of a match logs
 A client running an older HUD ignores `MJOLNIR|feed|` messages; a client
 whose host runs an older HUD still gets the loader's medals.
 
+### Joining a match under way
+
+Each machine adds up its own tallies, so a player who dropped out and came
+back used to start from zero on their own board and in their own results,
+while everyone else kept the right numbers (playtest, 2026-12-23). A client
+now asks its host for the match so far when its match starts
+(`Scripts/standings.lua`):
+
+```text
+client -> host   MJOLNIR|standings?|<seat or ->
+host -> client   MJOLNIR|standings|begin|...  then p and h per seat, then end
+```
+
+The answer holds every seat's kills, assists, deaths, captures, objective
+score and medals, the team scores, the time played and the score history for
+the post-game charts. It goes to the asking player alone. The client applies
+it in order with the relayed incidents: what the host sent before it is in it,
+what comes after adds to it. A client asks at most 12 times, 3 s apart, so an
+older host costs it a few unanswered messages. The hub's match history always
+came from the host and was never affected.
+
+The ask names the seat the client's own simulation has its player in.
+`BlamAbsolutePlayerIndex` can be wrong after a drop: two players came back
+into each other's seats, one player state kept naming the old seat, and both
+showed as "Player 5" and "Player 9" to the end. The host believes the client's
+seat when its own simulation has a remote player there who has not left and no
+other player is known to be in it. It then uses that seat for the name, the
+match log and leave notices, and tells the clients where the two differ:
+
+```text
+MJOLNIR|seats|<PlayerId>=<seat>;...
+```
+
+It goes to everyone when it changes, and with every answer to an ask: a
+client whose map is still loading misses the first.
+
+A player who comes back into another player's old seat starts from zero there,
+as the game's own score does.
+
 ## Why a player left
 
 The game's `player_quit` says only that a player went. The feed's line says
