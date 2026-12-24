@@ -2,6 +2,8 @@
 
 How do you take a sip through a sealed helmet? In Overlook, Red does it in full view of the camera. The trick is to make everything up to that moment, from the pull tab to the tap on the visor, look and sound convincing.
 
+The [original clip](https://x.com/gamingnostaIgia/status/2135424533247017284/video/1) shared by [@gamingnostaIgia](https://x.com/gamingnostaIgia) on X inspired this remake. We kept the slow push across the canyon and added the close-up of the can opening.
+
 [Compare the wide and portrait cameras](/director#overlook) · [Download the shot list](/director/overlook.csv)
 
 ![Frame 48. Red lifts the tab as the scored panel folds inward and the first drops rise through the opening.](images/director/overlook-48.webp)
@@ -36,7 +38,7 @@ For a quick test, animate one bead relative to the opening. In centimetres, its 
 
 Cut on **frame 90**. Carry the last of the fizz into the wind and birds. Start focused on the Warthog, then pull focus back to the helmets. On the [camera comparison](/director#overlook), alternate between **Reveal** and **Settle**. The weapons move toward the bottom of the picture while the distant ridge barely shifts.
 
-We studied [the original clip](https://x.com/gamingnostaIgia/status/2135424533247017284/video/1) one frame at a time. Tracking the foreground and the ridge separately helped us estimate the push. The portrait camera travels about 98 cm forward and 64 cm down with a fixed 46° lens. The wide view starts lower, travels about 59 cm forward and uses 81°. Both keep the same 30 fps timing.
+We studied the original clip one frame at a time. Tracking the foreground and the ridge separately helped us estimate the push. The portrait camera travels about 98 cm forward and 64 cm down with a fixed 46° lens. The wide view starts lower, travels about 59 cm forward and uses 81°. Both keep the same 30 fps timing.
 
 ## Try the push in FlyCam
 

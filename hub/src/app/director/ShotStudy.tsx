@@ -87,6 +87,15 @@ export function ShotStudy({ film, eager }: { film: Film; eager: boolean }) {
             {film.label}
           </p>
           <h2 id={titleId} className="text-2xl font-bold tracking-tight text-balance sm:text-3xl">{film.title}</h2>
+          {film.inspiration && (
+            <p className="mt-1 text-sm leading-6 text-silver">
+              Inspired by the{" "}
+              <a href={film.inspiration.clip} target="_blank" rel="noreferrer" className="text-gold hover:underline">original clip</a>
+              {" "}shared by{" "}
+              <a href={film.inspiration.profile} target="_blank" rel="noreferrer" className="text-gold hover:underline">{film.inspiration.creator}</a>
+              {" "}on X.
+            </p>
+          )}
         </div>
         {film.youtube ? (
           <div className="flex flex-wrap gap-x-6">

@@ -13,6 +13,7 @@ test("Director keeps the two Grass Detail anchors and the standalone Overlook st
     ["part-1", 894], ["part-2", 894], ["overlook", 392],
   ]);
   assert.ok(films[0].youtube && films[1].youtube);
+  assert.equal(films[2].inspiration?.creator, "@gamingnostaIgia");
 });
 
 for (const film of films) {
@@ -22,6 +23,11 @@ for (const film of films) {
     assert.ok(guide.body.includes(`/director#${film.id}`));
     if (film.youtube) {
       assert.ok(guide.body.includes(film.youtube.wide) && guide.body.includes(film.youtube.short));
+    }
+    if (film.inspiration) {
+      const { creator, profile, clip } = film.inspiration;
+      assert.ok(guide.body.includes(`[${creator}](${profile})`));
+      assert.ok(guide.body.includes(`](${clip})`));
     }
     assert.ok(film.marks.some((m) => m.frame === film.openingFrame));
 

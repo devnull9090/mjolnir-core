@@ -21,6 +21,7 @@ export type Film = {
   sheet: string;
   frames: number;
   youtube?: { wide: string; short: string };
+  inspiration?: { creator: string; profile: string; clip: string };
   openingFrame: number;
   marks: Mark[];
 };
@@ -174,6 +175,11 @@ export const films: Film[] = [
     guide: "/docs/guides/director-overlook",
     sheet: "overlook.csv",
     frames: 392,
+    inspiration: {
+      creator: "@gamingnostaIgia",
+      profile: "https://x.com/gamingnostaIgia",
+      clip: "https://x.com/gamingnostaIgia/status/2135424533247017284/video/1",
+    },
     openingFrame: 51,
     marks: [
       {
