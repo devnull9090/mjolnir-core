@@ -22,6 +22,7 @@ Status as of 2026-10-02 (CU4); updated 2026-10-21.
 |---|---|---|
 | Lobby API: register, heartbeat, remove, list, join | `hub/src/lib/api/lobby.ts`, migration `0012_maps_and_lobbies.sql` | Live in prod |
 | Games page on the website | `hub/src/app/games/page.tsx` | Live |
+| A live game's own page, `/games/<lobby id>` | `hub/src/app/games/[id]/page.tsx` | Built |
 | `lobbies:write` on launcher device keys | `hub/src/lib/api/device.ts` `DEVICE_SCOPES` | Live; keys paired before it lack the scope (403 `insufficient_scope`) |
 | The lobby's connection string | `native/lobby` `mjolnir_lobby_connection` | Verified: `cv2:...`, 106 characters, membership unlocked, max 16 |
 | Join by connection string | `native/lobby` `mjolnir_join` (OnlineTick hook) | Verified on one PC: the game left its lobby and called `PFMultiplayerJoinLobby` with our string, then showed its own FAILED TO JOIN for a fake one |
@@ -203,6 +204,14 @@ games page already uses: `mjolnir://join/<lobby id>`. It also shows the code,
 for typing into FIND GAMES. It is never indexed and never cached; a link
 whose game is gone says so and points at the games page. The page also takes
 a lobby id in place of a code.
+
+**A public game's page**, `mjolnircore.com/games/<lobby id>`, is what a game's
+card opens on the website: players, the host's settings in words
+(`hub/src/lib/match-rules.ts`, which follows `Settings.describe`), Join, the
+join code, and the matches the lobby has finished. It re-reads itself every 30
+seconds. It takes an id only: a join code or a private game's id reads as an
+ended game, because its lookups are not counted as wrong codes are. It shows no
+roster and no score, since a heartbeat carries neither.
 
 **A public game:** the lobby's row under PUBLIC GAME reads SHARE LINK, and
 pressing it copies the link. A guest of a public game has the row too: the

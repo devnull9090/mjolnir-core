@@ -482,6 +482,13 @@ export interface MatchListQuery {
   player?: string;
   /** A hub account, through its linked seats. */
   user?: string;
+  /**
+   * Played under this lobby registration. `lobby_id` has no index, so pass
+   * `since` with it: that bounds the read to the recent end of idx_matches_ended.
+   */
+  lobby?: string;
+  /** Ended at or after this UTC time ("2026-10-03 21:14:05"). */
+  since?: string;
   /** ended_at of the last match on the previous page. */
   before?: string;
   limit?: number;
@@ -517,6 +524,8 @@ export async function listMatches(db: Db, q: MatchListQuery): Promise<{ matches:
   }
   if (q.map) clauses.push(`m.map_code = ${bind(q.map)}`);
   if (q.game_type) clauses.push(`m.game_type = ${bind(q.game_type)}`);
+  if (q.lobby) clauses.push(`m.lobby_id = ${bind(q.lobby)}`);
+  if (q.since) clauses.push(`m.ended_at >= ${bind(q.since)}`);
   if (q.before) clauses.push(`m.ended_at < ${bind(q.before)}`);
   if (q.real) clauses.push(REAL_MATCH);
   const rows = await db

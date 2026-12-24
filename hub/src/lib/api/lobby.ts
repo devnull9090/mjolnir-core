@@ -292,6 +292,19 @@ export async function findLobby(db: Db, key: string, me: Place): Promise<SharedL
   return { ...lobbyFrom(r, me), unlisted: r.unlisted === 1, code: (r.join_code as string) ?? null };
 }
 
+const LOBBY_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * A public live game by its id, for its page (/games/<id>). Only an id, never
+ * a join code: these lookups are not counted, so a code taken here would be a
+ * free guess at a private game. A private game's id finds nothing either.
+ */
+export async function findListedLobby(db: Db, id: string, me: Place): Promise<SharedLobby | null> {
+  if (!LOBBY_ID.test(id)) return null;
+  const lobby = await findLobby(db, id.toLowerCase(), me);
+  return lobby && !lobby.unlisted ? lobby : null;
+}
+
 /**
  * Guessing is the one way to a private game's code, so wrong lookups are
  * counted per address (rate_counters, as writes are): past MISS_LIMIT in an
