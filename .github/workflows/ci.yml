@@ -96,6 +96,7 @@ jobs:
           lua5.4 tools/tests/test_roster.lua
           lua5.4 tools/tests/test_leave_reason.lua
           lua5.4 tools/tests/test_match_report.lua
+          lua5.4 tools/tests/test_live_scoreboard.lua
           lua5.4 tools/tests/test_bipeds.lua
           lua5.4 tools/tests/test_bots_scan.lua
           lua5.4 tools/tests/test_sound_mixer.lua

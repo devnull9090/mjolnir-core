@@ -2951,6 +2951,10 @@
           "map_version": {
             "type": "string",
             "maxLength": 40
+          },
+          "live": {
+            "type": "object",
+            "description": "A `LiveMatch`: the match under way in a public game."
           }
         },
         "required": [
@@ -3081,13 +3085,111 @@
                   "string",
                   "null"
                 ]
+              },
+              "live": {
+                "$ref": "#/components/schemas/LiveMatch"
               }
             },
             "required": [
               "unlisted",
-              "code"
+              "code",
+              "live"
             ]
           }
+        ]
+      },
+      "LiveMatch": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "elapsed_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "team_scores": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "red": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "blue": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              }
+            },
+            "default": null,
+            "required": [
+              "red",
+              "blue"
+            ]
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "team": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "red",
+                    "blue",
+                    null
+                  ],
+                  "default": null
+                },
+                "score": {
+                  "type": "integer",
+                  "minimum": -1000,
+                  "maximum": 100000
+                },
+                "kills": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100000
+                },
+                "assists": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "default": 0
+                },
+                "deaths": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100000
+                }
+              },
+              "required": [
+                "name",
+                "score",
+                "kills",
+                "deaths"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "elapsed_s",
+          "players"
         ]
       },
       "MatchReplayCreated": {
@@ -11390,6 +11492,7 @@
           "lobbies"
         ],
         "summary": "Keep a listed game alive, and update what changed",
+        "description": "Fields left out keep their value, except `live`, the scoreboard of the match under way: each heartbeat replaces it, and one without it clears it. It is ignored for a private (`unlisted`) game, and one that does not fit the schema is dropped, not refused.",
         "parameters": [
           {
             "schema": {

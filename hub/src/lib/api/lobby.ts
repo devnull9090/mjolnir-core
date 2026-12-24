@@ -103,6 +103,48 @@ const SETTINGS = z
 const MAP_RELEASE_ID = z.string().uuid();
 const MAP_VERSION = z.string().max(40);
 
+/**
+ * The match under way, as the host's scoreboard has it: a host's heartbeat
+ * carries one while a public match runs. The bounds are the match report's
+ * (matches.ts), so whatever the history takes, the live page takes.
+ */
+const LiveMatchSchema = z
+  .object({
+    /** Seconds since the match began, by the host's clock. */
+    elapsed_s: z.number().int().min(0).max(24 * 3600),
+    team_scores: z
+      .object({ red: z.number().int().min(0).max(100000), blue: z.number().int().min(0).max(100000) })
+      .nullable()
+      .default(null),
+    players: z
+      .array(
+        z.object({
+          /** The in-game name, as in the match history. */
+          name: z.string().trim().min(1).max(64),
+          team: z.enum(["red", "blue"]).nullable().default(null),
+          score: z.number().int().min(-1000).max(100000),
+          kills: z.number().int().min(0).max(100000),
+          assists: z.number().int().min(0).max(100000).default(0),
+          deaths: z.number().int().min(0).max(100000),
+        }),
+      )
+      .min(1)
+      .max(16),
+  })
+  .openapi("LiveMatch");
+
+export type LiveMatch = z.infer<typeof LiveMatchSchema>;
+
+/** The stored snapshot, or null: none, or one another version wrote. */
+function liveFrom(text: unknown): LiveMatch | null {
+  if (typeof text !== "string") return null;
+  try {
+    return LiveMatchSchema.safeParse(JSON.parse(text)).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const LobbyCreateSchema = z
   .object({
     name: z.string().trim().min(1).max(60),
@@ -137,6 +179,15 @@ const LobbyUpdateSchema = z
     settings: SETTINGS.optional(),
     map_release_id: MAP_RELEASE_ID.optional(),
     map_version: MAP_VERSION.optional(),
+    /**
+     * The match under way. Left out, the stored one is cleared. A snapshot
+     * out of bounds counts as left out: refusing the heartbeat over it would
+     * take the game off the list.
+     */
+    live: LiveMatchSchema.optional()
+      .catch(undefined)
+      // The generator cannot describe a `catch` itself.
+      .openapi({ type: "object", description: "A `LiveMatch`: the match under way in a public game." }),
   })
   .openapi("LobbyHeartbeat");
 
@@ -174,6 +225,8 @@ const SharedLobbySchema = LobbySchema.extend({
   unlisted: z.boolean(),
   /** Its join code; null on a game a hub from before codes registered. */
   code: z.string().nullable(),
+  /** The match under way in a public game; null between matches, and always for a private game. */
+  live: LiveMatchSchema.nullable(),
 }).openapi("SharedLobby");
 
 export type SharedLobby = z.infer<typeof SharedLobbySchema>;
@@ -289,7 +342,13 @@ export async function findLobby(db: Db, key: string, me: Place): Promise<SharedL
     .bind(code ?? key, `-${STALE_SECONDS} seconds`)
     .first<Record<string, unknown>>();
   if (!r) return null;
-  return { ...lobbyFrom(r, me), unlisted: r.unlisted === 1, code: (r.join_code as string) ?? null };
+  const unlisted = r.unlisted === 1;
+  return {
+    ...lobbyFrom(r, me),
+    unlisted,
+    code: (r.join_code as string) ?? null,
+    live: unlisted ? null : liveFrom(r.live),
+  };
 }
 
 const LOBBY_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -519,6 +578,10 @@ export function registerLobbyRoutes(app: OpenAPIHono<ApiEnv>) {
       path: "/lobbies/{id}/heartbeat",
       tags: ["lobbies"],
       summary: "Keep a listed game alive, and update what changed",
+      description:
+        "Fields left out keep their value, except `live`, the scoreboard of the match under way: " +
+        "each heartbeat replaces it, and one without it clears it. It is ignored for a private " +
+        "(`unlisted`) game, and one that does not fit the schema is dropped, not refused.",
       request: {
         params: z.object({ id: z.string() }),
         body: { content: { "application/json": { schema: LobbyUpdateSchema } } },
@@ -548,6 +611,7 @@ export function registerLobbyRoutes(app: OpenAPIHono<ApiEnv>) {
            settings = COALESCE(?8, settings),
            map_release_id = CASE WHEN ?4 IS NULL THEN COALESCE(?9, map_release_id) ELSE ?9 END,
            map_version = CASE WHEN ?4 IS NULL THEN COALESCE(?10, map_version) ELSE ?10 END,
+           live = CASE WHEN unlisted = 1 THEN NULL ELSE ?11 END,
            last_heartbeat = datetime('now')
          WHERE id = ?1`,
       )
@@ -562,6 +626,7 @@ export function registerLobbyRoutes(app: OpenAPIHono<ApiEnv>) {
           body.settings ?? null,
           body.map_release_id ?? null,
           body.map_version ?? null,
+          body.live ? JSON.stringify(body.live) : null,
         )
         .run();
       return c.json({ ok: true }, 200);
