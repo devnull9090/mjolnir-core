@@ -404,8 +404,7 @@ impl Mount {
     fn write(&self, paks: &Path, base: &str) -> Result<u64, String> {
         let at = |ext: &str| paks.join(format!("{base}.{ext}"));
         let utoc = self.utoc()?;
-        let mut written =
-            fs::copy(self.cached("ucas"), at("ucas")).map_err(|e| format!("{}: {e}", self.slug))?;
+        let mut written = self.copy_ucas(&at("ucas"))?;
         fs::write(at("utoc"), &utoc).map_err(|e| format!("{}: {e}", self.slug))?;
         written += utoc.len() as u64;
         // A container without a `.pak` sibling is never discovered, so one
@@ -413,6 +412,47 @@ impl Mount {
         let pak = self.pak(base)?;
         fs::write(at("pak"), &pak).map_err(|e| format!("{}: {e}", self.slug))?;
         Ok(written + pak.len() as u64)
+    }
+
+    /// Copy the `.ucas` to `target` and give it the cached file's time, which
+    /// is how `reconcile` knows the copy later. The time goes on last, so a
+    /// copy that was cut short never passes for a whole one.
+    fn copy_ucas(&self, target: &Path) -> Result<u64, String> {
+        let copy = || -> std::io::Result<u64> {
+            let source = self.cached("ucas");
+            let written = fs::copy(&source, target)?;
+            let modified = fs::metadata(&source)?.modified()?;
+            // Windows copies the time along with the bytes; others do not.
+            if fs::metadata(target)?.modified()? != modified {
+                fs::File::options().write(true).open(target)?.set_modified(modified)?;
+            }
+            Ok(written)
+        };
+        copy().map_err(|e| format!("{}: {e}", self.slug))
+    }
+
+    /// Bring the small files beside a `.ucas` that is already in place up to
+    /// date: they carry the container's number and name, so they are built
+    /// for `base` and written only where Paks differs. One that differs is
+    /// removed first, never written over: Paks files can be hard links that
+    /// another copy of the game shares. Returns the bytes written.
+    fn refresh_sidecars(&self, paks: &Path) -> Result<u64, String> {
+        let mut written = 0;
+        for (ext, bytes) in [("utoc", self.utoc()?), ("pak", self.pak(&self.base)?)] {
+            let target = self.in_paks(paks, ext);
+            if fs::read(&target).is_ok_and(|have| have == bytes) {
+                continue;
+            }
+            match fs::remove_file(&target) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("Cannot replace {}: {e}. Is the game running?", target.display()));
+                }
+                _ => {}
+            }
+            fs::write(&target, &bytes).map_err(|e| format!("{}: {e}", self.slug))?;
+            written += bytes.len() as u64;
+        }
+        Ok(written)
     }
 
     /// The `.pak` this container goes in with under `base`: its banks when it
@@ -529,8 +569,110 @@ fn preflight_forge_shaders(state: &HubState, replacing_hub_files: bool) -> Resul
     Ok(())
 }
 
-/// Make the Paks directory agree with the active profile: remove every
-/// container this module owns, then write back the enabled ones in order.
+/// What names a container across a change of place: everything in `base`
+/// but the two numbers that follow its position, so `<slug>-<j>`.
+fn container_key(base: &str) -> Option<&str> {
+    let (_, rest) = base.split_once(&format!("-{MARKER}-"))?;
+    rest.strip_suffix("_P")?.rsplit_once('_').map(|(key, _)| key)
+}
+
+/// How each mount's `.ucas` gets to its place in Paks (`None`: copied from
+/// the cache; `Some(name)`: the file there now, which may already be in
+/// place), and the files of ours that no mount wants.
+struct Plan {
+    from: Vec<Option<String>>,
+    remove: Vec<String>,
+}
+
+/// Decide what Paks needs, reading names, sizes and times only.
+///
+/// A copy counts as the cached file when both the container's key and its
+/// size and time agree. The key matters: containers unpacked together can
+/// share a size and a time and still differ. A reinstall writes the cache
+/// again, so its files carry a new time and are copied again.
+fn plan_paks(mounts: &[Mount], paks: &Path) -> Result<Plan, String> {
+    let mut ours = BTreeSet::new();
+    for entry in fs::read_dir(paks).map_err(|e| e.to_string())? {
+        let name = entry.map_err(|e| e.to_string())?.file_name().to_string_lossy().into_owned();
+        if name.contains(&format!("-{MARKER}-")) {
+            ours.insert(name);
+        }
+    }
+    let mut copies: std::collections::BTreeMap<&str, Vec<&String>> = Default::default();
+    for name in &ours {
+        if let Some(key) = name.strip_suffix(".ucas").and_then(container_key) {
+            copies.entry(key).or_default().push(name);
+        }
+    }
+
+    let mut from = Vec::new();
+    let mut keep = BTreeSet::new();
+    for m in mounts {
+        let cached = stamp_of(&m.cached("ucas"));
+        let good = |name: &str| cached.is_some() && stamp_of(&paks.join(name)) == cached;
+        let there = format!("{}.ucas", m.base);
+        let found = if ours.contains(&there) && !keep.contains(&there) && good(&there) {
+            Some(there)
+        } else {
+            container_key(&m.base)
+                .and_then(|key| copies.get(key))
+                .and_then(|names| names.iter().find(|n| !keep.contains(**n) && good(n)))
+                .map(|n| n.to_string())
+        };
+        if let Some(name) = &found {
+            keep.insert(name.clone());
+            // In place already: the files beside it stay too.
+            if *name == format!("{}.ucas", m.base) {
+                keep.extend(["utoc", "pak"].map(|ext| format!("{}.{ext}", m.base)));
+            }
+        }
+        from.push(found);
+    }
+    let remove = ours.into_iter().filter(|n| !keep.contains(n)).collect();
+    Ok(Plan { from, remove })
+}
+
+/// Make this module's files in Paks the ones `mounts` names, touching only
+/// what differs: a container already there is left alone, one whose place in
+/// the load order moved is renamed, and only the rest are copied.
+///
+/// What goes is removed first, which frees its space and is where a running
+/// game refuses. Moved files pass through a temporary name because one can
+/// be taking the place another is leaving. Stopped part way, this leaves
+/// containers missing or strays behind, which the next launch puts right
+/// (`paks_gaps`, `paks_strays`).
+fn reconcile(mounts: &[Mount], paks: &Path) -> Result<(), String> {
+    let plan = plan_paks(mounts, paks)?;
+    for name in &plan.remove {
+        fs::remove_file(paks.join(name))
+            .map_err(|e| format!("Cannot remove {name}: {e}. Is the game running?"))?;
+    }
+
+    let mut moved = Vec::new();
+    for (m, from) in mounts.iter().zip(&plan.from) {
+        let target = m.in_paks(paks, "ucas");
+        let Some(name) = from.as_ref().filter(|n| paks.join(n) != target) else { continue };
+        let passing = m.in_paks(paks, "ucas.moving");
+        fs::rename(paks.join(name), &passing)
+            .map_err(|e| format!("Cannot rename {name}: {e}. Is the game running?"))?;
+        moved.push((passing, target));
+    }
+    for (passing, target) in moved {
+        fs::rename(&passing, &target).map_err(|e| format!("Cannot rename {}: {e}", passing.display()))?;
+    }
+
+    for (m, from) in mounts.iter().zip(&plan.from) {
+        crate::transfer::wrote(match from {
+            Some(_) => m.refresh_sidecars(paks)?,
+            None => m.write(paks, &m.base)?,
+        });
+    }
+    Ok(())
+}
+
+/// Make the Paks directory agree with the active profile: remove what it
+/// does not mount and put the enabled containers in place, in order. Only
+/// what differs is written (`reconcile`).
 fn materialize(state: &HubState) -> Result<(), String> {
     forge_inventory(state)?;
     let paks = paks_dir()?;
@@ -543,18 +685,7 @@ fn materialize(state: &HubState) -> Result<(), String> {
 
     check_forge_shader_mounts(&paks, &mounts, true)?;
 
-    for entry in fs::read_dir(&paks).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.contains(&format!("-{MARKER}-")) {
-            fs::remove_file(entry.path())
-                .map_err(|e| format!("Cannot remove {name}: {e}. Is the game running?"))?;
-        }
-    }
-
-    for m in &mounts {
-        crate::transfer::wrote(m.write(&paks, &m.base)?);
-    }
+    reconcile(&mounts, &paks)?;
 
     sync_maps(state, &paks)
 }
@@ -902,9 +1033,9 @@ fn restore_paks(paks: &Path) -> Result<(), String> {
     let mounts = mounts(&state)?;
     check_forge_shader_mounts(&paks, &mounts, true)?;
 
-    // `materialize` clears Paks before it copies, so a cache that cannot
-    // supply its containers would take every mod after it down too. Leave
-    // Paks alone and say which mod needs reinstalling.
+    // `materialize` refuses when the cache cannot supply a container, since
+    // it could only take that mod out of Paks. Leave Paks alone and say
+    // which mod needs reinstalling.
     let uncached: BTreeSet<&str> = mounts
         .iter()
         .filter(|m| !m.cached("utoc").is_file() || !m.cached("ucas").is_file())
@@ -1689,7 +1820,7 @@ fn engine_pak(base: &str) -> String {
 /// step), so an update written beside a container the game holds open wins
 /// over it even where a later launch mounts both; `chunk_numbers::STEP`
 /// leaves room for three before the next container's suffix. The next launch
-/// from the launcher removes it (`paks_strays`) and copies the release under
+/// from the launcher removes it (`paks_strays`) and puts the release under
 /// its usual name. A name with no suffix (`<stem>_P`, written by launchers
 /// before suffixes) becomes `<stem>_<n>_P`, also above it.
 fn patch_name(base: &str, n: u32) -> String {
@@ -4412,6 +4543,219 @@ mod tests {
             .map(|e| e.unwrap())
             .map(|e| (e.file_name().to_string_lossy().into_owned(), fs::read(e.path()).unwrap()))
             .collect()
+    }
+
+    /// A cache and a Paks folder for `reconcile`.
+    struct PaksFixture {
+        root: PathBuf,
+        paks: PathBuf,
+    }
+
+    impl PaksFixture {
+        fn new(tag: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("mjolnir-paks-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let paks = root.join("paks");
+            fs::create_dir_all(&paks).unwrap();
+            fs::write(paks.join("pakchunk0-Windows.ucas"), b"the game's").unwrap();
+            PaksFixture { root, paks }
+        }
+
+        /// Unpack a release of `n` containers into the cache. Every `.ucas`
+        /// gets the same size and time, as small containers unpacked in one
+        /// go do; only the bytes tell them apart.
+        fn release(&self, id: &str, n: usize, second: u64) {
+            self.release_with(id, n, second, None);
+        }
+
+        /// The same, with a shader library in container `library`, whose
+        /// `.utoc` then follows its place. Renaming one is slow in a debug
+        /// build, so one test does it.
+        fn release_with(&self, id: &str, n: usize, second: u64, library: Option<usize>) {
+            let dir = self.root.join(id);
+            fs::create_dir_all(&dir).unwrap();
+            for j in 0..n {
+                let stem = format!("pakchunk{}-MJOLNIRTEST-{j}_P", 960 + j);
+                container(&dir, &stem, (library == Some(j)).then_some(960 + j as u32));
+                let ucas = dir.join(format!("{stem}.ucas"));
+                fs::write(&ucas, format!("{id:<12}{j:04}")).unwrap();
+                let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + second);
+                fs::File::options().write(true).open(&ucas).unwrap().set_modified(time).unwrap();
+            }
+        }
+
+        /// The mounts of a load order: (slug, release, containers) each.
+        fn mounts(&self, order: &[(&str, &str, usize)]) -> Vec<Mount> {
+            let mut out = Vec::new();
+            for (slug, id, n) in order {
+                for j in 0..*n {
+                    let position = out.len();
+                    let stem = format!("pakchunk{}-MJOLNIRTEST-{j}_P", 960 + j);
+                    let cache = self.root.join(id);
+                    let local = crate::chunk_numbers::local_number(position);
+                    let library = library_of(&stem, &cache.join(format!("{stem}.utoc")), local);
+                    out.push(Mount {
+                        slug: slug.to_string(),
+                        cache,
+                        container: stem,
+                        base: format!("pakchunk{local}-{MARKER}-{slug}-{j}_{}_P", crate::chunk_numbers::suffix(position)),
+                        library,
+                    });
+                }
+            }
+            out
+        }
+
+        /// Which mounts `reconcile` would copy, by `<slug>-<j>`.
+        fn copies(&self, mounts: &[Mount]) -> Vec<String> {
+            let plan = plan_paks(mounts, &self.paks).unwrap();
+            mounts.iter().zip(plan.from).filter(|(_, from)| from.is_none())
+                .map(|(m, _)| container_key(&m.base).unwrap().to_string()).collect()
+        }
+
+        /// Reconcile, then hold Paks to what clearing it and copying
+        /// everything would have left.
+        fn settle(&self, mounts: &[Mount]) {
+            reconcile(mounts, &self.paks).unwrap();
+            let mut want = std::collections::BTreeMap::new();
+            want.insert("pakchunk0-Windows.ucas".to_string(), b"the game's".to_vec());
+            for m in mounts {
+                want.insert(format!("{}.ucas", m.base), fs::read(m.cached("ucas")).unwrap());
+                want.insert(format!("{}.utoc", m.base), m.utoc().unwrap());
+                want.insert(format!("{}.pak", m.base), m.pak(&m.base).unwrap());
+            }
+            let have = listing(&self.paks);
+            assert_eq!(have.keys().collect::<Vec<_>>(), want.keys().collect::<Vec<_>>());
+            for (name, bytes) in &want {
+                assert!(have[name] == *bytes, "{name} differs");
+            }
+            assert!(self.copies(mounts).is_empty(), "settled, so nothing is left to copy");
+        }
+    }
+
+    impl Drop for PaksFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// Updating one map used to copy every enabled mod into Paks again.
+    #[test]
+    fn an_update_copies_only_the_mod_that_changed() {
+        let f = PaksFixture::new("update");
+        f.release("a1", 3, 1);
+        f.release("b1", 2, 2);
+        f.release("c1", 3, 3);
+        let before = f.mounts(&[("a", "a1", 3), ("b", "b1", 2), ("c", "c1", 3)]);
+        assert_eq!(f.copies(&before).len(), 8);
+        f.settle(&before);
+
+        // The same number of containers: nobody else moves.
+        f.release("b2", 2, 4);
+        let same = f.mounts(&[("a", "a1", 3), ("b", "b2", 2), ("c", "c1", 3)]);
+        assert_eq!(f.copies(&same), ["b-0", "b-1"]);
+        f.settle(&same);
+
+        // More of them, then fewer: `c` changes place each way, by exactly
+        // one so its names overlap its old ones, and is renamed.
+        f.release("b3", 3, 5);
+        let more = f.mounts(&[("a", "a1", 3), ("b", "b3", 3), ("c", "c1", 3)]);
+        assert_eq!(f.copies(&more), ["b-0", "b-1", "b-2"]);
+        f.settle(&more);
+        f.release("b4", 1, 6);
+        let fewer = f.mounts(&[("a", "a1", 3), ("b", "b4", 1), ("c", "c1", 3)]);
+        assert_eq!(f.copies(&fewer), ["b-0"]);
+        f.settle(&fewer);
+    }
+
+    #[test]
+    fn a_new_load_order_or_a_disabled_mod_copies_nothing() {
+        let f = PaksFixture::new("order");
+        f.release("a1", 2, 1);
+        f.release_with("b1", 2, 1, Some(0));
+        let first = f.mounts(&[("a", "a1", 2), ("b", "b1", 2)]);
+        f.settle(&first);
+        let swapped = f.mounts(&[("b", "b1", 2), ("a", "a1", 2)]);
+        assert!(f.copies(&swapped).is_empty());
+        // The library goes by the number of its new place.
+        assert_ne!(first[2].library.unwrap().number, swapped[0].library.unwrap().number);
+        f.settle(&swapped);
+        let one = f.mounts(&[("a", "a1", 2)]);
+        assert!(f.copies(&one).is_empty());
+        f.settle(&one);
+    }
+
+    /// A copy that is not the cached file is replaced: cut short, swapped
+    /// for another by hand, gone, or from before the mod was reinstalled.
+    #[test]
+    fn a_copy_that_does_not_match_the_cache_is_copied_again() {
+        let f = PaksFixture::new("repair");
+        f.release("a1", 3, 1);
+        let mounts = f.mounts(&[("a", "a1", 3)]);
+        f.settle(&mounts);
+        fs::write(mounts[0].in_paks(&f.paks, "ucas"), b"cut").unwrap();
+        fs::write(mounts[1].in_paks(&f.paks, "ucas"), format!("{:<12}{:04}", "other", 1)).unwrap();
+        fs::remove_file(mounts[2].in_paks(&f.paks, "ucas")).unwrap();
+        assert_eq!(f.copies(&mounts), ["a-0", "a-1", "a-2"]);
+        f.settle(&mounts);
+
+        // The small files alone, and what a stopped run leaves behind.
+        fs::write(mounts[0].in_paks(&f.paks, "utoc"), b"").unwrap();
+        fs::remove_file(mounts[1].in_paks(&f.paks, "pak")).unwrap();
+        fs::write(mounts[2].in_paks(&f.paks, "ucas.moving"), b"half").unwrap();
+        assert!(f.copies(&mounts).is_empty());
+        f.settle(&mounts);
+
+        f.release("a1", 3, 2);
+        assert_eq!(f.copies(&mounts).len(), 3);
+        f.settle(&mounts);
+    }
+
+    /// Test instances of the game hard-link the main install's containers.
+    /// Whatever Paks needs, their copies stay as they are.
+    #[test]
+    fn files_shared_with_another_copy_of_the_game_are_never_written_over() {
+        let f = PaksFixture::new("links");
+        f.release("a1", 2, 1);
+        f.release("b1", 2, 2);
+        f.settle(&f.mounts(&[("a", "a1", 2), ("b", "b1", 2)]));
+        let mounts = f.mounts(&[("a", "a1", 2), ("b", "b1", 2)]);
+        fs::write(mounts[0].in_paks(&f.paks, "utoc"), b"edited").unwrap();
+        fs::write(mounts[1].in_paks(&f.paks, "pak"), b"edited").unwrap();
+        let other = f.root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        for name in listing(&f.paks).keys() {
+            fs::hard_link(f.paks.join(name), other.join(name)).unwrap();
+        }
+        let before = listing(&other);
+
+        // Repaired in place, then updated, moved and taken out.
+        f.settle(&mounts);
+        assert_eq!(listing(&other), before);
+        f.release("a2", 3, 3);
+        f.settle(&f.mounts(&[("a", "a2", 3), ("b", "b1", 2)]));
+        assert_eq!(listing(&other), before);
+        f.settle(&f.mounts(&[("b", "b1", 2)]));
+        assert_eq!(listing(&other), before);
+    }
+
+    /// Read-only: what this launcher would copy on the PC it runs on.
+    #[test]
+    #[ignore = "reads this PC's own launcher state and game folder"]
+    fn plan_for_this_pc() {
+        let paks = paks_dir().unwrap();
+        let mounts = mounts(&load_state()).unwrap();
+        let start = std::time::Instant::now();
+        let plan = plan_paks(&mounts, &paks).unwrap();
+        let took = start.elapsed();
+        let copies = plan.from.iter().filter(|f| f.is_none()).count();
+        let start = std::time::Instant::now();
+        let stale = mounts.iter().filter(|m| {
+            fs::read(m.in_paks(&paks, "utoc")).ok() != m.utoc().ok()
+                || fs::read(m.in_paks(&paks, "pak")).ok() != m.pak(&m.base).ok()
+        }).count();
+        println!("{} mounts, {copies} to copy, {} to remove, planned in {took:?}; {stale} stale sidecars, compared in {:?}",
+            mounts.len(), plan.remove.len(), start.elapsed());
     }
 
     /// A map as a live install finds it once it is downloaded: three cached

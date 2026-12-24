@@ -2578,7 +2578,7 @@ dependencies = [
 
 [[package]]
 name = "mjolnir-launcher"
-version = "0.31.0"
+version = "0.31.1"
 dependencies = [
  "blam-megalo",
  "blam-pack",
