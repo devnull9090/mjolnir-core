@@ -16,6 +16,7 @@ import { listMatches } from "@/lib/api/matches";
 import { MULTIPLAYER_IMAGES, SITE_URL } from "@/lib/marketing";
 import { matchRules } from "@/lib/match-rules";
 import { AutoRefresh } from "./AutoRefresh";
+import { LiveScoreboard } from "./LiveScoreboard";
 
 /**
  * One public live game: what a card on /games opens. The map, how full it is,
@@ -23,8 +24,8 @@ import { AutoRefresh } from "./AutoRefresh";
  * re-reads itself as often as a host reports, so it follows the lobby from
  * match to match.
  *
- * The hub knows a game's player count but not who is in it or the score until
- * the host reports the finished match, so neither is shown here.
+ * Who is playing and the score come with the host's heartbeat while a match
+ * runs (`live`); a host with older mods sends none, and the page does without.
  *
  * `id` is a public lobby's id. A private game has only its share page,
  * /join/<code>. Never indexed, never cached: a game is live or it is over.
@@ -210,6 +211,8 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
           </p>
         </div>
       </article>
+
+      {l.live && <LiveScoreboard live={l.live} />}
 
       {history}
     </PageShell>

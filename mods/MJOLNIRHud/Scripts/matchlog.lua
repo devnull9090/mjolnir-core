@@ -33,6 +33,9 @@ local MatchLog = {}
 local SKIP = { respawn_tick = true, respawn_final_tick = true }
 local MAX_EVENTS = 20000
 local CHECKPOINT_SECONDS = 30
+--- How often a public match's standings go to MJOLNIRLobby. Its heartbeat
+--- reads them every 30 s and takes none older than 25 s.
+local LIVE_SECONDS = 10
 --- An abandoned match this short with no kill is not worth keeping: a host
 --- that went in and straight back out.
 local MIN_ABANDONED_SECONDS = 60
@@ -110,6 +113,47 @@ local function listingId()
 end
 
 --------------------------------------------------------------------------------
+-- The live scoreboard (docs/multiplayer_servers.md)
+--------------------------------------------------------------------------------
+
+--- The UE4SS shared variable MJOLNIRLobby reads when it makes a heartbeat
+--- (games.lua): "<os.time()>\n<LiveMatch JSON>", or empty between matches.
+--- In Lua because the standings are here alone: the HUD tallies them from the
+--- simulation's incidents. It runs on the match log's own tick, not a loop.
+MatchLog.LIVE_KEY = "MJOLNIR.live_match"
+
+local function shareLive(text)
+    local modRef = rawget(_G, "ModRef")
+    if modRef then pcall(modRef.SetSharedVariable, modRef, MatchLog.LIVE_KEY, text) end
+end
+
+--- The standings now as the hub's LiveMatch (hub/src/lib/api/lobby.ts), or
+--- nil with nobody in the match. Those who left are out, and so is a seat
+--- whose new player is not known yet: its tallies are the last one's.
+local function encodeLive(match, scoreboard, at)
+    local players = {}
+    for index, p in pairs(match.players) do
+        if index >= 0 and index <= 15 and not p.left and not p.arriving then
+            local team = match.mode.teams and scoreboard.team(p.team)
+            players[#players + 1] = string.format(
+                '{"name":%s,"team":%s,"score":%s,"kills":%s,"assists":%s,"deaths":%s}',
+                str(nameForHub(p.name or ("Player " .. tostring(index + 1)))),
+                team and str(string.lower(team)) or "null",
+                -- rawKills, as in the report: p.kills can be under 0.
+                int(scoreboard.score(p, match.mode)), int(p.rawKills), int(p.assists), int(p.deaths))
+        end
+    end
+    if #players == 0 then return nil end
+    local teams = "null"
+    if match.mode.teams then
+        local totals = scoreboard.totals(match)
+        teams = string.format('{"red":%s,"blue":%s}', int(math.max(0, totals.Red)), int(math.max(0, totals.Blue)))
+    end
+    return string.format('{"elapsed_s":%s,"team_scores":%s,"players":[%s]}',
+        int(math.max(0, at - Rec.t0)), teams, table.concat(players, ","))
+end
+
+--------------------------------------------------------------------------------
 -- Recording (host)
 --------------------------------------------------------------------------------
 
@@ -143,7 +187,9 @@ function MatchLog.start(match, at)
         kills = 0,
         nextCheckpoint = at + CHECKPOINT_SECONDS,
         nextListing = at + 5,
+        nextLive = at,
     }
+    shareLive("")
     writeFile(dir .. "\\match_current.txt", Rec.id)
     log("match log: recording " .. Rec.id .. (Rec.lobby and " (public)" or " (private so far)"))
 end
@@ -230,7 +276,8 @@ local function save(match, scoreboard, localPlayer, how, at)
     return writeFile(dir .. "\\match_" .. Rec.id .. ".json", encode(match, scoreboard, localPlayer, how, at))
 end
 
---- Once a poll on the host: notice the game going public, and checkpoint.
+--- Once a poll on the host: notice the game going public, share a public
+--- match's standings, and checkpoint.
 function MatchLog.tick(match, scoreboard, localPlayer, at)
     if not Rec then return end
     if at >= Rec.nextListing then
@@ -240,6 +287,11 @@ function MatchLog.tick(match, scoreboard, localPlayer, at)
             if not Rec.lobby then log("match log: " .. Rec.id .. " is public") end
             Rec.lobby = id
         end
+    end
+    if Rec.lobby and at >= Rec.nextLive then
+        Rec.nextLive = at + LIVE_SECONDS
+        local live = encodeLive(match, scoreboard, at)
+        shareLive(live and (os.time() .. "\n" .. live) or "")
     end
     if Rec.lobby and at >= Rec.nextCheckpoint then
         Rec.nextCheckpoint = at + CHECKPOINT_SECONDS
@@ -251,6 +303,7 @@ end
 --- (abandoned): write the record for MJOLNIRLobby to send, if public.
 function MatchLog.finish(match, scoreboard, localPlayer, how, at)
     if not Rec then return end
+    shareLive("")
     local id = Rec.id
     local path = dir .. "\\match_" .. id .. ".json"
     Rec.lobby = Rec.lobby or listingId()
@@ -316,6 +369,8 @@ function MatchLog.init(deps)
     lobbyDir = (dir:match("^(.*)\\[^\\]*$") or dir) .. "\\MJOLNIRLobby"
     log = deps.log
     version = deps.version or ""
+    -- Left by a match before a script reload.
+    shareLive("")
     -- A match still marked current was cut short by a crash or a quit:
     -- its last checkpoint is its record.
     local cut = readFile(dir .. "\\match_current.txt")

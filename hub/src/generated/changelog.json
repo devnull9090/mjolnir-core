@@ -39,6 +39,36 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.81.0",
+      "tag": "mods-v0.81.0",
+      "title": "See who is playing and the score on a live game's page",
+      "date": "2026-12-23",
+      "summary": "When you host a public match, its page on mjolnircore.com now shows the players, the score and the time played while the match runs.",
+      "body": "### Added\n\n- Host a public match and open its card on the [games page](https://mjolnircore.com/games). The page shows each player's team, score, kills, assists and deaths, the team scores and the time played. It updates about every 30 seconds and clears when the match ends.\n- Only the host needs this update. A host on an older version still gets a game page, without the scoreboard.\n- Private games send none of this.\n\n### Known issues\n\n- Bots do not appear on the page's scoreboard.\n- A player who drops out and rejoins a match sees the scoreboard and results count from zero on their own screen. The host, the other players and the match history keep the right numbers. We are working on a fix.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Host a public match and open its card on the games page. The page shows each player's team, score, kills, assists and deaths, the team scores and the time played. It updates about every 30 seconds and clears when the match ends.",
+            "Only the host needs this update. A host on an older version still gets a game page, without the scoreboard.",
+            "Private games send none of this."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Bots do not appear on the page's scoreboard.",
+            "A player who drops out and rejoins a match sees the scoreboard and results count from zero on their own screen. The host, the other players and the match history keep the right numbers. We are working on a fix."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.81.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.81.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.81.0"
+    },
+    {
       "product": "cli",
       "productName": "MJOLNIR CLI",
       "version": "0.18.0",

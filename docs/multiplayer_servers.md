@@ -210,8 +210,32 @@ card opens on the website: players, the host's settings in words
 (`hub/src/lib/match-rules.ts`, which follows `Settings.describe`), Join, the
 join code, and the matches the lobby has finished. It re-reads itself every 30
 seconds. It takes an id only: a join code or a private game's id reads as an
-ended game, because its lookups are not counted as wrong codes are. It shows no
-roster and no score, since a heartbeat carries neither.
+ended game, because its lookups are not counted as wrong codes are.
+
+**The live scoreboard** (MJOLNIRHud 0.37.0, MJOLNIRLobby 0.53.0, migration
+`0035_lobby_live.sql`). While a public match runs, that page also shows who is
+playing, their team, score, kills, assists and deaths, the team scores and the
+time played:
+- the host's match log ([match_stats.md](match_stats.md)) already holds the
+  standings. Every 10 s of a public match its existing tick writes them, as the
+  hub's `LiveMatch` JSON with the time, to the UE4SS shared variable
+  `MJOLNIR.live_match`. It empties the variable at the match's end;
+- `games.lua` reads the variable only when it makes a heartbeat, and adds it as
+  `live` for a public game in a match, if it is under 25 s old, under 8 KB and
+  parses. Neither side has a new loop;
+- the hub stores what it validated in `lobbies.live`. Each heartbeat replaces
+  it and one without `live` clears it, so it goes at the match's end and older
+  mods never have one. The host's return to the lobby is a world change, which
+  heartbeats at once;
+- a snapshot that does not fit the schema is dropped and the heartbeat still
+  counts, or a bad score would take the game off the list;
+- nothing is sent for a private game. The hub also stores none on an
+  `unlisted` row, and returns none for one;
+- `GET /lobbies/{key}` returns `live`; the list does not. It costs no extra D1
+  row, read or written: it is a column of the row each already touches.
+
+To try it before the hub has it, point the game at a local hub with
+`MJOLNIR_HUB_URL`. A hub from before 0035 ignores the field.
 
 **A public game:** the lobby's row under PUBLIC GAME reads SHARE LINK, and
 pressing it copies the link. A guest of a public game has the row too: the
