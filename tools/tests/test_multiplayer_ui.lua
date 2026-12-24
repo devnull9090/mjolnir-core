@@ -80,6 +80,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
     -- Hooks by function path; the match log's files in memory, by path; what
     -- this machine asked its host over ServerExecRPC.
     local hooks, files, asked = {}, {}, {}
+    -- The asks for the match so far (Scripts/standings.lua), kept apart.
+    local standingsAsked = {}
     local function memfile(path, mode)
         if mode:match("^r") then
             local data = files[path]
@@ -102,6 +104,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         IsLocalController = function() return false end,
         Player = { IsValid = function() return true end }, PlayerState = { IsValid = function() return true end,
             GetPlayerName = function() return { ToString = function() return "Charlie" end } end } }
+    remote.PlayerState.GetPlayerId = function() return 263 end
+    remote.PlayerState.BlamPlayerStateComponent = setmetatable({}, { __index = function() return ui.indices and ui.indices[3] or 2 end })
     remote.ClientMessage = function(_, msg, kind) remote.sent[#remote.sent + 1] = kind .. " " .. msg end
     local function block()
         return setmetatable({ IsValid = function() return true end,
@@ -162,7 +166,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         GameState = { PlayerArray = { ForEach = function(_, fn)
             for i, name in ipairs(names) do
                 local ps = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.indices and ui.indices[i] or i - 1 },
-                    GetAddress = function() return 1000 + i end,
+                    GetAddress = function() return 1000 + i end, GetPlayerId = function() return 260 + i end,
                     GetPlayerName = function() return { ToString = function() return name end } end,
                     GetPawn = function() return nil end }
                 fn(i, { get = function() return ps end })
@@ -170,9 +174,13 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         end } } }
     local pc = { IsValid = function() return true end, GetWorld = function() return world end,
         IsInputKeyDown = function() return held end,
-        ServerExecRPC = function(_, msg) asked[#asked + 1] = msg end,
+        ServerExecRPC = function(_, msg)
+            local list = msg:find("MJOLNIR|standings?|", 1, true) and standingsAsked or asked
+            list[#list + 1] = msg
+        end,
         PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.localSeat or 1 },
             GetPlayerName = function() return { ToString = function() return "Bravo" end } end } }
+    remote.GetWorld = pc.GetWorld
     local locals = { { PlayerController = pc, ControllerId = 0 } }
     if ui.split then
         locals[2] = { ControllerId = 1, PlayerController = {
@@ -212,7 +220,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         -- The HUD's own modules run in this environment too, as in the game.
         dofile = function(path)
             local module = assert(loadfile((path:gsub("\\", "/")), "t", env))()
-            if ui.split and path:match("roster%.lua$") then
+            if (ui.split or ui.roster) and path:match("roster%.lua$") then
                 module.new = function()
                     return { read = function() return ui.roster end }
                 end
@@ -409,7 +417,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         wait = function(seconds) time = time + seconds end,
         hold = function(v) held = v; poll() end,
         written = function() return table.concat(written) end, commands = commands, shared = shared,
-        hooks = hooks, asked = asked, remote = remote, binds = binds, widgets = widgets, modes = modes, pumps = pumps,
+        hooks = hooks, asked = asked, standingsAsked = standingsAsked, remote = remote, binds = binds, widgets = widgets, modes = modes, pumps = pumps,
         loads = loads, bots = bots, raise = raise, setWorld = function(name) worldName = name end,
         --- The match log's file whose name matches `pattern`, and its name.
         file = function(pattern)
@@ -1910,6 +1918,67 @@ eq(guest.file("^match_outbox%.txt$"), "claim " .. hexId .. "\n") -- once
 eq(#guest.asked, askedBefore + 1) -- no more questions, only the hello (Scripts/leave.lua)
 eq(guest.asked[#guest.asked], "MJOLNIR|leaves")
 print("Multiplayer UI: the match log records public matches with positions and claims seats")
+
+-- A player who dropped out and came back: their own HUD starts from nothing,
+-- asks, and has the host's standings on the board and in the results
+-- (Scripts/standings.lua). They came back into the seat of another who had
+-- left, and their player state still names their old one (2026-12-23).
+do
+    local function rosterOf(own, ...)
+        local seats = {}
+        for _, i in ipairs({ ... }) do seats[i] = { index = i, here = i == own, user = i == own and 0 or -1, alive = true } end
+        return { tick = 1, count = select("#", ...), seats = seats }
+    end
+    local function hear(h, text)
+        h.hooks["/Script/Engine.PlayerController:ClientMessage"](nil,
+            { get = function() return { ToString = function() return text end } end },
+            { get = function() return { ToString = function() return "MJOLNIR" end } end })
+    end
+    local function ask(h, text)
+        h.hooks["/Script/Engine.PlayerController:ServerExecRPC"]({ get = function() return h.remote end },
+            { get = function() return { ToString = function() return text end } end })
+    end
+    -- Alpha 0 (the host), Bravo 1, Charlie 2, Delta 3.
+    local hostUi = { names = { "Alpha", "Bravo", "Charlie", "Delta" }, indices = { 0, 1, 2, 3 }, localSeat = 0,
+        roster = rosterOf(0, 0, 1, 2, 3) }
+    local h = runHUD("slayer", false, nil, nil, nil, hostUi)
+    for _ = 1, 4 do h.poll() end
+    h.incident("Kill", 1, 0, 0); h.incident("death", 1, 0, 0)
+    h.poll(3)
+    h.incident("Kill", 1, 2, 0); h.incident("Kill", 3, 2, 0)
+    -- Charlie and Delta drop; Charlie comes back into Delta's seat.
+    h.incident("player_quit", 2, -1, 0); h.incident("player_quit", 3, -1, 0)
+    table.remove(hostUi.names) -- the harness reads this same list
+    h.poll(4)
+    h.incident("player_rejoined", 3, -1, 0)
+    for _ = 1, 3 do h.poll() end
+    local guestUi = { names = { "Alpha", "Bravo", "Charlie" }, indices = { 0, 1, 2 }, localSeat = 2, roster = rosterOf(3, 0, 1, 2, 3) }
+    local g = runHUD("slayer", true, nil, nil, nil, guestUi)
+    eq(g.standingsAsked[1], "MJOLNIR|standings?|3")
+    local from = #h.remote.sent
+    ask(h, g.standingsAsked[1])
+    local answered = 0
+    for i = from + 1, #h.remote.sent do
+        local text = h.remote.sent[i]:match("^MJOLNIR (MJOLNIR|s[et]a.*)$") -- seats, standings
+        if text then answered = answered + 1; hear(g, text) end
+    end
+    assert(answered >= 4, "the host answers")
+    h.poll()
+    assert(h.remote.sent[#h.remote.sent]:find("MJOLNIR|seats|263=3", 1, true), "and tells every client the seat")
+    local asks = #g.standingsAsked
+    for _ = 1, 10 do g.poll() end
+    eq(#g.standingsAsked, asks) -- answered: no more asks
+    -- One more kill, from the feed; then the end, on both.
+    hear(g, "MJOLNIR|feed|kill,3,1,0,0,;round_over,-1,-1,0,0,"); g.poll()
+    h.incident("Kill", 3, 1, 0); h.incident("round_over", -1, -1, 0)
+    for who, out in pairs({ host = h.written(), guest = g.written() }) do
+        assert(out:find("player\tBravo\t2\t2\t", 1, true), who .. ": Bravo's kills from before\n" .. out)
+        assert(out:find("player\tCharlie\t1\t1\t", 1, true), who .. ": Charlie is named in the new seat\n" .. out)
+        assert(not out:find("Player %d"), who .. ": a seat without a name\n" .. out)
+    end
+    assert(g.written():find("player\tCharlie\t1\t1\t0\t-\t1", 1, true), "and is the guest's own row\n" .. g.written())
+    print("Multiplayer UI: a returning player gets the match so far, in the right seat and by name")
+end
 
 -- Winners: a shared lead, or nobody scoring, is a draw.
 local function match(mode, players, teams)

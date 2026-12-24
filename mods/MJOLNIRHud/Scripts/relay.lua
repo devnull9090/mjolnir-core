@@ -152,6 +152,7 @@ end
 local remotes = {}   -- address -> controller
 local rosterSent = {} -- address -> the bot roster it has had (Relay.syncBots)
 local teamsSent = {} -- address -> the team roster it has had (Relay.syncTeams)
+local seatsSent = {} -- address -> the seats it has had (Relay.syncSeats)
 local watching = false
 
 local function track(pc)
@@ -165,6 +166,7 @@ function Relay.arm()
     remotes = {}
     rosterSent = {}
     teamsSent = {}
+    seatsSent = {}
     for _, pc in ipairs(FindAllOf("PlayerController") or {}) do track(pc) end
     if not watching then
         watching = pcall(NotifyOnNewObject, "/Script/Engine.PlayerController", track)
@@ -276,22 +278,28 @@ function Relay.decodeTeams(text)
     return teams
 end
 
---- Sends the team roster `message` to each remote player that has not had
---- it. Returns how many got it.
-function Relay.syncTeams(message)
+--- Sends `message` to each remote player whose last one, in `had`, differs.
+--- Returns how many got it.
+local function sync(had, message)
     local kind = FName("MJOLNIR")
     local sent = 0
     for _, pc in ipairs(Relay.controllers()) do
         local ok, address = pcall(function() return pc:GetAddress() end)
-        if ok and address and teamsSent[address] ~= message then
+        if ok and address and had[address] ~= message then
             if pcall(function() pc:ClientMessage(message, kind, 0) end) then
-                teamsSent[address] = message
+                had[address] = message
                 sent = sent + 1
             end
         end
     end
     return sent
 end
+
+--- The team roster, to each remote player that has not had it.
+function Relay.syncTeams(message) return sync(teamsSent, message) end
+
+--- The seats whose player states are wrong (Scripts/standings.lua), likewise.
+function Relay.syncSeats(message) return sync(seatsSent, message) end
 
 --- Sends `incidents` to every remote player. Returns how many got it.
 function Relay.send(incidents)
