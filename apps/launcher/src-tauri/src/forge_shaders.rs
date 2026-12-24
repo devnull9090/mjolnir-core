@@ -116,7 +116,7 @@ pub fn check(
 }
 
 /// Whether chunk `number` is free in Paks for `slug`'s library, for a
-/// container written while the game runs (a launch rewrites every hub
+/// container written while the game runs (a launch settles every hub
 /// container and has nothing to check).
 ///
 /// The engine opens one library per chunk number: a pak that mounts looks for

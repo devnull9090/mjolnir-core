@@ -39,6 +39,34 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.31.1",
+      "tag": "launcher-v0.31.1",
+      "title": "Map updates write only what changed",
+      "date": "2026-12-24",
+      "summary": "Updating one map no longer copies every other map and mod again, so updates are faster and write far less to your drive.",
+      "body": "### Fixed\n\n- **Updating a map rewrote every mod.** After each update, the launcher copied every enabled Hub mod into the game folder again. On a PC with 60 of them, a 76 MB download wrote about 9 GB, and **Update all** did that once for every map. The launcher now copies only the mod that changed.\n- Turning a mod off or changing the load order no longer copies anything. Turning one on copies only that mod.\n\n### Changed\n\n- To replace a damaged copy of a mod in the game folder, install that mod again. Turning another mod on or off no longer copies it again.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Updating a map rewrote every mod. After each update, the launcher copied every enabled Hub mod into the game folder again. On a PC with 60 of them, a 76 MB download wrote about 9 GB, and Update all did that once for every map. The launcher now copies only the mod that changed.",
+            "Turning a mod off or changing the load order no longer copies anything. Turning one on copies only that mod."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "To replace a damaged copy of a mod in the game folder, install that mod again. Turning another mod on or off no longer copies it again."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.31.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.31.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.31.1"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.82.0",
