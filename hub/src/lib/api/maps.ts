@@ -160,6 +160,8 @@ const MAX_MAPS = 500;
 type Db = ApiEnv["Bindings"]["DB"];
 
 export interface MapListQuery {
+  /** The one map with this code. */
+  code?: string;
   official?: boolean;
   mode?: string;
   /** Title, code or summary contains this. */
@@ -196,6 +198,10 @@ export async function searchMaps(
   const clauses: string[] = [];
   // ?1 is MAP_SELECT's.
   const binds: unknown[] = [featuresJson(query.client ?? OTHER_CLIENT)];
+  if (query.code) {
+    binds.push(query.code);
+    clauses.push(`ml.code = ?${binds.length}`);
+  }
   if (query.official !== undefined) {
     binds.push(query.official ? 1 : 0);
     clauses.push(`ml.official = ?${binds.length}`);
