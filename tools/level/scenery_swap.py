@@ -417,7 +417,8 @@ INSTANCE_SINK = 20.0
 
 
 def instance_tree_z(surface, x, y, z, base, recipe, bounds, scale):
-    """Seat the replacement trunk on the landscape under a Halo 2 instance."""
+    """(height, grounded): seat the replacement trunk on the landscape under
+    a Halo 2 instance. Not grounded: no landscape there to seat it on."""
     if surface is not None:
         # Coagulation's cedars have their origin partway up the trunk.
         # Only accept ground between the model bottom and that origin,
@@ -425,16 +426,17 @@ def instance_tree_z(surface, x, y, z, base, recipe, bounds, scale):
         ground = surface.surface_z_at(
             x, y, z + base / 2, max_delta=abs(base) / 2 + INSTANCE_SINK)
         if ground is not None:
-            return ground - INSTANCE_SINK
+            return ground - INSTANCE_SINK, True
 
     # Over a hole or without a landscape, keep matching the model bottoms.
-    # This can put the trunk metres too high on pines with long roots (#634).
+    # This can put the trunk metres too high on pines with long roots (#634),
+    # so the caller reports it.
     lows = []
     for part in recipe["parts"]:
         mesh = part["mesh"].split(".")[0]
         if mesh in bounds:
             lows.append(part["off"][2] + bounds[mesh]["min"][2])
-    return z + base - min(lows, default=0.0) * scale - INSTANCE_SINK
+    return z + base - min(lows, default=0.0) * scale - INSTANCE_SINK, False
 
 
 def model_box(path, cache={}):
@@ -554,6 +556,8 @@ def swap(a):
     if getattr(a, "landscape", None):
         from scatter_foliage import LandscapeSurface
         surface = LandscapeSurface.load(a.landscape)
+        if surface is None:
+            raise SystemExit(f"--landscape: {a.landscape} has no heights to stand the trees on: run the land stage")
     placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
     unit = placement.get("world_unit_meters", 3.048) * 100.0
     recipes = json.load(open(a.recipes, encoding="utf-8"))
@@ -567,6 +571,7 @@ def swap(a):
     rocks = ROCKS[a.rocks]
     snow = a.biome == "snow"
     decor, replaced, trees, leaves, rock_spots = [], collections.Counter(), [], [], []
+    ungrounded = 0
     leaf_meshes = set()
     hide_shaders = set()
     hide_tokens = set()
@@ -599,7 +604,11 @@ def swap(a):
             s = ext[2] / max(r["height"], 1.0)
             # Ordinary placed trees already have their origin at ground level.
             if e.get("instance") is not None:
-                z = instance_tree_z(surface, x, y, z, base, r, bounds, s)
+                z, grounded = instance_tree_z(surface, x, y, z, base, r, bounds, s)
+                if not grounded:
+                    ungrounded += 1
+                    print(f"  tree {n} at ({x / 100:.1f}, {y / 100:.1f}) m: no landscape under it, "
+                          "stood by its model bounds; its trunk may hang in the air")
             trees.append((x, y, z, ext[2]))
             if pinned:
                 print(f"  tree {len(trees)} at ({x / 100:.1f}, {y / 100:.1f}) m: {variant}")
@@ -741,8 +750,10 @@ def swap(a):
     print(f"{len(leaves)} leaf cluster(s) on the trees")
     if removed:
         print(f"{len(removed)} placed scenery object(s) removed ({len(removed_slots)} object slot(s) hidden)")
+    # On the last line, the one upgrade_ce_map.py shows.
+    warning = f"; {ungrounded} TREE(S) NOT ON THE LANDSCAPE" if ungrounded else ""
     print(f"{sum(replaced.values())} scenery object(s) in B30's assets ({len(decor)} decor entries, "
-          f"{len(hide)} CE slot(s) hidden): {dict(replaced)}")
+          f"{len(hide)} CE slot(s) hidden{warning}): {dict(replaced)}")
 
 
 def main():
