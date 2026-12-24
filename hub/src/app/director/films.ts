@@ -175,6 +175,10 @@ export const films: Film[] = [
     guide: "/docs/guides/director-overlook",
     sheet: "overlook.csv",
     frames: 392,
+    youtube: {
+      wide: "https://www.youtube.com/watch?v=lqVq5vxoajU",
+      short: "https://www.youtube.com/shorts/ZIY5R_ZKxuI",
+    },
     inspiration: {
       creator: "@gamingnostaIgia",
       profile: "https://x.com/gamingnostaIgia",
