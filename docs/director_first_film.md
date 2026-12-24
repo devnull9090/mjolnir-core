@@ -68,5 +68,6 @@ Want to try another costume? Exit FlyCam, follow [Signal Workshop](signal_worksh
 
 - [Follow the Magnum in slow motion](director_grass_detail.md) and try a camera move from the flight.
 - [Stage the Warthog jump](director_warthog.md) and rehearse the camera after landing.
+- [Open a can in Overlook](director_overlook.md) and try the slow push across Blood Gulch.
 - [Use Theater for moving gameplay](theater_guide.md#in-game-theater-hud--controls). Play a saved film, press **F6** for camera modes, **H** for the HUD and **− / +** for speed. Record the playback to make a video.
 - [Open Signal Workshop](signal_workshop.md) to change a lens in a UE 5.5 project and play the result with your own armor. End FlyCam before starting Signal. The [FlyCam reference](../mods/MJOLNIRFlyCam/README.md) covers controllers, more shots and named paths.

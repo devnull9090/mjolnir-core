@@ -69,7 +69,7 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
           className="ml-5 inline-flex items-center gap-2 text-sm font-semibold text-gold hover:underline"
         >
           <Film aria-hidden className="h-4 w-4 shrink-0" />
-          {slug === SIGNAL ? "Director · Grass Detail" : "Director"}
+          {slug === SIGNAL ? "Director · Camera studies" : "Director"}
         </Link>
       )}
 

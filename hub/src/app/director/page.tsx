@@ -6,7 +6,7 @@ import { films } from "./films";
 import { ShotStudy } from "./ShotStudy";
 
 const title = "Director | MJOLNIR Core";
-const description = "Make a film in Halo Campaign Evolved. Compare two Grass Detail episodes shot by shot, try the cameras in Blood Gulch and edit a playable scene in Unreal.";
+const description = "Make a film in Halo Campaign Evolved. Compare the wide and portrait shots in Grass Detail and Overlook, try the cameras in Blood Gulch and edit a playable scene in Unreal.";
 const image = {
   url: "/director/part-1-360-wide.webp",
   width: 1152,
@@ -28,7 +28,7 @@ export default function DirectorPage() {
       <PageHeader
         eyebrow="MJOLNIR Core"
         title="Director"
-        description="Film your own scene in Halo Campaign Evolved. Pick a shot from Grass Detail to compare both cameras, then try it in Blood Gulch with FlyCam."
+        description="Film your own scene in Halo Campaign Evolved. Pick a shot from Grass Detail or Overlook, compare both cameras and try the move in Blood Gulch with FlyCam."
         actions={
           <ButtonLink href="/docs/guides/director-first-film">
             <Clapperboard aria-hidden className="size-4" />Make your first film
@@ -36,14 +36,15 @@ export default function DirectorPage() {
         }
       >
         <nav aria-label="Director" className="flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold text-silver">
-          <a href="#part-1" className="hover:text-gold">01 · Magnum</a>
-          <a href="#part-2" className="hover:text-gold">02 · Warthog</a>
+          {films.map((film) => (
+            <a key={film.id} href={`#${film.id}`} className="hover:text-gold">{film.navLabel}</a>
+          ))}
           <Link href="/docs/guides/signal-workshop" className="hover:text-gold">Signal Workshop</Link>
         </nav>
       </PageHeader>
 
       <div className="space-y-12">
-        {films.map((film) => <ShotStudy key={film.part} film={film} />)}
+        {films.map((film, i) => <ShotStudy key={film.id} film={film} eager={i === 0} />)}
       </div>
 
       <section aria-labelledby="workshop" className="mt-12 grid gap-5 rounded-lg border border-border bg-surface p-6 md:grid-cols-[1fr_auto] md:items-center">
