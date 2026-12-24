@@ -73,29 +73,33 @@ function CameraSettings({ mark }: { mark: Mark }) {
 
 const watchLink = "inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-gold hover:underline";
 
-export function ShotStudy({ film }: { film: Film }) {
+export function ShotStudy({ film, eager }: { film: Film; eager: boolean }) {
   const [mark, selectMark] = useState(() => film.marks.find((m) => m.frame === film.openingFrame) ?? film.marks[0]);
   const { frame } = mark;
-  const base = `/director/part-${film.part}`;
-  const titleId = `title-${film.part}`;
+  const base = `/director/${film.id}`;
+  const titleId = `title-${film.id}`;
 
   return (
-    <section id={`part-${film.part}`} aria-labelledby={titleId} className="scroll-mt-28 border-t border-border pt-6">
+    <section id={film.id} aria-labelledby={titleId} className="scroll-mt-28 border-t border-border pt-6">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-x-5 gap-y-1">
         <div>
           <p className="mb-1 font-mono text-xs font-bold tracking-widest text-gold uppercase">
-            Grass Detail &nbsp;/&nbsp; Part {String(film.part).padStart(2, "0")}
+            {film.label}
           </p>
           <h2 id={titleId} className="text-2xl font-bold tracking-tight text-balance sm:text-3xl">{film.title}</h2>
         </div>
-        <div className="flex flex-wrap gap-x-6">
-          <a className={watchLink} href={film.video} target="_blank" rel="noreferrer">
-            <Play className="size-4" aria-hidden />Watch in 4K<span className="sr-only"> on YouTube, part {film.part}</span>
-          </a>
-          <a className={watchLink} href={film.short} target="_blank" rel="noreferrer">
-            <Smartphone className="size-4" aria-hidden />Watch Short<span className="sr-only"> on YouTube, part {film.part}</span>
-          </a>
-        </div>
+        {film.youtube ? (
+          <div className="flex flex-wrap gap-x-6">
+            <a className={watchLink} href={film.youtube.wide} target="_blank" rel="noreferrer">
+              <Play className="size-4" aria-hidden />Watch in 4K<span className="sr-only"> on YouTube, {film.title}</span>
+            </a>
+            <a className={watchLink} href={film.youtube.short} target="_blank" rel="noreferrer">
+              <Smartphone className="size-4" aria-hidden />Watch Short<span className="sr-only"> on YouTube, {film.title}</span>
+            </a>
+          </div>
+        ) : (
+          <p className="font-mono text-sm text-silver">{film.frames} frames · {(film.frames / 30).toFixed(2)} s</p>
+        )}
       </div>
 
       <div className="grid items-center gap-5 lg:grid-cols-[minmax(0,2.3fr)_minmax(0,1fr)] lg:gap-8">
@@ -109,7 +113,7 @@ export function ShotStudy({ film }: { film: Film }) {
                   src={`${base}-${frame}-${view}.webp`}
                   width={view === "wide" ? 1152 : 432}
                   height={view === "wide" ? 648 : 768}
-                  loading={film.part === 1 ? "eager" : "lazy"}
+                  loading={eager ? "eager" : "lazy"}
                   alt={`${mark.subject}, ${view} frame ${frame}`}
                   className="h-auto w-full rounded-md"
                 />
@@ -123,7 +127,7 @@ export function ShotStudy({ film }: { film: Film }) {
               </figure>
             ))}
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6" role="group" aria-label={`Choose a shot from part ${film.part}`}>
+          <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6" role="group" aria-label={`Choose a shot from ${film.title}`}>
             {film.marks.map((m) => (
               <button
                 key={m.frame}
@@ -150,10 +154,10 @@ export function ShotStudy({ film }: { film: Film }) {
           </div>
           <div className="mt-5 flex flex-wrap gap-x-5 gap-y-1 lg:flex-col lg:items-start">
             <Link href={film.guide} className={watchLink}>
-              Read the breakdown<span className="sr-only"> for part {film.part}</span><ArrowRight aria-hidden className="size-4" />
+              Read the breakdown<span className="sr-only"> for {film.title}</span><ArrowRight aria-hidden className="size-4" />
             </Link>
-            <a href={`/director/grass-detail-${film.part}.csv`} download className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-silver hover:text-gold">
-              <Download aria-hidden className="size-4" />Shot list (CSV)<span className="sr-only"> for part {film.part}</span>
+            <a href={`/director/${film.sheet}`} download className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-silver hover:text-gold">
+              <Download aria-hidden className="size-4" />Shot list (CSV)<span className="sr-only"> for {film.title}</span>
             </a>
           </div>
         </div>

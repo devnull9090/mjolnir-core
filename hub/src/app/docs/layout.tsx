@@ -84,7 +84,7 @@ export default function DocsLayout({ children }: { children: React.ReactNode }) 
   const pages: SearchPage[] = [
     { href: "/docs", title: "Documentation", description: "Where the docs start: guides, sections and references." },
     { href: "/docs/guides", title: "Guides", description: "Every step-by-step guide." },
-    { href: "/director", title: "MJOLNIR Core Director", description: "Compare the Grass Detail films, get FlyCam camera settings and download shot lists." },
+    { href: "/director", title: "MJOLNIR Core Director", description: "Compare Grass Detail and Overlook, get FlyCam camera settings and download shot lists." },
     ...referenceLinks.map(({ href, label, description }) => ({ href, title: label, description })),
   ];
   const suggestions: SearchPage[] = getGuides()

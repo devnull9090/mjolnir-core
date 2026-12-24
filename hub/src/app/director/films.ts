@@ -13,22 +13,31 @@ export type Mark = {
 };
 
 export type Film = {
-  part: number;
+  id: string;
+  label: string;
+  navLabel: string;
   title: string;
   guide: string;
-  video: string;
-  short: string;
+  sheet: string;
+  frames: number;
+  youtube?: { wide: string; short: string };
   openingFrame: number;
   marks: Mark[];
 };
 
 export const films: Film[] = [
   {
-    part: 1,
+    id: "part-1",
+    label: "Grass Detail / Part 01",
+    navLabel: "01 · Magnum",
     title: "Blood Gulch got a little too clear",
     guide: "/docs/guides/director-grass-detail",
-    video: "https://www.youtube.com/watch?v=ogXF4wltZYQ",
-    short: "https://www.youtube.com/shorts/xdLozzoRXbU",
+    sheet: "grass-detail-1.csv",
+    frames: 894,
+    youtube: {
+      wide: "https://www.youtube.com/watch?v=ogXF4wltZYQ",
+      short: "https://www.youtube.com/shorts/xdLozzoRXbU",
+    },
     openingFrame: 360,
     marks: [
       {
@@ -88,11 +97,17 @@ export const films: Film[] = [
     ],
   },
   {
-    part: 2,
+    id: "part-2",
+    label: "Grass Detail / Part 02",
+    navLabel: "02 · Warthog",
     title: "A little to the left",
     guide: "/docs/guides/director-warthog",
-    video: "https://www.youtube.com/watch?v=OXJNW1hJDBo",
-    short: "https://www.youtube.com/shorts/_ODmaxj7AFY",
+    sheet: "grass-detail-2.csv",
+    frames: 894,
+    youtube: {
+      wide: "https://www.youtube.com/watch?v=OXJNW1hJDBo",
+      short: "https://www.youtube.com/shorts/_ODmaxj7AFY",
+    },
     openingFrame: 251,
     marks: [
       {
@@ -148,6 +163,72 @@ export const films: Film[] = [
         note: "Orange backs up 2.54 cm. Focus follows the end of the grass as it springs free of the tread. Hold on the cut edge long enough to hear the little pip.",
         wide: [25312.03, 51883.85, 65.35, -5.62, 46.04, 0.4, 40],
         portrait: [25312.03, 51883.85, 65.35, -5.62, 46.04, 0.4, 32],
+      },
+    ],
+  },
+  {
+    id: "overlook",
+    label: "Overlook / Prop study",
+    navLabel: "Overlook",
+    title: "Blood Gulch Lager",
+    guide: "/docs/guides/director-overlook",
+    sheet: "overlook.csv",
+    frames: 392,
+    openingFrame: 51,
+    marks: [
+      {
+        frame: 9,
+        label: "Label",
+        subject: "Red holds a green MJOLNIR Core can in front of the visor",
+        title: "Start on the lettering",
+        note: "Both lenses start in the same place. A narrower horizontal field of view keeps the lettering legible in portrait. Leave room above the lid for the glove.",
+        wide: [8336.61, 29844.02, 2200.17, -4.44, 176.21, -2.27, 50.58],
+        portrait: [8336.61, 29844.02, 2200.17, -4.44, 176.21, -2.27, 26.38],
+      },
+      {
+        frame: 38,
+        label: "Tab",
+        subject: "A gloved fingertip catches the pull tab on the sealed lid",
+        title: "Find the edge of the tab",
+        note: "Rise above the rim as the finger arrives. We placed the fingertip first and solved back to the wrist and elbow so the glove stays in contact as the lever moves.",
+        wide: [8309.2, 29829.6, 2218.31, -36.38, 118.45, -0.58, 49.74],
+        portrait: [8309.2, 29829.6, 2218.31, -36.38, 118.45, -0.58, 25.54],
+      },
+      {
+        frame: 51,
+        label: "Pop",
+        subject: "Droplets rise above the open can as Red lifts the silver tab",
+        title: "Let the snap lead the spray",
+        note: "The seal breaks at frame 43. Eight frames later, the tab is still rising while the scored panel folds into the can. The camera keeps circling as the droplets slow down.",
+        wide: [8303, 29830.44, 2219.05, -40.36, 100.66, 1.07, 49.7],
+        portrait: [8303, 29830.44, 2219.05, -40.36, 100.66, 1.07, 25.5],
+      },
+      {
+        frame: 90,
+        label: "Reveal",
+        subject: "A Warthog sits on the canyon road beyond two softly focused Spartans",
+        title: "Cut from the rim to the road",
+        note: "The hiss carries across the only cut. Focus starts on the parked Warthog and moves back to the helmets. The portrait camera starts 53 cm higher to fit the ring above the pair.",
+        wide: [8040.49, 29569.35, 2327, -16.7, 37.8, 0, 81],
+        portrait: [8080, 29600, 2380, -17.25, 37.8, 0, 46],
+      },
+      {
+        frame: 215,
+        label: "Sip",
+        subject: "Red tips the can against a gold visor while Blue looks across Blood Gulch",
+        title: "Keep the rim on the visor",
+        note: "The rim meets the helmet at frame 184. From there the helmet drives the can and the elbow follows. A tiny metal tap sells the contact. The gulp sells the impossible part.",
+        wide: [8056.42, 29581.71, 2314.24, -16.7, 37.8, 0, 81],
+        portrait: [8106.54, 29620.59, 2358.41, -17.25, 37.8, 0, 46],
+      },
+      {
+        frame: 391,
+        label: "Settle",
+        subject: "The can drops back beside Red’s raised knee as the two Spartans face the valley",
+        title: "Watch the ledge move",
+        note: "Compare the weapons at the bottom of Reveal and Settle. The portrait camera travels 98 cm forward and 64 cm down. Its lens stays at 46° as the foreground moves past the frame.",
+        wide: [8087.17, 29605.56, 2289.59, -16.7, 37.8, 0, 81],
+        portrait: [8157.79, 29660.34, 2315.76, -17.25, 37.8, 0, 46],
       },
     ],
   },
