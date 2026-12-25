@@ -40,6 +40,8 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 
 - **`WBP_MJOLNIRChat`**: match chat, above the kill feed (see
   [Chat](#chat) below).
+- **`WBP_MJOLNIRPodium`**: what is written on
+  [the podium](multiplayer_postgame.md#the-podium) at the end of a match.
 
 The console opens on `~` only. `MJOLNIRConsoleEnabler` takes Tab out of
 `InputSettings.ConsoleKeys`, as Halo CE on PC had it.
@@ -267,6 +269,10 @@ headshot, a melee, a splatter, a stuck grenade, joins, a kick, medals with
 their callouts, the score bars moving, and a respawn countdown. Nothing it
 shows is counted, and the real scores come back after 14 seconds
 (`Scripts/demo.lua`).
+
+`mjolnir_podium` shows the [podium](multiplayer_postgame.md#the-podium) that
+ends a match, with the players and scores of the moment, and goes back to the
+match. Nobody else sees it.
 
 For one award, run **`mjolnir_medal_demo`** in the game console during
 a MJOLNIR match. The default is Overkill. Add an incident name such as
@@ -569,8 +575,9 @@ one in `tools/ue/draw_hud_icons.py` (`--sheet preview.png` draws them all
 over grey and sky blue), re-run it, then build and cook the UI. The Lua
 modules `scoreboard.lua`, `variant.lua`, `buildline.lua`, `matchlog.lua`,
 `hubnames.lua`, `feed.lua`, `anim.lua`, `hudicons.lua`, `relay.lua`,
-`hitches.lua`, `bench.lua`, `chat.lua`, `commands.lua` and `demo.lua` ship with
-`main.lua`. The HUD also adds the console commands `mjolnir_hitches` (the
+`hitches.lua`, `bench.lua`, `chat.lua`, `commands.lua`, `demo.lua`,
+`podium.lua`, `podium_stage.lua`, `spartan_looks.lua`, `armor_parts.lua` and
+`wardrobe.lua` ship with `main.lua`. The HUD also adds the console commands `mjolnir_hitches` (the
 hitch log) and `mjolnir_bench` ([performance.md](performance.md)).
 
 `tools/tests/test_multiplayer_ui.lua` exercises grouping, a full and uneven
@@ -620,6 +627,7 @@ whose simulation seat differs from their controller ID.
 ## The end of a match
 
 The first `round_over` ends the match (MJOLNIR's variants have 31 rounds).
-The scoreboard comes up as the final standings, the results go to
-`last_match.txt`, and the host takes the fireteam back to the lobby
-([multiplayer_postgame.md](multiplayer_postgame.md)).
+[The podium](multiplayer_postgame.md#the-podium) shows the best three, the
+results go to `last_match.txt`, and the host takes the fireteam back to the
+lobby. Where there is no podium, the scoreboard comes up as the final
+standings.

@@ -152,7 +152,8 @@ medal callouts and respawn timer. Both players share the full-screen scoreboard.
 
 The multiplayer HUD for the classic maps: an animated kill feed with the game's weapon icons,
 medals, score bars, the respawn countdown, name tags over teammates, and a scoreboard while Tab or
-View is held. Use T or **View + Left** for all chat and Y or **View + Right** for team chat.
+View is held. A match ends with its best three players on a podium, in their own armor.
+Use T or **View + Left** for all chat and Y or **View + Right** for team chat.
 A line starting with `/` is a command, and `/help`
 lists them (the host also has `/kick`, `/ban` and `/slay`). On the host of a public game it
 records the match for the hub's match history. `mjolnir_hitches` logs frame hitches, and
@@ -166,7 +167,7 @@ one set's helmet with another's body, save looks on this PC, and share them on t
 picture. Everything you equip is something the game says you own. Open **ARMORY** from the
 [MJOLNIR panel](docs/mod_menu.md), your own player card in the lobby, or **Pause → MJOLNIR Tools**.
 Mixed helmets show to players who have MJOLNIR. Team games dress everyone in the team armor, so
-only weapon skins show there. Needs MJOLNIRLobby, MJOLNIRLevelLoader and the CE runtime pack. See
+only weapon skins show there until the podium at the end. Needs MJOLNIRLobby, MJOLNIRLevelLoader and the CE runtime pack. See
 [`docs/armory.md`](docs/armory.md).
 
 ### MJOLNIRForge
