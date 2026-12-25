@@ -297,6 +297,20 @@ fn cu5_archive_queues_only_validated_blf_and_removes_cancelled_staging() {
     assert!(send(standalone, request(), false, || Err("cancelled".into())).is_err());
     assert_eq!(standalone.read_dir().unwrap().count(), 0);
     assert_eq!(fs::read(dir.join(name)).unwrap(), wrapped);
+
+    // The staged copy carries the match's settings, and its size says so.
+    let stamp = mjolnir_film::stamp::Stamp::from_line("BGL\tslayer\tbots=0", None).unwrap();
+    stamp.save(&dir.join(name)).unwrap();
+    let session = send(standalone, request(), true, || unreachable!()).unwrap();
+    let queued = pending(standalone).unwrap();
+    let staged = fs::read(&queued.path).unwrap();
+    assert!(staged.starts_with(&raw));
+    assert_eq!(queued.bytes, staged.len() as u64);
+    assert_eq!(
+        mjolnir_film::stamp::load(Path::new(&queued.path)),
+        Some(stamp)
+    );
+    assert!(remove_if_pending(&session));
     let mut bad = film(true);
     let end = bad.len() - 21;
     bad[end] = 0;
@@ -307,4 +321,27 @@ fn cu5_archive_queues_only_validated_blf_and_removes_cancelled_staging() {
     ))
     .is_err());
     assert_eq!(standalone.read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn a_downloaded_film_plays_with_the_stamp_at_its_end() {
+    let local = tempfile::tempdir().unwrap();
+    let helper = tempfile::tempdir().unwrap();
+    let source = local.path().join("source.film");
+    let stamp = mjolnir_film::stamp::Stamp::from_line("BGL\tslayer\tbots=0", None).unwrap();
+    fs::write(&source, b"x").unwrap();
+    stamp.save(&source).unwrap();
+    let mut data = film(true);
+    data.extend(mjolnir_film::stamp::trailer(&source));
+
+    let selected = select(local.path(), "replay-1.film", &data);
+    let request = inspect(&[local.path().to_owned()], &selected).unwrap();
+    let session = send(helper.path(), request, true, || unreachable!()).unwrap();
+    let queued = pending(helper.path()).unwrap();
+    assert_eq!(queued.bytes, data.len() as u64);
+    assert_eq!(
+        mjolnir_film::stamp::load(Path::new(&queued.path)),
+        Some(stamp)
+    );
+    assert!(remove_if_pending(&session));
 }

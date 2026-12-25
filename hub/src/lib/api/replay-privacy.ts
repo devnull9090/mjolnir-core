@@ -2,6 +2,21 @@ import { PrivacyScan } from "../asset-privacy";
 
 const PREFIX = 0x1f9b8;
 const MAX_RAW = 256 * 1024 * 1024;
+const TAIL = 4096;
+
+/**
+ * The match's settings, which our own recorder adds after the film's end
+ * (crates/mjolnir-film/src/stamp.rs). Exactly what it writes: no free text.
+ */
+const STAMP =
+  /^\n#MJOLNIR-MATCH \{"v":1,"map":"\w{1,32}","game_type":"\w{1,64}","settings":"[\w.=;-]{0,2048}"(,"runtime":"[A-Za-z0-9.+-]{1,32}")?\}\n$/;
+
+/** After the end marker: a few zeros, then nothing or one stamp. */
+function cleanEnd(rest: Uint8Array) {
+  const text = rest.findIndex(Boolean);
+  if (text < 0) return rest.length <= 16;
+  return text <= 16 && STAMP.test(new TextDecoder("latin1").decode(rest.subarray(text)));
+}
 
 function tag(b: Uint8Array, start: number, expected: string) {
   return [...expected].every((c, i) => b[start + i] === c.charCodeAt(0));
@@ -20,7 +35,7 @@ export async function safeReplay(bytes: Uint8Array<ArrayBuffer>, encoding: strin
   } else if (encoding !== "raw" || bytes.length !== expected) return false;
 
   const head = new Uint8Array(PREFIX);
-  const tail = new Uint8Array(32);
+  const tail = new Uint8Array(TAIL);
   const privacy = new PrivacyScan("upload.film");
   let total = 0;
   let at = 0;
@@ -60,5 +75,5 @@ export async function safeReplay(bytes: Uint8Array<ArrayBuffer>, encoding: strin
   const size = new DataView(head.buffer).getUint32(data + 4, true);
   const eof = data + size + 4 - (total - tail.length);
   return size > 12 && eof >= 0 && eof + 17 <= tail.length &&
-    tag(tail, eof, "_eof") && !tail.subarray(eof + 16).some(Boolean);
+    tag(tail, eof, "_eof") && cleanEnd(tail.subarray(eof + 16));
 }

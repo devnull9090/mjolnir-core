@@ -1049,6 +1049,8 @@ dependencies = [
 name = "mjolnir-film"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "ue-iostore",
 ]
 
