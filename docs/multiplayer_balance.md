@@ -1,6 +1,6 @@
 # Multiplayer balance against the older games
 
-What multiplayer's movement and weapons are tuned to, next to Halo 3, Reach, Halo 2 and Halo 1. The work is tracked in [659](https://github.com/devnull9090/mjolnir-core/issues/659). Kill, swap and zoom times have not been checked in a live match.
+What multiplayer's movement and weapons are tuned to, next to Halo 3, Reach, Halo 2 and Halo 1. The work is tracked in [659](https://github.com/devnull9090/mjolnir-core/issues/659). "This game" is the game as it ships. The CE runtime pack changes the needle rifle to Reach's numbers, 7 head shots, for campaign and Firefight too ([weapon tuning](host_game_settings.md#weapon-tuning)). Only the needle rifle's shot counts, shipped and tuned, have been checked in a live match.
 
 World units are 3.048 m. "Head" and "body" kills are from full health with every bullet hitting. Times are calculated from the tags and the traced fire timing.
 

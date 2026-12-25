@@ -711,17 +711,23 @@ static void __fastcall theater_launch_map_hook(void *payload, const char *scenar
 
 /* The loader clears its note on the way back to the menu, so take it as the
    recording starts. A match without one (campaign, Forge) gets no stamp. */
-static void note_match(void) {
-    char path[MAX_PATH], line[sizeof(g_match_line)];
+static size_t read_note(const char *name, char *line, size_t cap) {
+    char path[MAX_PATH];
     size_t got = 0u;
     find_dir();
-    int n = snprintf(path, sizeof(path), "%s..\\..\\MJOLNIRLevelLoader\\match_stamp.txt", g_dir);
+    int n = snprintf(path, sizeof(path), "%s..\\..\\MJOLNIRLevelLoader\\%s", g_dir, name);
     FILE *f = n > 0 && n < MAX_PATH ? fopen(path, "rb") : NULL;
     if (f) {
-        got = fread(line, 1u, sizeof(line) - 1u, f);
+        got = fread(line, 1u, cap - 1u, f);
         fclose(f);
     }
     line[got] = '\0';
+    return got;
+}
+
+static void note_match(void) {
+    char line[sizeof(g_match_line)];
+    size_t got = read_note("match_stamp.txt", line, sizeof(line));
     FILETIME now;
     GetSystemTimeAsFileTime(&now);
     ensure_lock();
@@ -1480,6 +1486,21 @@ static uint32_t collect_own_films(ListedFilmItem *items) {
     return count;
 }
 
+static void hear_host(void) {
+    /* While a match records: the host's own account of it, which MJOLNIRLobby
+       writes for a client. A player who joined late noted other settings. */
+    static uint64_t next_look = 0u;
+    char line[sizeof(g_match_line)];
+    if (!InterlockedCompareExchange(&g_match_recording_active, 0, 0) || GetTickCount64() < next_look) return;
+    next_look = GetTickCount64() + 1000u;
+    size_t got = read_note("match_stamp_host.txt", line, sizeof(line));
+    size_t map = strcspn(line, "\t");
+    if (!map || !line[map] || line[got - 1u] != '\n') return;
+    EnterCriticalSection(&g_lock);
+    if (_strnicmp(line, g_match_line, map + 1u) == 0) memcpy(g_match_line, line, got + 1u);
+    LeaveCriticalSection(&g_lock);
+}
+
 /* After a match: once its film is on disk, save the match's settings beside
    it. The film is the first one on its map written between the match's start
    and shortly after its end, so a match that saved none leaves the next
@@ -1527,6 +1548,7 @@ static void find_and_stamp(void) {
 static void stamp_finished_film(void) {
     ensure_lock();
     if (InterlockedCompareExchange(&g_stamping, 1, 0) != 0) return;
+    hear_host();
     find_and_stamp();
     InterlockedExchange(&g_stamping, 0);
 }

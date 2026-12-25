@@ -157,6 +157,7 @@ Megalo script or user options; **data** = new tag data in the runtime pack;
 | Starting equipment | data + patch: the map's kit is baked into the scenario's starting profile and the loader sets the weapon and grenade traits at match start (ce_map_conversion.md, "Starting equipment") | built and verified 2026-11-28: STARTING EQUIPMENT, CUSTOM (the map's, the default) or GENERIC (CE's assault rifle, pistol and grenades on a CE map) |
 | Starting weapons | patch: `trait.primary_weapon` and `trait.secondary_weapon` on the settings line, written only for a named weapon or NONE; the loader writes them after the map's kit | built and verified 2026-11-28 (MJOLNIRLobby 0.36.0): PRIMARY WEAPON and SECONDARY WEAPON, MAP DEFAULT (the default), NONE or one of 16 weapons |
 | FF shields-only / explosives-only, Race | none without major work | |
+| Jump height (not a CE setting) | patch: `trait.jump_height` (`score.jump_height` on the settings line), a percent of the jump's speed ("Jump height", below) | built and measured 2026-12-25 on Blood Gulch, host and one client: HALO 3 (134, the default) or ORIGINAL (100) |
 | Sprint (not a CE setting: CE has none) | tag: the globals tag's intrinsic equipment, taken out for the match by MJOLNIRLobby's DLL ("Sprint", below) | built and verified 2026-12-19 on Blood Gulch, host only: SPRINT, ON (the default) or OFF |
 
 ## Design
@@ -218,6 +219,33 @@ rules.
 A changed variant applies at the next match: test C0 ran straight after C1
 from the post-game vote with the new file.
 
+### Jump height
+
+A Spartan here leaves the ground at 2.3 world units a second, as in Reach;
+Halo 2's and Halo 3's leaves at 3.08 under the same gravity. JUMP HEIGHT
+(PLAYERS page) writes the engine's own jump trait, a percent of that speed:
+134 for HALO 3, the default, or 100 for ORIGINAL. Campaign is untouched.
+
+| Setting | Height | Time in the air |
+|---|---|---|
+| ORIGINAL | 2.05 m | 1.1 s |
+| HALO 3 | 3.63 m | 1.5 s |
+
+Measured from the biped's position, three jumps each by the host and by a
+client. The client's jump is the same read on either machine.
+
+The trait is an optional field of the variant, so `blam-megalo` writes it at
+100 in every variant for the loader to patch. A variant without the field
+keeps the original jump, and the loader's log says so.
+
+On the settings line it is `score.jump_height`, though it is no score: loaders
+from before the setting drop `score.` keys, and refuse a whole line that has any
+other key they do not know. A line without it means the original jump, which
+keeps older films right.
+
+A higher jump can reach ledges and roofs a map's author never closed off. ORIGINAL
+is there for those maps.
+
 ### Sprint
 
 Players asked for a way to play without sprint. SPRINT (PLAYERS page, ON by
@@ -264,6 +292,43 @@ Not yet checked: a joiner on a second PC (each machine clears its own tags
 from the same settings line, but which machine's tag decides a joiner's
 biped is not measured), a Halo 2 or Halo 3 map, and Theater, which stages
 no settings and so plays a sprint-off match back with sprint available.
+
+### Weapon tuning
+
+Not a host setting. The CE runtime pack overrides a few of the game's own
+tags (`defs/tuning/weapons.json`, packed by
+`tools/level/build_weapon_tuning.py` as `pakchunk990-MJOLNIRTUNE-<name>_P`).
+Every map loads the shipped weapon tags, so no map is rebuilt. Campaign and
+Firefight load them too while the pack is installed. The builder stops when a
+game update has changed a tag it tunes. To tune another weapon, add an entry.
+
+| Weapon | Shipped | Tuned | Full-health kill |
+|---|---|---|---|
+| Battle rifle | 11 damage a bullet | 6 damage a bullet, Halo 3's | 3 head-shot bursts shipped, 4 tuned |
+| Needle rifle | 18 damage, spills from shield to body | 6 damage, no spill | 2 head shots shipped, 7 tuned |
+
+Checked on Steam CU5 with two copies of the game in one match (2026-12-24):
+six needles take the shield to zero with health untouched, the seventh kills.
+The battle rifle the same way on 2026-12-25: eleven of its bullets leave 6% of
+the shield, and the twelfth, the last of the fourth burst, kills. That takes
+every bullet on the head; one miss makes it five bursts.
+
+### Films and settings
+
+A film runs the match's inputs again with the tags and variant loaded at
+playback. Measured on one film of that match, before films carried their
+settings:
+
+| Played back with | Result |
+|---|---|
+| the pack and the match's settings | the last exchange, 6 minutes in, lands all eight hits and the kill within a tick or two of the match's spacing |
+| the match's settings without the pack | the second needle of the first exchange kills, not the seventh, and the film drifts from there |
+| the pack alone | both players hold the map's plasma pistol, not the needle rifle the host chose |
+
+So a film needs both. Theater now saves the settings line and the runtime
+pack's version with each film and plays it back with those settings
+([theater_replays.md](theater_replays.md)). The tuning is not saved: a film
+recorded under other tuning than is installed can still drift.
 
 ### The round clock
 

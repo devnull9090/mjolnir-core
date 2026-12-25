@@ -7817,6 +7817,7 @@ local function loadMegaloSwitch()
         -- The match for its film (match_stamp.lua): gone unless this start
         -- is a Megalo match, so no other film inherits it.
         os.remove(MOD_DIR .. "\\match_stamp.txt")
+        os.remove(MOD_DIR .. "\\match_stamp_host.txt")
         if not level and not code then
             Teams.warfare.select(nil, nil)
             -- A travel that names no scenario: the way back to the frontend.
@@ -7991,7 +7992,8 @@ local function loadMegaloSwitch()
                 local patched, why = VariantSettings.apply(bytes, settings)
                 if patched then
                     bytes = patched
-                    Log("multiplayer switch: game settings " .. VariantSettings.format(settings))
+                    Log("multiplayer switch: game settings " .. VariantSettings.format(settings)
+                        .. (why and " (" .. why .. ")" or ""))
                 else
                     Log("multiplayer switch: game settings not applied (" .. tostring(why) .. "); the variant's own rules run")
                 end
