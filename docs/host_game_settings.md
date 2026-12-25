@@ -267,21 +267,34 @@ no settings and so plays a sprint-off match back with sprint available.
 
 ### Weapon tuning
 
-Not a host setting: every match gets it. Campaign and multiplayer load the same
-weapon tags, so a tag override would retune the campaign, and a renamed copy
-would not reach released maps, whose scenarios name the shipped weapon.
-MJOLNIRLobby's native half instead writes the numbers in
-`native/lobby/tuning_core.h` into the loaded tags while a match runs, on every
-machine, and the shipped ones in any other game. A tag that does not read as
-shipped is left alone. To tune another weapon, add rows to that table.
+Not a host setting. The CE runtime pack overrides a few of the game's own
+tags (`defs/tuning/weapons.json`, packed by
+`tools/level/build_weapon_tuning.py` as `pakchunk990-MJOLNIRTUNE-<name>_P`).
+Every map loads the shipped weapon tags, so no map is rebuilt. Campaign and
+Firefight load them too while the pack is installed. The builder stops when a
+game update has changed a tag it tunes. To tune another weapon, add an entry.
 
-| Weapon | Shipped | In a match | Full-health kill |
+| Weapon | Shipped | Tuned | Full-health kill |
 |---|---|---|---|
-| Needle rifle | 18 damage, spills from shield to body | 6 damage, no spill | 2 head shots shipped, 7 in a match (Steam CU5, one PC) |
+| Needle rifle | 18 damage, spills from shield to body | 6 damage, no spill | 2 head shots shipped, 7 tuned |
 
-Three needles in an unshielded body still explode, so body shots kill in nine.
-Films do not record the tuning. They play with the shipped numbers, so a film of
-a match where the needle rifle hit someone can drift from what happened.
+Checked on Steam CU5 with two copies of the game in one match (2026-12-24):
+six needles take the shield to zero with health untouched, the seventh kills.
+
+### Films and settings
+
+A film runs the match's inputs again with the tags and variant loaded at
+playback, and records neither. Measured on one film of that match:
+
+| Played back with | Result |
+|---|---|
+| the pack and the match's settings | the same six hits and kill, at the same film ticks |
+| the match's settings without the pack | the second needle kills, about 180 ticks early, and the film drifts from there |
+| the pack alone, as Theater does today | both players hold the map's plasma pistol, not the needle rifle the host chose |
+
+So a film of a match with changed host settings plays wrong today, whatever
+the tuning, and one recorded under other tuning than is installed can drift.
+Theater needs the settings line and the runtime version stored with each film.
 
 ### The round clock
 

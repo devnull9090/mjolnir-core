@@ -153,6 +153,9 @@ MJOLNIR="$mjolnir" "$here/build_ctf_flag.sh" "$out" > "$out/ctf_flag.log"
 # on pickup (the battle rifle ships as an "ordinary" object) takes the
 # settings every other weapon has: pakchunk990-MJOLNIRWRESPAWN-<type>_P.
 MJOLNIR="$mjolnir" python "$here/build_weapon_respawn.py" "$out" > "$out/weapon_respawn.log"
+# Weapon tuning (defs/tuning/weapons.json): pakchunk990-MJOLNIRTUNE-<name>_P,
+# overrides of the game's own tags. Stops when a game update changed one.
+MJOLNIR="$mjolnir" python "$here/build_weapon_tuning.py" "$out" > "$out/weapon_tuning.log"
 # The shipped Spartan model puts both its materials, body and head, on damage
 # section 1 ("head", headshot-able), so a bullet anywhere on a Spartan was a
 # headshot: a sniper round to the leg killed a shielded Spartan. The Elite's
