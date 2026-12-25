@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack the weapon tuning of defs/tuning/weapons.json as tag overrides.
 
-    HCE_PAKS=".../Meteorite/Content/Paks" python tools/level/build_weapon_tuning.py [out dir]
+    HCE_PAKS=".../Meteorite/Content/Paks" python tools/level/build_weapon_tuning.py <out dir>
     python tools/level/build_weapon_tuning.py --check
 
 Each entry becomes `pakchunk990-MJOLNIRTUNE-<name>_P`, an override of one of
@@ -11,9 +11,9 @@ pack is installed. Campaign and Firefight load it too.
 
 A field is packed only while the game's tag reads its `shipped` value: after
 a game update that changed one, the build stops and says which. --check does
-that comparison and writes nothing. With no out dir the containers go
-straight into the Paks folder. tools/level/build_ce_runtime.sh runs this for
-the CE runtime pack.
+that comparison and writes nothing. tools/level/build_ce_runtime.sh runs this
+for the CE runtime pack. To try one container in the game, use `mjolnir dev
+install <out dir>/<name>.utoc`: it adds the `.pak` a container needs to mount.
 """
 import json
 import os
@@ -43,6 +43,11 @@ def differences(entry, values, side):
             for name, want in entry["fields"].items() if not same(values.get(name), want[side])]
 
 
+def is_tag(path, entry):
+    """Whether a container path is the entry's own tag."""
+    return path.replace("\\", "/").lower().endswith(f"/tags/{entry['tag']}-{entry['group']}.ubulk".lower())
+
+
 def pack_command(entry, out):
     cmd = [CLI, "pack", "--group", entry["group"], "--tag", entry["tag"], "--out-dir", out,
            "--name", f"pakchunk990-MJOLNIRTUNE-{entry['name']}_P"]
@@ -62,8 +67,10 @@ def shipped_values(entry):
     """The tag's root fields as shown, from the shipped containers."""
     out = run([CLI, "values", "--group", entry["group"], "--tag", entry["tag"], "--json"], entry["name"])
     data = json.loads(out)
-    nodes = data if isinstance(data, list) else data.get("children") or data.get("fields") or []
-    return {n["name"]: n.get("value") for n in nodes if "value" in n}
+    # --tag takes the first path that contains the text.
+    if not is_tag(data["path"], entry):
+        sys.exit(f"{entry['name']}: {entry['tag']} selects {data['path']}")
+    return {n["name"]: n.get("value") for n in data["fields"] if "value" in n}
 
 
 def main():
@@ -72,7 +79,8 @@ def main():
     paks = os.environ.get("HCE_PAKS")
     if not paks:
         sys.exit("set HCE_PAKS")
-    out = args[0] if args else paks
+    if not args and not check:
+        sys.exit("name the folder to write to, or pass --check")
     with open(TABLE, encoding="utf-8") as stream:
         table = json.load(stream)["tags"]
     for entry in table:
@@ -82,7 +90,7 @@ def main():
                      + "\n  ".join(wrong))
     for entry in table:
         if not check:
-            run(pack_command(entry, out), entry["name"])
+            run(pack_command(entry, args[0]), entry["name"])
         print(f"pakchunk990-MJOLNIRTUNE-{entry['name']}_P: "
               + ", ".join(f"{n} {w['shipped']} -> {w['tuned']}" for n, w in entry["fields"].items()))
 

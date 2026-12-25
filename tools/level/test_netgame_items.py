@@ -277,6 +277,10 @@ class WeaponTuning(unittest.TestCase):
         self.assertEqual(len(wrong), 1)
         self.assertIn("damage", wrong[0])
 
+    def test_only_the_named_tag_is_taken(self):
+        self.assertTrue(build_weapon_tuning.is_tag("../Content/Tags/a/gun-damage_effect.ubulk", self.ENTRY))
+        self.assertFalse(build_weapon_tuning.is_tag("../Content/Tags/a/gun_super-damage_effect.ubulk", self.ENTRY))
+
     def test_every_field_is_set(self):
         cmd = build_weapon_tuning.pack_command(self.ENTRY, "out")
         self.assertIn("flags=0x1002002", cmd)

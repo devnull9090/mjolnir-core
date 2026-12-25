@@ -284,7 +284,8 @@ six needles take the shield to zero with health untouched, the seventh kills.
 ### Films and settings
 
 A film runs the match's inputs again with the tags and variant loaded at
-playback, and records neither. Measured on one film of that match:
+playback. Its header has room for the variant, but ours is staged past it and
+is not saved there. Measured on one film of that match:
 
 | Played back with | Result |
 |---|---|
