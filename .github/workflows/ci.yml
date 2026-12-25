@@ -174,10 +174,11 @@ jobs:
           lua5.4 tools/tests/test_scenario_scripts.lua
           lua5.4 tools/tests/test_ai_encounters.lua
 
-      - name: Test a map's load spread over frames, and its level file decoded once
+      - name: Test a map's load spread over frames, its level file decoded once, and a sky's own fog
         run: |
           lua5.4 tools/tests/test_dress.lua
           lua5.4 tools/tests/test_level_files.lua
+          lua5.4 tools/tests/test_sky_fog.lua
 
       - name: Test a converted vehicle's sound helpers
         run: |

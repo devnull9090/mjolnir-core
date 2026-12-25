@@ -265,11 +265,17 @@ alpha x pixel constant 0's alpha.
 **sky**: render model 0x00, flags 0x10 (bit 0 fixed in world space, bit 2
 casts light from below, bit 5 use clear colour), render model scale 0x14,
 indoor ambient 0x24, outdoor ambient 0x34, atmospheric fog 0x48 (0x18:
-colour, maximum density 0x0C, start 0x10, opaque 0x14), lights 0x78 (0x34:
+colour, maximum density 0x0C, start 0x10, opaque 0x14; it leaves the sky
+clear), sky fog 0x58 (0x10: colour, density 0x0C; the one fog over the sky,
+halo2.dll 0x762230 and the pixel shader at 0xb62af0; Backwash 1 and
+Tombstone 0.15, absent on the other maps), lights 0x78 (0x34:
 yaw 0x0C, pitch 0x10, radians, towards the sun as `(cos p cos y, cos p sin
 y, sin p)`; radiosity block 0x2C (0x28: flags (bit 0 affects exteriors, bit
 1 interiors, bit 2 direct light in the lightmaps, bit 3 indirect), colour
-0x04, power 0x10, angular diameter 0x24)), clear colour 0xA0. Every
+0x04, power 0x10, angular diameter 0x24)), rotation 0x80 (radians,
+counter-clockwise from above; it turns the model and the lights' yaw alike,
+halo2.dll 0x7ecd30, 0x7ed130 and 0x7ed3e0; 190 degrees on Headlong, 90 on
+District, 0 on the other maps), clear colour 0xA0. Every
 multiplayer map has one light; Lockout's has no radiosity flags and its
 lightmaps' incident directions (yaw 78, pitch 48 degrees over flat ground)
 match the sky model's brightness, not the light.

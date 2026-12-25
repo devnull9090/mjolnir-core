@@ -3060,7 +3060,12 @@ def sky_and_weather(placement, staging, to_ue=None):
     (weather_roofs, given `to_ue`). Both come from ce_fog.py's
     fog.json, and the sky fog only where a cluster draws the sky: no cluster
     of Chill Out's does, so CE never shows its sky or the sky's outdoor fog
-    (its rooms take the sky's indoor fog, ce_material_spec.sky_fog)."""
+    (its rooms take the sky's indoor fog, ce_material_spec.sky_fog).
+
+    A Halo 2 sky is covered by its tag's own fog alone, the staged `sky_fog`
+    (Backwash at density 1, Tombstone at 0.15, no other map), at that
+    density. The distance fog leaves it clear however dense it is: under
+    Headlong's, density 1 from 130 world units, its painted clouds show."""
     out = {}
     try:
         with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
@@ -3069,17 +3074,30 @@ def sky_and_weather(placement, staging, to_ue=None):
         cefog = {}
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
     fog = (sky or {}).get("outdoor_fog") or {}
-    # Halo 2's atmospheric fog covers its sky too: at full density
-    # (Backwash's swamp, opaque at 20 world units) everything past the
-    # opaque distance is the fog's colour, the black sky dome included.
-    halo2_opaque = staging_source(staging) in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
+    source = staging_source(staging)
+    # A distance fog at full density: everything past its opaque distance is
+    # the fog's colour.
+    opaque = source in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
+    if source == "halo2_mcc":
+        own = (sky or {}).get("sky_fog") or {}
+        if own.get("color") and own.get("density", 0) > 0:
+            whole = own["density"] >= 0.99
+            # The masters fog the level's own surfaces already, so this
+            # starts past all of them, short of the sky's mesh, as the
+            # planar fog's fill does: from the opaque distance, Tombstone's
+            # would lie over its far walls a second time. Where both fogs
+            # are whole (Backwash) it starts at the opaque distance, and what
+            # wears the game's materials goes under with the ground it is on.
+            out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in own["color"]],
+                              "start": round(fog["opaque_distance"] * WU_CM, 1) if whole and opaque else H2_FOG_FILL["start"],
+                              **({} if whole else {"max_opacity": round(own["density"], 3)})}
     # Halo 3's atmosphere fogs its sky too (`fogs_sky`): what the sky
     # model leaves uncovered (below the dome's rim) is the fog's colour.
     # Not over a dome the stager coloured from the sky model's own light
     # (`sky_dome`): that is the sky as seen, atmosphere and all, and an
     # opaque fog in front of it hid it and every layer before it.
-    if (sky and fog.get("color") and fog.get("max_density", 0) > 0
-            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome") and not sky.get("h3_sky_atmosphere"))
+    elif (sky and fog.get("color") and fog.get("max_density", 0) > 0
+            and (opaque or (fog.get("fogs_sky") and not sky.get("sky_dome") and not sky.get("h3_sky_atmosphere"))
                  or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
                           "start": round(fog.get("opaque_distance", 0.0) * WU_CM, 1)}
