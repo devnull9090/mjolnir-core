@@ -459,6 +459,12 @@ fn starting_equipment(cache: &Cache, root: Struct<'_>, notes: &mut Vec<String>) 
         .collect()
 }
 
+/// A placement's flag (+0x04) for "not placed automatically": the map does
+/// not start with the object, a script creates it when it wants it. Every
+/// pass that places a map's objects skips it (halo2.dll 0x903470, asked by
+/// 0x902a50, 0x902760 and 0x9032b0).
+const CREATED_BY_SCRIPT: u32 = 1;
+
 /// placement.json: player starts, netgame flags, netgame equipment (as
 /// halo2ue's `netgame_equipment` and `vehicle` entries), scenery and crates.
 fn placements<'c>(
@@ -618,6 +624,12 @@ fn placements<'c>(
                 continue;
             }
             let Some(object) = palette.get(i as usize).and_then(|p| follow(cache, p, 0x00, &mut notes)) else { continue };
+            // Left for a script to create, lift and all: Backwash's two
+            // short vents, Zanzibar's E3 coils, Elongation's crates.
+            if e.u32(0x04) & CREATED_BY_SCRIPT != 0 {
+                *skipped.entry(format!("{} (created only by a script)", object.name())).or_default() += 1;
+                continue;
+            }
             // Scenery for some game types only (+0x5A, bit 1 Slayer): the
             // CTF and territory flag bases, which the level generator's own
             // CTF stands replace. Teleporter scenery is placed like any other:
@@ -2223,13 +2235,14 @@ mod tests {
             (tmp, placement, sounds)
         };
 
-        // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), bipeds (2).
+        // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), and no
+        // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
         assert!(zan_p["object_names"].as_array().unwrap().iter().any(|o| o["name"].as_str() == Some("bob")));
         assert!(zan_p["device_groups"].as_array().unwrap().iter().any(|g| g["name"].as_str() == Some("gate")));
         assert!(zan_p["trigger_volumes"].as_array().unwrap().iter().any(|v| v["name"].as_str() == Some("kill_sharks")));
         let bipeds = zan_p["entries"].as_array().unwrap().iter().filter(|e| e["kind"].as_str() == Some("biped")).count();
-        assert_eq!(bipeds, 2);
+        assert_eq!(bipeds, 0);
         let _ = std::fs::remove_dir_all(&t1);
 
         // 2. Containment: starting_profiles with primary/secondary weapon + object_name/device_group links.
@@ -2264,6 +2277,54 @@ mod tests {
             let (t4, hdl_p, _) = stage_tmp("headlong.map", "hdl_parity");
             assert_eq!(hdl_p["trigger_volumes"].as_array().unwrap().len(), 9);
             let _ = std::fs::remove_dir_all(&t4);
+        }
+    }
+
+    /// One of MCC's maps staged for a test: its placement.json and its
+    /// manifest's notes. `None` where MCC is not installed.
+    fn live_stage(map: &str, tag: &str) -> Option<(Value, Vec<String>)> {
+        let dir = Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo2\h2_maps_win64_dx11");
+        let path = dir.join(map);
+        if !path.exists() {
+            return None;
+        }
+        let tmp = std::env::temp_dir().join(format!("blam_cache_test_h2_{tag}"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let cache = Cache::open(&path, None).expect("open h2 map");
+        let summary = stage(&cache, &tmp).expect("stage h2 map");
+        let placement = serde_json::from_slice(&std::fs::read(tmp.join("placement.json")).unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
+        Some((placement, summary.notes))
+    }
+
+    /// The staged entries of the object tag whose path ends in `leaf`.
+    fn placed<'a>(placement: &'a Value, class: &str, leaf: &str) -> Vec<&'a Value> {
+        let entries = placement["entries"].as_array().unwrap().iter();
+        entries.filter(|e| e["tag_class"] == class && e["asset"].as_str().is_some_and(|a| a.rsplit('\\').next() == Some(leaf))).collect()
+    }
+
+    /// Placements with flag bit 0 wait for a script: Zanzibar's three E3
+    /// coils (its other 22 stand), Backwash's two short vents with their
+    /// lifts (its four real ones stay). Terminal's trains, which its script
+    /// also names, are not flagged and stay.
+    #[test]
+    fn optional_live_h2_objects_only_a_script_creates_are_left_out() {
+        if let Some((zan, notes)) = live_stage("zanzibar.map", "zan_script") {
+            assert_eq!(placed(&zan, "bloc", "fusion_coil").len(), 22);
+            assert_eq!(placed(&zan, "scen", "battle_rifle").len() + placed(&zan, "scen", "energy_blade").len(), 0);
+            let note = "3 x objects\\gear\\human\\military\\fusion_coil\\fusion_coil (created only by a script) not placed";
+            assert!(notes.iter().any(|n| n == note), "{notes:?}");
+        }
+        if let Some((bws, _)) = live_stage("backwash.map", "bws_script") {
+            let lifts: Vec<&str> = bws["lifts"].as_array().unwrap().iter().map(|l| l["asset"].as_str().unwrap()).collect();
+            assert_eq!(lifts.len(), 4, "{lifts:?}");
+            assert!(lifts.iter().all(|a| a.ends_with("backwash_lift")), "{lifts:?}");
+            assert_eq!(placed(&bws, "bloc", "hvac_lift_short").len() + placed(&bws, "scen", "resupply_capsule_crate").len(), 0);
+        }
+        if let Some((trm, _)) = live_stage("triplicate.map", "trm_script") {
+            for train in ["ze_train", "ze_train_west", "ze_train_deathball", "ze_train_west_deathball"] {
+                assert_eq!(placed(&trm, "mach", train).len(), 1, "{train}");
+            }
         }
     }
 }

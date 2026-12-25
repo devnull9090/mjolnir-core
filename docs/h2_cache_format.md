@@ -130,7 +130,8 @@ header (palette index, name index, flags 0x04, position 0x08, yaw/pitch/roll
 the object exists only once a script creates it (halo2.dll 0x903470). 66
 placements on six maps carry it (Elongation 24, Backwash 12, Colossus 12,
 Relic 8, Zanzibar 8, Turf 2) and the scripts create 28 of them; the stage
-does not read it yet and builds them all. Device groups 0xA0 (0x28: name,
+leaves them all out and notes each as created only by a script. Device groups
+0xA0 (0x28: name,
 initial value f32 0x20, flags u32 0x24, bit 0 can change only once:
 Zanzibar's `gate` and Relic's `shrouds`; Gemini's `lift_power` starts at 1).
 Scenery +0x5A is the multiplayer game types it

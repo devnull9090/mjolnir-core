@@ -313,7 +313,15 @@ units and axes, so every later step reads them unchanged:
   without it. A prop with both keeps its
   collision model, which is what projectiles hit in Halo 2. Game-type props
   (the CTF and territory flag bases) are left out: the level's own CTF
-  stands replace them.
+  stands replace them. So is every placement marked as not placed
+  automatically (flags +0x04 bit 0): Halo 2 starts the map without the
+  object, lift and all, until a script creates it. That is 63 props on six
+  maps: Elongation's 24 crates, Colossus's 12 dropped gas containers,
+  Backwash's nine resupply capsules and two short vents, Relic's five pods,
+  crate and shield gate, two of Turf's crates, and on Zanzibar three coils,
+  a battle rifle, an energy sword, an Elite and a Master Chief. The scripts
+  of Elongation and Colossus do create theirs (16 and 12); that is not
+  converted, so those crates and containers never appear.
 - **Planar fog.** A BSP's fog plane (Ascension's cloud deck, Lockout's
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
@@ -483,7 +491,8 @@ units and axes, so every later step reads them unchanged:
   15 vitality), takes the props out of the merged meshes and builds their
   meshes; the level loader (props.lua) dresses each crate as the prop placed
   nearest where it first appears, so every type shares one crate actor
-  class. Zanzibar: 11 types over 55 placements. A dying prop plays our
+  class. Zanzibar: 11 types over 55 placements (52 from its next
+  conversion: three of the coils wait for a script). A dying prop plays our
   fuel-rod explosion and fire, a plasma scorch and Halo 2's own death sound
   (`sound\visual_effects\fusion_coil_destroyed`, 13 variants; this game's
   Wwise events cannot be posted from a mod), and stays, burnt. A coil's
@@ -581,9 +590,10 @@ units and axes, so every later step reads them unchanged:
   Ivory Tower, Tombstone, Foundation, Headlong and Colossus, for the marker
   reason above (#526). With #529's markers installed, a coil on Foundation
   set off its neighbour and a frag at the player's feet hurt.
-  Colossus's six full gas containers stand in two stacks of three at one
+  Colossus's six full gas containers stood in two stacks of three at one
   point each (three empty ones share the points), above the ceiling and out
-  of reach.
+  of reach: its script drops them from there, and since the stage leaves
+  such placements out a new conversion has none of the twelve.
 
   A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
