@@ -265,6 +265,24 @@ from the same settings line, but which machine's tag decides a joiner's
 biped is not measured), a Halo 2 or Halo 3 map, and Theater, which stages
 no settings and so plays a sprint-off match back with sprint available.
 
+### Weapon tuning
+
+Not a host setting: every match gets it. Campaign and multiplayer load the same
+weapon tags, so a tag override would retune the campaign, and a renamed copy
+would not reach released maps, whose scenarios name the shipped weapon.
+MJOLNIRLobby's native half instead writes the numbers in
+`native/lobby/tuning_core.h` into the loaded tags while a match runs, on every
+machine, and the shipped ones in any other game. A tag that does not read as
+shipped is left alone. To tune another weapon, add rows to that table.
+
+| Weapon | Shipped | In a match | Full-health kill |
+|---|---|---|---|
+| Needle rifle | 18 damage, spills from shield to body | 6 damage, no spill | 2 head shots shipped, 7 in a match (Steam CU5, one PC) |
+
+Three needles in an unshielded body still explode, so body shots kill in nine.
+Films do not record the tuning. They play with the shipped numbers, so a film of
+a match where the needle rifle hit someone can drift from what happened.
+
 ### The round clock
 
 The engine counts the round clock down and raises `30_seconds_remaining`
