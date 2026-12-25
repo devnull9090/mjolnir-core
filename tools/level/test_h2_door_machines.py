@@ -83,6 +83,31 @@ class DeviceGroupTests(unittest.TestCase):
         groups, _ = gen_ce_level.staged_device_groups_and_names(placement, level)
         self.assertEqual(groups, [{"name": "gate", "initial_value": 0.0, "flags": 1}])
 
+    # Gemini's high lift: one group is its power and its position, and starts at 1.
+    LIFT = {"name": "lift_power", "initial": 1.0, "initial_value": 1.0, "flags": 0}
+
+    def test_the_high_lift_is_powered_by_its_group(self):
+        lift = {"asset": "high_lift_effect", "pos": [0, 0, 0],
+                "h2_device": {"power_group": 0, "power_group_name": "lift_power",
+                              "position_group": 0, "position_group_name": "lift_power"},
+                "device_groups": {"power": self.LIFT, "position": self.LIFT}}
+        (door,), _ = build([lift], code="GEM")
+        (machine,) = door["blam"]["objects"]
+        self.assertEqual((machine["power_group"], machine["position_group"]), ("lift_power", "lift_power"))
+        self.assertEqual(door["blam"]["device_groups"], [{"name": "lift_power", "initial_value": 1.0, "flags": 0}])
+
+    def test_a_power_group_of_its_own_reaches_the_level(self):
+        # Midship's scenario has a `big_door` and a `platform_power` with no
+        # device in them; a gear in the second would have power and no position group.
+        power = {"name": "platform_power", "initial": 0.0, "initial_value": 0.0, "flags": 0}
+        gear = {"asset": "platform", "pos": [0, 0, 0],
+                "h2_device": {"power_group": 1, "power_group_name": "platform_power", "position_group": -1},
+                "device_groups": {"power": power}}
+        (door,), _ = build([gear], code="MID")
+        self.assertEqual(door["blam"]["objects"][0]["power_group"], "platform_power")
+        self.assertNotIn("position_group", door["blam"]["objects"][0])
+        self.assertEqual(door["blam"]["device_groups"], [{"name": "platform_power", "initial_value": 0.0, "flags": 0}])
+
     def test_two_groups_of_one_name_stay_two(self):
         # Containment's two gates have a group each; no map repeats a name,
         # but a scenario may.

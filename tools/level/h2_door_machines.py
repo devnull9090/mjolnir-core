@@ -131,8 +131,8 @@ def placement_flags(entry):
 
 
 def group_name(device, key, code, cache):
-    """The simulation's device group for a device's `key` group (position),
-    by its number in the scenario: Halo 2's own name where the staging gives
+    """The simulation's device group for a device's `key` group (position or
+    power), by its number in the scenario: Halo 2's own name where the staging gives
     it (Zanzibar's `gate`), which gen_ce_level.py also knows it by, so the
     level has the group once and a script naming it moves these machines.
     Without a name (Halo 3's staging), or with one another group of the map
@@ -327,7 +327,6 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
     # one number moves together (Containment's gate and its switch share 0),
     # so it is one device group of the simulation's (`group_name`).
     grp = (entry.get("h2_device") or {}).get("position_group", -1)
-    group = group_name(entry.get("h2_device") or {}, "position", code, cache)
     # Each placed machine's own machine tag (its shared animation, collision,
     # physics and model under it) names an actor of its own: the elevator
     # Blueprint wearing the placement's part (`write_actors`), so Unreal
@@ -335,7 +334,30 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
     placed = cache.setdefault("placed", {})
     pa = placed.get(asset, 0)
     placed[asset] = pa + 1
-    machines, objects = [], []
+    machines, objects, groups = [], [], []
+
+    def join(obj, owner):
+        """Put a placement in its staging entry's device groups, and each
+        group on the map once."""
+        dev = owner.get("h2_device") or {}
+        for key in ("position", "power"):
+            # A power group is carried where the staging names it, which only
+            # Halo 2's does: Gemini's high lift takes its power and its
+            # position from one group, `lift_power`, which starts at 1.
+            if dev.get(f"{key}_group", -1) < 0 or (key == "power" and not dev.get("power_group_name")):
+                continue
+            name = group_name(dev, key, code, cache)
+            obj[f"{key}_group"] = name
+            if name in cache.setdefault("groups", set()):
+                continue
+            cache["groups"].add(name)
+            # The scenario's own starting value and flags, as staged (`device_groups`,
+            # Halo 3's `h3_device_groups`): Zanzibar's gate and Bunkerworld's base
+            # groups change only once, flag bit 0, so they stay open.
+            own = (owner.get("h3_device_groups") or owner.get("device_groups") or {}).get(key) or {}
+            groups.append({"name": name, "initial_value": float(own.get("initial") or 0.0),
+                           "flags": int(own.get("flags") or 0)})
+
     for t in tags:
         at_cm = ue(pos + rz @ np.array(t["origin"]))
         index = cache.setdefault("actors", 0)
@@ -360,22 +382,12 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
                          "travel_cm": ue(rz @ np.array(t["root"][-1][1])),
                          "containers": t["containers"] + [m_name, f"pakchunk987-MJOLNIRACT-{code}"]})
         obj = {"tag": m_tag, "group": "machines", "pos": at_cm, "rot": rot_ue}
-        # A device group only where Halo 2 gives the machine a position group
-        # (a control or a script moves it); a gear, or a door that opens by
-        # itself, has none.
-        if grp >= 0:
-            obj["position_group"] = group
+        # A device group only where Halo 2 gives the machine one (a position
+        # group: a control or a script moves it); a gear, or a door that opens
+        # by itself, has none.
+        join(obj, entry)
         obj["set"] = placement_flags(entry)
         objects.append(obj)
-    groups = []
-    if machines and grp >= 0 and group not in cache.setdefault("groups", set()):
-        cache["groups"].add(group)
-        # The scenario's own starting value and flags, as staged (`device_groups`,
-        # Halo 3's `h3_device_groups`): Zanzibar's gate and Bunkerworld's base
-        # groups change only once, flag bit 0, so they stay open.
-        own = (entry.get("h3_device_groups") or entry.get("device_groups") or {}).get("position") or {}
-        groups.append({"name": group, "initial_value": float(own.get("initial") or 0.0),
-                       "flags": int(own.get("flags") or 0)})
     # Its controls: each control of the same position group becomes B40's
     # switch panel (one tag a map), placed once however many machines share
     # the group. `control` is the first, for the loader (its press sound,
@@ -395,9 +407,10 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
         control = control or {"tag": tag, "containers": [ck], "at_cm": at}
         if tuple(at) not in cache.setdefault("placed_controls", set()):
             cache["placed_controls"].add(tuple(at))
-            objects.append({"tag": tag, "group": "controls", "pos": at,
-                            "rot": _ue_frotator_from_halo(ctl.get("rot") or [0.0, 0.0, 0.0]),
-                            "position_group": group})
+            obj = {"tag": tag, "group": "controls", "pos": at,
+                   "rot": _ue_frotator_from_halo(ctl.get("rot") or [0.0, 0.0, 0.0])}
+            join(obj, ctl)
+            objects.append(obj)
     return {"machines": machines, "control": control, "blam": {"objects": objects, "device_groups": groups}}
 
 

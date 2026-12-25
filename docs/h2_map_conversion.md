@@ -749,7 +749,9 @@ units and axes, so every later step reads them unchanged:
   - Halo 2's position group is the device group, under Halo 2's name for
     it (`<code>_group<n>` for a group with none), shared by every machine
     and control of that number (Containment's gate and its switch), each
-    control placed once.
+    control placed once. A power group (device +0x34) goes along the same
+    way: only Gemini's high lift has one, `lift_power`, which is its
+    position group too.
 
   A fresh conversion (`convert_ce_map.sh`) does the same as the upgrade
   pipeline: after `level collision`, `h2_door_machines.py <staging> <CODE>
