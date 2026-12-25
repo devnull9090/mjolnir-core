@@ -99,6 +99,9 @@ jobs:
           lua5.4 tools/tests/test_match_report.lua
           lua5.4 tools/tests/test_live_scoreboard.lua
           lua5.4 tools/tests/test_standings.lua
+          lua5.4 tools/tests/test_spartan_looks.lua
+          lua5.4 tools/tests/test_podium.lua
+          lua5.4 tools/tests/test_podium_stage.lua
           lua5.4 tools/tests/test_bipeds.lua
           lua5.4 tools/tests/test_bots_scan.lua
           lua5.4 tools/tests/test_sound_mixer.lua
@@ -117,6 +120,7 @@ jobs:
           lua5.4 tools/tests/test_armory_catalog.lua
           lua5.4 tools/tests/test_armory_ownership.lua
           lua5.4 tools/tests/test_armory_stage.lua
+          lua5.4 tools/tests/test_armory_wardrobe.lua
           lua5.4 tools/tests/test_armory_hub.lua
           lua5.4 tools/tests/test_armory_screen.lua
           lua5.4 tools/tests/test_armory_api.lua

@@ -50,6 +50,7 @@ end
 function Tools.new(ui, c, env)
     local self = {}
     local current, entry, gate
+    local last      -- the pause menu that came up last, whichever player's
     c.onPause(function(active) gate = active end)
 
     local function primary(menu)
@@ -62,6 +63,36 @@ function Tools.new(ui, c, env)
         return Tools.actions(c, ui.split.active(), env.privateSolo(), env.armory and env.armory())
     end
 
+    --- `step`, to be run until it returns nothing: what it still waits for is
+    --- tried again in 50 ms, ten times. A tool that never starts looks like
+    --- #635 to the player, so the log names it and what it waited for.
+    local function patient(what, step)
+        local tries = 0
+        local function try()
+            local waits = step()
+            if not waits then return end
+            tries = tries + 1
+            if tries < 10 then return ExecuteInGameThreadWithDelay(50, try) end
+            ui.log("pause tools: gave up on " .. what .. ", " .. waits)
+        end
+        return try
+    end
+
+    --- Back to the match: the screen over the pause menu has been closed, and
+    --- the menu goes too once it is on top again. CommonUI unwinds one screen
+    --- at a time.
+    local function resume(menu, what, live, after)
+        ExecuteInGameThreadWithDelay(60, patient(what, function()
+            if not live() or not ui.valid(menu) then return end
+            if not menu:IsActivated() then return "the pause menu did not come back" end
+            -- The pause screen is four widgets, and its background keeps the
+            -- game in menu input until it is removed. Closing this one alone
+            -- locked the player out (#635). RESUME removes all four.
+            menu:ResumeGame()
+            if after then ExecuteInGameThreadWithDelay(100, after) end
+        end))
+    end
+
     local function run(menu, screen, cmd)
         local pc = ui.playerController()
         if not ui.valid(pc) or not ui.valid(menu) or not primary(menu) then return end
@@ -71,40 +102,25 @@ function Tools.new(ui, c, env)
                 (not ui.valid(menu) or primary(menu)) and
                 world and world == ui.addressOf(pc:GetWorld()) and env.match()
         end
+        local function ours() return live() and current == menu end
         ui.pop(screen)
-        -- Unwind CommonUI one screen at a time. Never start a tool over
-        -- a different screen, during travel or with UI-only input.
-        local tries = 0
-        -- A tool that never starts looks like #635 to the player, so the log
-        -- names the tool and what it waited for.
-        local function again(step, reason)
-            tries = tries + 1
-            if tries < 10 then return ExecuteInGameThreadWithDelay(50, step) end
-            ui.log("pause tools: gave up on " .. cmd .. ", " .. reason)
-        end
-        local function resume()
-            if not live() or not ui.valid(menu) or current ~= menu then return end
-            if not menu:IsActivated() then return again(resume, "the pause menu did not come back") end
-            -- The pause screen is four widgets, and its background keeps the
-            -- game in menu input until it is removed. Closing this one alone
-            -- locked the player out (#635). RESUME removes all four.
-            menu:ResumeGame()
-            tries = 0
-            local function launch()
-                if not live() or current ~= menu then return end
-                if gate or (ui.valid(menu) and menu:IsActivated()) then
-                    return again(launch, "a menu still has the input")
-                end
-                for _, a in ipairs(actions()) do
-                    if a.command == cmd then
-                        env.run(pc, cmd)
-                        break
-                    end
+        -- Never start a tool over a different screen, during travel or with
+        -- UI-only input.
+        resume(menu, cmd, ours, patient(cmd, function()
+            if not ours() then return end
+            if gate or (ui.valid(menu) and menu:IsActivated()) then return "a menu still has the input" end
+            for _, a in ipairs(actions()) do
+                if a.command == cmd then
+                    env.run(pc, cmd)
+                    break
                 end
             end
-            ExecuteInGameThreadWithDelay(100, launch)
-        end
-        ExecuteInGameThreadWithDelay(60, resume)
+        end))
+    end
+
+    --- For HOST MENU, which has closed its own screen: the pause menu goes too.
+    function self.resume(what)
+        if last then resume(last, what, env.match) end
     end
 
     -- A full screen of its own opens over this one, as the host menu's lists
@@ -139,6 +155,7 @@ function Tools.new(ui, c, env)
     end
 
     function self.adopt(menu)
+        last = menu
         if not primary(menu) then return end
         local same = ui.addressOf(current) == ui.addressOf(menu)
         if not same then

@@ -35,6 +35,10 @@ Writes, under /Game/MJOLNIR/UI:
   WBP_MJOLNIRArmory      the Armory (mods/MJOLNIRArmory, docs/armory.md): the
                          player's Spartan, and the armor, helmets, weapon
                          skins and looks to dress it in
+  WBP_MJOLNIRPodium      after a match, over the stage its best three stand on:
+                         the brand, who won, three nameplates, the countdown
+                         (MJOLNIRHud Scripts/podium.lua)
+  PodiumUI/T_MJPodiumUI_*  its pictures (tools/ue/draw_podium_art.py)
   Brand/T_MJBrand_Logo   the MJOLNIR CORE emblem at the top right of every
                          menu screen (tools/ue/brand_logo.py)
   PAL_MJOLNIR_UI    the label that puts the folder in chunk 984
@@ -4622,6 +4626,252 @@ def build_armory(icons):
     finish_screen(bp, name)
 
 
+# The victory podium (docs/multiplayer_postgame.md): what stands over the
+# picture of the match's best three after a match, before the lobby. The stage
+# and the figures are in the world behind it; MJOLNIRHud (Scripts/podium.lua)
+# sets the words, the pictures and the colours, and hides what a match does not
+# need.
+#
+# Every number is in the design's units, 2560 x 1440, and a rectangle is
+# (left, top, width, height). The camera keeps the figures' height on a wider
+# screen, as the design does, so the plates stay under them. The pictures come
+# from tools/ue/draw_podium_art.py, which draws them for these rectangles.
+#
+# The parts Lua may hide, move or fade as one, in the order they are drawn: the
+# footer's soft shade lies under the plates.
+PODIUM_AREAS = {
+    "Brand": (0, 56, 820, 272),
+    "Footer": (60, 1280, 1160, 144),
+    "Header": (640, 23, 1280, 300),
+    # 1st in the middle, 2nd at its left, 3rd at its right.
+    "Plate2": (387, 1188, 480, 124),
+    "Plate3": (1693, 1188, 480, 124),
+    "Plate1": (1040, 1188, 480, 124),
+}
+PODIUM_INK = (0.0, 0.004, 0.012)        # what the soft shades are made of
+PODIUM_BLUE = (0.05, 0.24, 0.92, 1.0)   # a plate's picture for the blue team
+PODIUM_SKY = (0.13, 0.52, 1.0, 1.0)     # its frame, chip and underline: deep, the art adds the white
+PODIUM_LIGHT = (0.42, 0.74, 1.0, 1.0)   # words and bars of the podium's own, over the dark
+PODIUM_TAN = (0.66, 0.53, 0.30, 1.0)    # the brand's second line, quieter than the gold
+PODIUM_PALE = (0.70, 0.80, 0.88, 1.0)   # words beside others that matter more
+PODIUM_PLACES = (("1ST", (1.0, 0.74, 0.29, 1.0)), ("2ND", (0.84, 0.66, 0.36, 1.0)), ("3RD", (0.78, 0.50, 0.24, 1.0)))
+# name, its area, its texture, the design's rectangle, a tint.
+PODIUM_PICTURES = (
+    ("BrandPanel", "Brand", "BrandPanel", (0, 62, 1024, 256), None),
+    # In its place on a screen wider than 16:9, where the game cuts every widget
+    # at the design's edge.
+    ("BrandPanelWide", "Brand", "BrandWide", (0, 62, 1024, 256), None),
+    ("BrandLogo", "Brand", "Emblem", (64, 67, 256, 256), None),
+    ("FooterShade", "Footer", "Shade", (20, 1284, 1160, 136), PODIUM_INK + (0.66,)),
+    ("HeaderShade", "Header", "Shade", (700, 23, 1160, 300), PODIUM_INK + (0.62,)),
+    ("TitleFrame", "Header", "Frame", (768, 45, 1024, 256), PODIUM_SKY),
+    ("TitleFrameHot", "Header", "FrameHot", (768, 45, 1024, 256), None),
+)
+# The same in each plate, measured from the plate's own corner.
+PODIUM_PLATE_PICTURES = (
+    ("PlaceShade", "Shade", (-46, -14, 200, 76), PODIUM_INK + (0.60,)),
+    ("PlateBase", "PlateBase", (-16, 20, 512, 128), None),
+    ("PlateArt", "PlateArt", (0, 44, 480, 68), PODIUM_BLUE),
+    ("Avatar", "Avatar", (2, 46, 64, 64), None),
+    ("Line", "Line", (-16, 102, 512, 32), PODIUM_SKY),
+    ("LineHot", "LineHot", (-16, 102, 512, 32), None),
+)
+# name, its area, the rectangle it may fill, the side it keeps to, size, colour,
+# face, text. A text longer than its rectangle is drawn smaller until it fits.
+PODIUM_WORDS = (
+    ("BrandTitle", "Brand", (330, 139, 384, 58), "LEFT", 33, GOLD, "Bold", "MJOLNIR CORE"),
+    ("BrandSub", "Brand", (330, 189, 368, 30), "LEFT", 15.5, PODIUM_TAN, "Regular", "MULTIPLAYER // POST-GAME SUMMARY"),
+    ("BrandKind", "Brand", (330, 237, 240, 30), "LEFT", 15.5, WHITE, "Regular", ""),
+    ("Over", "Header", (880, 79, 800, 42), "CENTER", 22, WHITE, "Regular", ""),
+    ("Title", "Header", (926, 122, 708, 104), "CENTER", 53, (0.94, 0.98, 1.0, 1.0), "Bold", ""),
+)
+# Slate then rounds every letter to whole pixels, which can make such a line up
+# to a tenth wider again: on a plate the rectangles leave room for that.
+PODIUM_PLATE_WORDS = (
+    ("Place", (2, 0, 240, 47), "LEFT", 24.5, GOLD, "Bold", ""),
+    ("Tag", (84, 48, 360, 34), "LEFT", 18.5, PODIUM_PALE, "Regular", ""),
+    ("Name", (84, 73, 360, 40), "LEFT", 22, WHITE, "Bold", ""),
+)
+PODIUM_SUB = (840, 229, 880, 42)     # the mode line and the chip, one centred row that shrinks to fit
+PODIUM_CHIP = (16, 4, 16, 4)         # the chip's padding round its words
+PODIUM_FOOT = (156, 1352)            # the footer's row: its left end, and its middle
+PODIUM_KEY = 46                      # the round key hint's side; a longer key makes it a pill
+PODIUM_BOX = 41                      # the height of the footer's outlined boxes
+PODIUM_BAR = (132, 8)                # the countdown's bar
+
+
+def set_rect(w, rect, area=(0, 0)):
+    """A canvas child at a fixed place and size, given in the design's units."""
+    slot = w.get_editor_property("slot")
+    slot.set_auto_size(False)
+    slot.set_position(unreal.Vector2D(rect[0] - area[0], rect[1] - area[1]))
+    slot.set_size(unreal.Vector2D(rect[2], rect[3]))
+
+
+def podium_picture(bp, name, parent, tex, rect, tint, area=(0, 0)):
+    image = widget(bp, unreal.Image, name, parent)
+    image.set_brush_from_texture(tex, False)
+    if tint:
+        image.set_color_and_opacity(unreal.LinearColor(*tint))
+    set_rect(image, rect, area)
+    return image
+
+
+def soft_shadow(block):
+    """A drop shadow in proportion to small print, and quiet enough for the
+    title, which stands in its own light."""
+    block.set_shadow_offset(unreal.Vector2D(1.6, 1.6))
+    block.set_shadow_color_and_opacity(unreal.LinearColor(0.0, 0.0, 0.0, 0.65))
+
+
+def podium_words(bp, name, parent, rect, side, size, color, face, text, area=(0, 0)):
+    """A line of text in a box of its own (`<name>Fit`), which draws a text too
+    long for it smaller: nothing a player is called is cut. The box is taller
+    than a line, so that its height never shrinks one."""
+    fit = widget(bp, unreal.ScaleBox, f"{name}Fit", parent)
+    fit.set_stretch(unreal.Stretch.SCALE_TO_FIT)
+    fit.set_stretch_direction(unreal.StretchDirection.DOWN_ONLY)
+    set_rect(fit, rect, area)
+    block = widget(bp, unreal.TextBlock, name, fit.get_name())
+    text_style(block, text, size, color, face)
+    soft_shadow(block)
+    overlay_slot(block, getattr(unreal.HorizontalAlignment, f"H_ALIGN_{side}"), unreal.VerticalAlignment.V_ALIGN_CENTER)
+    return block
+
+
+def podium_box(bp, name, parent, radius, fill_color, line, width, padding=(0, 0, 0, 0)):
+    """A dark box with a thin outline. The outline takes the box's own opacity:
+    by default it keeps its own, and would stay behind when the footer fades."""
+    box = rounded(widget(bp, unreal.Border, name, parent), radius, fill_color, padding)
+    brush = box.get_editor_property("background")
+    outline = brush.get_editor_property("outline_settings")
+    outline.set_editor_property("width", width)
+    outline.set_editor_property("color", unreal.SlateColor(unreal.LinearColor(*line)))
+    outline.set_editor_property("use_brush_transparency", True)
+    brush.set_editor_property("outline_settings", outline)
+    box.set_editor_property("background", brush)
+    return box
+
+
+def podium_row_text(bp, name, parent, text, size, color, face="Regular", left=0):
+    """A line of the footer or the mode line: as wide as its text, centred."""
+    block = widget(bp, unreal.TextBlock, name, parent)
+    text_style(block, text, size, color, face)
+    soft_shadow(block)
+    middle(block)
+    block.get_editor_property("slot").set_padding(unreal.Margin(left, 0, 0, 0))
+    return block
+
+
+def podium_key(bp, name, parent, key, side):
+    """A key hint drawn as the controller's round buttons are: a ring `side`
+    across, wider for a key with a longer name. `<name>` is the key's text."""
+    size = widget(bp, unreal.SizeBox, f"{name}Size", parent)
+    size.set_height_override(side)
+    size.set_min_desired_width(side)
+    middle(size)
+    ring = podium_box(bp, f"{name}Ring", size.get_name(), side / 2, (0.004, 0.010, 0.018, 0.88), (0.80, 0.90, 0.97, 1.0),
+                      side * 0.055, padding=(side * 0.26, 0, side * 0.26, 0))
+    block = widget(bp, unreal.TextBlock, name, ring.get_name())
+    text_style(block, key, round(side * 0.40, 1), WHITE, "Bold")
+    overlay_slot(block, unreal.HorizontalAlignment.H_ALIGN_CENTER, unreal.VerticalAlignment.V_ALIGN_CENTER)
+    return size
+
+
+def podium_bar(bp, name, parent, width, height):
+    """The countdown's bar. Its style is set whole: the engine's own points at
+    textures the game does not have."""
+    size = sized(bp, f"{name}Size", parent, width=width, height=height)
+    middle(size)
+    bar = widget(bp, unreal.ProgressBar, name, size.get_name())
+    style = bar.get_editor_property("widget_style")
+    for part, tint in (("background_image", (0.70, 0.86, 1.0, 0.20)), ("fill_image", (1.0, 1.0, 1.0, 1.0)),
+                       ("marquee_image", (0.0, 0.0, 0.0, 0.0))):
+        style.set_editor_property(part, image_brush(None, tint))
+    bar.set_editor_property("widget_style", style)
+    bar.set_editor_property("border_padding", unreal.Vector2D(0.0, 0.0))
+    bar.set_fill_color_and_opacity(unreal.LinearColor(*PODIUM_LIGHT))
+    bar.set_percent(1.0)
+    return size
+
+
+def build_podium(art):
+    """The overlay of the victory podium (`WBP_MJOLNIRPodium`). Layout only,
+    like the HUD's: MJOLNIRHud (Scripts/podium.lua) fills it. Frame, chip, line
+    and plate pictures are white, for the winner's or the player's colour."""
+    name = "WBP_MJOLNIRPodium"
+    bp = fresh_widget(name)
+    hud_root(bp)
+
+    for area, rect in PODIUM_AREAS.items():
+        set_rect(widget(bp, unreal.CanvasPanel, area, "Root"), rect)
+    pictures = {part: podium_picture(bp, part, area, art[tex], rect, tint, PODIUM_AREAS[area])
+                for part, area, tex, rect, tint in PODIUM_PICTURES}
+    pictures["BrandPanelWide"].set_visibility(unreal.SlateVisibility.COLLAPSED)
+    for part, area, rect, *look in PODIUM_WORDS:
+        podium_words(bp, part, area, rect, *look, area=PODIUM_AREAS[area])
+    # A TextBlock is one flat colour: this darkens the feet of the title's letters.
+    podium_picture(bp, "BrandInk", "Brand", art["BrandInk"], (318, 150, 392, 40), None, PODIUM_AREAS["Brand"])
+
+    # The mode line and the chip share a row, centred with or without the chip.
+    fit = widget(bp, unreal.ScaleBox, "SubFit", "Header")
+    fit.set_stretch(unreal.Stretch.SCALE_TO_FIT)
+    fit.set_stretch_direction(unreal.StretchDirection.DOWN_ONLY)
+    set_rect(fit, PODIUM_SUB, PODIUM_AREAS["Header"])
+    row = widget(bp, unreal.HorizontalBox, "SubRow", "SubFit")
+    overlay_slot(row, unreal.HorizontalAlignment.H_ALIGN_CENTER, unreal.VerticalAlignment.V_ALIGN_CENTER)
+    podium_row_text(bp, "Sub", "SubRow", "", 17, WHITE)
+    chip = widget(bp, unreal.Overlay, "Chip", "SubRow")
+    chip.get_editor_property("slot").set_padding(unreal.Margin(16, 0, 0, 0))
+    middle(chip)
+    back = widget(bp, unreal.Image, "ChipBack", "Chip")
+    back.set_editor_property("brush", box_brush(art["Chip"], (0.125, 0.25, 0.125, 0.25)))
+    back.set_color_and_opacity(unreal.LinearColor(*PODIUM_SKY))
+    over(back, "FILL", "FILL")
+    words = widget(bp, unreal.TextBlock, "ChipText", "Chip")
+    text_style(words, "", 16, PODIUM_LIGHT)
+    soft_shadow(words)
+    over(words, "CENTER", "CENTER", PODIUM_CHIP)
+
+    for i, (place_text, ink) in enumerate(PODIUM_PLACES, 1):
+        for part, tex, rect, tint in PODIUM_PLATE_PICTURES:
+            podium_picture(bp, f"{part}{i}", f"Plate{i}", art[tex], rect, tint)
+        for part, rect, side, size, color, face, text in PODIUM_PLATE_WORDS:
+            if part == "Place":
+                text, color = place_text, ink
+            podium_words(bp, f"{part}{i}", f"Plate{i}", rect, side, size, color, face, text)
+
+    # The footer: the skip and its votes, the countdown, the scoreboard's key.
+    foot = widget(bp, unreal.HorizontalBox, "FooterRow", "Footer")
+    left, top = PODIUM_AREAS["Footer"][:2]
+    place(foot, (0.0, 0.0), (0.0, 0.5), (PODIUM_FOOT[0] - left, PODIUM_FOOT[1] - top))
+    middle(widget(bp, unreal.HorizontalBox, "Skip", "FooterRow"))
+    podium_key(bp, "SkipKey", "Skip", "A", PODIUM_KEY)
+    podium_row_text(bp, "SkipText", "Skip", "CONTINUE", 18.5, WHITE, left=18)
+    podium_row_text(bp, "Votes", "FooterRow", "", 18.5, PODIUM_LIGHT, "Bold", left=18)
+    line = (0.52, 0.72, 0.86, 1.0)
+    for box, inner in (("CountBox", (16, 0, 18, 0)), ("Scores", (12, 0, 18, 0))):
+        size = sized(bp, f"{box}Size", "FooterRow", height=PODIUM_BOX)
+        middle(size)
+        size.get_editor_property("slot").set_padding(unreal.Margin(28 if box == "CountBox" else 14, 0, 0, 0))
+        podium_box(bp, box, size.get_name(), 2, (0.006, 0.016, 0.028, 0.62), line, 1.5, inner)
+        row = widget(bp, unreal.HorizontalBox, f"{box}Row", box)
+        overlay_slot(row, unreal.HorizontalAlignment.H_ALIGN_LEFT, unreal.VerticalAlignment.V_ALIGN_CENTER)
+    podium_row_text(bp, "Count", "CountBoxRow", "", 20, WHITE, "Bold")
+    podium_bar(bp, "CountBar", "CountBoxRow", *PODIUM_BAR).get_editor_property("slot").set_padding(unreal.Margin(14, 0, 0, 0))
+    podium_key(bp, "ScoresKey", "ScoresRow", "TAB", 29)
+    podium_row_text(bp, "ScoresText", "ScoresRow", "SCOREBOARD", 17.5, WHITE, left=12)
+
+    # Over everything, for the cut to the stage and away: Lua drives its
+    # render opacity.
+    fade = widget(bp, unreal.Image, "Fade", "Viewport")
+    fade.set_color_and_opacity(unreal.LinearColor(0.0, 0.0, 0.0, 1.0))
+    stretch(fade)
+    fade.get_editor_property("slot").set_z_order(10)
+    fade.set_render_opacity(0.0)
+    finish(bp, name)
+
+
 def build_label():
     full = f"{ROOT}/PAL_MJOLNIR_UI"
     if eal.does_asset_exist(full):
@@ -4660,6 +4910,7 @@ build_sound_mixer()
 build_theater_hud()
 build_theater_browser()
 build_armory(armory_icons())
+build_podium(import_hud_icons("Podium", f"{ROOT}/PodiumUI", "T_MJPodiumUI_", mips=True))
 build_label()
 build_forge_hud(import_hud_icons("ForgeIcons", FORGE_ICON_ROOT, "T_MJForge_"))
 build_forge_label()

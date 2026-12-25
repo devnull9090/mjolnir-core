@@ -70,6 +70,50 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.86.0",
+      "tag": "mods-v0.86.0",
+      "title": "The best three stand on a podium",
+      "date": "2026-12-25",
+      "summary": "Matches now end with the best three players on a podium in space, in their own armor. Update CE runtime to 1.39.0 in the launcher to see it.",
+      "body": "### Added\n\n- **The podium.** For five seconds after a match, its best three players stand on a deck in space under who won, in their own armor. Each has a nameplate with their picture, their name and what they did.\n- **Go on early.** Press Enter, Space, or A on a controller. When everyone has, the vote comes at once.\n\n### Changed\n\n- While the podium is up, the final standings are on Tab (View on a controller).\n- With the podium, you no longer see everyone respawn when a match ends by score or time.\n- The game's own VICTORY or DEFEAT no longer comes up in our matches. It had no word for a draw. Missions and Firefight keep it.\n- END GAME in the host menu now closes the menus by itself.\n\n### Known issues\n\n- With an older version on the host, a match ends with the final standings, as before. If that host uses END GAME, they only show for a moment.\n- Forge and Theater have no podium.\n\n### Goes with this update\n\n- CE runtime 1.39.0 has the podium itself. Without it a match ends with the final standings. It also gives assists their own column on the scoreboard and on the post-game screen. Update it from the launcher.\n\n### Mod versions\n\nHUD 0.41.0, Lobby 0.55.1, Armory 0.1.1",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "The podium. For five seconds after a match, its best three players stand on a deck in space under who won, in their own armor. Each has a nameplate with their picture, their name and what they did.",
+            "Go on early. Press Enter, Space, or A on a controller. When everyone has, the vote comes at once."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "While the podium is up, the final standings are on Tab (View on a controller).",
+            "With the podium, you no longer see everyone respawn when a match ends by score or time.",
+            "The game's own VICTORY or DEFEAT no longer comes up in our matches. It had no word for a draw. Missions and Firefight keep it.",
+            "END GAME in the host menu now closes the menus by itself."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "With an older version on the host, a match ends with the final standings, as before. If that host uses END GAME, they only show for a moment.",
+            "Forge and Theater have no podium."
+          ]
+        },
+        {
+          "heading": "Goes with this update",
+          "items": [
+            "CE runtime 1.39.0 has the podium itself. Without it a match ends with the final standings. It also gives assists their own column on the scoreboard and on the post-game screen. Update it from the launcher."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.86.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.86.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.86.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.85.0",
       "tag": "mods-v0.85.0",
       "title": "Your medals and \"killed by\", as Firefight shows them",

@@ -156,4 +156,34 @@ do
     pair.hide(playing)
 end
 
+-- The HUD goes off between two turns of a marker: it goes at once, for both
+-- players of a split screen.
+do
+    local function paced()
+        local m = { next = 0, start = function() return 1 end }
+        m.tick = function(now, _, hidden)
+            if now >= m.next then m.next, m.hidden = now + 10, hidden end
+        end
+        return m
+    end
+    local function warfare()
+        local m = paced()
+        local tick = m.tick
+        m.tick = function(_, ...) return tick(...) end
+        return m
+    end
+    local kinds = { Hill = { new = paced }, Race = { new = paced }, FlagMark = { new = paced, ball = paced },
+        Warfare = { new = warfare }, log = function() end }
+    for family, name in pairs({ king = "hill", race = "race", ctf = "flags", oddball = "ball", warfare = "warfare" }) do
+        local all = dofile("mods/MJOLNIRHud/Scripts/markers.lua").new(kinds)
+        local game = { mode = { family = family }, players = {}, second = { index = 1 } }
+        local views = family == "warfare" and { game } or { game, game.second }
+        all.tick(game, 0, {}, false, 0, "PWR", {})
+        all.tick(game, 1, {}, true, 0, "PWR", {})
+        for _, view in ipairs(views) do eq(view[name].hidden, false, family .. ": not its turn yet") end
+        all.follow(game, 1, {}, true, 0, "PWR", {})
+        for i, view in ipairs(views) do eq(view[name].hidden, true, family .. ": player " .. i .. "'s goes with the HUD") end
+    end
+end
+
 print("ok")

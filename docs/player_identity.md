@@ -70,6 +70,8 @@ MJOLNIRHud reads that file; it never touches the hub itself.
 - **Name tags over teammates**: the hub name is written into the game's
   `PlayerNameValue` when a tag is shown. This one is untested; the game may
   write its own name back.
+- **The podium** at the end of a match (MJOLNIRHud): the name and avatar on
+  each nameplate.
 - **Post-game screen** (MJOLNIRLobby): the name and avatar per row.
 
 `p.name` stays the in-game name everywhere it is a key: match seats and

@@ -41,6 +41,7 @@ where each shortcut sits on the D-pad.
 | Toggle the Warfare map | View + Up | M |
 | Change zoom with the map open | View + Down | N |
 | Sound mixer with the map closed | View + Down | `/sounds` or `/mixer` in chat |
+| Go on from [the podium](multiplayer_postgame.md#the-podium) | A | Enter or Space |
 
 **Pause → MJOLNIR Tools** lists available local actions in custom matches,
 the [Armory](armory.md) included. There, hold **LT** or **RT** to turn your
@@ -148,7 +149,8 @@ and punctuation. You can also type or paste with a physical keyboard.
 ## Two players on one PC
 
 In [Split Screen](split_screen.md), either player can hold View for
-standings. Player 1 controls shared menus, chat and account actions.
+standings and press A to go on from the podium. Player 1 controls shared
+menus, chat and account actions.
 **Keyboard + Pad** assigns the controller to Player 2. Choose **Two
 Controllers** for a controller host and a controller guest. Each player
 keeps their own Warfare bindings. FlyCam requires a single local player.

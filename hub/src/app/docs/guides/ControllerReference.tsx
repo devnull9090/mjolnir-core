@@ -94,6 +94,7 @@ const contexts: Record<string, Action[]> = {
     ["Tactical map", "View + Up", "M", "In Pelican Warfare, hold View and tap D-pad Up to open or close the map."],
     ["Sound mixer", "View + Down", "/sounds in chat", "With the map closed, hold View and tap D-pad Down. Use B to save and close."],
     ["Map zoom", "View + Down", "N", "With the Warfare map open, cycle between the overview, 2× and 4×."],
+    ["Leave the podium", "A", "Enter or Space", "After a match, ask to go on to the vote. It follows at once when everyone has asked."],
   ],
   Menus: [
     ["Open mod panel", "Right", "Ctrl+M", "Highlight Multiplayer or Firefight, then press D-pad Right. Press Left to return."],

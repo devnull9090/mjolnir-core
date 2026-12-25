@@ -246,6 +246,17 @@ function Markers.new(deps)
         if match.warfare then return match.warfare.tick(match, now, pc, hidden, me, currentCode) end
     end
 
+    --- The HUD went off or came back: the markers go with it, not at their next
+    --- turn. (The Juggernaut's looks every time.) The same arguments as `tick`.
+    function self.follow(match, ...)
+        for _, view in ipairs({ match, match.second }) do
+            for _, name in ipairs({ "hill", "race", "flags", "ball", "warfare" }) do
+                if view[name] then view[name].next = 0 end
+            end
+        end
+        return self.tick(match, ...)
+    end
+
     --- Every frame, from any player controller: on a host that can be a
     --- client's, and the marker is the local player's.
     function self.frame(match, pc, now)

@@ -39,11 +39,12 @@ function Hud.new(controls, keyboard, input, deps)
             self.pad = device:isPad(pc)
             nextDevice = t + .2
         end
-        if not input or match.over or match.variant == "theater" then return end
+        if not input or match.variant == "theater" then return end
         if not controls.down(pc, "view") then
             last, self.used = false, false
             return
         end
+        if match.over then return end
         if deps.blocked() or deps.hidden() then
             last = nil
             return

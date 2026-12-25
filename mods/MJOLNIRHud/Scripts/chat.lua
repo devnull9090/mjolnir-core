@@ -865,6 +865,9 @@ function Chat.inputActive()
     return open ~= nil or rules.open == true or gameUI == true or (Chat.controls and Chat.controls.busy()) or false
 end
 
+--- Whether the game's pause menu is up.
+function Chat.menuOpen() return gameUI == true end
+
 --------------------------------------------------------------------------------
 -- Keys
 --------------------------------------------------------------------------------
