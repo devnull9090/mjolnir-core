@@ -869,8 +869,21 @@ units and axes, so every later step reads them unchanged:
   found in the game: every battle rifle became an assault rifle (a weapon
   Halo 2's multiplayer does not have), the Brute plasma rifle and sentinel
   beam plasma rifles, battle rifle and SMG ammo assault rifle ammo, and
-  shotgun and needler ammo were dropped. The Gauss Warthog still spawns as
-  the chaingun one (the vehicle variant is staged, not used).
+  shotgun and needler ammo were dropped.
+- **Vehicle variants.** A vehicle collection names a model variant
+  (`collection_permutations[].variant`): the gauss Warthog is the `gauss`
+  variant of the same tag as the chaingun one, `default`. Five placements on
+  Containment, Headlong, Terminal and Zanzibar are gauss Warthogs, two on
+  Containment the `multiplayer` Scorpion (a cannon of its own) and three on
+  Terminal and Waterworks the `multiplayer` Wraith (its mortar, no gunner's
+  turret). `VEHICLE_VARIANTS` in gen_ce_level.py maps a vehicle and variant
+  to this game's, and is empty, so all ten spawn as the plain vehicle and the
+  generator says so. This game's Warthog model does have a `gauss` variant,
+  but its turret's tag names no actor Blueprint, where the chaingun turret's
+  does: like the rocket turret (playtest, 2026-10-03) it would be an unseen
+  gun with a gunner who vanishes. Its Scorpion and Wraith models have no
+  variant like Halo 2's: the default, the destroyed ones and a Scorpion for
+  cinematics.
 
 ## Specular
 

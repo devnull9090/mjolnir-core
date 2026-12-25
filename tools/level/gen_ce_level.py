@@ -134,16 +134,33 @@ def spread(seconds, k):
     """A respawn time spread by placement: `seconds` plus 0..RESPAWN_SPREAD-1."""
     return seconds + (k * 7) % RESPAWN_SPREAD
 
-# CE vehicles that are a model variant of a Campaign Evolved one, by CE tag:
-# the rocket Warthog would be the Warthog with its "rocket" turret
-# (warthog-model variants: default, gauss, troop, rocket, ...). Empty for now,
-# so rocket hogs spawn as chaingun hogs, as gen_bloodgulch_level.py does: the
-# rocket turret (warthog_rocket) has no Unreal actor Blueprint, so its gun was
-# invisible and its gunner vanished (playtest, 2026-10-03). The real fix points
-# its tag wrapper at the chaingun turret's Blueprint (crates/ue-asset
-# tagwrap); the mapping code below stays so the variant can come back:
-#   "vehicles/rwarthog/rwarthog": "rocket"
+# Vehicles that are a model variant of a Campaign Evolved one, by source tag
+# and the variant its vehicle collection names (staged_variant; None in CE,
+# whose rocket Warthog is a tag of its own). Empty for now, so all of them
+# spawn as the default:
+# - The rocket Warthog would be the Warthog with its "rocket" turret
+#   (warthog-model variants: default, gauss, troop, rocket, ...), but that
+#   turret (warthog_rocket) has no Unreal actor Blueprint, so its gun was
+#   invisible and its gunner vanished (playtest, 2026-10-03). Halo 2's gauss
+#   Warthog (Containment, Headlong, Terminal, Zanzibar) has the same trouble:
+#   warthog_gauss names no Blueprint either. The real fix points their tag
+#   wrappers at the chaingun turret's Blueprint (crates/ue-asset tagwrap).
+# - Halo 2's multiplayer Scorpion has a cannon of its own and its multiplayer
+#   Wraith no gunner's turret. This game's Scorpion and Wraith models have no
+#   such variant (the default, the destroyed ones and a Scorpion for
+#   cinematics), so nothing stands in for either.
+# The mapping code below stays so the variants can come back:
+#   ("vehicles/rwarthog/rwarthog", None): "rocket"
+#   ("objects/vehicles/warthog/warthog", "gauss"): "gauss"
 VEHICLE_VARIANTS = {}
+
+
+def staged_variant(e):
+    """The model variant a vehicle placement's collection names for it, or
+    None. Only Halo 2's vehicle collections name one: Containment's Warthogs
+    are the `gauss` variant of the tag Coagulation places as `default`."""
+    return next((p["variant"] for p in e.get("collection_permutations") or []
+                 if p.get("variant") and p.get("asset") == e.get("asset")), None)
 
 # The bake creates every placed object "at rest" (placement flag 0x20). This
 # override clears it, so an object placed above the floor falls into place
@@ -5067,6 +5084,7 @@ def main():
         return {"type": kind, "section": section, "object_type": index}, None
 
     vehicle_sets = []
+    plain_variants = collections.Counter()
     hidden_items = 0
     ground = collision_triangles(a.staging)
     unit_meters = placement.get("world_unit_meters") or 3.048
@@ -5119,8 +5137,11 @@ def main():
                     v["set"].update(NOT_AT_REST)
                 if source == "halo2_mcc":
                     v["set"].update(tilt(e["rot"]))
-                if asset in VEHICLE_VARIANTS:
-                    v["set"]["permutation data.variant name"] = VEHICLE_VARIANTS[asset]
+                variant = staged_variant(e)
+                if (asset, variant) in VEHICLE_VARIANTS:
+                    v["set"]["permutation data.variant name"] = VEHICLE_VARIANTS[asset, variant]
+                elif variant not in (None, "default"):
+                    plain_variants[f"{asset} as the plain {kind}: nothing stands in for its {variant} variant"] += 1
                 vehicles.append(v)
                 vehicle_sets.append({"type": set_type, "team": team,
                                      "default": flags & 0xF, "allowed": (flags >> 8) & 0xF})
@@ -5816,6 +5837,8 @@ def main():
         steep = max(raised)
         print(f"  {len(raised)} pickup(s) start higher on sloping ground, by up to {steep[0]:.3f} wu "
               f"({steep[1]} at {', '.join(f'{v:.1f}' for v in steep[2])})")
+    for what, n in sorted(plain_variants.items()):
+        print(f"  placed  {n:3} x {what}")
     for what, n in sorted(dropped.items()):
         print(f"  dropped {n:3} x {what}")
 

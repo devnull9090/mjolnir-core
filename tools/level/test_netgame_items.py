@@ -441,6 +441,36 @@ class Gen4AndReachPlacements(unittest.TestCase):
                              ["frag_grenade"])
 
 
+def generate(source, entries):
+    """gen_ce_level.py on a staging of `source` with these placements: the
+    level's `blam` section and what it reported."""
+    import contextlib
+    import io
+    import json
+    import sys
+    with tempfile.TemporaryDirectory() as d:
+        staging, transform, out = (os.path.join(d, n) for n in ("staging", "t.json", "test.level.json"))
+        os.makedirs(staging)
+        for path, data in (
+                (os.path.join(staging, "manifest.json"), {"source": source}),
+                (os.path.join(staging, "placement.json"),
+                 {"world_unit_meters": 3.048, "netgame_flags": [], "entries": entries,
+                  "player_starts": [{"pos": [0.0, 0.0, 1.0], "facing": 0.0, "team": 0, "game_types": ["AllGames"]}]}),
+                (transform, {"canvas": "B40", "delta": [0.0, 0.0, 0.0], "bsp_index": 8, "scenario_bsp_index": 0,
+                             "own_bsp": True, "world_bounds": {"min": [-99.0] * 3, "max": [99.0] * 3}})):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+        old_argv, report = sys.argv, io.StringIO()
+        try:
+            sys.argv = ["gen_ce_level.py", staging, transform, out]
+            with contextlib.redirect_stdout(report), contextlib.redirect_stderr(report):
+                g.main()
+        finally:
+            sys.argv = old_argv
+        with open(out, encoding="utf-8") as f:
+            return json.load(f)["blam"], report.getvalue()
+
+
 class Tilt(unittest.TestCase):
     """The whole staged rotation of Halo 2's floating pickups and vehicles:
     `yaw` alone stands every one of them upright."""
@@ -452,16 +482,11 @@ class Tilt(unittest.TestCase):
     def level(self, source, weapon, banshee):
         """Containment's floating battle rifle, its Banshee and its brute
         shot (which falls), and a level pickup, from a staging of `source`."""
-        import contextlib
-        import io
-        import json
-        import sys
-
         def pickup(pos, rot, levitate):
             return {"kind": "netgame_equipment", "asset": weapon, "tag_class": "weap", "pos": pos, "rot": rot,
                     "game_types": ["AllGames"], "spawn_time": 60, "levitate": levitate}
 
-        entries = [
+        return generate(source, [
             pickup([-2.280519962310791, 53.62220001220703, 0.9308189749717712], self.BATTLE_RIFLE, True),
             pickup([-76.6539535522461, -15.45378303527832, 1.2625036239624023],
                    [-1.6130691766738892, -0.9770165681838989, -2.295806646347046], False),
@@ -469,29 +494,7 @@ class Tilt(unittest.TestCase):
             {"kind": "vehicle", "asset": banshee, "tag_class": "vehi", "spawn_flags": 3855, "team": 0,
              "game_types": ["AllGames"], "spawn_time": 50, "respawn_on_empty_time": 75,
              "pos": [2.775602340698242, 61.30679702758789, -0.4374980032444], "rot": self.BANSHEE},
-        ]
-        with tempfile.TemporaryDirectory() as d:
-            staging, transform, out = (os.path.join(d, n) for n in ("staging", "t.json", "test.level.json"))
-            os.makedirs(staging)
-            for path, data in (
-                    (os.path.join(staging, "manifest.json"), {"source": source}),
-                    (os.path.join(staging, "placement.json"),
-                     {"world_unit_meters": 3.048, "netgame_flags": [], "entries": entries,
-                      "player_starts": [{"pos": [0.0, 0.0, 1.0], "facing": 0.0, "team": 0,
-                                         "game_types": ["AllGames"]}]}),
-                    (transform, {"canvas": "B40", "delta": [0.0, 0.0, 0.0], "bsp_index": 8, "scenario_bsp_index": 0,
-                                 "own_bsp": True, "world_bounds": {"min": [-99.0] * 3, "max": [99.0] * 3}})):
-                with open(path, "w", encoding="utf-8") as f:
-                    json.dump(data, f)
-            old_argv = sys.argv
-            try:
-                sys.argv = ["gen_ce_level.py", staging, transform, out]
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    g.main()
-            finally:
-                sys.argv = old_argv
-            with open(out, encoding="utf-8") as f:
-                return json.load(f)["blam"]
+        ])[0]
 
     def same_pose(self, placement, rot):
         text = placement["set"][self.ROTATION]
@@ -528,6 +531,42 @@ class Tilt(unittest.TestCase):
                 placed = blam["weapons"] + blam["vehicles"]
                 self.assertEqual(len(placed), 4)
                 self.assertFalse([p for p in placed if self.ROTATION in p["set"]])
+
+
+class VehicleVariants(unittest.TestCase):
+    """Halo 2's vehicle collections name a model variant of one tag: the
+    gauss and the chaingun Warthog are both objects\\vehicles\\warthog."""
+
+    VARIANT = "permutation data.variant name"
+
+    def placed(self):
+        """Zanzibar's two Warthogs and one of Containment's Scorpions."""
+        def vehicle(name, variant, pos):
+            asset = f"objects\\vehicles\\{name}\\{name}"
+            return {"kind": "vehicle", "asset": asset, "tag_class": "vehi", "spawn_flags": 3855, "team": 0,
+                    "game_types": ["AllGames"], "spawn_time": 60, "respawn_on_empty_time": 75, "pos": pos,
+                    "rot": [0.0, 0.0, 0.0], "collection_permutations": [
+                        {"asset": asset, "tag_class": "vehi", "weight": 1.0, "variant": variant}]}
+        blam, report = generate("halo2_mcc", [vehicle("warthog", "default", [1.0, 0.0, 0.0]),
+                                              vehicle("warthog", "gauss", [5.0, 0.0, 0.0]),
+                                              vehicle("scorpion", "multiplayer", [9.0, 0.0, 0.0])])
+        return [v["set"].get(self.VARIANT) for v in blam["vehicles"]], report
+
+    def test_a_variant_nothing_stands_in_for_is_placed_plain_and_reported(self):
+        variants, report = self.placed()
+        self.assertEqual(variants, [None, None, None])
+        self.assertIn("1 x objects/vehicles/warthog/warthog as the plain warthog: nothing stands in for its gauss "
+                      "variant", report)
+        self.assertIn("1 x objects/vehicles/scorpion/scorpion as the plain scorpion: nothing stands in for its "
+                      "multiplayer variant", report)
+        self.assertNotIn("default variant", report)
+
+    def test_one_variant_of_a_tag_can_map_without_the_others(self):
+        from unittest import mock
+        with mock.patch.dict(g.VEHICLE_VARIANTS, {("objects/vehicles/warthog/warthog", "gauss"): "gauss"}):
+            variants, report = self.placed()
+        self.assertEqual(variants, [None, "gauss", None])
+        self.assertNotIn("gauss variant", report)
 
 
 if __name__ == "__main__":
