@@ -440,6 +440,9 @@ pub fn run(a: CollisionArgs) -> Result<()> {
                 r.scenery.surfaces, r.scenery.instances
             );
         }
+        for (instance, surfaces) in &r.glass {
+            println!("  glass    {surfaces} surface(s) behind instance {instance}, out of the shell and definition 0");
+        }
         // `level bake` lowers instance 0 a hair below the shell it copies, and
         // only if it still knows it for the copy.
         use blam_sbsp::pathfinding::{shell_collision, shell_copies};
@@ -480,6 +483,9 @@ pub fn run(a: CollisionArgs) -> Result<()> {
                 "packing changed surface counts; no exact-range receipt can be emitted");
             for (piece, instance) in pieces.iter_mut().zip(&r.scenery.instances) {
                 piece["instance"] = serde_json::json!(instance);
+            }
+            if !r.glass.is_empty() {
+                receipt["glass"] = r.glass.iter().map(|(i, n)| serde_json::json!({"instance": i, "surfaces": n})).collect();
             }
             receipt["output"] = serde_json::json!(a.out);
             receipt["output_sha256"] = serde_json::json!(sha256(&out));

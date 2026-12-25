@@ -1153,26 +1153,47 @@ damage and no particles. Staging notes each map's.
 Halo 2's glass (Turf's stairwell doors) is solid until shot, meleed or hit
 hard, then breaks and lets players through, as in Halo 2.
 
-- **Collision.** `mjolnir level collision` (Halo 2 sources only) makes the
-  glass breakable surfaces of the sim's own kind
-  (`blam_sbsp::convert::rebuild_breakable`): each polygon is a pane (its
-  front and back), and a set is what one break clears. Halo 2 cuts a window
-  into shards that go one at a time, and numbers them (a collision surface's
-  breakable index): each number is a set, whichever planes it lies in, so
-  Ivory Tower has 19, Headlong 38, Tombstone 25, District 98, Zanzibar 27 and
-  Beaver Creek 4. Instanced glass has no number (Turf 6, Terminal 32): there
-  each connected sheet in one plane is a set. Sets are closed at their edges,
-  so the sim's flood fill never reads a missing surface; numbered glass with
-  an open edge stops the build. The shell and its copy in definition 0 are cut
-  from the same first corners, or the bake would not know the copy and lower
-  it (`lower_shell_copies`); the builder warns when they differ. A set's
-  number is one byte: a map with more than 256 shards would go back to whole
-  sheets.
+- **Collision.** `mjolnir level collision` makes the glass breakable surfaces
+  of the sim's own kind (`blam_sbsp::convert::rebuild_breakable`): each
+  polygon is a pane (its front and back), and a set is what one break clears.
+  Halo 2 cuts a window into shards that go one at a time, and numbers them (a
+  collision surface's breakable index): each number is a set, whichever
+  planes it lies in, so Ivory Tower has 19, Headlong 38, Tombstone 25,
+  District 98, Zanzibar 27 and Beaver Creek 4. Instanced glass has no number
+  (Turf 6, Terminal 32): there each connected sheet in one plane is a set.
+  Sets are closed at their edges, so the sim's flood fill never reads a
+  missing surface; numbered glass with an open edge stops the build. The
+  shell and its copy in definition 0 are cut from the same first corners, or
+  the bake would not know the copy and lower it (`lower_shell_copies`); the
+  builder warns when they differ. A set's number is one byte: a map with more
+  than 256 shards would go back to whole sheets.
   `cargo run -p blam-sbsp --example breakable_check -- <map.sbsp>` walks a
-  built pack as a break does and fails on a missing surface, or on a pane a
-  break would leave standing. `brittle_glass` takes the
-  `brittle_glass_reinforced` material: plain `globals\glass` breaks at any
-  touch, so walking into it broke it.
+  built pack as a break does and fails on a missing surface, on a pane a
+  break would leave standing, on glass in a definition too big to open, and
+  on a second copy of a pane anywhere a shot can meet it. `brittle_glass`
+  takes the `brittle_glass_reinforced` material: plain `globals\glass` breaks
+  at any touch, so walking into it broke it.
+- **A definition of its own.** Glass that is part of Halo 2's structure BSP
+  (Headlong, District, Ivory Tower, Tombstone, Zanzibar, Beaver Creek) goes
+  behind an instance after the scenery's, out of definition 0 and out of what
+  the world shell's tree names (`blam_sbsp::glass`). Left where Halo 2 has it,
+  it failed twice in game:
+  - Broken glass still stopped players on Headlong and District. Movement
+    tests a pane for broken by its surface key, and the simulation takes an
+    instance apart into those only when its definition has at most 8,192
+    surfaces; definition 0 had 8,737 and 17,001. The build now stops when a
+    definition with glass has more.
+  - Shots passed glass without breaking it, by the side they came from. The
+    shell held a second copy of every pane, one that cannot break; a shot
+    meets the shell first, and rounding decided which copy took it.
+
+  The game's own glass is laid out this way: the panes in small definitions,
+  none in the shell. The shell keeps the glass in its tables, unnamed, so the
+  pathfinding built from them does not change. Glass that comes as an
+  instance in Halo 2 (Turf, Terminal) stays in its scenery piece, which is
+  neither and is kept to 8,192 surfaces. Any other map with a breakable
+  surface is laid out the same way (Halo 1's Prisoner, Coldsnap): those two
+  have not been rebuilt and tried in game yet.
 - **Drawing.** The sheets go beside the BSP (`<map>.sbsp.breakables.json`,
   world units); `tools/level/split_breakable_glass.py` moves each sheet's
   transparent triangles into mesh slots of their own, and the level entry
@@ -1195,17 +1216,17 @@ hard, then breaks and lets players through, as in Halo 2.
   shipped conversion), it builds the collision by the same sheets
   (`level collision --whole-glass`); shards need the map converted again,
   which waits on its breakable props (`breakable_props_guard`, above).
-- Not done: the break's sound (the game's `HaloAudioSound` has no script
-  call to play it). The numbered glass is the structure BSP's own (Headlong,
-  District); the merged collision gives it the tables Turf's instanced glass
-  has, but it is not yet tried in game. The loader ignores a break named more
-  than 30 cm off the glass; by the simulation's code (HaloSimulation 0x25a030)
-  a break always names a point on it. A blast breaks every pane within 1.3 wu,
-  but the simulation then clears the rest of one set a tick and forgets the
-  blast after about 0.15 s (0x679d54, 0x266e50), so one that reaches more than
-  about ten shards may leave parts of some solid after the loader has hidden
-  them. Worked out from the code, not seen in game: try a grenade at
-  District's largest window before its pack ships.
+- Not done: the break's sound (the game's `HaloAudioSound` has no script call
+  to play it). On District, `--whole-glass` makes sheets that a break clears
+  only in part, some by half (`breakable_check`); its shards are sound. The
+  loader ignores a break named more than 30 cm off the glass; by the
+  simulation's code (HaloSimulation 0x25a030) a break always names a point on
+  it. A blast breaks every pane within 1.3 wu, but the simulation then clears
+  the rest of one set a tick and forgets the blast after about 0.15 s
+  (0x679d54, 0x266e50), so one that reaches more than about ten shards may
+  leave parts of some solid after the loader has hidden them. Worked out from
+  the code, not seen in game: try a grenade at District's largest window
+  before its pack ships.
 
 ## How the open items were closed
 

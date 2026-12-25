@@ -1612,8 +1612,9 @@ pub fn shell_collision(sbsp: &[u8]) -> Result<Collision, String> {
 
 /// Which instanced geometry instances of a `scenario_structure_bsp` payload
 /// place a copy of `shell`: unrotated and unscaled, their definition's
-/// collision has the shell's surfaces and edges, and every vertex lands on
-/// the shell's own once moved to the instance's position.
+/// collision has the shell's surfaces (all but the glass, which the shell's
+/// tree does not name and [`crate::glass`] takes out of the copy), and every
+/// vertex lands on the shell's own once moved to the instance's position.
 ///
 /// A converted map carries its collision twice, as the shell and as such a
 /// copy, and a biped standing on the copy reports the copy's surface. The
@@ -1635,6 +1636,26 @@ pub fn shell_copies(sbsp: &[u8], shell: &Collision) -> Result<Vec<bool>, String>
 /// any real difference in geometry.
 const COPY_TOLERANCE: f32 = 1e-2;
 
+/// The shell's surface each surface of `copy` is, if `copy` is the shell over
+/// again: the same corners by index, in the same order, with nothing missing
+/// but surfaces the shell's own tree does not name (`listed`).
+fn paired(shell: &Collision, listed: &std::collections::BTreeSet<usize>, copy: &Collision) -> Option<Vec<usize>> {
+    let ring = |c: &Collision, s: usize| crate::split::walk(c, s).map(|l| l.verts);
+    if copy.surfaces.len() > shell.surfaces.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(copy.surfaces.len());
+    for s in 0..shell.surfaces.len() {
+        let next = out.len();
+        if next < copy.surfaces.len() && ring(shell, s) == ring(copy, next) {
+            out.push(s);
+        } else if listed.contains(&s) {
+            return None;
+        }
+    }
+    (out.len() == copy.surfaces.len()).then_some(out)
+}
+
 /// For each instance, how far down from the shell its copy of it sits (the
 /// mean of the shell's vertex heights less the copy's, so [`COPY_DROP`] once
 /// the bake has lowered it); None for an instance that is not a copy.
@@ -1646,6 +1667,7 @@ fn copy_drops(sbsp: &[u8], shell: &Collision) -> Result<Vec<Option<f64>>, String
     let found = find_block(&layout, sbsp, &root, "instanced geometry instances")
         .map_err(|e| format!("{e:?}"))?;
     let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    let listed = crate::split::surfaces_reached(shell);
     let mut out = Vec::new();
     for i in 0..found.block.count as usize {
         let b = found
@@ -1677,17 +1699,12 @@ fn copy_drops(sbsp: &[u8], shell: &Collision) -> Result<Vec<Option<f64>>, String
                 vertices: get("vertices"),
             };
             crate::unpack16::unpack(&t).ok().and_then(|(d, _)| {
-                let same = d.surfaces.len() == shell.surfaces.len()
-                    && d.edges.len() == shell.edges.len()
-                    && d.vertices.len() == shell.vertices.len()
+                let same = d.vertices.len() == shell.vertices.len()
                     && !d.vertices.is_empty()
-                    && d.surfaces
-                        .iter()
-                        .zip(&shell.surfaces)
-                        .all(|(a, b)| a.first_edge == b.first_edge)
                     && d.vertices.iter().zip(&shell.vertices).all(|(a, b)| {
                         (0..3).all(|k| (a.point[k] + pos[k] - b.point[k]).abs() < COPY_TOLERANCE)
-                    });
+                    })
+                    && paired(shell, &listed, &d).is_some();
                 same.then(|| {
                     let below: f64 = d
                         .vertices
@@ -1758,7 +1775,8 @@ pub fn lower_shell_copies(sbsp: &mut [u8], drop: f32) -> Result<usize, String> {
 /// How far each surface of instance `instance`'s definition sits off the
 /// shell's along the surface's normal, the definition's plane moved to the
 /// instance's position less the shell's, in f64 (positive: the copy's is in
-/// front); empty unless the instance places a copy of the shell.
+/// front), in the definition's order; empty unless the instance places a copy
+/// of the shell.
 pub fn copy_offsets(sbsp: &[u8], shell: &Collision, instance: usize) -> Result<Vec<f64>, String> {
     use blam_tag::blockedit::find_block;
     if !shell_copies(sbsp, shell)?
@@ -1794,9 +1812,10 @@ pub fn copy_offsets(sbsp: &[u8], shell: &Collision, instance: usize) -> Result<V
     };
     let (d, _) = crate::unpack16::unpack(&t).map_err(|e| format!("{e:?}"))?;
     let plane = |c: &Collision, p: i32| c.planes.get((p & 0x7fff_ffff) as usize).copied();
-    Ok(shell
-        .surfaces
+    let of = paired(shell, &crate::split::surfaces_reached(shell), &d).unwrap_or_default();
+    Ok(of
         .iter()
+        .map(|&s| &shell.surfaces[s])
         .zip(&d.surfaces)
         .map(|(s, c)| match (plane(shell, s.plane), plane(&d, c.plane)) {
             (Some(p), Some(q)) => {
@@ -2297,6 +2316,22 @@ mod tests {
         assert_eq!(step_flags([1.0, 0.0, 0.0]), SECTOR_STEP | 0x100 | 0x800);
         assert_eq!(step_flags([0.0, 1.0, 0.0]), SECTOR_STEP | 0x40 | 0x800);
         assert_eq!(step_flags([0.3, -0.9, 0.3]), SECTOR_STEP | 0x80);
+    }
+
+    #[test]
+    fn a_copy_that_lacks_only_the_glass_is_still_the_shells() {
+        let p = crate::glass::part(&crate::glass::tests::glazed()).unwrap().unwrap();
+        let listed = crate::split::surfaces_reached(&p.shell);
+        assert_eq!(paired(&p.shell, &listed, &p.ground), Some(vec![0, 5, 6]));
+        // A surface the shell's tree does name has to be there.
+        let mut less = p.ground.clone();
+        less.surfaces.pop();
+        assert_eq!(paired(&p.shell, &listed, &less), None);
+        // And nothing may be there that the shell has not.
+        let mut more = p.ground.clone();
+        more.surfaces.push(more.surfaces[1]);
+        assert_eq!(paired(&p.shell, &listed, &more), None);
+        assert_eq!(paired(&p.shell, &listed, &p.glass[0]), None);
     }
 
     #[test]

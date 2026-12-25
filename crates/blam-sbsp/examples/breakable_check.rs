@@ -11,11 +11,16 @@
 //!   and its pane fits the set's 256 bits;
 //! * the walk from it reaches every pane of its set, or part of the set would
 //!   stay solid after a break;
-//! * the key table (`structure_physics`) has the pane, once an instance.
+//! * the key table (`structure_physics`) has the pane, once an instance;
+//! * its definition is small enough for the simulation to test a pane for
+//!   broken when a player walks into it (`blam_sbsp::glass`);
+//! * nothing else is in its place: a second copy of a pane, in the shell or in
+//!   another definition, would take shots for it and outlast it.
 //!
 //!   cargo run -p blam-sbsp --example breakable_check -- <sbsp payload>...
+use blam_sbsp::{convert::MAX_SURFACE_KEYS, transplant, unpack16};
 use blam_tag::blockedit::find_block;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const DEFS: &str = "resource interface.raw_resources[0].raw_items.instanced geometries definitions";
 const KEYS: &str = "structure_physics.breakable surfaace key table";
@@ -147,10 +152,128 @@ fn check(file: &[u8]) -> Tally {
     if wanted != t.keys {
         t.errors.push(format!("{} key(s) for {wanted} pane(s)", t.keys));
     }
+    let glassy: BTreeSet<usize> = sets.keys().map(|&(d, _)| d).collect();
+    for &d in &glassy {
+        let n = get(&format!("{DEFS}[{d}].collision info.surfaces")).len() / 14;
+        if n > MAX_SURFACE_KEYS {
+            t.errors.push(format!("definition {d}: glass among {n} surfaces, past {MAX_SURFACE_KEYS}: a broken pane still stops players"));
+        }
+    }
+    if !glassy.is_empty() {
+        copies(&layout, file, &root, &sets, &mut t.errors);
+    }
     t.sets = sets.len();
     t.panes = sets.values().map(|p| p.len()).sum();
     t.largest = sets.values().map(|p| p.len()).max().unwrap_or(0);
     t
+}
+
+/// What takes the place of a pane: a surface on the same corners that a query
+/// can meet, in the shell (what its tree names) or behind an instance (all of
+/// its definition: Havok goes by the table). Its own sheet does not count: one
+/// break clears that, and the two faces of shipped glass are 3 mm apart.
+fn copies(
+    layout: &blam_tag::Layout<'_>,
+    file: &[u8],
+    root: &blam_tag::data::Block<'_>,
+    sets: &BTreeMap<(usize, i16), BTreeMap<i16, Vec<usize>>>,
+    errors: &mut Vec<String>,
+) {
+    let load = |base: &str| {
+        let get = |n: &str| -> &[u8] { find_block(layout, file, root, &format!("{base}.{n}")).map(|f| f.block.elements).unwrap_or(&[]) };
+        let t = unpack16::Tables {
+            bsp3d_nodes: get("bsp3d nodes"),
+            planes: get("planes"),
+            leaves: get("leaves"),
+            bsp2d_references: get("bsp2d references"),
+            bsp2d_nodes: get("bsp2d nodes"),
+            surfaces: get("surfaces"),
+            edges: get("edges"),
+            vertices: get("vertices"),
+        };
+        unpack16::unpack(&t).expect("unpack").0
+    };
+    // A copy is the same numbers, but the bake lowers one of them 0.001.
+    const NEAR: f32 = 0.002;
+    let centre = |p: &[[f32; 3]]| [0, 1, 2].map(|k| p.iter().map(|v| v[k]).sum::<f32>() / p.len() as f32);
+    let cell = |p: [f32; 3]| p.map(|x| (x * 16.0).floor() as i64);
+    // Everything a query can meet, by the cell its middle is in: where it is
+    // (-1 the shell, else the instance), its surface and its corners.
+    type Met = (i32, usize, Vec<[f32; 3]>);
+    let mut met: HashMap<[i64; 3], Vec<Met>> = HashMap::new();
+    let mut add = |at: i32, s: usize, p: Vec<[f32; 3]>| {
+        if p.len() > 2 {
+            met.entry(cell(centre(&p))).or_default().push((at, s, p));
+        }
+    };
+    let shell = load(transplant::SHELL);
+    let mut named = BTreeSet::new();
+    for l in &shell.leaves {
+        let first = l.first_reference.max(0) as usize;
+        for r in shell.bsp2d_references.iter().skip(first).take(l.reference_count.max(0) as usize) {
+            let mut stack = vec![r.node];
+            while let Some(n) = stack.pop() {
+                if n >= 0 {
+                    stack.extend([shell.bsp2d_nodes[n as usize].left, shell.bsp2d_nodes[n as usize].right]);
+                } else if n != -1 {
+                    named.insert((n as u32 & 0x7fff_ffff) as usize);
+                }
+            }
+        }
+    }
+    for &s in &named {
+        add(-1, s, unpack16::polygon(&shell, s));
+    }
+    let instances = find_block(layout, file, root, "instanced geometry instances").expect("instances").block;
+    let mut placed: Vec<(i32, usize)> = Vec::new();
+    for i in 0..instances.count as usize {
+        let e = instances.element(i).unwrap();
+        let d = i16_at(e, 52);
+        if d < 0 {
+            continue;
+        }
+        placed.push((i as i32, d as usize));
+        let f = |o: usize| f32::from_le_bytes(e[o..o + 4].try_into().unwrap());
+        let c = load(&transplant::definition(d as usize));
+        for s in 0..c.surfaces.len() {
+            let world = |p: [f32; 3]| [0, 1, 2].map(|j| f(40 + 4 * j) + f(0) * (0..3).map(|k| p[k] * f(4 + 12 * k + 4 * j)).sum::<f32>());
+            add(i as i32, s, unpack16::polygon(&c, s).into_iter().map(world).collect());
+        }
+    }
+    let covers = |a: &[[f32; 3]], b: &[[f32; 3]]| a.iter().all(|p| b.iter().any(|q| (0..3).all(|k| (p[k] - q[k]).abs() < NEAR)));
+    let same = |a: &[[f32; 3]], b: &[[f32; 3]]| a.len() == b.len() && covers(a, b) && covers(b, a);
+    let panes: HashMap<(i32, usize), (i16, i16)> = placed
+        .iter()
+        .flat_map(|&(i, d)| {
+            sets.range((d, i16::MIN)..=(d, i16::MAX)).flat_map(move |(&(_, set), panes)| {
+                panes.iter().flat_map(move |(&pane, of)| of.iter().map(move |&s| ((i, s), (set, pane))))
+            })
+        })
+        .collect();
+    let by_name: HashMap<(i32, usize), &Vec<[f32; 3]>> = met.values().flatten().map(|m| ((m.0, m.1), &m.2)).collect();
+    // (the pane's instance, where the copy is): the pane's surfaces that have one, and an example.
+    let mut found: BTreeMap<(i32, i32), (BTreeSet<usize>, usize)> = BTreeMap::new();
+    for (&(i, s), id) in &panes {
+        let Some(own) = by_name.get(&(i, s)) else { continue };
+        let at = cell(centre(own));
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    for m in met.get(&[at[0] + x, at[1] + y, at[2] + z]).into_iter().flatten() {
+                        let its_own = m.0 == i && panes.get(&(m.0, m.1)).is_some_and(|of| of.0 == id.0);
+                        if !its_own && same(own, &m.2) {
+                            found.entry((i, m.0)).or_insert((BTreeSet::new(), m.1)).0.insert(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for ((i, at), (own, t)) in found {
+        let (n, s) = (own.len(), own.first().expect("a pane"));
+        let place = if at < 0 { "the shell".to_string() } else { format!("instance {at}") };
+        errors.push(format!("instance {i}: {n} surface(s) of glass have a copy in {place} (surface {s}: {t})"));
+    }
 }
 
 fn main() {

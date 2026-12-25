@@ -16,12 +16,12 @@ const SURFACE_FLAG: u32 = 0x8000_0000;
 
 /// One polygon as the walker sees it: vertex indices and the edge index that
 /// carries each step, in loop order.
-struct Loop {
-    verts: Vec<i32>,
+pub(crate) struct Loop {
+    pub(crate) verts: Vec<i32>,
     edges: Vec<usize>,
 }
 
-fn walk(c: &Collision, s: usize) -> Option<Loop> {
+pub(crate) fn walk(c: &Collision, s: usize) -> Option<Loop> {
     let surface = c.surfaces.get(s)?;
     if surface.first_edge < 0 {
         return None;
@@ -389,6 +389,15 @@ fn surfaces_under(c: &Collision, child: i32, out: &mut std::collections::BTreeSe
     }
 }
 
+/// Every surface the tree of `c` reaches from its root.
+pub(crate) fn surfaces_reached(c: &Collision) -> std::collections::BTreeSet<usize> {
+    let mut out = std::collections::BTreeSet::new();
+    if !c.bsp3d_nodes.is_empty() {
+        surfaces_under(c, 0, &mut out);
+    }
+    out
+}
+
 /// Mark every surface reached from `root`, optionally skipping one branch
 /// `(skip_node, skip_front)` as if it were an empty open leaf. Returns how
 /// many distinct surfaces were marked during this call.
@@ -466,7 +475,7 @@ fn nodes_under(c: &Collision, root: i32) -> usize {
 /// referenced by kept 3D nodes, 2D references, and surfaces. Vertices stay
 /// when they already fit the 16-bit table (so bounds stay unchanged); past
 /// `0xfffe`, unreferenced vertices are pruned while preserving bounds.
-fn compact(c: &Collision) -> Collision {
+pub(crate) fn compact(c: &Collision) -> Collision {
     fn copy_2d(
         c: &Collision,
         node: i32,
@@ -906,12 +915,50 @@ fn piece_of(c: &Collision, items: &[(Surface, &Loop)]) -> Collision {
     piece
 }
 
-fn piece_fits(piece: &Collision, slice: &[(Surface, &Loop)]) -> Result<(), Error> {
+/// Surfaces `which` of `c` as standalone pieces of at most `max`, each with
+/// a tree of its own ([`pieces_of`]). One with no closed ring is left out.
+pub(crate) fn pieces(c: &Collision, which: &[usize], max: usize) -> Result<Vec<Collision>, Error> {
+    let loops: Vec<(Surface, Loop)> = which.iter().filter_map(|&s| Some((c.surfaces[s], walk(c, s)?))).collect();
+    let items: Vec<(Surface, &Loop)> = loops.iter().map(|(s, l)| (*s, l)).collect();
+    pieces_of(c, &items, max)
+}
+
+/// Drop the vertices no edge names, the rest in their order.
+pub(crate) fn drop_loose_vertices(c: &mut Collision) {
+    let mut map = vec![-1i32; c.vertices.len()];
+    for e in &c.edges {
+        for v in [e.start, e.end] {
+            map[v as usize] = 0;
+        }
+    }
+    let mut next = 0;
+    for m in map.iter_mut().filter(|m| **m == 0) {
+        *m = next;
+        next += 1;
+    }
+    let mut old = 0;
+    c.vertices.retain(|_| {
+        old += 1;
+        map[old - 1] >= 0
+    });
+    for e in &mut c.edges {
+        (e.start, e.end) = (map[e.start as usize], map[e.end as usize]);
+    }
+}
+
+/// Whether the packed tables hold `piece` once its larger polygons are cut to
+/// four corners. A piece with glass must then still have at most `max`
+/// surfaces, or its broken panes stop players ([`crate::glass`]).
+fn piece_fits(piece: &Collision, slice: &[(Surface, &Loop)], max: usize) -> Result<(), Error> {
     piece.fits_16bit()?;
     if slice.iter().any(|(_, l)| l.verts.len() > 4) {
         let mut check = piece.clone();
         fan_split_fit(&mut check, 4);
         check.fits_16bit()?;
+        let n = check.surfaces.len();
+        if n > max && slice.iter().any(|(s, _)| crate::glass::breaks(s)) {
+            return Err(Error::Staging(format!("{n} surfaces with glass among them, past {max}")));
+        }
     }
     Ok(())
 }
@@ -931,7 +978,7 @@ fn pieces_of(
     while !rest.is_empty() {
         let n = rest.len().min(max);
         let piece = piece_of(c, &rest[..n]);
-        let (piece, n) = match piece_fits(&piece, &rest[..n]) {
+        let (piece, n) = match piece_fits(&piece, &rest[..n], max) {
             Ok(()) => (piece, n),
             Err(why) => {
                 // `lo` surfaces fit (its piece is `best`), `hi` do not.
@@ -939,7 +986,7 @@ fn pieces_of(
                 while hi - lo > (hi / 32).max(1) {
                     let mid = (lo + hi) / 2;
                     let p = piece_of(c, &rest[..mid]);
-                    if piece_fits(&p, &rest[..mid]).is_ok() {
+                    if piece_fits(&p, &rest[..mid], max).is_ok() {
                         (lo, best) = (mid, Some(p));
                     } else {
                         hi = mid;
@@ -950,7 +997,7 @@ fn pieces_of(
                     None if hi == 1 => return Err(why),
                     None => {
                         let p = piece_of(c, &rest[..1]);
-                        piece_fits(&p, &rest[..1])?;
+                        piece_fits(&p, &rest[..1], max)?;
                         (p, 1)
                     }
                 }
@@ -966,6 +1013,27 @@ fn pieces_of(
 mod tests {
     use super::*;
     use crate::ce::Plane;
+
+    /// Five-cornered surfaces, which go into the packed tables as three
+    /// triangles each.
+    #[test]
+    fn a_piece_with_glass_keeps_to_the_limit_once_it_is_cut() {
+        for (flags, want) in [(0x08, vec![2, 2]), (0, vec![4])] {
+            let mut c = Collision::default();
+            for k in 0..4 {
+                let (v, e, s) = (c.vertices.len() as i32, c.edges.len() as i32, c.surfaces.len() as i32);
+                c.planes.push(Plane { n: [0.0, 0.0, 1.0], d: k as f32 });
+                for (j, p) in [[0.0, 0.0], [2.0, 0.0], [3.0, 1.0], [2.0, 2.0], [0.0, 2.0]].iter().enumerate() {
+                    let next = (j as i32 + 1) % 5;
+                    c.vertices.push(Vertex { point: [p[0], p[1], k as f32], first_edge: e + j as i32 });
+                    c.edges.push(Edge { start: v + j as i32, end: v + next, forward: e + next, reverse: -1, left: s, right: -1 });
+                }
+                c.surfaces.push(Surface { plane: k, first_edge: e, flags, breakable: -1, material: 0 });
+            }
+            let got = pieces(&c, &[0, 1, 2, 3], 6).unwrap();
+            assert_eq!(got.iter().map(|p| p.surfaces.len()).collect::<Vec<_>>(), want);
+        }
+    }
 
     /// A one-triangle BSP with two standalone triangles after it.
     fn with_tail() -> Collision {

@@ -353,9 +353,8 @@ fn pack_with(c: &Collision, materials: &dyn MaterialMap, panes: &[Option<(u16, u
     // instead the pane did not stop a player. Each open edge of a breakable
     // surface names the breakable surface across the same two corners: one
     // facing the same way if there is one (the other half of a quad), else
-    // the mirrored face. Numbered glass comes closed from the map, so an edge
-    // of it that still names none is a bad table: better no map than one that
-    // crashes on a shot.
+    // the mirrored face. An edge that still names none is glass with one face,
+    // or a bad table: better no map than one that crashes on a shot.
     let open_partner = stitch_breakable(c, panes);
     for (i, e) in c.edges.iter().enumerate() {
         let (left, right) = match open_partner.get(&i) {
@@ -363,9 +362,12 @@ fn pack_with(c: &Collision, materials: &dyn MaterialMap, panes: &[Option<(u16, u
             Some(&(_, other)) => (other as i32, e.right),
             None => (e.left, e.right),
         };
-        let numbered = |s: i32| usize::try_from(s).is_ok_and(|s| panes.get(s).copied().flatten().is_some() && c.surfaces[s].breakable != -1);
-        if (left == -1 && numbered(right)) || (right == -1 && numbered(left)) {
-            return Err(Error::Staging(format!("edge {i} of breakable surface {} names no surface on its other side", left.max(right))));
+        let pane = |s: i32| usize::try_from(s).is_ok_and(|s| panes.get(s).copied().flatten().is_some());
+        if (left == -1 && pane(right)) || (right == -1 && pane(left)) {
+            return Err(Error::Staging(format!(
+                "edge {i} of breakable surface {} names no surface on its other side: the glass needs a back that breaks too",
+                left.max(right)
+            )));
         }
         for v in [e.start, e.end, e.forward, e.reverse, left, right] {
             p.edges.extend_from_slice(&u16_of(v).to_le_bytes());
@@ -648,7 +650,7 @@ pub fn transform(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// One plane (z = 1), one 2D split on it (x = 0.5 in its projection), and
@@ -867,6 +869,9 @@ mod tests {
                 Edge { start: 3, end: 4, forward: 4, reverse: -1, left: 1, right: -1 },
                 Edge { start: 4, end: 5, forward: 5, reverse: -1, left: 1, right: -1 },
                 Edge { start: 5, end: 3, forward: 3, reverse: -1, left: 1, right: -1 },
+                Edge { start: 1, end: 0, forward: 7, reverse: -1, left: 2, right: -1 },
+                Edge { start: 0, end: 2, forward: 8, reverse: -1, left: 2, right: -1 },
+                Edge { start: 2, end: 1, forward: 6, reverse: -1, left: 2, right: -1 },
             ],
             surfaces: vec![
                 // Surface 0: breakable + two-sided + invisible + negated plane.
@@ -884,6 +889,14 @@ mod tests {
                     flags: 0x05,
                     breakable: -1,
                     material: 5,
+                },
+                // Surface 2: the back of surface 0, which closes its edges.
+                Surface {
+                    plane: 0,
+                    first_edge: 6,
+                    flags: 0x0b,
+                    breakable: -1,
+                    material: 2,
                 },
             ],
             ..Default::default()
@@ -914,11 +927,11 @@ mod tests {
     /// plane and whether it faces the back of it, its corners in the tag's
     /// order from its first edge, and the surface across each edge (0 for the
     /// wall, or for a shard left out here).
-    type Shard = (i32, i8, i32, bool, &'static [[f32; 3]], &'static [i32]);
+    pub(crate) type Shard = (i32, i8, i32, bool, &'static [[f32; 3]], &'static [i32]);
 
     /// Headlong's shards 30 and 35: neighbours in one window. Shard 30 only
     /// touches the wall and other shards, so its two faces share no edge.
-    const TOUCHING: (&[crate::ce::Plane], &[Shard]) = (&[crate::ce::Plane { n: [0.0, 1.0, 0.0], d: 9.6 }], &[
+    pub(crate) const TOUCHING: (&[crate::ce::Plane], &[Shard]) = (&[crate::ce::Plane { n: [0.0, 1.0, 0.0], d: 9.6 }], &[
         (6967, 30, 0, false, &[[-15.5, 9.6, 7.85], [-15.4625, 9.6, 7.9994], [-15.3743, 9.6, 7.9714], [-15.0665, 9.6, 6.9528], [-15.4657, 9.6, 7.2848]], &[0, 0, 6987, 7009, 0]),
         (6968, 30, 0, true, &[[-15.4625, 9.6, 7.9994], [-15.5, 9.6, 7.85], [-15.4657, 9.6, 7.2848], [-15.0665, 9.6, 6.9528], [-15.3743, 9.6, 7.9714]], &[0, 0, 7010, 6988, 0]),
         (6987, 30, 0, false, &[[-15.3743, 9.6, 7.9714], [-15.2922, 9.6, 8.05], [-15.1345, 9.6, 7.8535], [-15.0201, 9.6, 7.3907], [-15.0665, 9.6, 6.9528]], &[0, 0, 0, 0, 6967]),
@@ -930,7 +943,7 @@ mod tests {
     ]);
 
     /// Headlong's shard 10: one number over four planes.
-    const BENT: (&[crate::ce::Plane], &[Shard]) = (&[
+    pub(crate) const BENT: (&[crate::ce::Plane], &[Shard]) = (&[
         crate::ce::Plane { n: [0.0, 1.0, 0.0], d: -5.3471 },
         crate::ce::Plane { n: [-0.0625, 0.9819, -0.179], d: -6.0188 },
         crate::ce::Plane { n: [0.3983, 0.8966, -0.1936], d: -13.979 },
@@ -950,7 +963,7 @@ mod tests {
 
     /// The polygons as a collision BSP's tables: surface 0 the wall, then one
     /// a row, each edge shared by the two surfaces the tag has on it.
-    fn window((planes, rows): (&[crate::ce::Plane], &[Shard])) -> Collision {
+    pub(crate) fn window((planes, rows): (&[crate::ce::Plane], &[Shard])) -> Collision {
         use crate::ce::{Edge, Vertex};
         let mut c = Collision { planes: planes.to_vec(), ..Default::default() };
         c.surfaces.push(Surface { plane: 0, first_edge: -1, flags: 0, breakable: -1, material: 0 });
@@ -1000,7 +1013,7 @@ mod tests {
     /// The sets of a packed window and, for each surface of one, how many of
     /// its set's panes a break there clears: the simulation's walk, across
     /// every edge into surfaces of the same set (HaloSimulation 0x266450).
-    fn breaks(p: &Packed) -> (usize, Vec<(usize, usize)>) {
+    pub(crate) fn breaks(p: &Packed) -> (usize, Vec<(usize, usize)>) {
         let at = |b: &[u8], o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
         let name = |s: usize| (at(&p.surfaces, s * 14 + 8), at(&p.surfaces, s * 14 + 6));
         let n = p.surfaces.len() / 14;
