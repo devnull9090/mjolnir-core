@@ -15,11 +15,12 @@ const BASE: u32 = 0x320_0000;
 pub(crate) struct TestMap {
     d: Vec<u8>,
     tags: Vec<(Group, usize, String)>,
+    strings: Vec<String>,
 }
 
 impl TestMap {
     pub fn new() -> TestMap {
-        TestMap { d: vec![0; INDEX_AT + INDEX_SIZE], tags: Vec::new() }
+        TestMap { d: vec![0; INDEX_AT + INDEX_SIZE], tags: Vec::new(), strings: vec![String::new()] }
     }
 
     /// `size` zero bytes of tag data; its offset in the image.
@@ -58,6 +59,11 @@ impl TestMap {
         self.u32s(at, &[Group::new(group).0, datum]);
     }
 
+    pub fn string_id(&mut self, at: usize, text: &str) {
+        self.strings.push(text.to_string());
+        self.u32s(at, &[(text.len() as u32) << 24 | (self.strings.len() - 1) as u32]);
+    }
+
     pub fn open(mut self) -> Cache {
         let meta = self.d.len() - INDEX_AT - INDEX_SIZE;
         let table = |m: &mut TestMap, texts: Vec<String>| {
@@ -74,7 +80,8 @@ impl TestMap {
         };
         let names = self.tags.iter().map(|t| t.2.clone()).collect();
         let (name_count, names_at, name_index) = table(&mut self, names);
-        let (string_count, strings_at, string_index) = table(&mut self, vec![String::new()]);
+        let texts = std::mem::take(&mut self.strings);
+        let (string_count, strings_at, string_index) = table(&mut self, texts);
         self.put(0, b"daeh");
         let size = self.d.len() as u32;
         self.u32s(0x08, &[size]);

@@ -848,7 +848,9 @@ fn placements<'c>(
                 entry["lights"] = json!(lights);
             }
             for (gname, marker, fx_tag) in crate::h2::effect::object_vfx_refs(cache, &object) {
-                if !crate::h4::stage::is_static_world_vfx_socket(group, fx_tag.name()) {
+                // World furniture only: a vehicle's or a character's effects
+                // are its own to raise.
+                if !matches!(group, "scen" | "mach" | "bloc") {
                     continue;
                 }
                 let local_xf = marker_local_transforms(cache, &object, marker, scale);
