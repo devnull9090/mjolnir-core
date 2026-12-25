@@ -53,6 +53,10 @@ struct Request {
     // validated BLF path, never the source archive or its wrapper metadata.
     #[serde(skip)]
     archive: Option<fs::File>,
+    // The match's settings sit beside the archive. The unpacked copy carries
+    // them after the film's end marker.
+    #[serde(skip)]
+    stamp: Vec<u8>,
     #[serde(default)]
     cu5: bool,
     id: String,
@@ -139,6 +143,7 @@ fn inspect(dirs: &[PathBuf], selection: &Selection) -> Result<Request, String> {
     if revision(&path, &meta) != selection.revision {
         return Err("This recording changed. Refresh Theater and select it again.".into());
     }
+    let stamp = mjolnir_film::stamp::trailer(&path);
     let (prefix, bytes, archive, path) = if super::archive::packed(&selection.film_name) {
         let (prefix, len) = super::archive::header(&mut file)?;
         (prefix, len, Some(file), String::new())
@@ -172,6 +177,7 @@ fn inspect(dirs: &[PathBuf], selection: &Selection) -> Result<Request, String> {
         .unwrap_or_default();
     Ok(Request {
         archive,
+        stamp,
         cu5,
         id: format!("{:x}-{:x}", std::process::id(), time.as_nanos()),
         at: time.as_secs(),
@@ -412,6 +418,10 @@ fn stage_archive(dir: &Path, request: &mut Request) -> Result<Option<PathBuf>, S
     {
         return Err("The recording changed while opening. Refresh Theater and try again.".into());
     }
+    std::io::Seek::seek(tmp.as_file_mut(), std::io::SeekFrom::End(0))
+        .and_then(|_| std::io::Write::write_all(tmp.as_file_mut(), &request.stamp))
+        .map_err(|e| format!("Could not prepare playback. {e}"))?;
+    request.bytes += request.stamp.len() as u64;
     tmp.persist_noclobber(&dest)
         .map_err(|e| format!("Could not prepare playback. {e}"))?;
     Ok(Some(dest))

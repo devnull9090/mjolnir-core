@@ -6,6 +6,8 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
 };
 
+pub mod stamp;
+
 pub const MAX_DECOMPRESSED_REPLAY_BYTES: u64 = 256 * 1024 * 1024;
 
 const MAGIC: &[u8] = b"HceSvFlm\x01\0\0\0";
@@ -145,7 +147,11 @@ pub fn prepare_share(bytes: &mut [u8]) -> Result<(), String> {
     if bytes.len() as u64 > MAX_DECOMPRESSED_REPLAY_BYTES {
         return Err(BAD.into());
     }
-    check_complete(&mut std::io::Cursor::new(&*bytes), bytes, bytes.len() as u64)?;
+    check_complete(
+        &mut std::io::Cursor::new(&*bytes),
+        bytes,
+        bytes.len() as u64,
+    )?;
     scrub_share_header(bytes)
 }
 
@@ -186,7 +192,11 @@ pub fn check_complete(
 #[cfg(all(feature = "native", windows))]
 mod native {
     use super::*;
-    use std::os::windows::io::{BorrowedHandle, RawHandle};
+    use std::os::windows::{
+        ffi::OsStringExt,
+        io::{BorrowedHandle, RawHandle},
+    };
+    use std::path::PathBuf;
 
     /// # Safety
     /// The caller owns a writable upload buffer of length `length`.
@@ -196,8 +206,127 @@ mod native {
             return 0;
         }
         let bytes = unsafe { std::slice::from_raw_parts_mut(dest, length) };
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare_share(bytes).is_ok()))
-            .unwrap_or(false) as i32
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            prepare_share(bytes).is_ok()
+        }))
+        .unwrap_or(false) as i32
+    }
+
+    /// # Safety
+    /// `ptr` is null or a NUL-terminated string.
+    unsafe fn text<'a>(ptr: *const std::ffi::c_char) -> Option<&'a str> {
+        (!ptr.is_null())
+            .then(|| unsafe { std::ffi::CStr::from_ptr(ptr) })?
+            .to_str()
+            .ok()
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MultiByteToWideChar(
+            page: u32,
+            flags: u32,
+            from: *const u8,
+            from_len: i32,
+            to: *mut u16,
+            to_len: i32,
+        ) -> i32;
+    }
+
+    /// A path as the DLL holds it: in the system's ANSI code page, so a
+    /// Windows user name like José is not UTF-8.
+    ///
+    /// # Safety
+    /// `ptr` is null or a NUL-terminated string.
+    unsafe fn path(ptr: *const std::ffi::c_char) -> Option<PathBuf> {
+        const CP_ACP: u32 = 0;
+        if ptr.is_null() {
+            return None;
+        }
+        let bytes = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_bytes();
+        let len = i32::try_from(bytes.len()).ok().filter(|n| *n > 0)?;
+        // One byte never becomes more than one UTF-16 unit.
+        let mut wide = vec![0u16; bytes.len()];
+        let n =
+            unsafe { MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), len) };
+        (n > 0).then(|| std::ffi::OsString::from_wide(&wide[..n as usize]).into())
+    }
+
+    /// Write the stamp beside a film just recorded. `line` is what
+    /// MJOLNIRLevelLoader noted as the match started. 1 when it is written.
+    ///
+    /// # Safety
+    /// Both arguments are null or NUL-terminated strings.
+    #[no_mangle]
+    pub unsafe extern "C" fn mjolnir_film_write_stamp(
+        film: *const std::ffi::c_char,
+        line: *const std::ffi::c_char,
+    ) -> i32 {
+        let (Some(film), Some(line)) = (unsafe { path(film) }, unsafe { text(line) }) else {
+            return 0;
+        };
+        std::panic::catch_unwind(|| {
+            stamp::Stamp::from_line(line, stamp::installed_runtime())
+                .is_some_and(|s| s.save(&film).is_ok())
+        })
+        .unwrap_or(false) as i32
+    }
+
+    /// The runtime version a film was recorded with, or with a null `film`
+    /// the installed one. Empty when unknown. Returns 1 when there is one.
+    ///
+    /// # Safety
+    /// `film` is null or a NUL-terminated string, `out` is `cap` writable bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn mjolnir_film_runtime(
+        film: *const std::ffi::c_char,
+        out: *mut u8,
+        cap: usize,
+    ) -> i32 {
+        if out.is_null() || cap == 0 {
+            return 0;
+        }
+        let installed = film.is_null();
+        let film = unsafe { path(film) };
+        let version = std::panic::catch_unwind(|| {
+            if installed {
+                stamp::installed_runtime()
+            } else {
+                stamp::load(&film?)?.runtime
+            }
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+        let bytes = version.as_bytes();
+        let n = if bytes.len() < cap { bytes.len() } else { 0 };
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, n);
+            *out.add(n) = 0;
+        }
+        (n > 0) as i32
+    }
+
+    /// The film's stamp as a trailer for its shared copy. Returns its length,
+    /// or zero without a stamp or with too little room.
+    ///
+    /// # Safety
+    /// `film` is null or a NUL-terminated string, `out` is `cap` writable bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn mjolnir_film_stamp_trailer(
+        film: *const std::ffi::c_char,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize {
+        let Some(film) = (unsafe { path(film) }) else {
+            return 0;
+        };
+        let trailer = std::panic::catch_unwind(|| stamp::trailer(&film)).unwrap_or_default();
+        if out.is_null() || trailer.len() > cap {
+            return 0;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(trailer.as_ptr(), out, trailer.len()) };
+        trailer.len()
     }
 
     /// Returns the total BLF size, or zero for an invalid recording. The
@@ -241,5 +370,32 @@ mod native {
         .ok()
         .flatten()
         .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::ffi::CString;
+
+        #[test]
+        fn a_film_under_an_accented_user_name_is_stamped() {
+            let dir = std::env::temp_dir().join(format!("mjolnir-ansi-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut film = dir.to_str().unwrap().as_bytes().to_vec();
+            film.extend(b"\\Jos\xe9.filmhce"); // not UTF-8
+            let film = CString::new(film).unwrap();
+            let line = c"BGL\tslayer\tbots=0\n";
+            let mut out = [0u8; 2200];
+            unsafe {
+                assert_eq!(
+                    mjolnir_film_stamp_trailer(film.as_ptr(), out.as_mut_ptr(), 2200),
+                    0
+                );
+                assert_eq!(mjolnir_film_runtime(film.as_ptr(), out.as_mut_ptr(), 40), 0);
+                assert_eq!(mjolnir_film_write_stamp(film.as_ptr(), line.as_ptr()), 1);
+                assert!(mjolnir_film_stamp_trailer(film.as_ptr(), out.as_mut_ptr(), 2200) > 0);
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 }
