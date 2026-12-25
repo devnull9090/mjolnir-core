@@ -3501,8 +3501,6 @@ static void elite_capsule_tick(void);
 static volatile LONG sprint_off_wanted;
 static int sprint_cleared_count, sprint_nothing_to_clear;
 static void sprint_tick(void);
-static volatile LONG tuning_wanted;
-static void tuning_tick(void);
 static volatile LONG end_game_request;
 static void end_game_tick(void);
 static volatile DWORD sim_thread_id;
@@ -3579,7 +3577,6 @@ static void __fastcall hook_main_tick(void) {
             fireteam_log("sprint: faulted (%08lx); sprint stays as the game ships it", GetExceptionCode());
         }
     }
-    tuning_tick();
     if (InterlockedExchange(&end_game_request, 0)) {
         __try {
             end_game_tick();
@@ -6222,8 +6219,7 @@ static void sprint_tick(void) {
     }
 }
 
-/* The loaded tags can be read, and the main tick is ours to do it on. */
-static int loaded_tags_arm(void) {
+static int sprint_arm(void) {
     unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) return 0;
     if (!tag_table) tag_table = (unsigned char **)module_global(SCAN_TAG_TABLE_STORE, "tag table's store");
@@ -6235,7 +6231,7 @@ static int loaded_tags_arm(void) {
 __declspec(dllexport) int mjolnir_sprint_off(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    if (!loaded_tags_arm()) {
+    if (!sprint_arm()) {
         fireteam_log("sprint: the host turned sprint off, but this build's tags cannot be reached; sprint stays");
         return 0;
     }
@@ -8412,7 +8408,6 @@ static void sound_trace_arm(void) {
    second install. */
 #include "forge_doors_runtime.h"
 #include "levitate_runtime.h"
-#include "tuning_runtime.h"
 #include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"

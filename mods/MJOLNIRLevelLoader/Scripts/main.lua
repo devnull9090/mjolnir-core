@@ -7953,13 +7953,6 @@ local function loadMegaloSwitch()
             if not Teams.Script.call(VariantSettings.sprintExport(parsed)) and parsed.sprint == 0 then
                 Log("multiplayer switch: SPRINT is off, but this MJOLNIRLobby cannot turn it off (0.47.0 can)")
             end
-            -- Multiplayer's own weapon numbers (native/lobby/tuning_core.h),
-            -- which the DLL writes into this match's tags. A film gets the
-            -- shipped ones: it plays a match's inputs again and does not say
-            -- which numbers that match had.
-            if not Teams.Script.call(theaterInfo and "mjolnir_tuning_off" or "mjolnir_tuning_on") and not theaterInfo then
-                Log("multiplayer switch: this MJOLNIRLobby has no weapon tuning (0.54.0 has); weapons are as the game ships them")
-            end
             -- The map's starting kit, which the source map's tags give per
             -- game type (level.starting_equipment): the variant's weapon and
             -- grenade traits for this match's family, written before the
