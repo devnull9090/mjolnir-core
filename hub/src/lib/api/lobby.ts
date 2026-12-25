@@ -123,7 +123,9 @@ const LiveMatchSchema = z
           name: z.string().trim().min(1).max(64),
           team: z.enum(["red", "blue"]).nullable().default(null),
           score: z.number().int().min(-1000).max(100000),
-          kills: z.number().int().min(0).max(100000),
+          kills: z.number().int().min(0).max(100000).openapi({
+            description: "As the game's scoreboard counts them, bots included.",
+          }),
           assists: z.number().int().min(0).max(100000).default(0),
           deaths: z.number().int().min(0).max(100000),
         }),

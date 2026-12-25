@@ -110,6 +110,7 @@ export function PlayerRecordView({
           <div>
             <p className="record-display text-[clamp(5rem,12vw,8.5rem)] leading-[0.82] text-gold tabular-nums">{kd(totals.kills, totals.deaths)}</p>
             <p className="mt-2 text-xs font-semibold uppercase tracking-[0.18em] text-text-muted">Kills per death</p>
+            {totals.bot_kills > 0 && <p className="text-[11px] text-text-dim">Bot kills left out</p>}
           </div>
           <dl className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 sm:border-l sm:border-border sm:pl-6">
             <Figure
@@ -123,10 +124,11 @@ export function PlayerRecordView({
           </dl>
         </div>
 
-        <dl className="mt-8 grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-5 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
+        <dl className="mt-8 grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-border bg-border">
           <Ledger label="Matches" value={totals.matches} />
           <Ledger label="Wins" value={totals.wins} />
           <Ledger label="Assists" value={record.assists} />
+          <Ledger label="Bot kills" value={totals.bot_kills} />
           <Ledger label="Medals" value={medalTotal(record)} />
           {reports !== undefined ? <Ledger label="Reports" value={reports} /> : <Ledger label="Captures" value={totals.captures} />}
         </dl>
