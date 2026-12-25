@@ -97,9 +97,9 @@ pub enum FilmBuild {
 impl FilmBuild {
     fn installed() -> Option<Self> {
         let paks = hub::paks_dir().ok()?;
-        if hub::is_cu5_or_newer(&paks) || paks.join("pakchunk600-WinGDK.ucas").is_file() {
+        if hub::is_cu5_or_newer(&paks) {
             Some(Self::CU5)
-        } else if paks.join("pakchunk0-Windows.ucas").is_file() {
+        } else if hub::has_game_chunk(&paks, 0) {
             Some(Self::CU4)
         } else {
             None
