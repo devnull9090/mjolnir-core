@@ -216,11 +216,10 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
                       if f.endswith(".model_animation_graph")), "rb").read()
     built = []
     # Where each part moves from. A door staged with `"anchor": "rest"`
-    # (Halo 3's, whose animations overlay the rest pose: Bunkerworld's
-    # tunnel doors are modelled open and close at position 0) moves from
-    # the rest pose its mesh is drawn in. Halo 2's move from frame 0, as
-    # they always have: Triplicate's train cars rest turned half round from
-    # their first frame.
+    # (Halo 2's and Halo 3's, whose animations are added to the rest pose:
+    # Bunkerworld's tunnel doors are modelled open and close at position 0,
+    # Gemini's gravity column starts a quarter turn from its rest pose) moves
+    # from the rest pose its mesh is drawn in; any other from frame 0.
     rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
     parts = moving_parts(door, frames, rests)
     for k, (n, bsp) in enumerate(parts):

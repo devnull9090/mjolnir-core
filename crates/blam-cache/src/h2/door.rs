@@ -200,13 +200,43 @@ pub fn opening(cache: &Cache, machine: &Tag<'_>) -> Result<Opening, String> {
         static_data_size: static_size,
         animated_data_size: animated_size,
     };
-    // Halo 2 `opening` writes the door pose vocabulary expected by
-    // `tools/level/h2_door_machines.py` (`node_matrices`): sliding nodes carry
-    // their offset from rest `t`, while non-sliding nodes keep rest `t`.
+    let poses = opening_poses(data, layout, &graph_to_model, &rest)?;
+    let rate = machine.root.f32(0xC8);
+    let seconds = if rate > 0.0 && rate < 900.0 { 1.0 / rate } else { 1.0 };
+    Ok(Opening { nodes, frames, poses, seconds })
+}
+
+/// Every node's (translation, rotation) at every frame, in the pose
+/// vocabulary `tools/level/h2_door_machines.py` (`node_matrices`) reads: a
+/// turning node carries its whole rotation; a sliding node its offset from
+/// rest `t`, while a node not sliding keeps rest `t`.
+fn opening_poses(
+    data: &[u8],
+    layout: MemberLayout,
+    graph_to_model: &[Option<usize>],
+    rest: &[NodePose],
+) -> Result<Vec<Vec<([f32; 3], [f32; 4])>>, String> {
+    // An overlay (`anim_type == 1`: every `device:position` in MCC's maps)
+    // adds its rotation keys to the rest pose: rest * key. Gemini's door
+    // leaves rest turned 120 degrees and their first key is no turn at all;
+    // read as the whole rotation it laid the shut door flat. Only a node
+    // with keys is turned: the others start from no turn, and take their
+    // rest rotation back untouched.
+    const NO_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+    let overlay = layout.anim_type == 1;
+    let start: Vec<NodePose> =
+        rest.iter().map(|p| NodePose { r: if overlay { NO_TURN } else { p.r }, ..*p }).collect();
+    let (mut decoded, touched_trans) = decode_member_poses_raw(data, layout, graph_to_model, &start)?;
+    if overlay {
+        for frame in decoded.iter_mut() {
+            for (p, r0) in frame.iter_mut().zip(rest) {
+                p.r = if p.r == NO_TURN { r0.r } else { norm(qmul(r0.r, p.r)) };
+            }
+        }
+    }
     // For base animations (`anim_type == 0`), decoded translations (static or
     // animated) are absolute local positions, so subtract `rest[n].t` once.
-    let (mut decoded, touched_trans) = decode_member_poses_raw(data, layout, &graph_to_model, &rest)?;
-    if anim_type == 0 {
+    if layout.anim_type == 0 {
         for frame in decoded.iter_mut() {
             for (n, &moved) in touched_trans.iter().enumerate() {
                 if moved {
@@ -216,13 +246,10 @@ pub fn opening(cache: &Cache, machine: &Tag<'_>) -> Result<Opening, String> {
             }
         }
     }
-    let poses: Vec<Vec<([f32; 3], [f32; 4])>> = decoded
+    Ok(decoded
         .into_iter()
         .map(|frame| frame.into_iter().map(|p| (p.t, p.r)).collect())
-        .collect();
-    let rate = machine.root.f32(0xC8);
-    let seconds = if rate > 0.0 && rate < 900.0 { 1.0 / rate } else { 1.0 };
-    Ok(Opening { nodes, frames, poses, seconds })
+        .collect())
 }
 
 /// Read the 3 channel bitfields (`rot`, `trans`, `scale`) at `flags_at` for
@@ -797,5 +824,58 @@ mod tests {
         let ov = decode_member_poses(&data, ov_layout, &[Some(0), Some(1)], &rest).unwrap();
         assert_eq!(ov[0][0].t, [1.0, 2.0, 3.0]); // static block skipped, rest preserved
         assert!(ov[1][1].r[2].abs() > 0.999 && ov[1][1].r[3].abs() < 1e-3); // 180 deg Z
+    }
+
+    /// Gemini's High Charity door (rest poses, first and last keys from its
+    /// tags): a leaf's keys turn it from its rest pose, and the lift, which
+    /// has no rotation key, keeps its own.
+    #[test]
+    fn an_opening_adds_its_rotation_keys_to_the_rest_pose() {
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let rest = vec![
+            NodePose::new([0.0, 0.0, 1.9704], [-0.5, -0.5, -0.5, -0.5]), // lift
+            NodePose::new([0.0, 1.2234, 0.1071], [-0.5, -0.5, -0.5, -0.5]), // rotatea01
+            NodePose::new([0.0, -1.2234, 0.1071], [0.5, -0.5, -0.5, 0.5]), // rotatea02
+        ];
+        let mut data = vec![0u8; 0x20];
+        (data[0], data[1]) = (3, 2);
+        data[0x14..0x18].copy_from_slice(&16u32.to_le_bytes());
+        for _ in 0..2 {
+            data.extend_from_slice(&pack_q16([0.0, 0.0, 0.0, -1.0]));
+            data.extend_from_slice(&pack_q16([0.0, 0.0, h, -h]));
+        }
+        let animated_data_size = data.len();
+        for flags in [0b110u32, 0, 0] {
+            data.extend_from_slice(&flags.to_le_bytes());
+        }
+        let layout = MemberLayout {
+            anim_type: 1,
+            frames: 2,
+            node_count: 3,
+            static_flags_size: 0,
+            animated_flags_size: 12,
+            movement_data_size: 0,
+            pill_offset_data_size: 0,
+            static_data_size: 0,
+            animated_data_size,
+        };
+        let map = [Some(0), Some(1), Some(2)];
+        // The angle between two rotations, whichever sign each is stored with.
+        let apart = |a: [f32; 4], b: [f32; 4]| {
+            2.0 * a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>().abs().min(1.0).acos().to_degrees()
+        };
+        let poses = opening_poses(&data, layout, &map, &rest).unwrap();
+        for (n, r) in rest.iter().enumerate() {
+            assert!(apart(poses[0][n].1, r.r) < 0.1, "node {n} starts at rest: {:?}", poses[0][n].1);
+        }
+        assert_eq!(poses[1][0], (rest[0].t, rest[0].r));
+        for n in 1..3 {
+            assert!((apart(poses[1][n].1, rest[n].r) - 90.0).abs() < 0.1, "node {n} opens a quarter turn");
+            assert!(apart(poses[1][n].1, qmul(rest[n].r, [0.0, 0.0, h, -h])) < 0.1);
+        }
+        // A base animation's key replaces the rest rotation.
+        let base = opening_poses(&data, MemberLayout { anim_type: 0, ..layout }, &map, &rest).unwrap();
+        assert!(apart(base[0][1].1, [0.0, 0.0, 0.0, 1.0]) < 0.1);
+        assert_eq!(base[1][0], (rest[0].t, rest[0].r));
     }
 }

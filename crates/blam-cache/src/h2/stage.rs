@@ -777,9 +777,13 @@ fn placements<'c>(
                         // The machine's own behaviour (mach: type 0x11C,
                         // flags 0x11E, door open time 0x120; device:
                         // automatic activation radius 0x118), for its
-                        // machines' tags.
+                        // machines' tags. Each part moves from the rest
+                        // pose its mesh is drawn in (`anchor`), not from
+                        // frame 0: Gemini's gravity column starts its turn
+                        // a quarter away from it.
                         let r = object.root;
                         entry["h2_door"] = json!({
+                            "anchor": "rest",
                             "frames": o.frames, "seconds": o.seconds, "nodes": nodes, "poses": poses,
                             "machine": {
                                 "type": r.u16(0x11C), "flags": r.u16(0x11E), "door_open_time": r.f32(0x120),
@@ -2283,6 +2287,8 @@ mod tests {
             let e = zan_p["entries"].as_array().unwrap().iter().find(|e| e["tag_class"] == class && e["h2_device"]["position_group"] == 0);
             assert_eq!(e.unwrap()["device_groups"]["position"]["flags"], 1, "{class}");
         }
+        // Each of the gate's parts moves from the rest pose its mesh is drawn in.
+        assert!(zan_p["entries"].as_array().unwrap().iter().filter_map(|e| e.get("h2_door")).all(|d| d["anchor"] == "rest"));
         // The keypad is a toggle; Containment's two switches (below) only turn on.
         let presses = |p: &Value| -> Vec<u64> {
             p["entries"].as_array().unwrap().iter().filter_map(|e| e["h2_device"]["control"]["type"].as_u64()).collect()

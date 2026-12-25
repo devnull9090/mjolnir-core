@@ -205,7 +205,7 @@ Enhanced** path (opt-in PBR, Lumen GI, offline PCG, and Fluid Flux water).
 | **Water** | `swat` animated ripples + reflection cube | `water_pool*` / `waves` | `rmw ` (wave slope array + vertex displacement `wave_height`) + `rmcs` waterfalls | `mat ` water shaders | `M_CE_Water*` / `swat` | Fluid Flux (`mjolnir-flux-v2` / `M_CE_Ocean`) seeded from `WaterFluxSpec` (bounds, wave height, scroll velocity, tint) |
 | **Decorators / Foliage** | Scenery / `senv` | `DECR` (models + decal quads/sprite cards) | `dctr` clustered decorator sets + `rmfl` foliage | `dctr` + `mat ` foliage | Static merged meshes + `M_H2_Billboard` cards | Offline Editor PCG (`MjolnirPCGLibrary::generate_points` → provenance-locked HISM / Landscape Grass) via `PcgScatterHint` |
 | **Decals** | `deca` / `schi` bit 1 | Flat yaw/pitch quads in `placement.json["decals"]` | `decs` + `rmd ` projected decals (`left`, `up`, `cull_angle`, `clamp_angle`, `same_material_only`) | `decs` + `mat ` decals | Baked/projected mesh quads (`h3decal`) | Native UE5 `UDecalComponent` (deferred normal/roughness/albedo blend) |
-| **Animations & Devices** | `antr` + `mod2` nodes, `mach`/`ctrl` | `jmad` + `mode` skeletons, `h2_door`/`h2_motion` | `jmad` (codecs `0..=9`), `h2_door`/`h2_motion` with `anchor: "rest"`, `h3_device_groups` | `jmad` + `mode` skeletons | Rigid/rest-pose + `h2_door` motion curves | `M_CE_*_Skinned` masters + `blam-jmad` / `blam-sim` skeleton pose evaluation ([engine_animation.md](engine_animation.md)) |
+| **Animations & Devices** | `antr` + `mod2` nodes, `mach`/`ctrl` | `jmad` + `mode` skeletons, `h2_door`/`h2_motion` with `anchor: "rest"`, `device_groups` | `jmad` (codecs `0..=9`), `h2_door`/`h2_motion` with `anchor: "rest"`, `h3_device_groups` | `jmad` + `mode` skeletons | Rigid/rest-pose + `h2_door` motion curves | `M_CE_*_Skinned` masters + `blam-jmad` / `blam-sim` skeleton pose evaluation ([engine_animation.md](engine_animation.md)) |
 | **Collision** | `sbsp` collision BSP + `coll` (`ce_pc_v7`) | `sbsp` 16-bit tables widened to `ce_pc_v7` + baked instances + `coll`/`phmo` | `sbsp` collision resource widened + baked instances + `coll`-only | Same Gen 3 resource model | Single `ce_pc_v7` BSP `.bin` + 29 `GAME_MATERIALS` | Identical — simulation requires `ce_pc_v7` collision BSP |
 | **Audio** | ADPCM / Ogg (`snd!`) | Opus / ADPCM (`snd!`) | FMOD FSB5 (`snd!`) | Wwise `.pck` + `sbnk` (`snd!`) | `sounds_out/sounds.json` → runtime mixer | Direct Wwise bank/event mapping for Gen 4 (`sbnk`) |
 | **Scripts** | Inline `scnr` HaloScript | Inline `scnr` HaloScript | Inline `scnr` HaloScript | Split `hsdt` + `hscn` + `hsc*` | Ignored or manually ported | `blam-hsc` → `blam-sim` `HsVm` (`mjolnir sim`) |
@@ -243,7 +243,7 @@ assumptions leaked into untyped JSON files `[data]`:
    `merge_ce_scene.py` and `ce_material_spec.py` mutate `staging/textures/` in
    place.
 6. **Game-prefixed key leakage:** Halo 3 reuses `h2_material`, `h2_device`,
-   `h2_motion`, and `h2_door` while adding `anchor: "rest"`, `h3_device_groups`,
+   `h2_motion`, and `h2_door` (with Halo 2's `anchor: "rest"`) while adding `h3_device_groups`,
    and `h3_sounds`; Halo 1 uses `kind: "machine"` + `JOINTS_0` +
    `starting_equipment.json` sidecar vs. Halo 2/3 `kind: "scenery"` + `_NODE` +
    inline `starting_equipment`.

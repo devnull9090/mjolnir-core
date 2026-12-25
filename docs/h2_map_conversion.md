@@ -593,7 +593,15 @@ units and axes, so every later step reads them unchanged:
   node: keyframe codec 6, four turning and ten sliding nodes named by the
   three node bit fields that end the frame data, their frame info in node
   order (read last node first the gate's doors stayed shut while its bars
-  slid across), sliding keys offsets added to the default translation.
+  slid across), sliding keys offsets added to the default translation and
+  rotation keys turns added to the default rotation (default * key; every
+  machine animation in MCC is an overlay, type 1 at +0x10). A node with no
+  rotation key keeps its default. The key was read as the whole rotation
+  until 2026-12: right for Zanzibar's gate, whose turning nodes rest
+  unturned, but Gemini's door leaves came out 120 degrees off, Triplicate's
+  eastbound train 180, Backwash's monitor 99 and Dune's collapsing
+  teleporters 60 to 180. Each part moves from its rest pose (`anchor`), the
+  pose its mesh and its collision are modelled in.
   A vertex's node is its rigid-boned vertex's index byte through the
   section's node map (resource locator 0x68), staged as `_NODE`.
   h2_physics_props.py splits the door into a mesh a node (doors.json). The
