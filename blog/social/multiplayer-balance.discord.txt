@@ -1,0 +1,20 @@
+**How does our multiplayer compare with Halo 3?**
+
+Playtesters said the BR kills too fast, jumps feel low and swaps drag. We compared the game's data with Halo 1, 2, 3 and Reach:
+
+🔫 **Needle rifle:** 2 head shots to kill. Reach takes 7.
+🔫 **Battle rifle:** 3 bursts. Halo 3 takes 4 (our bullets do 11 damage, theirs do 6).
+🦘 **Jump:** 1.93 m. Halo 3's is 3.47 m.
+🔁 **Swapping to the BR:** 1.40 s. Halo 3 takes 0.77 s.
+🛡️ **Shields:** the same strength as Halo 3's. Some guns just hit too hard.
+🏃 **Strafe:** already 9% faster than default Halo 3. Changing direction is what's slower.
+
+Nothing has changed in the game yet. These numbers are calculated from the game's files, so next we confirm them in live matches. Then we start with the needle rifle, the BR and jump height, and leave campaign alone.
+
+**Two things you can help with:**
+• Aim assist pulling through a wall? Send a clip with the map, spot and weapon.
+• Touched your own dropped flag and it didn't return? Tell us the map and how it was lying.
+
+**And one question:** should Halo 3 style tuning be the default, or a setting the host picks?
+
+Full tables and progress: <https://github.com/devnull9090/mjolnir-core/issues/659>
