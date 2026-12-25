@@ -1162,11 +1162,12 @@ hard, then breaks and lets players through, as in Halo 2.
   District 98, Zanzibar 27 and Beaver Creek 4. Instanced glass has no number
   (Turf 6, Terminal 32): there each connected sheet in one plane is a set.
   Sets are closed at their edges, so the sim's flood fill never reads a
-  missing surface; numbered glass with an open edge stops the build. The
-  shell and its copy in definition 0 are cut from the same first corners, or
-  the bake would not know the copy and lower it (`lower_shell_copies`); the
-  builder warns when they differ. A set's number is one byte: a map with more
-  than 256 shards would go back to whole sheets.
+  missing surface: a pane with one face is given the other, and an edge that
+  is still open stops the build. The shell and its copy in definition 0 are
+  cut from the same first corners, or the bake would not know the copy and
+  lower it (`lower_shell_copies`); the builder warns when they differ. A
+  set's number is one byte: a map with more than 256 shards would go back to
+  whole sheets.
   `cargo run -p blam-sbsp --example breakable_check -- <map.sbsp>` walks a
   built pack as a break does and fails on a missing surface, on a pane a
   break would leave standing, on glass in a definition too big to open, and
@@ -1218,7 +1219,7 @@ hard, then breaks and lets players through, as in Halo 2.
   which waits on its breakable props (`breakable_props_guard`, above).
 - Not done: the break's sound (the game's `HaloAudioSound` has no script call
   to play it). On District, `--whole-glass` makes sheets that a break clears
-  only in part, some by half (`breakable_check`); its shards are sound. The
+  only in part, some by a third (`breakable_check`); its shards are sound. The
   loader ignores a break named more than 30 cm off the glass; by the
   simulation's code (HaloSimulation 0x25a030) a break always names a point on
   it. A blast breaks every pane within 1.3 wu, but the simulation then clears

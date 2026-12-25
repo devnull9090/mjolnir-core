@@ -144,7 +144,7 @@ pub fn align_breakable(c: &mut Collision) {
 }
 
 /// A corner's place, to 1/1024 wu.
-fn corner_key(v: [f32; 3]) -> [i64; 3] {
+pub(crate) fn corner_key(v: [f32; 3]) -> [i64; 3] {
     v.map(|x| (x * 1024.0).round() as i64)
 }
 
@@ -296,6 +296,20 @@ fn stitch_breakable(c: &Collision, panes: &[Option<(u16, u16)>]) -> std::collect
     out
 }
 
+/// Breakable surfaces with an edge that [`stitch_breakable`] cannot close.
+pub(crate) fn one_faced(c: &Collision) -> Vec<usize> {
+    let panes = breakable_panes(c);
+    let closed = stitch_breakable(c, &panes);
+    let mut out: Vec<usize> = (c.edges.iter().enumerate())
+        .filter(|(i, e)| (e.left == -1 || e.right == -1) && !closed.contains_key(i))
+        .filter_map(|(_, e)| usize::try_from(e.left.max(e.right)).ok())
+        .filter(|&s| panes.get(s).copied().flatten().is_some())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 fn pack_with(c: &Collision, materials: &dyn MaterialMap, panes: &[Option<(u16, u16)>]) -> Result<Packed, Error> {
     c.fits_16bit()?;
     let mut p = Packed::default();
@@ -353,8 +367,9 @@ fn pack_with(c: &Collision, materials: &dyn MaterialMap, panes: &[Option<(u16, u
     // instead the pane did not stop a player. Each open edge of a breakable
     // surface names the breakable surface across the same two corners: one
     // facing the same way if there is one (the other half of a quad), else
-    // the mirrored face. An edge that still names none is glass with one face,
-    // or a bad table: better no map than one that crashes on a shot.
+    // the mirrored face. `crate::glass` gives a pane with one face the other,
+    // so an edge that still names none is a bad table: better no map than one
+    // that crashes on a shot.
     let open_partner = stitch_breakable(c, panes);
     for (i, e) in c.edges.iter().enumerate() {
         let (left, right) = match open_partner.get(&i) {
@@ -365,7 +380,7 @@ fn pack_with(c: &Collision, materials: &dyn MaterialMap, panes: &[Option<(u16, u
         let pane = |s: i32| usize::try_from(s).is_ok_and(|s| panes.get(s).copied().flatten().is_some());
         if (left == -1 && pane(right)) || (right == -1 && pane(left)) {
             return Err(Error::Staging(format!(
-                "edge {i} of breakable surface {} names no surface on its other side: the glass needs a back that breaks too",
+                "edge {i} of breakable surface {} names no surface on its other side",
                 left.max(right)
             )));
         }

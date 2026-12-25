@@ -45,10 +45,10 @@ const BREAKABLE: u8 = 0x08;
 /// A collision with its glass taken out ([`part`]).
 #[derive(Debug, Clone)]
 pub struct Parted {
-    /// For the world shell: every table as it was, so its sectors and their
-    /// links are the ones the map had with the glass in it (a floor's edge at
-    /// a window is still the foot of a wall, not a ledge), but nothing in the
-    /// tree names a pane.
+    /// For the world shell: the surfaces, edges and 3D tree as they were, so its
+    /// sectors and their links are the ones the map had with the glass in it (a
+    /// floor's edge at a window is still the foot of a wall, not a ledge), but
+    /// no 2D reference or node names a pane.
     pub shell: Collision,
     /// For the map's own definition: no glass at all. Havok goes by the
     /// surface table, so a pane left in it would stop players for good.
@@ -82,7 +82,10 @@ pub fn part(c: &Collision) -> Result<Option<Parted>, Error> {
 
 /// Cut every 2D reference and 2D node back to the surfaces `keep` wants, so a
 /// query of `c` finds no other. The surfaces, their edges and the 3D tree
-/// stay, and every point is in the leaf it was in.
+/// stay, and every point is in the leaf it was in. The references keep their
+/// order, because leaves share them: linked scenery's go in pairs whose ranges
+/// overlap ([`crate::scenery::link`]). Written out for each leaf, they took a
+/// map near the 16-bit limit past it.
 fn list_only(c: &mut Collision, keep: impl Fn(&Surface) -> bool) {
     // The child with the unwanted surfaces gone, or none if that is all of it.
     fn kept(c: &mut Collision, child: i32, keep: &impl Fn(&Surface) -> bool) -> Option<i32> {
@@ -103,21 +106,31 @@ fn list_only(c: &mut Collision, keep: impl Fn(&Surface) -> bool) {
             (one, other) => one.or(other),
         }
     }
+    let range = |l: &Leaf, n: usize| {
+        let first = (l.first_reference.max(0) as usize).min(n);
+        first..(first + l.reference_count.max(0) as usize).min(n)
+    };
     let old = std::mem::take(&mut c.bsp2d_references);
-    let mut references = Vec::with_capacity(old.len());
-    for l in 0..c.leaves.len() {
-        let first = c.leaves[l].first_reference.max(0) as usize;
-        let count = c.leaves[l].reference_count.max(0) as usize;
-        let start = references.len();
-        for r in old.iter().skip(first).take(count) {
+    let mut named = vec![false; old.len()];
+    for l in &c.leaves {
+        named[range(l, old.len())].fill(true);
+    }
+    // How many references stay before each, so a leaf's are still one run.
+    let mut before = vec![0; old.len() + 1];
+    for (i, r) in old.iter().enumerate() {
+        if named[i] {
             if let Some(node) = kept(c, r.node, &keep) {
-                references.push(crate::ce::Bsp2dReference { node, ..*r });
+                c.bsp2d_references.push(crate::ce::Bsp2dReference { node, ..*r });
             }
         }
-        c.leaves[l].first_reference = if references.len() > start { start as i32 } else { -1 };
-        c.leaves[l].reference_count = (references.len() - start) as i16;
+        before[i + 1] = c.bsp2d_references.len();
     }
-    c.bsp2d_references = references;
+    for l in &mut c.leaves {
+        let r = range(l, old.len());
+        let (first, count) = (before[r.start], before[r.end] - before[r.start]);
+        l.first_reference = if count > 0 { first as i32 } else { -1 };
+        l.reference_count = count as i16;
+    }
 }
 
 /// `c` without its glass: the surfaces gone from every table, and an edge that
@@ -211,14 +224,48 @@ fn glass_of(c: &Collision) -> Result<Vec<Collision>, Error> {
     }
     let mut out = Vec::new();
     let reached = split::surfaces_reached(&g);
-    let loose: Vec<usize> = (0..g.surfaces.len()).filter(|&s| breaks(&g.surfaces[s]) && !reached.contains(&s)).collect();
+    // Of a pane with one face in the tree, `with_backs` makes the other again,
+    // beside it: apart, a break would clear one and leave the other.
+    let corners = |s: usize| {
+        let mut k: Vec<_> = crate::unpack16::polygon(&g, s).into_iter().map(pack16::corner_key).collect();
+        k.sort_unstable();
+        (k, g.surfaces[s].breakable)
+    };
+    let there: std::collections::HashSet<_> = reached.iter().map(|&s| corners(s)).collect();
+    let loose: Vec<usize> =
+        (0..g.surfaces.len()).filter(|&s| breaks(&g.surfaces[s]) && !reached.contains(&s) && !there.contains(&corners(s))).collect();
     if open_up(&mut g, 0, open) != open {
         let mut own = split::compact(&g);
         split::drop_loose_vertices(&mut own);
         out.push(own);
     }
     out.extend(split::pieces(&g, &loose, MAX_SURFACE_KEYS)?);
+    out.iter_mut().for_each(with_backs);
     Ok(out)
+}
+
+/// Give a pane with one face the other, the same polygon turned round. In the
+/// map the wall around it closed its edges, and the wall is not in `c`; a
+/// break that walks over an edge with nothing across crashes the game
+/// ([`pack16::pack_breakable`]). (Interference and Headlong_PB2, two Halo 1
+/// maps, have such panes; no map that shipped with a Halo game does.)
+fn with_backs(c: &mut Collision) {
+    for s in pack16::one_faced(c) {
+        let Some(ring) = split::walk(c, s) else { continue };
+        let (back, first, n) = (c.surfaces.len() as i32, c.edges.len() as i32, ring.verts.len());
+        for j in 0..n {
+            c.edges.push(Edge {
+                start: ring.verts[n - 1 - j],
+                end: ring.verts[(2 * n - 2 - j) % n],
+                forward: first + ((j + 1) % n) as i32,
+                reverse: -1,
+                left: back,
+                right: -1,
+            });
+        }
+        let front = c.surfaces[s];
+        c.surfaces.push(Surface { plane: front.plane ^ i32::MIN, first_edge: first, ..front });
+    }
 }
 
 /// Make solid space under `child` the open leaf `open`, and with it every
@@ -346,19 +393,63 @@ pub(crate) mod tests {
     }
 
     /// Glass whose back does not break has nothing to close its edges with once
-    /// the wall is gone: the build stops, numbered or not.
+    /// the wall is gone, numbered or not: it gets a back, on the same pane.
     #[test]
-    fn glass_with_one_face_stops_the_build() {
-        for number in [0, -1] {
+    fn a_pane_with_one_face_gets_the_other() {
+        for (numbered, sets) in [(true, 2), (false, 1)] {
             let mut c = glazed();
             for s in [2, 4] {
                 (c.surfaces[s].flags, c.surfaces[s].breakable) = (TWO_SIDED, -1);
             }
-            for s in [1, 3] {
-                c.surfaces[s].breakable = c.surfaces[s].breakable.min(number);
+            if !numbered {
+                c.surfaces.iter_mut().for_each(|s| s.breakable = -1);
             }
             let p = part(&c).unwrap().unwrap();
-            assert!(pack_breakable(&p.glass[0], &|m| m).is_err());
+            let g = &p.glass[0];
+            assert_eq!((p.glass.len(), g.surfaces.len()), (1, 4));
+            for (front, back) in [(0, 2), (1, 3)] {
+                let mut turned = crate::unpack16::polygon(g, back);
+                turned.reverse();
+                let front_ring = crate::unpack16::polygon(g, front);
+                let k = turned.iter().position(|v| *v == front_ring[0]).unwrap();
+                turned.rotate_left(k);
+                assert_eq!(turned, front_ring);
+                assert_eq!(g.surfaces[front].plane ^ g.surfaces[back].plane, i32::MIN);
+            }
+            let packed = pack_breakable(g, &|m| m).unwrap();
+            assert_eq!(packed.breakable_sets, sets);
+            assert!(packed.edges.chunks_exact(12).all(|e| e[8..10] != [0xff; 2] && e[10..12] != [0xff; 2]));
+        }
+    }
+
+    /// A pane whose back is in the map but not in its tree: one definition has
+    /// both faces, so one break clears both.
+    #[test]
+    fn a_back_the_tree_does_not_name_stays_with_its_front() {
+        let mut c = glazed();
+        // The leaf behind names nothing any more.
+        (c.leaves[0].reference_count, c.leaves[0].first_reference) = (0, -1);
+        let p = part(&c).unwrap().unwrap();
+        assert_eq!((p.glass.len(), p.glass[0].surfaces.len()), (1, 4));
+        assert_eq!(pack_breakable(&p.glass[0], &|m| m).unwrap().breakable_sets, 2);
+    }
+
+    /// Two leaves whose ranges overlap go on sharing what both name.
+    #[test]
+    fn leaves_that_share_references_go_on_sharing() {
+        let mut c = glazed();
+        // Leaf 0 names the back's list; leaf 1 the front's and the wall's; leaf
+        // 2 the wall's alone, and a pane's that goes.
+        let (wall, pane) = ((LEAF | 0) as i32, (LEAF | 1) as i32);
+        c.bsp2d_references.extend([Bsp2dReference { plane: 1, node: wall }, Bsp2dReference { plane: 0, node: pane }]);
+        c.leaves[1].reference_count = 2;
+        c.leaves.push(Leaf { flags: TWO_SIDED_LEAF, reference_count: 2, first_reference: 2 });
+        c.bsp3d_nodes.push(Bsp3dNode { plane: 1, back: (LEAF | 1) as i32, front: (LEAF | 2) as i32 });
+        c.bsp3d_nodes[1].front = 2;
+        let p = part(&c).unwrap().unwrap();
+        let ranges = |t: &Collision| t.leaves.iter().map(|l| (l.first_reference, l.reference_count)).collect::<Vec<_>>();
+        for (t, name) in [(&p.shell, "shell"), (&p.ground, "ground")] {
+            assert_eq!((t.bsp2d_references.len(), ranges(t)), (3, vec![(0, 1), (1, 2), (2, 1)]), "{name}");
         }
     }
 
