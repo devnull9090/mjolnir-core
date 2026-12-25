@@ -7887,6 +7887,13 @@ local function loadMegaloSwitch()
                 Log("theater switch: " .. tostring(code) .. " prepared under sandbox engine for film playback")
                 return
             end
+            -- Another player's film may have a game type this PC does not. Its
+            -- settings belong to that type, so neither is used.
+            if stamp and not readFile(MOD_DIR .. "\\variants\\" .. stamp.game_type .. ".mglo") then
+                Log("theater switch: this film was played as " .. stamp.game_type
+                    .. ", which has no variant on this PC; it may play differently")
+                stamp = nil
+            end
             local gt = stamp and stamp.game_type or theaterInfo.gameType
             if gt and readFile(MOD_DIR .. "\\variants\\" .. tostring(gt) .. ".mglo") then
                 chosen = gt
@@ -7897,7 +7904,7 @@ local function loadMegaloSwitch()
             teamArmor(Teams.TEAM_GAMES[string.lower(tostring(chosen))] == true)
             Log("theater switch: " .. tostring(code) .. " prepared under Megalo engine (" .. tostring(chosen) .. ") for film playback")
             Log("theater switch: " .. (stamp and ("the match's settings: " .. (stamp.settings ~= "" and stamp.settings or "the variant's own"))
-                or "this film has no saved settings; the variant's own rules run"))
+                or "no saved settings used; the variant's own rules run"))
         else
             -- The game type: the host's choice from the multiplayer menu, which a
             -- client has from match_variant.txt or the travel's slot; else the

@@ -30,7 +30,7 @@ the DLL with isolated save folders, incomplete films and cancellation.
 A film runs the match's inputs again. It does not record the game type's
 exact variant, the host's settings (starting weapon, sprint, vehicles) or the
 runtime pack, which holds the weapon tuning. MJOLNIRTheater 0.5.0 and
-MJOLNIRLevelLoader 0.31.0 save them with each multiplayer film:
+MJOLNIRLevelLoader 0.31.0 save them with each multiplayer film, except Forge:
 
 1. As a match starts, on the host and every client, the loader notes the map,
    the game type and the settings line it staged (`match_stamp.txt`).
@@ -52,7 +52,8 @@ archive to play. A stamp can come from another player, so only the characters
 the loader itself writes are accepted (`crates/mjolnir-film/src/stamp.rs`,
 `match_stamp.lua`).
 
-Films without a stamp play as before, under the map's own rules. When the
+Films without a stamp play as before, under the map's own rules. So does a
+film whose game type is not installed here; the log says so. When the
 film's runtime version differs from the installed one, Theater says so under
 its date and still plays it: the old pack's tuning is not brought back.
 

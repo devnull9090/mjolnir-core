@@ -46,12 +46,13 @@ impl Stamp {
         self.v == 1
             && word(&self.map, 32)
             && word(&self.game_type, 64)
-            && self.settings.len() <= MAX_STAMP_BYTES
             && self
                 .settings
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_.=;-".contains(&b))
             && self.runtime.as_deref().is_none_or(version)
+            // Whatever is saved can be read back.
+            && serde_json::to_string(self).is_ok_and(|json| json.len() <= MAX_STAMP_BYTES)
     }
 
     /// From the loader's `MAP<TAB>game type<TAB>settings` line.
@@ -79,11 +80,12 @@ impl Stamp {
     /// Write the stamp beside its film, never over one already there.
     pub fn save(&self, film: &Path) -> std::io::Result<()> {
         let json = serde_json::to_string(self)?;
-        File::options()
-            .write(true)
-            .create_new(true)
-            .open(sidecar(film))?
-            .write_all(json.as_bytes())
+        let path = sidecar(film);
+        let mut file = File::options().write(true).create_new(true).open(&path)?;
+        file.write_all(json.as_bytes()).inspect_err(|_| {
+            // Half a stamp would stop the next try.
+            let _ = std::fs::remove_file(&path);
+        })
     }
 }
 
@@ -199,6 +201,13 @@ mod tests {
         assert!(Stamp::from_line("BGL\tslayer\t", None).is_some());
         assert!(Stamp::from_line(LINE, Some("1.0 beta".into())).is_none());
         assert!(Stamp::from_line(&format!("BGL\tslayer\t{}", "a".repeat(3000)), None).is_none());
+        // The limit is on the whole JSON, as it is for every reader.
+        assert!(Stamp::from_line(&format!("BGL\tslayer\t{}", "a".repeat(2040)), None).is_none());
+        let long = Stamp::from_line(&format!("BGL\tslayer\t{}", "a".repeat(1900)), None).unwrap();
+        assert_eq!(
+            Stamp::parse(&serde_json::to_string(&long).unwrap()),
+            Some(long)
+        );
         for json in [
             "{}",
             r#"{"v":2,"map":"BGL","game_type":"slayer","settings":""}"#,

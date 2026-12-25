@@ -120,11 +120,13 @@ def exercise(root):
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         # Isolate the DLL's working files and unload it before removing the directory.
-        with TemporaryDirectory() as folder:
-            dll = Path(__file__).resolve().parents[2] / "mods/MJOLNIRTheater/native/mjolnir_theater.dll"
-            shutil.copy(dll, folder)
-            subprocess.run([sys.executable, __file__, "-saveddirsuffix=Test", folder], check=True,
-                           env=dict(os.environ, LOCALAPPDATA=folder, APPDATA=folder, TEMP=folder, TMP=folder))
+        # Again under a user name that is not ASCII, as the ANSI paths carry it.
+        for prefix in ("tmp", "Jos\u00e9"):
+            with TemporaryDirectory(prefix=prefix) as folder:
+                dll = Path(__file__).resolve().parents[2] / "mods/MJOLNIRTheater/native/mjolnir_theater.dll"
+                shutil.copy(dll, folder)
+                subprocess.run([sys.executable, __file__, "-saveddirsuffix=Test", folder], check=True,
+                               env=dict(os.environ, LOCALAPPDATA=folder, APPDATA=folder, TEMP=folder, TMP=folder))
         print("Theater archive discovery, staging, cancellation and corruption checks passed")
     elif len(sys.argv) == 3 and sys.argv[1] == "-saveddirsuffix=Test" and sys.argv[2] == os.environ["LOCALAPPDATA"]:
         exercise(Path(sys.argv[2]))

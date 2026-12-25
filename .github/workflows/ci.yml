@@ -358,6 +358,9 @@ jobs:
       - name: Test in-game Theater with synthetic raw and archived films
         run: python native/theater/test_archives.py
 
+      - name: Test the film stamp exports
+        run: cargo test --locked -p mjolnir-film --features native
+
       - name: Test native mod settings header
         shell: pwsh
         run: .\native\include\test-mod-settings.ps1
