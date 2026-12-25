@@ -289,8 +289,8 @@ is not saved there. Measured on one film of that match:
 
 | Played back with | Result |
 |---|---|
-| the pack and the match's settings | the same six hits and kill, at the same film ticks |
-| the match's settings without the pack | the second needle kills, about 180 ticks early, and the film drifts from there |
+| the pack and the match's settings | the last exchange, 6 minutes in, lands all eight hits and the kill within a tick or two of the match's spacing |
+| the match's settings without the pack | the second needle of the first exchange kills, not the seventh, and the film drifts from there |
 | the pack alone, as Theater does today | both players hold the map's plasma pistol, not the needle rifle the host chose |
 
 So a film of a match with changed host settings plays wrong today, whatever
