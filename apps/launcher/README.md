@@ -135,18 +135,24 @@ offers to move aside until the game exits. The game's own out-of-date prompt
 asks the same check through `--check-updates` and opens `mjolnir://update` to
 update and restart ([docs/update_check.md](../../docs/update_check.md)).
 
-When MJOLNIR finds the **CU5** Steam build, it defaults to starting
-`HaloCampaignEvolved.exe` directly with `-noeac`, even if you previously
-selected Steam. It starts Steam if needed and waits for sign-in. If that
-times out, finish signing in to Steam and try again.
+**Launcher settings → Launch** picks which copy of the game to start, Steam
+or Game Pass, and shows where each was found. The mods in that copy's folder
+decide how it starts on **CU5**:
 
-For MJOLNIR lobbies on Steam, keep mods installed and choose **Launch EXE
-directly** in **Launcher settings → Launch**. For Firefight and other
-protected modes, open the play mode below the Home artwork and select
-**Set Aside Mods for Protected Play**. Review the file list there if needed.
-Choose Steam or Game Pass in **Launcher settings → Launch**. Both store
-routes check for mod files before launch. To return to MJOLNIR, open play
-options, choose **Restore Mods** and select direct EXE launch.
+- **Mods in the folder:** the game starts with Easy Anti-Cheat off
+  (`-noeac`), from either store, ready for MJOLNIR lobbies. On Steam the
+  launcher starts the client if needed and waits for sign-in. If that times
+  out, finish signing in to Steam and try again.
+- **No mods, or mods set aside:** the game starts through its store with
+  Easy Anti-Cheat on.
+
+For Firefight and other protected modes, open the play mode below the Home
+artwork and select **Set Aside Mods for Protected Play**. Review the file list
+there if needed. To return to MJOLNIR, choose **Restore Mods**.
+
+If the launcher cannot find the game, set its folder under **Launcher settings
+→ Installation**. **Use a specific EXE** on the Launch page is for any other
+copy, and always starts with Easy Anti-Cheat off.
 
 ## How the hub side is put together
 

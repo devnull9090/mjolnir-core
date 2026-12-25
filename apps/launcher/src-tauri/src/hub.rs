@@ -482,12 +482,18 @@ fn mounts(state: &HubState) -> Result<Vec<Mount>, String> {
     mount_plan(state)
 }
 
+/// Whether the game shipped chunk `n` in `paks`. Steam names its containers
+/// `pakchunk<n>-Windows`, the Xbox app `pakchunk<n>-WinGDK`.
+pub(crate) fn has_game_chunk(paks: &Path, n: u32) -> bool {
+    ["Windows", "WinGDK"].iter().any(|platform| paks.join(format!("pakchunk{n}-{platform}.ucas")).is_file())
+}
+
 /// True when `paks` belongs to Halo: Campaign Evolved CU5 or newer, which
 /// shipped the Firefight chunk (`pakchunk600`) and redesigned `WBP_MainMenu`
 /// (adding Firefight, Theater, Profile, and the shader-preloading progress
 /// bar while removing `RemixButton`).
 pub(crate) fn is_cu5_or_newer(paks: &Path) -> bool {
-    paks.join("pakchunk600-Windows.ucas").is_file()
+    has_game_chunk(paks, 600)
 }
 
 /// CU4's `pakchunk985-MJOLNIRMENU` (from `mjolnir-ce-runtime <= 1.32.x`)

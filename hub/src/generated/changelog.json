@@ -41,6 +41,38 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.32.1",
+      "tag": "launcher-v0.32.1",
+      "title": "Maps install again on the Xbox app's copy",
+      "date": "2026-12-25",
+      "summary": "Installing and updating maps works again on the Xbox app (Game Pass) version of the game, and choosing between Steam and the Xbox app is simpler.",
+      "body": "### Fixed\n\n- **Maps would not install on the Xbox app's copy.** Installing or updating a map or the map runtime stopped with \"Registering maps: … MissionDescription: Text is not a kind this encoder models\". If you saw that, update the launcher and install again.\n- The launcher now also asks Windows where the Xbox app's copy is, instead of only looking in the usual folders.\n- The first start of the Xbox app's copy could close by itself after its sign-in window. The launcher now starts the game again when that happens.\n- If Windows refuses to start the Xbox app's copy, the launcher says why.\n\n### Changed\n\n- **Launcher settings → Launch now asks which copy you play: Steam or Game Pass.** It shows where each one was found and saves your choice at once. You can still pick a specific EXE.\n- The launcher works out how to start the game. With mods installed, it starts without Easy Anti-Cheat, as mods need. With no mods installed, it starts through Steam or the Xbox app with Easy Anti-Cheat on.\n- Mods are installed into the copy you choose. If you switch, install your script mods again for the other copy.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Maps would not install on the Xbox app's copy. Installing or updating a map or the map runtime stopped with \"Registering maps: … MissionDescription: Text is not a kind this encoder models\". If you saw that, update the launcher and install again.",
+            "The launcher now also asks Windows where the Xbox app's copy is, instead of only looking in the usual folders.",
+            "The first start of the Xbox app's copy could close by itself after its sign-in window. The launcher now starts the game again when that happens.",
+            "If Windows refuses to start the Xbox app's copy, the launcher says why."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Launcher settings → Launch now asks which copy you play: Steam or Game Pass. It shows where each one was found and saves your choice at once. You can still pick a specific EXE.",
+            "The launcher works out how to start the game. With mods installed, it starts without Easy Anti-Cheat, as mods need. With no mods installed, it starts through Steam or the Xbox app with Easy Anti-Cheat on.",
+            "Mods are installed into the copy you choose. If you switch, install your script mods again for the other copy."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.32.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.32.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.32.1"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.32.0",
       "tag": "launcher-v0.32.0",
       "title": "A bio and social links on your profile",

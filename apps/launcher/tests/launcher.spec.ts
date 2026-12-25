@@ -136,7 +136,7 @@ test("protected play actions require intent, list appears only on request", asyn
   await button(page, "Restore Mods").click();
   await expect(page.getByText(/Restored 2462 items/)).toBeVisible();
   await button(page, "Launch method").click();
-  await expect(page.getByText("Launch EXE directly", {exact:true})).toBeVisible();
+  await expect(page.getByRole("radio", {name:/Steam/})).toBeVisible();
 });
 
 test("search by shortcut or topic with keyboard navigation", async ({page}) => {
@@ -629,7 +629,7 @@ test("a sign-in that cannot edit a profile offers a new one and keeps the draft"
 test("launcher preferences, setup and diagnostics are reachable", async ({page}) => {
   await open(page);
   await nav(page, "Launcher settings").click();
-  await expect(page.getByRole("radio", {name:/Launch EXE directly/})).toBeChecked();
+  await expect(page.getByRole("radio", {name:/Steam/})).toBeChecked();
   const shaders = page.getByRole("switch", {name:"Keep shaders between launches"});
   await expect(shaders).toBeChecked();
   await shaders.click();
@@ -642,5 +642,37 @@ test("launcher preferences, setup and diagnostics are reachable", async ({page})
   await button(page, "About").click();
   await page.getByText("Font and icon licenses").click();
   await expect(page.getByText("Lucide", {exact:true})).toBeVisible();
-  expect(await calls(page, "save_settings")).toHaveLength(0);
+  expect(await calls(page, "set_launch_method")).toHaveLength(0);
+});
+
+test("choosing a store or an EXE saves at once and says how the game starts", async ({page}) => {
+  await open(page);
+  await nav(page, "Launcher settings").click();
+  const steam = page.getByRole("radio", {name:/Steam/});
+  const gamepass = page.getByRole("radio", {name:/Game Pass/});
+  await expect(steam).toBeChecked();
+  await expect(page.getByText(/starts this copy with Easy Anti-Cheat off/)).toBeVisible();
+  await snapshot(page, "Launch method");
+  await gamepass.click();
+  await expect(gamepass).toBeChecked();
+  expect((await calls(page, "set_launch_method"))[0].args).toEqual({ method: "gamepass", exe: null });
+  await page.getByText("Use a specific EXE").click();
+  await button(page, "Browse…").click();
+  await expect(page.getByText("D:\\Builds\\HaloCampaignEvolved.exe")).toBeVisible();
+  await expect(gamepass).not.toBeChecked();
+  expect((await calls(page, "set_launch_method"))[1].args).toEqual({ method: "exe", exe: "D:\\Builds\\HaloCampaignEvolved.exe" });
+  await steam.click();
+  await expect(steam).toBeChecked();
+});
+
+test("a store without the game cannot be chosen, and no game leads to the folder", async ({page}) => {
+  await open(page, "xboxOnly");
+  await nav(page, "Launcher settings").click();
+  await expect(page.getByRole("radio", {name:/Steam/})).toBeDisabled();
+  await expect(page.getByRole("radio", {name:/Game Pass/})).toBeChecked();
+  await open(page, "noGame");
+  await nav(page, "Launcher settings").click();
+  await expect(page.getByText("Halo: Campaign Evolved was not found on this PC.")).toBeVisible();
+  await button(page, "Choose game folder").click();
+  await expect(page.getByText("Install folder", {exact:true})).toBeVisible();
 });

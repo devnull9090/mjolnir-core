@@ -377,7 +377,7 @@ function Body({
           </div>
           <AffectedFiles status={phase.status} />
           <p className="text-xs text-text-secondary">
-            For MJOLNIR lobbies on Steam, cancel and choose Launch EXE directly in Launcher settings.
+            To play with mods, cancel and launch again. The launcher then starts the game with Easy Anti-Cheat off.
           </p>
           {phase.error && <ErrorNote>{phase.error}</ErrorNote>}
           <div className="flex flex-wrap gap-2 pt-1">
