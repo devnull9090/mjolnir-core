@@ -80,6 +80,12 @@ seat("idle-third", 0, "solo", 400, 0, "win");
 seat("idle-third", 1, "bee", 0, 400, "loss");
 seat("idle-third", 2, "cee", 0, 0, "loss");
 
+// Does not count: they only died, as three friends against Pelican Warfare's AI do.
+match("only-died");
+seat("only-died", 0, "ace", 0, 4, "win");
+seat("only-died", 1, "bee", 0, 3, "win");
+seat("only-died", 2, "cee", 0, 2, "win");
+
 // Counts, but a banned account never shows.
 match("with-banned");
 seat("with-banned", 0, "banned", 900, 0, "win");
@@ -124,6 +130,7 @@ test("K/D needs enough kills and matches to place", async () => {
   seat("third-kd", 0, "ace", 0, 1, null);
   seat("third-kd", 1, "cee", 0, 1, null);
   seat("third-kd", 2, "bee", 0, 1, null);
+  seat("third-kd", 3, null, 3, 0, null);
   const b = await leaderboard(db, "kd", "all");
   assert.deepEqual(ids(b), ["cee", "ace"]);
   assert.deepEqual(values(b), { cee: 45 / 9, ace: 32 / 51 });

@@ -200,8 +200,9 @@ rules decide what counts, all about trust:
   board would be a way to wear someone else's record.
 - Only a match three linked accounts took part in counts, and only for the
   accounts that did (each has a score, a kill or a death: holding a seat is not
-  enough). A report is its host's word, and a host alone, or with one friend,
-  could otherwise fill a board.
+  enough). Somebody in it must have scored or killed, so three friends who only
+  died to Pelican Warfare's AI beat nobody. A report is its host's word, and a
+  host alone, or with one friend, could otherwise fill a board.
 - A kill on a bot counts for nothing, and a match with one in it, whoever made
   it, is left out of wins and win rate, because bots can decide who won. Three
   linked accounts took part in 12 finished Slayer and Team Slayer matches with

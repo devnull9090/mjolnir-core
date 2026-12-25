@@ -82,10 +82,13 @@ export interface Leaderboard {
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
 /**
- * The matches a board counts, as a CTE. Kills on bots come off a kill count
- * one by one, but not off a result: a match with any, whoever made them, is
- * no win and no loss. A report does not say how much the bots in it helped,
- * and three friends who beat a team of them should not climb for it.
+ * The matches a board counts, as a CTE. Somebody must have scored or killed:
+ * three friends who only died to Pelican Warfare's AI beat nobody.
+ *
+ * Kills on bots come off a kill count one by one, but not off a result: a
+ * match with any, whoever made them, is no win and no loss. A report does not
+ * say how much the bots in it helped, and three friends who beat a team of
+ * them should not climb for it.
  */
 function counted(board: Board, period: Period) {
   const noBots =
@@ -98,6 +101,7 @@ function counted(board: Board, period: Period) {
     WHERE (SELECT COUNT(*) FROM match_players q
            WHERE q.match_id = m.id AND q.user_id IS NOT NULL
              AND ${tookPart("q")}) >= ${MIN_LINKED_SEATS}
+      AND EXISTS (SELECT 1 FROM match_players q WHERE q.match_id = m.id AND (q.score <> 0 OR q.kills > 0))
       ${noBots}
       ${SINCE[period]}
   )`;
