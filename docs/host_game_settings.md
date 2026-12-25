@@ -284,18 +284,19 @@ six needles take the shield to zero with health untouched, the seventh kills.
 ### Films and settings
 
 A film runs the match's inputs again with the tags and variant loaded at
-playback. Its header has room for the variant, but ours is staged past it and
-is not saved there. Measured on one film of that match:
+playback. Measured on one film of that match, before films carried their
+settings:
 
 | Played back with | Result |
 |---|---|
 | the pack and the match's settings | the last exchange, 6 minutes in, lands all eight hits and the kill within a tick or two of the match's spacing |
 | the match's settings without the pack | the second needle of the first exchange kills, not the seventh, and the film drifts from there |
-| the pack alone, as Theater does today | both players hold the map's plasma pistol, not the needle rifle the host chose |
+| the pack alone | both players hold the map's plasma pistol, not the needle rifle the host chose |
 
-So a film of a match with changed host settings plays wrong today, whatever
-the tuning, and one recorded under other tuning than is installed can drift.
-Theater needs the settings line and the runtime version stored with each film.
+So a film needs both. Theater now saves the settings line and the runtime
+pack's version with each film and plays it back with those settings
+([theater_replays.md](theater_replays.md)). The tuning is not saved: a film
+recorded under other tuning than is installed can still drift.
 
 ### The round clock
 

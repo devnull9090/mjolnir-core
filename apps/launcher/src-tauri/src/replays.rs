@@ -428,7 +428,7 @@ pub fn install_replay_bytes(
     // bookmarks just because both players used the same filename.
     let url = replay_url(&hub::hub_api(), &meta.id);
     let taken = |name: &str| {
-        ["", ".bookmarks.json", ".uploaded.json"]
+        ["", ".bookmarks.json", ".uploaded.json", ".match.json"]
             .iter()
             .any(|ext| fs::symlink_metadata(films_dir.join(format!("{name}{ext}"))).is_ok())
     };

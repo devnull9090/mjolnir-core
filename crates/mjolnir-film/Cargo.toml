@@ -14,3 +14,5 @@ native = []
 
 [dependencies]
 ue-iostore = { path = "../ue-iostore" }
+serde = { workspace = true }
+serde_json = { workspace = true }

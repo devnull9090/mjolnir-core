@@ -409,6 +409,17 @@ static void discard_staged_film(void) {
     }
 }
 static char g_last_film_name[128] = "";
+/* The match being recorded, as MJOLNIRLevelLoader noted it at the start, and
+   when. The film appears only after the match, under a name of its own. */
+static char g_match_line[2100] = "";
+static uint64_t g_match_started = 0u;
+/* The same for the match just finished, until its film is on disk: the next
+   one may start before that. */
+static char g_due_line[sizeof(g_match_line)] = "";
+static uint64_t g_due_started = 0u;
+static uint64_t g_due_ended = 0u;
+static uint64_t g_due_until = 0u;
+static volatile LONG g_stamping = 0;
 static uint64_t g_last_raw_bytes = 0;
 static uint64_t g_last_compressed_bytes = 0;
 static char g_last_upload_state[256] = "idle";
@@ -698,6 +709,28 @@ static void __fastcall theater_launch_map_hook(void *payload, const char *scenar
     }
 }
 
+/* The loader clears its note on the way back to the menu, so take it as the
+   recording starts. A match without one (campaign, Forge) gets no stamp. */
+static void note_match(void) {
+    char path[MAX_PATH], line[sizeof(g_match_line)];
+    size_t got = 0u;
+    find_dir();
+    int n = snprintf(path, sizeof(path), "%s..\\..\\MJOLNIRLevelLoader\\match_stamp.txt", g_dir);
+    FILE *f = n > 0 && n < MAX_PATH ? fopen(path, "rb") : NULL;
+    if (f) {
+        got = fread(line, 1u, sizeof(line) - 1u, f);
+        fclose(f);
+    }
+    line[got] = '\0';
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    ensure_lock();
+    EnterCriticalSection(&g_lock);
+    memcpy(g_match_line, line, got + 1u);
+    g_match_started = ((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime;
+    LeaveCriticalSection(&g_lock);
+}
+
 static void __fastcall theater_sim_init_new_map_hook(void) {
     uint8_t *tls = tls_block_mut();
     uint8_t gm = 0, fm = 0, rec = 0;
@@ -713,6 +746,7 @@ static void __fastcall theater_sim_init_new_map_hook(void) {
             rec = opts[g_sim->game_options_record_film_off];
             InterlockedExchange(&g_live_film_mode, (LONG)fm);
             InterlockedExchange(&g_match_recording_active, rec != 0u ? 1 : 0);
+            if (rec != 0u && fm == 0u) note_match();
         }
     }
     if (g_orig_sim_init) {
@@ -737,6 +771,15 @@ static void __fastcall theater_sim_dispose_old_map_hook(void) {
     LeaveCriticalSection(&g_lock);
     if (InterlockedExchange(&g_match_recording_active, 0) != 0) {
         InterlockedIncrement(&g_finalized_matches);
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        EnterCriticalSection(&g_lock);
+        memcpy(g_due_line, g_match_line, sizeof(g_due_line));
+        g_due_started = g_match_started;
+        g_due_ended = ((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime;
+        g_due_until = GetTickCount64() + 60000u;
+        g_match_line[0] = '\0';
+        LeaveCriticalSection(&g_lock);
     }
 }
 
@@ -1388,20 +1431,20 @@ static void collect_profile_films(const char *root, const char *suffix, ListedFi
     }
 }
 
-static void list_films_to_json(void) {
-    ListedFilmItem *items = (ListedFilmItem *)calloc(MJOLNIR_THEATER_MAX_LISTED_FILMS, sizeof(ListedFilmItem));
-    if (!items) return;
+static const char *k_film_roots[] = {
+    "Meteorite", "Packages\\Microsoft.198377053870B_8wekyb3d8bbwe\\LocalCache\\Local\\Meteorite"
+};
+
+/* Every film the browser can show, newest first. */
+static uint32_t collect_films(ListedFilmItem *items) {
     uint32_t count = 0u;
     const char *local_app = getenv("LOCALAPPDATA");
     if (local_app) {
         char suffix[64];
         get_saved_dir_suffix(suffix, sizeof(suffix));
-        static const char *roots[] = {
-            "Meteorite", "Packages\\Microsoft.198377053870B_8wekyb3d8bbwe\\LocalCache\\Local\\Meteorite"
-        };
-        for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+        for (size_t i = 0; i < sizeof(k_film_roots) / sizeof(k_film_roots[0]); i++) {
             char root[MAX_PATH];
-            int n = snprintf(root, sizeof(root), "%s\\%s", local_app, roots[i]);
+            int n = snprintf(root, sizeof(root), "%s\\%s", local_app, k_film_roots[i]);
             if (n <= 0 || n >= MAX_PATH) continue;
             if (suffix[0]) collect_profile_films(root, suffix, items, &count);
             collect_profile_films(root, "", items, &count);
@@ -1420,6 +1463,80 @@ static void list_films_to_json(void) {
     if (count > 1u) {
         qsort(items, count, sizeof(ListedFilmItem), compare_film_items_desc);
     }
+    return count;
+}
+
+/* The folders this game itself saves films in, not another copy's. */
+static uint32_t collect_own_films(ListedFilmItem *items) {
+    uint32_t count = 0u;
+    char suffix[64], root[MAX_PATH];
+    const char *local_app = getenv("LOCALAPPDATA");
+    get_saved_dir_suffix(suffix, sizeof(suffix));
+    for (size_t i = 0; local_app && i < sizeof(k_film_roots) / sizeof(k_film_roots[0]); i++) {
+        int n = snprintf(root, sizeof(root), "%s\\%s", local_app, k_film_roots[i]);
+        if (n > 0 && n < MAX_PATH) collect_profile_films(root, suffix, items, &count);
+    }
+    if (count > 1u) qsort(items, count, sizeof(ListedFilmItem), compare_film_items_desc);
+    return count;
+}
+
+/* After a match: once its film is on disk, save the match's settings beside
+   it. The film is the first one on its map written between the match's start
+   and shortly after its end, so a match that saved none leaves the next
+   match's film alone. CU5 writes a raw film to autosave first, packs it and
+   deletes it, so a raw one counts only once it has stayed. Looks once a
+   second. Not reentrant: Theater, the lobby and the launcher's helper all
+   poll. */
+static void find_and_stamp(void) {
+    static uint64_t next_look = 0u;
+    const uint64_t second = 10000000u; /* in FILETIME units */
+    char line[sizeof(g_due_line)], map[33];
+    EnterCriticalSection(&g_lock);
+    uint64_t until = g_due_until, started = g_due_started, ended = g_due_ended;
+    memcpy(line, g_due_line, sizeof(line));
+    LeaveCriticalSection(&g_lock);
+    if (!until || GetTickCount64() < next_look) return;
+    next_look = GetTickCount64() + 1000u;
+    size_t len = strcspn(line, "\t");
+    int done = !line[len] || len == 0u || len >= sizeof(map) || GetTickCount64() > until;
+    if (!done) {
+        memcpy(map, line, len);
+        map[len] = '\0';
+        ListedFilmItem *items = (ListedFilmItem *)calloc(MJOLNIR_THEATER_MAX_LISTED_FILMS, sizeof(ListedFilmItem));
+        if (!items) return;
+        uint32_t count = collect_own_films(items);
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        uint64_t now = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+        for (uint32_t i = count; i > 0u && !done; i--) {
+            ListedFilmItem *it = &items[i - 1u];
+            if (it->mtime < started || it->mtime > ended + 15u * second) continue;
+            if (!mjolnir_theater_is_archive(it->film_name) && now < ended + 20u * second) continue;
+            describe_film(it);
+            if (it->replay_url[0] || !it->hdr.valid || _stricmp(it->hdr.map_code, map) != 0) continue;
+            done = mjolnir_film_write_stamp(it->path, line);
+        }
+        free(items);
+    }
+    if (!done) return;
+    EnterCriticalSection(&g_lock);
+    if (g_due_until == until) g_due_until = 0u; /* unless another match finished meanwhile */
+    LeaveCriticalSection(&g_lock);
+}
+
+static void stamp_finished_film(void) {
+    ensure_lock();
+    if (InterlockedCompareExchange(&g_stamping, 1, 0) != 0) return;
+    find_and_stamp();
+    InterlockedExchange(&g_stamping, 0);
+}
+
+static void list_films_to_json(void) {
+    ListedFilmItem *items = (ListedFilmItem *)calloc(MJOLNIR_THEATER_MAX_LISTED_FILMS, sizeof(ListedFilmItem));
+    if (!items) return;
+    uint32_t count = collect_films(items);
+    char runtime[40];
+    mjolnir_film_runtime(NULL, runtime, sizeof(runtime));
 
     /* Even a full page of long escaped paths and player names must fit. */
     size_t cap = 128u + (size_t)count * 3072u;
@@ -1429,7 +1546,7 @@ static void list_films_to_json(void) {
         return;
     }
     size_t pos = 0u;
-    int head = snprintf(buf, cap, "{\"count\":%u,\"films\":[", count);
+    int head = snprintf(buf, cap, "{\"count\":%u,\"runtime\":\"%s\",\"films\":[", count, runtime);
     if (head > 0 && (size_t)head < cap) {
         pos = (size_t)head;
         for (uint32_t i = 0u; i < count; i++) {
@@ -1444,19 +1561,20 @@ static void list_films_to_json(void) {
             mjolnir_theater_json_escape(it->hdr.players, e_pl, sizeof(e_pl));
             mjolnir_theater_json_escape(it->replay_id, e_rid, sizeof(e_rid));
             mjolnir_theater_json_escape(it->replay_url, e_rurl, sizeof(e_rurl));
+            mjolnir_film_runtime(it->path, runtime, sizeof(runtime));
             int n = snprintf(buf + pos, cap - pos,
                 "%s{\"film_name\":\"%s\",\"path\":\"%s\",\"bytes\":%llu,"
                 "\"valid\":%s,\"map_code\":\"%s\",\"game_type\":\"%s\","
                 "\"tick_count\":%u,\"tick_rate\":%u,\"duration_ms\":%u,"
                 "\"engine_index\":%u,\"recorded\":\"%s\",\"players\":\"%s\","
-                "\"player_count\":%u,\"bookmarks\":%u,\"replay_id\":\"%s\",\"replay_url\":\"%s\"}",
+                "\"player_count\":%u,\"bookmarks\":%u,\"replay_id\":\"%s\",\"replay_url\":\"%s\",\"runtime\":\"%s\"}",
                 i > 0u ? "," : "",
                 e_name, e_path, (unsigned long long)it->bytes,
                 it->hdr.valid ? "true" : "false",
                 e_map, e_gt,
                 it->hdr.tick_count, (unsigned)it->hdr.tick_rate, it->hdr.duration_ms,
                 it->hdr.engine_index, e_rec, e_pl,
-                (unsigned)it->hdr.player_count, it->bookmark_count, e_rid, e_rurl);
+                (unsigned)it->hdr.player_count, it->bookmark_count, e_rid, e_rurl, runtime);
             if (n < 0 || pos + (size_t)n >= cap - 8u) break;
             pos += (size_t)n;
         }
@@ -1480,6 +1598,7 @@ static void publish_live_status(void) {
     float speed = 1.0f;
     read_status_snapshot(&st, &speed);
     ensure_lock();
+    stamp_finished_film();
 
     LONG fin = InterlockedCompareExchange(&g_finalized_matches, 0, 0);
     LONG prev_fin = InterlockedCompareExchange(&g_published_finalized_matches, 0, 0);
@@ -1937,6 +2056,16 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
         free(raw_buf);
         set_upload_status(NULL, "error:unsupported_recording", NULL, NULL);
         goto finish;
+    }
+    {
+        uint8_t trailer[2200];
+        size_t extra = mjolnir_film_stamp_trailer(job->file_path, trailer, sizeof(trailer));
+        uint8_t *grown = extra ? (uint8_t *)realloc(raw_buf, (size_t)raw_bytes + extra) : NULL;
+        if (grown) {
+            memcpy(grown + raw_bytes, trailer, extra);
+            raw_buf = grown;
+            raw_bytes += extra;
+        }
     }
 
     uint8_t *buf = raw_buf;
