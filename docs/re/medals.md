@@ -78,7 +78,7 @@ the incident across the 172 recorded public matches.
 
 | Class | Incident (what Lua sees) | Medal (tag name) | Raised by | Hides | Seen in 172 matches |
 |---|---|---|---|---|---|
-| objectives | `vip_kill` | `medal_vip_player_kill_vip` (not in the medal table) | engine code | `kill` | - |
+| objectives | `vip_kill` | `medal_vip_player_kill_vip` (not in the medal table; `DT_Medals` has its art as `vip_player_kill_vip`) | engine code | `kill` | - |
 | circumstance | `close_call` | `berserker` | engine code | `kill` | 38 |
 | circumstance | `driver_assist_gunner` | `medal_driver_assist_gunner` | engine code | `assist` | 2 |
 | circumstance | `highjack` | `medal_vehicle_hijack` | engine code |  | 10 |
@@ -188,7 +188,9 @@ the incident across the 172 recorded public matches.
   kill feed and the match log and a bot's incidents name it by its actor
   ([multiplayer_hud.md](../multiplayer_hud.md)). Multi-kills, sprees, weapon
   sprees, objective medals and `first_blood` are feed lines; the "how" and
-  "what was going on" medals are the earner's callout only.
+  "what was going on" medals are the earner's only. From 0.40.0 the earner
+  sees all of theirs in the game's own row
+  ([Your medals](../multiplayer_hud.md#your-medals)).
 - **Hub** (`hub/src/lib/api/player-record.ts`, `MEDAL_TYPES`): counts the
   medals for the player's medal case, with a headshot that came with a
   sniper headshot (and a melee kill that came with a beat down) counted

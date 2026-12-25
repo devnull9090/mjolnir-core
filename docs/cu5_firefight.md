@@ -133,7 +133,7 @@ The HUD lookup comes from the cooked name maps and serialized DataTable rows of 
 | Test | Pass condition |
 |---|---|
 | One human kills a regular AI, a registered bot and another human | Three distinct victims. Only the eligible PvP events affect PvP totals. Inspect which AI fields survive at capture. |
-| Four enemies die to one explosion, then a late medal arrives | Four victim lives, one appropriate highest-tier callout per viewer, no duplicate scoring. Queue overflow is observable. |
+| Four enemies die to one explosion, then a late medal arrives | Four victim lives, one feed line per viewer with the highest tier, each medal once in the earner's row, no duplicate scoring. Queue overflow is observable. |
 | One attacker breaks shields and another kills the player | Recap distinguishes final blow and top damage. Equal-total case is tested separately. Toggle scoring and compare callbacks to visible UI. |
 | Flood carrier dies, swarm appears, a body reanimates | Swarm cannot hold the wave open. A revived non-swarm actor can change progress and count as a new life. |
 | Repeat on a second map with a transport | Incompatible squads stay on the ground. Crew and surviving allies cannot stall progress. A destroyed or stranded transport has a defined outcome. |

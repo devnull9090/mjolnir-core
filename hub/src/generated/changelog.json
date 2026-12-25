@@ -70,6 +70,49 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.85.0",
+      "tag": "mods-v0.85.0",
+      "title": "Your medals and \"killed by\", as Firefight shows them",
+      "date": "2026-12-25",
+      "summary": "Matches show your medals and who killed you on the game's own HUD, as in Firefight, with the map's name under the motion tracker. The host needs this update too.",
+      "body": "### Added\n\n- **Killed by.** When someone kills you, Firefight's own panel shows who it was, the weapon, and how much of your health and shield they took. If somebody else hurt you more, it names them too. It closes when you are back in the game.\n- **The map's name**, under the motion tracker.\n- **The winner's picture**, left of their name in the final standings of a game without teams. It is their Discord picture, so bots and players without one have none.\n\n### Changed\n\n- **Your medals come up in the game's own medal row**, with its art, names and sounds. The big text in the middle of the screen is gone. It stays in split screen, and for two Infection medals the game has no picture for.\n- Some medals have another name there: the game's \"First Strike\" is our First Blood. The kill feed, the scoreboard and the website keep our names.\n\n### Fixed\n\n- If you joined a match and earned a medal such as EMP Assist or Lifesaver on a bot, it came up twice and counted twice. It now comes once.\n\n### Known issues\n\n- With an older version on the host, nobody in the match sees who killed them.\n- On a PC that joined, a bot can show as \"Spartan\" for a moment before its name appears. A second bot, under \"MOST DAMAGE\", stays \"Spartan\".\n\n### Mod versions\n\nHUD 0.40.0, Lobby 0.55.0",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Killed by. When someone kills you, Firefight's own panel shows who it was, the weapon, and how much of your health and shield they took. If somebody else hurt you more, it names them too. It closes when you are back in the game.",
+            "The map's name, under the motion tracker.",
+            "The winner's picture, left of their name in the final standings of a game without teams. It is their Discord picture, so bots and players without one have none."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Your medals come up in the game's own medal row, with its art, names and sounds. The big text in the middle of the screen is gone. It stays in split screen, and for two Infection medals the game has no picture for.",
+            "Some medals have another name there: the game's \"First Strike\" is our First Blood. The kill feed, the scoreboard and the website keep our names."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "If you joined a match and earned a medal such as EMP Assist or Lifesaver on a bot, it came up twice and counted twice. It now comes once."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "With an older version on the host, nobody in the match sees who killed them.",
+            "On a PC that joined, a bot can show as \"Spartan\" for a moment before its name appears. A second bot, under \"MOST DAMAGE\", stays \"Spartan\"."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.85.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.85.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.85.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.84.0",
       "tag": "mods-v0.84.0",
       "title": "Jump as high as in Halo 3",

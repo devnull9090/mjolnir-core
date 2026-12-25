@@ -327,6 +327,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-levitate.ps1
 
+      - name: Test the death report (a player's death reaches the game's "Killed by" panel in a match)
+        shell: pwsh
+        run: .\native\lobby\test-death-report.ps1
+
       - name: Test look pictures (made from an export, sent to a hub of our own)
         shell: pwsh
         run: .\native\lobby\test-looks.ps1
