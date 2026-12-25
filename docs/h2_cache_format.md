@@ -130,7 +130,8 @@ header (palette index, name index, flags 0x04, position 0x08, yaw/pitch/roll
 the object exists only once a script creates it (halo2.dll 0x903470). 66
 placements on six maps carry it (Elongation 24, Backwash 12, Colossus 12,
 Relic 8, Zanzibar 8, Turf 2) and the scripts create 28 of them; the stage
-leaves them all out and notes each as created only by a script. Device groups
+leaves them all out and notes each in a block it reads (all but Zanzibar's
+one in the weapons) as created only by a script. Device groups
 0xA0 (0x28: name,
 initial value f32 0x20, flags u32 0x24, bit 0 can change only once:
 Zanzibar's `gate` and Relic's `shrouds`; Gemini's `lift_power` starts at 1).
@@ -268,9 +269,10 @@ alpha x pixel constant 0's alpha.
 casts light from below, bit 5 use clear colour), render model scale 0x14,
 indoor ambient 0x24, outdoor ambient 0x34, atmospheric fog 0x48 (0x18:
 colour, maximum density 0x0C, start 0x10, opaque 0x14; it leaves the sky
-clear), sky fog 0x58 (0x10: colour, density 0x0C; the one fog over the sky,
-halo2.dll 0x762230 and the pixel shader at 0xb62af0; Backwash 1 and
-Tombstone 0.15, absent on the other maps), lights 0x78 (0x34:
+clear), sky fog 0x58 (0x10: colour, density 0x0C; the one fog over the sky on these
+maps, halo2.dll 0x762230 and the pixel shader at 0xb62af0; Backwash 1 and
+Tombstone 0.15, absent on the other maps; the engine adds the lights' own fog
+blocks, light 0x1C and 0x24, which are empty on all 25), lights 0x78 (0x34:
 yaw 0x0C, pitch 0x10, radians, towards the sun as `(cos p cos y, cos p sin
 y, sin p)`; radiosity block 0x2C (0x28: flags (bit 0 affects exteriors, bit
 1 interiors, bit 2 direct light in the lightmaps, bit 3 indirect), colour

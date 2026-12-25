@@ -48,7 +48,8 @@ local low = { -4700, -2926.1, 2200 }
 eq(named(window, low), 35)
 eq(named(plain, low), 30, "whole sheets go by their middles")
 
--- The other point a break names is the middle of what broke.
+-- A point at the middle of a shard's box names that shard, though a
+-- neighbour may cover it.
 for _, sheets in ipairs({ window, bent }) do
     for _, s in ipairs(sheets) do
         local p = {}
@@ -63,10 +64,10 @@ eq(named(window, { low[1], low[2] + 40, low[3] }), nil, "40 cm in front")
 
 -- A shard that is gone stays the one meant: its neighbour must not go for it.
 local _, key = named(window, low)
-eq(key, "glass/35")
+eq(key, "35/0/35")
 local broken = { [key] = true }
 eq(named(window, low, broken), 35, "a second event for a broken shard")
--- One blast where three shards meet names one point three times.
+-- One blast at the corner three shards share names one point three times.
 local corner, got = { -4600, -2926.1, 2130 }, {}
 broken = {}
 for i = 1, 3 do
@@ -85,6 +86,17 @@ local sheet = Glass.pick(both, { 50, 0, 50 }, {})
 local pieces = Glass.pieces(both, sheet)
 eq(#pieces, 2)
 eq(pieces[1].item.id .. pieces[2].item.id .. #pieces[2].slots, "opaqueclear2")
+-- They are one sheet: a second break at the point goes to the next shard, not
+-- to the first one's slots on the other mesh.
+local twins = { { id = "opaque", breakables = { window[1], window[2], window[3] } },
+    { id = "clear", breakables = { window[1], window[2], window[3] } } }
+broken, got = {}, {}
+for i = 1, 3 do
+    local s, k = Glass.pick(twins, corner, broken, i > 1)
+    got[i], broken[k] = s.sheet, true
+end
+table.sort(got)
+eq(table.concat(got, " "), "30 33 35", "each shard once, though both meshes list it")
 
 -- Chips: three by three on a whole sheet (Turf's narrowest, 124 cm by 323),
 -- fewer on a small shard, always on the glass's own plane.

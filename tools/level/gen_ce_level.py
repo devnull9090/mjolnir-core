@@ -145,8 +145,8 @@ def spread(seconds, k):
 #   Warthog (Containment, Headlong, Terminal, Zanzibar) has the same trouble:
 #   warthog_gauss names no Blueprint either. The real fix points their tag
 #   wrappers at the chaingun turret's Blueprint (crates/ue-asset tagwrap).
-# - Halo 2's multiplayer Scorpion has a cannon of its own and its multiplayer
-#   Wraith no gunner's turret. This game's Scorpion and Wraith models have no
+# - Halo 2's multiplayer Scorpion has a cannon of its own, and its multiplayer
+#   Wraith a mortar of its own and no side guns. This game's Scorpion and Wraith models have no
 #   such variant (the default, the destroyed ones and a Scorpion for
 #   cinematics), so nothing stands in for either.
 # The mapping code below stays so the variants can come back:
@@ -181,8 +181,8 @@ def tilt(rot):
     """The override that gives a placement its whole staged rotation (yaw,
     pitch and roll, the radians and order the scenario's own field takes); {}
     when it has no pitch or roll. `yaw` alone stands every object upright.
-    Halo 2 tilts all 65 of its floating pickups (Containment's battle rifles
-    float muzzle up, pitch -42 and roll -86 degrees) and some vehicles
+    Halo 2 tilts all 65 of its floating pickups (one of Containment's battle
+    rifles floats muzzle up, pitch -42 and roll -86 degrees) and some vehicles
     (Relic's Warthog 28 degrees from upright on its dune). The bake writes
     `set` after the rotation it makes from `yaw`, and the match builds the
     object's forward and up from this field."""
@@ -3114,6 +3114,9 @@ def sky_and_weather(placement, staging, to_ue=None):
     # the fog's colour.
     opaque = source in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
     if source == "halo2_mcc":
+        if sky and "rot" not in sky:
+            print("WARNING: this staging has neither the sky's rotation nor its own fog; "
+                  "run `mjolnir cache stage` again")
         own = (sky or {}).get("sky_fog") or {}
         if own.get("color") and own.get("density", 0) > 0:
             whole = own["density"] >= 0.99

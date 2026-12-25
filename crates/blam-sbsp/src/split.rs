@@ -149,6 +149,10 @@ pub fn fan_split_into(c: &mut Collision, max: usize, piece: usize) -> (usize, us
         }
         split_count += 1;
         let template: Surface = c.surfaces[s];
+        // Numbered glass is cut into triangles whatever the rest is: its
+        // front and its back are one pane a piece (`pack16::align_breakable`),
+        // and fans of quads run the other way round do not match.
+        let piece = if template.flags & 0x08 != 0 && template.breakable != -1 { 3 } else { piece };
         let v = &lp.verts;
         let e = &lp.edges;
 

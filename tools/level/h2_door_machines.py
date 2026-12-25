@@ -218,8 +218,8 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     # Where each part moves from. A door staged with `"anchor": "rest"`
     # (Halo 2's and Halo 3's, whose animations are added to the rest pose:
     # Bunkerworld's tunnel doors are modelled open and close at position 0,
-    # Gemini's gravity column starts a quarter turn from its rest pose) moves
-    # from the rest pose its mesh is drawn in; any other from frame 0.
+    # Terminal's garage gate starts 0.3 degrees from its rest pose) moves from
+    # the rest pose its mesh is drawn in; any other from frame 0.
     rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
     parts = moving_parts(door, frames, rests)
     for k, (n, bsp) in enumerate(parts):
@@ -367,7 +367,11 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
             # The scenario's own starting value and flags, as staged (`device_groups`,
             # Halo 3's `h3_device_groups`): Zanzibar's gate and Bunkerworld's base
             # groups change only once, flag bit 0, so they stay open.
-            own = (owner.get("h3_device_groups") or owner.get("device_groups") or {}).get(key) or {}
+            own = (owner.get("h3_device_groups") or owner.get("device_groups") or {}).get(key)
+            if own is None and dev.get(f"{key}_group_name"):
+                sys.exit(f"{asset}: its {key} group {name!r} has no starting value; this staging is older than "
+                         "the reader, so run `mjolnir cache stage` again")
+            own = own or {}
             groups.append({"name": name, "initial_value": float(own.get("initial") or 0.0),
                            "flags": int(own.get("flags") or 0)})
 

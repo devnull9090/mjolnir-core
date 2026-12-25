@@ -12,10 +12,12 @@ local Glass = {}
 
 --- Centimetres around a sheet's box: a melee or a body touches off its plane.
 Glass.PAD = 30.0
---- A break names either the spot that was hit or the middle of what broke. A
---- point this near the middle of a shard's box is the second kind: five of
---- Headlong's shards bend round a neighbour that covers their middle. No two
---- shards of a map have middles within half a metre.
+--- A break names a point on the glass that broke: the spot that was hit, or
+--- the middle of the nearest polygon (HaloSimulation 0x25a030, read from its
+--- code, not yet from a log). In case it is ever the middle of the whole shard,
+--- a point this near one counts as that: five of Headlong's shards bend round
+--- a neighbour that covers their middle. No two shards of a map have middles
+--- within half a metre.
 Glass.MIDDLE = 1.0
 --- Chips are thrown every this many centimetres of a shard, or closer.
 Glass.CHIPS = 60.0
@@ -48,17 +50,19 @@ end
 
 --- The sheet that broke at `p` ({x, y, z}), and its key in `broken`: of those
 --- whose padded box holds the point, the nearest. `again`: this point has
---- already named a sheet in this pass. One blast that breaks several shards
---- names one point for each, so the next shard out is meant, not the same one.
+--- already named a sheet in this pass. Each shard of a blast names a point on
+--- its own glass, so two name the same one only on an edge they share, and the
+--- next shard out is meant, not the same one. The key is the sheet's own, not
+--- its mesh's: one with slots on both meshes of a level is listed on each.
 function Glass.pick(decor, p, broken, again)
     local best, bestKey, bestD
-    for index, item in ipairs(decor or {}) do
+    for _, item in ipairs(decor or {}) do
         for _, s in ipairs(type(item) == "table" and type(item.breakables) == "table" and item.breakables or {}) do
             local lo, hi = s.min, s.max
             local near = type(lo) == "table" and type(hi) == "table"
             for i = 1, 3 do near = near and p[i] >= lo[i] - Glass.PAD and p[i] <= hi[i] + Glass.PAD end
             if near then
-                local key = tostring(item.id or index) .. "/" .. tostring(s.sheet)
+                local key = tostring(s.sheet) .. "/" .. tostring(s.instance) .. "/" .. tostring(s.set)
                 local off = sub({ (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, (lo[3] + hi[3]) / 2 }, p)
                 local d = dot(off, off)
                 if type(s.panes) == "table" then

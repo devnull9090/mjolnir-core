@@ -18,8 +18,10 @@ its extras carry them too. tools/level/build_terrain_meshes.py lists those
 slots on the mesh's level entry (`breakables`), and the level loader hides a
 sheet's slots when the game breaks it (its break effect names the point).
 
-The glTF is rewritten in place; the vertices are shared, only index lists
-are added. A scene with no sheet in reach is left as it is.
+The glTF is rewritten in place. A sheet's slot gets the vertices it uses, its
+own copy: the mesh writer writes each slot's whole vertex list, so a shared
+one would be there once a shard (District: 490,144 vertices for 19,344). A
+scene with no sheet in reach is left as it is.
 """
 import json
 import os
@@ -31,8 +33,9 @@ WU_M = 3.048          # world unit, metres (the staged glTF is in metres, +Y up)
 WU_CM = 304.8         # world unit, Unreal centimetres
 PAD = 0.05            # world units around a sheet's box
 # World units off a numbered shard's own polygons. A shard's glass is drawn on
-# its collision (within 0.0001 on all six maps that have shards); the glass
-# Halo 2 never breaks is drawn beside it, on collision that stays solid.
+# its collision (within 0.0003 on all six maps that have shards); the glass
+# Halo 2 never breaks is drawn beside it, 0.0025 off at the nearest, on
+# collision that stays solid.
 ON_PANE = 0.001
 
 
@@ -59,15 +62,41 @@ def accessor(doc, bins, i):
     return arr.reshape(a["count"], n) if n > 1 else arr
 
 
-def add_indices(doc, bins, indices):
-    """Append a uint32 index list to buffer 0; returns its accessor."""
+def append(doc, bins, data, target):
+    """Add bytes to buffer 0, on a 4-byte step; returns their buffer view."""
     buf = bins[0]
     while len(buf) % 4:
         buf.append(0)
-    off = len(buf)
-    data = np.asarray(indices, dtype=np.uint32).tobytes()
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(buf), "byteLength": len(data), "target": target})
     buf.extend(data)
-    doc["bufferViews"].append({"buffer": 0, "byteOffset": off, "byteLength": len(data), "target": 34963})
+    return len(doc["bufferViews"]) - 1
+
+
+def own_vertices(doc, bins, attributes, indices):
+    """The vertices an index list uses, as attributes of their own, and the
+    list renumbered to them."""
+    used, renumbered = np.unique(indices, return_inverse=True)
+    out = {}
+    for name, i in attributes.items():
+        rows = accessor(doc, bins, i)[used]
+        a = {k: v for k, v in doc["accessors"][i].items() if k not in ("bufferView", "byteOffset", "min", "max")}
+        raw = np.frombuffer(rows.tobytes(), np.uint8).reshape(len(rows), -1)
+        size = raw.shape[1]
+        raw = np.pad(raw, ((0, 0), (0, -size % 4)))  # a stride is a multiple of 4
+        view = append(doc, bins, raw.tobytes(), 34962)
+        if raw.shape[1] != size:
+            doc["bufferViews"][view]["byteStride"] = raw.shape[1]
+        a.update(bufferView=view, count=len(used))
+        if name == "POSITION":
+            a.update(min=rows.min(0).tolist(), max=rows.max(0).tolist())
+        doc["accessors"].append(a)
+        out[name] = len(doc["accessors"]) - 1
+    return out, renumbered
+
+
+def add_indices(doc, bins, indices):
+    """Append a uint32 index list to buffer 0; returns its accessor."""
+    append(doc, bins, np.asarray(indices, dtype=np.uint32).tobytes(), 34963)
     doc["accessors"].append({"bufferView": len(doc["bufferViews"]) - 1, "componentType": 5125,
                              "count": len(indices), "type": "SCALAR"})
     return len(doc["accessors"]) - 1
@@ -173,12 +202,12 @@ def main():
                                      "min": to_cm([sheets[k]["min"][0], sheets[k]["max"][1], sheets[k]["min"][2]]),
                                      "max": to_cm([sheets[k]["max"][0], sheets[k]["min"][1], sheets[k]["max"][2]])}
                 if numbered[k]:
-                    halo["breakable"]["panes"] = [[[round(v) for v in to_cm(p)] for p in pane]
-                                                  for pane in sheets[k]["panes"]]
+                    halo["breakable"]["panes"] = [[to_cm(p) for p in pane] for pane in sheets[k]["panes"]]
                 doc["materials"].append(mat)
                 part = dict(prim)
                 part["material"] = len(doc["materials"]) - 1
-                part["indices"] = add_indices(doc, bins, idx[which == k].reshape(-1))
+                part["attributes"], own = own_vertices(doc, bins, prim["attributes"], idx[which == k].reshape(-1))
+                part["indices"] = add_indices(doc, bins, own)
                 out.append(part)
                 moved[k] = moved.get(k, 0) + int((which == k).sum())
         mesh["primitives"] = out

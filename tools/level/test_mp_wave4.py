@@ -132,19 +132,50 @@ class WaveMp4Tests(unittest.TestCase):
                 out = json.load(f)
             with open(os.path.join(td, "scene.bin"), "rb") as f:
                 data = f.read()
+        def read(accessor, kind, width):
+            acc = out["accessors"][accessor]
+            start = out["bufferViews"][acc["bufferView"]]["byteOffset"]
+            return np.frombuffer(data, kind, acc["count"] * width, start).reshape(-1, width)
+
+        places = {t.tobytes(): i for i, t in enumerate(verts.reshape(-1, 9))}
         got, listed = {}, {}
         for prim in out["meshes"][0]["primitives"]:
             brk = out["materials"][prim["material"]].get("extras", {}).get("halo", {}).get("breakable")
-            acc = out["accessors"][prim["indices"]]
-            first = np.frombuffer(data, np.uint32, acc["count"], out["bufferViews"][acc["bufferView"]]["byteOffset"])[::3]
-            for i in first:
-                got[int(i) // 3] = brk["set"] if brk else None
+            points, corners = read(prim["attributes"]["POSITION"], np.float32, 3), read(prim["indices"], np.uint32, 1)[:, 0]
+            for t in points[corners].reshape(-1, 9):
+                got[places[t.tobytes()]] = brk["set"] if brk else None
             if brk:
                 listed[brk["set"]] = brk
+                # A slot's own vertices and no others: the mesh writer writes
+                # each slot's whole list.
+                self.assertEqual(sorted(set(corners.tolist())), list(range(len(points))))
         self.assertEqual(got, {i: t[0] for i, t in enumerate(triangles)})
         # The loader picks a shard by its polygons, in Unreal centimetres.
         self.assertEqual({k: len(v["panes"]) for k, v in listed.items()}, {30: 6, 35: 5})
-        self.assertEqual(listed[35]["panes"][1], [[-4724, -2926, 2063], [-4724, -2926, 2178], [-4714, -2926, 2220]])
+        self.assertEqual(listed[35]["panes"][1],
+                         [[-4724.4, -2926.1, 2063.2], [-4724.4, -2926.1, 2177.7], [-4713.9, -2926.1, 2220.4]])
+
+    def test_a_shards_own_vertices_keep_every_attribute(self):
+        import split_breakable_glass as split
+        # Four vertices, of which an index list uses three: a byte colour
+        # without its fourth channel needs a stride, the rest do not.
+        columns = {"POSITION": (np.arange(12, dtype=np.float32).reshape(4, 3), 5126, "VEC3", {}),
+                   "TEXCOORD_0": (np.arange(8, dtype=np.uint16).reshape(4, 2), 5123, "VEC2", {"normalized": True}),
+                   "COLOR_0": (np.arange(12, dtype=np.uint8).reshape(4, 3), 5121, "VEC3", {"normalized": True})}
+        doc, bins, attributes = {"bufferViews": [], "accessors": []}, [bytearray()], {}
+        for name, (rows, component, kind, more) in columns.items():
+            view = split.append(doc, bins, rows.tobytes(), 34962)
+            doc["accessors"].append({"bufferView": view, "componentType": component, "count": 4, "type": kind, **more})
+            attributes[name] = len(doc["accessors"]) - 1
+        own, indices = split.own_vertices(doc, bins, attributes, np.array([3, 1, 0]))
+        self.assertEqual(indices.tolist(), [2, 1, 0])
+        for name, (rows, component, kind, more) in columns.items():
+            got = doc["accessors"][own[name]]
+            np.testing.assert_array_equal(split.accessor(doc, bins, own[name]), rows[[0, 1, 3]])
+            self.assertEqual({k: got[k] for k in ("componentType", "count", "type", *more)},
+                             {"componentType": component, "count": 3, "type": kind, **more})
+        self.assertEqual(doc["bufferViews"][-1]["byteStride"], 4)
+        self.assertEqual(doc["accessors"][own["POSITION"]]["max"], [9.0, 10.0, 11.0])
 
     def test_h2_breakable_props_accepts_scen_and_resolves_tag_path_sounds(self):
         entry = {

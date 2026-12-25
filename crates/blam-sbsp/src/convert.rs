@@ -183,11 +183,17 @@ pub fn convert(
 
 fn convert_impl(
     donor: &[u8],
-    collision: Collision,
+    mut collision: Collision,
     opts: &Options,
     build_structure_mopp: bool,
 ) -> Result<(Vec<u8>, Report), Error> {
     check_host(donor, opts.host)?;
+    // Before the shell and its copy are cut from it, and before either is
+    // moved: they have to stay the same polygon for polygon, or the bake no
+    // longer knows the copy (`pathfinding::lower_shell_copies`).
+    if opts.breakable {
+        pack16::align_breakable(&mut collision);
+    }
     let shelled;
     let donor = match &opts.shell {
         Some(shell) => {
@@ -476,6 +482,7 @@ pub fn transplant_definition(
 /// [`transplant_definition`], keeping breakable surfaces breakable when
 /// `breakable` is set: the definition's `breakable surface sets` get one
 /// zeroed 256-bit set per 256 panes (the "broken" bits the simulation flips).
+/// Numbered glass has to be lined up first ([`pack16::align_breakable`]).
 pub fn transplant_definition_with(
     donor: &[u8],
     mut collision: Collision,
@@ -504,9 +511,6 @@ pub fn transplant_definition_with(
     }
     // Shipped definitions are triangles and quads only; larger CE polygons
     // took the simulation down once lookups reached them.
-    if breakable {
-        pack16::align_breakable(&mut collision);
-    }
     let (split, rewired) = split::fan_split_fit(&mut collision, 4);
     collision.fits_16bit()?;
     let local = collision
@@ -1928,7 +1932,10 @@ pub fn add_scenery_instances_with(
         "resource interface.raw_resources[0].raw_items.instanced geometries definitions";
     let mut file = file.to_vec();
     let mut report = Scenery::default();
-    for piece in pieces {
+    for mut piece in pieces {
+        if breakable {
+            pack16::align_breakable(&mut piece);
+        }
         let (f, d) = duplicate_last(&file, DEFINITIONS)?;
         let (f, i) = duplicate_last(&f, INSTANCES)?;
         let p = format!("{INSTANCES}[{i}]");

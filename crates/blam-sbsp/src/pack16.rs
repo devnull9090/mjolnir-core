@@ -122,7 +122,8 @@ pub fn pack_breakable(c: &Collision, materials: &dyn MaterialMap) -> Result<Pack
 /// corner, before the fan split. A shard in the middle of a window touches
 /// only other shards, so the walk of a break never gets from its front to its
 /// back; it clears the back because both faces are the same panes, polygon
-/// for polygon. Fans cut from the same corner keep them so. (Tombstone's
+/// for polygon. Triangle fans cut from the same corner keep them so, and
+/// `split::fan_split_into` cuts numbered glass into nothing else. (Tombstone's
 /// shard 2: 13 polygons a side, 5 of them past four corners. Cut from the
 /// tag's own first edges, a shot broke the side it hit and left the other
 /// solid.)
@@ -1049,6 +1050,19 @@ mod tests {
         let mut c = window(TOUCHING);
         align_breakable(&mut c);
         crate::split::fan_split_fit(&mut c, 4);
+        let (sets, walks) = breaks(&pack_breakable(&c, &|m| m).unwrap());
+        assert_eq!(sets, 2);
+        assert!(walks.iter().all(|(reached, all)| reached == all), "{walks:?}");
+    }
+
+    #[test]
+    fn a_level_cut_into_quads_still_breaks_both_faces() {
+        // A level past the 16-bit tables as triangles is cut into quads. The
+        // glass is not: a five-cornered face and its back, cut into a quad
+        // and a triangle each, would share no pane.
+        let mut c = window(TOUCHING);
+        align_breakable(&mut c);
+        crate::split::fan_split_into(&mut c, 4, 4);
         let (sets, walks) = breaks(&pack_breakable(&c, &|m| m).unwrap());
         assert_eq!(sets, 2);
         assert!(walks.iter().all(|(reached, all)| reached == all), "{walks:?}");

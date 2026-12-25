@@ -939,21 +939,21 @@ class TeleporterTeamTest(unittest.TestCase):
 
 class VehicleMovesTest(unittest.TestCase):
     def test_a_vehicle_turned_by_hand_loses_the_staged_tilt(self):
-        # Containment's Banshee: the tilt holds the old yaw and the bake
-        # writes it last, so it would undo the new one. A move alone keeps it.
+        # Relic's Warthog: the tilt holds the old yaw and the bake writes it
+        # last, so it would undo the new one. A move alone keeps it.
         label, rotation = "multiplayer data.megalo label", "object data.rotation"
         for move, kept in (([100.0, 0.0, 0.0], True), ({"pos": [100.0, 0.0, 0.0], "yaw": 90}, False)):
             with self.subTest(move=move), tempfile.TemporaryDirectory() as folder:
                 base = Path(folder) / "map.level.json"
                 base.write_text(json.dumps({"blam": {"objects": [], "vehicles": [
-                    {"type": "banshee", "pos": [0.0, 0.0, 0.0], "yaw": 146.3,
-                     "set": {label: "ce_banshee_1", rotation: "(-2.552830, -0.481123, -0.287914)"}}]}}),
+                    {"type": "warthog", "pos": [0.0, 0.0, 0.0], "yaw": 179.1,
+                     "set": {label: "ce_warthog_1", rotation: "(-3.126635, 0.460701, 0.178598)"}}]}}),
                     encoding="utf-8")
-                moved = json.loads(Path(upgrade.moved_level(str(base), {"ce_banshee_1": move})).read_text(encoding="utf-8"))
-                banshee, = moved["blam"]["vehicles"]
-                self.assertEqual(banshee["pos"], [100.0, 0.0, 0.0])
-                self.assertEqual(rotation in banshee["set"], kept)
-                self.assertEqual(banshee["yaw"], 146.3 if kept else 90.0)
+                moved = json.loads(Path(upgrade.moved_level(str(base), {"ce_warthog_1": move})).read_text(encoding="utf-8"))
+                warthog, = moved["blam"]["vehicles"]
+                self.assertEqual(warthog["pos"], [100.0, 0.0, 0.0])
+                self.assertEqual(rotation in warthog["set"], kept)
+                self.assertEqual(warthog["yaw"], 179.1 if kept else 90.0)
 
 
 class ObjectivesTest(unittest.TestCase):

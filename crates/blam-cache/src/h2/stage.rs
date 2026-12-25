@@ -804,8 +804,8 @@ fn placements<'c>(
                         // automatic activation radius 0x118), for its
                         // machines' tags. Each part moves from the rest
                         // pose its mesh is drawn in (`anchor`), not from
-                        // frame 0: Gemini's gravity column starts its turn
-                        // a quarter away from it.
+                        // frame 0: Terminal's garage gate and Relic's
+                        // collapsing teleporter start 0.3 degrees off it.
                         let r = object.root;
                         entry["h2_door"] = json!({
                             "anchor": "rest",
@@ -1194,7 +1194,8 @@ fn placements<'c>(
 /// 0x10, diameter 0x24)), rotation 0x80.
 ///
 /// The atmospheric fog leaves the sky clear, however dense it is: only the
-/// sky fog block covers it, as `sky_fog` (halo2.dll 0x762230 and 0x7645c0
+/// sky fog block covers it on these maps (a light can add fog of its own,
+/// 0x1C and 0x24, empty on all 25), as `sky_fog` (halo2.dll 0x762230 and 0x7645c0
 /// keep the two apart, and the full-screen pixel shader at 0xb62af0 goes
 /// from the one to the other by the depth cubed, so a sky pixel, which
 /// writes no depth, has the sky fog alone). Two maps have one, in the

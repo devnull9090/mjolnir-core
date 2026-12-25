@@ -79,12 +79,16 @@ fn ends(data: &[u8]) -> [f32; 2] {
 }
 
 /// A size over the particle's life. Property input 0 (+0x00) is the
-/// particle's age, and a line (type 4) or a curve (5, 7) says how far between
-/// the two ends it is by points (x, y) from +0x14, the last at age 1. Any
-/// other input or type holds one size a particle; the most is taken.
+/// particle's age. Type 0 goes straight from one end to the other with it; a
+/// line (4) or a curve (5, 7) says how far between the two it is by points
+/// (x, y) from +0x14, the last at age 1. Any other input or type is taken for
+/// one size a particle, the most, which holds on every placed effect.
 fn size_over_life(e: Struct<'_>, at: usize) -> [f32; 2] {
     let data = function(e, at);
     let last = match data.first() {
+        Some(0) if e.i16(at) == 0 => {
+            return [float(data, 4), float(data, 8)].map(|v| v.unwrap_or(0.0));
+        }
         Some(4) if e.i16(at) == 0 => 0x20,
         Some(5 | 7) if e.i16(at) == 0 => 0x30,
         _ => return [ends(data)[1]; 2],
@@ -429,7 +433,7 @@ mod tests {
             ],
         );
         assert_eq!(splash.suggested_niagara, Some("NS_CE_Waterfall"));
-        // Backwash's air vents.
+        // Ivory Tower's air vents.
         let steam = effect(
             r"effects\scenarios\multi\cyclotron\hvac_steam",
             "particle_alpha_blend",

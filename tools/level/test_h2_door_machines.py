@@ -113,11 +113,20 @@ class DeviceGroupTests(unittest.TestCase):
         # but a scenario may.
         def gate(n):
             return {"asset": f"base_gate{n}", "pos": [n, 0, 0],
-                    "h2_device": {"position_group": n, "position_group_name": "device_groups_2"}}
+                    "h2_device": {"position_group": n, "position_group_name": "device_groups_2"},
+                    "device_groups": {"position": {"name": "device_groups_2", "initial": 0.0, "flags": 0}}}
         doors, _ = build([gate(0), gate(1)], code="CNT")
         self.assertEqual([d["blam"]["objects"][0]["position_group"] for d in doors], ["device_groups_2", "cnt_group1"])
         self.assertEqual([g["name"] for d in doors for g in d["blam"]["device_groups"]],
                          ["device_groups_2", "cnt_group1"])
+
+    def test_a_staging_without_the_starting_value_stops_the_build(self):
+        # One made before the reader wrote it: Gemini's high lift would start
+        # at 0, without power.
+        old = {"asset": "high_lift_effect", "pos": [0, 0, 0],
+               "h2_device": {"power_group": 0, "power_group_name": "lift_power", "position_group": -1}}
+        with self.assertRaisesRegex(SystemExit, "cache stage"):
+            build([old], code="GEM")
 
     def test_halo_3_keeps_its_numbered_group(self):
         # Bunkerworld's base group: Halo 3's staging names it apart.

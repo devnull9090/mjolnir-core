@@ -441,6 +441,14 @@ pub fn run(a: CollisionArgs) -> Result<()> {
                 r.scenery.surfaces, r.scenery.instances
             );
         }
+        // `level bake` lowers instance 0 a hair below the shell it copies, and
+        // only if it still knows it for the copy.
+        use blam_sbsp::pathfinding::{shell_collision, shell_copies};
+        match shell_collision(&out).and_then(|shell| shell_copies(&out, &shell)) {
+            Ok(copies) if copies.first() == Some(&true) => {}
+            Ok(_) => println!("  warning  instance 0 is not cut as the shell is: the bake cannot lower it, and AI may stand on no sector"),
+            Err(e) => println!("  warning  no copy of the shell looked for ({e})"),
+        }
         let names = write_collision_materials(&mut out, &materials, &idx, &a.src.oodle_roots())?;
         let mut tally: std::collections::BTreeMap<&str, usize> = Default::default();
         for n in &names {

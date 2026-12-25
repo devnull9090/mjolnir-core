@@ -19,8 +19,8 @@
 //!   permutation 0x04 with -1 for a hidden region, f32 weight 0x08))),
 //!   regions 0x70 (0x10: name, i8 collision region 0x04, i8 physics region
 //!   0x05, permutations 0x08 (8 bytes: name, u8 flags 0x04 with bit 0 for
-//!   "never drawn", i8 collision permutation 0x05, i8 physics permutation
-//!   0x06)). The regions and their permutations run in the render model's
+//!   "never drawn at random", i8 collision permutation 0x05, i8 physics
+//!   permutation 0x06)). The regions and their permutations run in the render model's
 //!   order on every placed object's model.
 //!
 //! A variant's permutation can also list states (0x0C) with chances of their
@@ -361,5 +361,10 @@ mod tests {
         );
         let l = look(&sword, &tag(&sword, 0), "");
         assert_eq!((l.render(0), l.random.len()), (Some(0), 0));
+        // Flag bit 0 keeps a permutation out of the draw, unless every one
+        // of the region's has it. (No placed object of MCC's maps does.)
+        let flagged = object("", &[("a", -1, &[("base", 1, -1), ("other", 0, -1)]), ("b", -1, &[("base", 1, -1), ("other", 1, -1)])], &[]);
+        let l = look(&flagged, &tag(&flagged, 0), "");
+        assert_eq!((l.render(0), l.render(1), l.random.len()), (Some(1), Some(0), 0));
     }
 }
