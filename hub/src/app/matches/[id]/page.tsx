@@ -252,7 +252,12 @@ function Scoreboard({
                   </div>
                 </td>
                 <td className="px-4 py-3 text-right text-base font-black tabular-nums text-foreground">{p.score}</td>
-                <td className="px-4 py-3 text-right tabular-nums text-text-muted">{p.kills}</td>
+                <td className="px-4 py-3 text-right tabular-nums text-text-muted">
+                  {p.kills}
+                  {p.bot_kills > 0 && (
+                    <span className="block whitespace-nowrap text-[11px] text-text-dim">+{p.bot_kills} bots</span>
+                  )}
+                </td>
                 <td className="px-4 py-3 text-right tabular-nums text-text-muted">{p.assists}</td>
                 <td className="px-4 py-3 text-right tabular-nums text-text-muted">{p.deaths}</td>
                 <td className="hidden sm:table-cell px-4 py-3 text-right tabular-nums text-text-muted">{p.suicides}</td>
@@ -320,6 +325,7 @@ function Result({ match }: { match: MatchDetail }) {
           <p className="truncate text-2xl font-black text-foreground">{winner.name}</p>
           <p className="text-sm text-text-muted">
             {winner.score} score · {winner.kills} kills
+            {winner.bot_kills > 0 && <> · {winner.bot_kills} on bots</>}
           </p>
         </div>
       </div>

@@ -3,10 +3,11 @@
  * beyond the plain totals. Read straight from the match tables on each
  * view (a rollup table is the next step if a career ever outgrows that).
  *
+ * Every kill here is one on a player; the totals carry the ones on bots.
  * Reports are the host's word, and a name is not an identity: see
  * docs/match_stats.md. Nothing here ranks anyone.
  */
-import { linkedUser, type Db, type Row } from "./matches";
+import { linkedUser, playerKills, type Db, type Row } from "./matches";
 
 /** The career ring and the form line draw at most this many matches, newest kept. */
 export const RECORD_MATCHES = 200;
@@ -121,6 +122,10 @@ export interface PlayerRecord {
 
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
+const KILLS = playerKills("p");
+/** A match the player killed someone or died in. */
+const FOUGHT = `(${KILLS} > 0 OR p.deaths > 0)`;
+
 /** The seats a record covers, as a CTE and as a bare condition on match_players. */
 function seats(who: PlayerSeatKey) {
   const where = "name" in who ? `name = ?1 COLLATE NOCASE` : `user_id = ?1`;
@@ -168,17 +173,17 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
   const [span, recent, medals, weapons, rivals, maps] = await db.batch([
     db.prepare(
       `SELECT SUM(m.duration_ms) AS played, MIN(m.ended_at) AS first_played,
-              SUM(p.kills > 0 OR p.deaths > 0) AS fought, SUM(p.assists) AS assists
+              SUM(${FOUGHT}) AS fought, SUM(p.assists) AS assists
        FROM match_players p JOIN matches m ON m.id = p.match_id
        WHERE p.${where}`,
     ).bind(key),
     db.prepare(
       `SELECT m.id, m.map_code, ml.title AS map_title, m.game_type, m.ended_at,
-              p.kills, p.deaths, p.place, p.outcome
+              ${KILLS} AS kills, p.deaths, p.place, p.outcome
        FROM match_players p
        JOIN matches m ON m.id = p.match_id
        LEFT JOIN map_listings ml ON ml.code = m.map_code
-       WHERE p.${where} AND (p.kills > 0 OR p.deaths > 0)
+       WHERE p.${where} AND ${FOUGHT}
        ORDER BY m.ended_at DESC LIMIT ${RECORD_MATCHES}`,
     ).bind(key),
     db.prepare(
@@ -194,7 +199,7 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
        SELECT e.weapon, COUNT(*) AS kills, SUM(e.modifier = 1) AS headshots
        FROM seat s
        JOIN match_events e ON e.match_id = s.match_id AND e.cause = s.player_index
-       WHERE e.type = 'kill' AND e.effect <> s.player_index AND e.weapon IS NOT NULL
+       WHERE e.type = 'kill' AND e.effect >= 0 AND e.effect <> s.player_index AND e.weapon IS NOT NULL
        GROUP BY e.weapon ORDER BY kills DESC LIMIT 12`,
     ).bind(key),
     // Everyone this player traded kills with, one row a person: by account
@@ -221,13 +226,13 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
     ).bind(key),
     db.prepare(
       `SELECT m.map_code AS code, ml.title, COUNT(*) AS matches,
-              SUM(p.kills) AS kills, SUM(p.deaths) AS deaths, SUM(p.outcome = 'win') AS wins
+              SUM(${KILLS}) AS kills, SUM(p.deaths) AS deaths, SUM(p.outcome = 'win') AS wins
        FROM match_players p
        JOIN matches m ON m.id = p.match_id
        LEFT JOIN map_listings ml ON ml.code = m.map_code
-       WHERE p.${where} AND (p.kills > 0 OR p.deaths > 0)
+       WHERE p.${where} AND ${FOUGHT}
        GROUP BY m.map_code
-       ORDER BY SUM(p.kills) + SUM(p.deaths) DESC, matches DESC`,
+       ORDER BY SUM(${KILLS}) + SUM(p.deaths) DESC, matches DESC`,
     ).bind(key),
   ]);
 
@@ -288,7 +293,7 @@ export async function playerMapMarks(db: Db, who: PlayerSeatKey, map: string): P
        JOIN matches m ON m.id = s.match_id AND m.map_code = ?2
        JOIN match_events e ON e.match_id = s.match_id AND e.cause = s.player_index
        LEFT JOIN match_players o ON o.match_id = e.match_id AND o.player_index = e.effect
-       WHERE e.type = 'kill' AND e.effect <> s.player_index AND e.cause_x IS NOT NULL
+       WHERE e.type = 'kill' AND e.effect >= 0 AND e.effect <> s.player_index AND e.cause_x IS NOT NULL
        UNION ALL
        SELECT 'death', e.effect_x, e.effect_y, e.effect_z, o.name, e.weapon, e.modifier, m.ended_at
        FROM seat s

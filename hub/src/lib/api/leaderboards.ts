@@ -1,21 +1,23 @@
 /**
  * The leaderboards: hub accounts ranked over public matches.
  *
- * Two rules decide what counts, and both are about trust (docs/match_stats.md):
+ * Three rules decide what counts, all about trust (docs/match_stats.md):
  *
  * - Only a linked seat ranks. Anyone can play under any name, so a name on a
  *   board would be a way to wear someone else's record. A seat is linked by
  *   the player's own game claiming it.
- * - Only a match with two linked seats counts. A report is its host's word,
- *   and a host alone (or alone with AI bots) could otherwise fill the board.
+ * - Only a match three linked seats took part in counts. A report is its
+ *   host's word, and one or two accounts could otherwise fill the board
+ *   between them.
+ * - A kill on a bot counts for nothing. Anyone can fill a lobby with them.
  *
  * So a board reads lower than a career total on a profile, on purpose.
  */
-import { linkedUser, type Db, type Row } from "./matches";
+import { linkedUser, playerKills, type Db, type Row } from "./matches";
 import type { RecordMatch } from "./player-record";
 
-/** Linked seats a match needs to count. */
-export const MIN_LINKED_SEATS = 2;
+/** Linked seats that must have taken part for a match to count. */
+export const MIN_LINKED_SEATS = 3;
 /** Below these, a K/D says more about one good game than about the player. */
 export const MIN_KD_KILLS = 20;
 export const MIN_KD_MATCHES = 3;
@@ -39,17 +41,18 @@ const SINCE: Record<Period, string> = {
   "7d": `AND m.ended_at >= datetime('now', '-7 days')`,
 };
 
-const KD = `CAST(SUM(p.kills) AS REAL) / MAX(SUM(p.deaths), 1)`;
+const KILLS = playerKills("p");
+const KD = `CAST(SUM(${KILLS}) AS REAL) / MAX(SUM(p.deaths), 1)`;
 const WIN_RATE = `CAST(SUM(p.outcome = 'win') AS REAL) / MAX(SUM(p.outcome IS NOT NULL), 1)`;
 
 /** What each board sorts by, and who is on it. Fixed strings, as above. */
 const ORDER: Record<Board, { value: string; having: string }> = {
-  kills: { value: `SUM(p.kills)`, having: `SUM(p.kills) > 0` },
-  kd: { value: KD, having: `SUM(p.kills) >= ${MIN_KD_KILLS} AND COUNT(*) >= ${MIN_KD_MATCHES}` },
+  kills: { value: `SUM(${KILLS})`, having: `SUM(${KILLS}) > 0` },
+  kd: { value: KD, having: `SUM(${KILLS}) >= ${MIN_KD_KILLS} AND COUNT(*) >= ${MIN_KD_MATCHES}` },
   wins: { value: `SUM(p.outcome = 'win')`, having: `SUM(p.outcome = 'win') > 0` },
   win_rate: { value: WIN_RATE, having: `SUM(p.outcome IS NOT NULL) >= ${MIN_RATE_FINISHED}` },
   headshots: { value: `SUM(COALESCE(hs.n, 0))`, having: `SUM(COALESCE(hs.n, 0)) > 0` },
-  best_match: { value: `MAX(p.kills)`, having: `MAX(p.kills) > 0` },
+  best_match: { value: `MAX(${KILLS})`, having: `MAX(${KILLS}) > 0` },
 };
 
 export interface Standing {
@@ -75,14 +78,24 @@ export interface Leaderboard {
 
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
-/** The matches a board counts, as a CTE. */
-function counted(period: Period) {
+/**
+ * The matches a board counts, as a CTE. An account that sat a match out makes
+ * up no numbers. Kills on bots come off a kill count one by one, but not off a
+ * result: they decide who wins a Slayer game, so a match with any counts for
+ * no win and no loss.
+ */
+function counted(board: Board, period: Period) {
+  const noBots =
+    board === "wins" || board === "win_rate"
+      ? `AND NOT EXISTS (SELECT 1 FROM match_players q WHERE q.match_id = m.id AND q.bot_kills > 0)`
+      : "";
   return `WITH counted AS (
     SELECT m.id, m.map_code
     FROM matches m
     WHERE (SELECT COUNT(*) FROM match_players q
-           WHERE q.match_id = m.id AND q.user_id IS NOT NULL) >= ${MIN_LINKED_SEATS}
-      AND EXISTS (SELECT 1 FROM match_players q WHERE q.match_id = m.id AND (q.score <> 0 OR q.kills > 0))
+           WHERE q.match_id = m.id AND q.user_id IS NOT NULL
+             AND (q.score <> 0 OR q.kills > 0 OR q.deaths > 0)) >= ${MIN_LINKED_SEATS}
+      ${noBots}
       ${SINCE[period]}
   )`;
 }
@@ -96,7 +109,7 @@ export async function leaderboard(db: Db, board: Board, period: Period): Promise
            FROM counted c
            JOIN match_players hp ON hp.match_id = c.id AND hp.user_id IS NOT NULL
            JOIN match_events e ON e.match_id = hp.match_id AND e.cause = hp.player_index
-           WHERE e.type = 'kill' AND e.modifier = 1 AND e.effect <> hp.player_index
+           WHERE e.type = 'kill' AND e.modifier = 1 AND e.effect >= 0 AND e.effect <> hp.player_index
            GROUP BY hp.match_id, hp.player_index
          ) hs ON hs.match_id = p.match_id AND hs.player_index = p.player_index`
       : "";
@@ -107,9 +120,9 @@ export async function leaderboard(db: Db, board: Board, period: Period): Promise
 
   const [rows, total] = await db.batch([
     db.prepare(
-      `${counted(period)}
+      `${counted(board, period)}
        SELECT ${value} AS value, COUNT(*) AS matches,
-              SUM(p.kills) AS kills, SUM(p.deaths) AS deaths,
+              SUM(${KILLS}) AS kills, SUM(p.deaths) AS deaths,
               SUM(p.outcome = 'win') AS wins, SUM(p.outcome IS NOT NULL) AS finished,
               u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
               u.discord_avatar AS u_avatar${bestColumns}
@@ -120,10 +133,10 @@ export async function leaderboard(db: Db, board: Board, period: Period): Promise
        ${bestJoin}
        GROUP BY p.user_id
        HAVING ${having}
-       ORDER BY value DESC, SUM(p.kills) DESC, u.id
+       ORDER BY value DESC, SUM(${KILLS}) DESC, u.id
        LIMIT ${BOARD_ROWS}`,
     ),
-    db.prepare(`${counted(period)} SELECT COUNT(*) AS n FROM counted`),
+    db.prepare(`${counted(board, period)} SELECT COUNT(*) AS n FROM counted`),
   ]);
 
   let place = 0;
@@ -158,10 +171,10 @@ export async function podiumSpokes(
   const rows = await db
     .prepare(
       `SELECT user_id, id, kills, deaths, outcome FROM (
-         SELECT p.user_id, m.id, p.kills, p.deaths, p.outcome, m.ended_at,
+         SELECT p.user_id, m.id, ${KILLS} AS kills, p.deaths, p.outcome, m.ended_at,
                 ROW_NUMBER() OVER (PARTITION BY p.user_id ORDER BY m.ended_at DESC) AS newest
          FROM match_players p JOIN matches m ON m.id = p.match_id
-         WHERE p.user_id IN (${slots}) AND (p.kills > 0 OR p.deaths > 0)
+         WHERE p.user_id IN (${slots}) AND (${KILLS} > 0 OR p.deaths > 0)
        )
        WHERE newest <= ${PODIUM_SPOKES}
        ORDER BY ended_at`,

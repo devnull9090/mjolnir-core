@@ -6,6 +6,7 @@
  * Plain script under tsx, like the other hub checks. `pnpm test` runs it.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { nameAccount, playerMapMarks, playerRecord, type RecordMatch } from "../src/lib/api/player-record.js";
@@ -160,6 +161,79 @@ test("kill assists survive report, detail, history and profile without scoring t
   const record = await playerRecord(h.env.DB as never, { user: "helper" });
   assert.equal(record.assists, 6);
   assert.equal(record.medals.assist, undefined);
+});
+
+test("kills on bots are their own number, in reports new and old", async () => {
+  const h = hub();
+  const host = await h.account("hunter");
+  const at = { cause_pos: [1, 2, 3], effect_pos: [4, 5, 6] };
+  const report = {
+    host_match_id: "0123456789abcdef",
+    lobby_id: "lobby-bots",
+    map_code: "BGL",
+    game_type: "slayer",
+    started_at: Math.floor(Date.now() / 1000) - 180,
+    duration_ms: 150000,
+    end_reason: "game_over",
+    host_index: 0,
+    players: [
+      { index: 0, name: "Hunter", score: 7, kills: 7, deaths: 1 },
+      { index: 1, name: "Rival", score: 1, kills: 1, deaths: 2 },
+    ],
+    events: [
+      { t_ms: 1000, type: "kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at },
+      { t_ms: 2000, type: "kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at },
+      { t_ms: 3000, type: "kill", cause: 1, effect: 0, weapon: "Shotgun", ...at },
+      ...[4000, 5000, 6000, 7000].map((t_ms) => ({
+        t_ms, type: "kill", cause: 0, effect: -1, weapon: "AssaultRifle", modifier: 1, ...at,
+      })),
+      // The fifth bot was a teammate: the scoreboard counts it, with no kill to show for it.
+      { t_ms: 8000, type: "kill_betrayal", cause: 0, effect: -1 },
+      { t_ms: 9000, type: "kill", cause: -1, effect: -1 }, // One bot on another.
+    ],
+  };
+  const sent = await h.call("POST", "/matches", host, report);
+  assert.equal(sent.status, 201);
+
+  const detail = (await h.call("GET", `/matches/${sent.body.id}`, null)).body as MatchDetail;
+  assert.deepEqual(detail.players.map((p) => [p.name, p.score, p.kills, p.bot_kills]), [["Hunter", 7, 2, 5], ["Rival", 1, 1, 0]]);
+  assert.equal(detail.winner, "0"); // Who won stays as the game had it.
+  const [game] = (await h.call("GET", "/matches?user=hunter", null)).body.matches as MatchSummary[];
+  assert.deepEqual([game.player?.kills, game.player?.bot_kills], [2, 5]);
+  assert.deepEqual(game.podium.map((p) => [p.kills, p.bot_kills]), [[2, 5], [1, 0]]);
+  for (const path of ["/players/Hunter/stats", "/users/hunter/match-stats"]) {
+    const totals = (await h.call("GET", path, null)).body;
+    assert.deepEqual([totals.kills, totals.bot_kills, totals.deaths], [2, 5, 1]);
+    assert.deepEqual(totals.weapons, [{ weapon: "SniperRifle", kills: 2 }]);
+  }
+  const hdb = h.env.DB as never;
+  const record = await playerRecord(hdb, { user: "hunter" });
+  assert.deepEqual(record.matches.map((m) => [m.kills, m.deaths]), [[2, 1]]);
+  assert.deepEqual(record.weapons, [{ weapon: "SniperRifle", kills: 2, headshots: 0 }]);
+  assert.deepEqual(record.maps.map((m) => m.kills), [2]);
+  const marks = await playerMapMarks(hdb, { user: "hunter" }, "BGL");
+  assert.equal(marks.filter((m) => m.kind === "kill").length, 2);
+
+  // Pelican Warfare's AI are in the log but were never on the scoreboard.
+  const warfare = {
+    ...report,
+    host_match_id: "0123456789abcdea",
+    players: [{ index: 0, name: "Hunter", kills: 2 }, { index: 1, name: "Rival", kills: 1 }],
+  };
+  assert.equal((await h.call("POST", "/matches", host, warfare)).status, 201);
+  assert.equal((await h.call("GET", "/players/Hunter/stats", null)).body.bot_kills, 5);
+
+  // Migration 0036 fills in the matches stored before it the same way, however
+  // many times it runs.
+  const stored = () => h.sqlite.prepare("SELECT * FROM match_players ORDER BY match_id, player_index").all();
+  const reported = stored();
+  assert.deepEqual(reported.map((p) => p.kills).sort(), [1, 1, 2, 7]); // The column keeps the scoreboard's count.
+  const fill = readFileSync(new URL("../migrations/0036_bot_kills.sql", import.meta.url), "utf8").replace(/^ALTER TABLE.*$/m, "");
+  h.sqlite.exec("UPDATE match_players SET bot_kills = 0");
+  for (let run = 0; run < 2; run++) {
+    h.sqlite.exec(fill);
+    assert.deepEqual(stored(), reported);
+  }
 });
 
 test("weapons count kills, not siblings or suicides", async () => {
