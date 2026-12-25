@@ -592,8 +592,8 @@ units and axes, so every later step reads them unchanged:
   The other eight plain maps with such props, converted with this and
   checked on PC 1 (2026-12-01; Slayer solo, every crate compared with its
   placement, one prop shot from the nearest player start or pickup):
-  Colossus's 6 crates and District's 4 rest on their placements, and most
-  others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
+  Colossus's 6 crates (a new conversion has 4: the rest wait for a script)
+  and District's 4 rest on their placements, and most others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
   Turf's two pallets, two coils each on Headlong and Waterworks, one on
   Tombstone, and Foundation's coil 71 onto its stack. Some leave their spot
   within 3 s of the start and stay where they land (the same 25 s later).
