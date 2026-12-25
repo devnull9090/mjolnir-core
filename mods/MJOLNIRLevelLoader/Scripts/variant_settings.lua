@@ -211,6 +211,10 @@ function VariantSettings.forMode(settings, mode, descriptor)
             out[key] = value
         end
     end
+    -- The host's JUMP HEIGHT. It travels as `score.jump_height` because every
+    -- loader drops a `score.` key it does not want: under the field's own
+    -- name, one from before it (0.31.0) refused the whole line.
+    out[JUMP_HEIGHT] = (settings or {})["score.jump_height"]
     out.score = (settings or {})["score." .. tostring(mode)] or (settings or {}).score
     for key, value in pairs((descriptor or {}).fixedSettings or {}) do out[key] = value end
     -- A generated script may use the same score constant for its own end

@@ -157,7 +157,7 @@ Megalo script or user options; **data** = new tag data in the runtime pack;
 | Starting equipment | data + patch: the map's kit is baked into the scenario's starting profile and the loader sets the weapon and grenade traits at match start (ce_map_conversion.md, "Starting equipment") | built and verified 2026-11-28: STARTING EQUIPMENT, CUSTOM (the map's, the default) or GENERIC (CE's assault rifle, pistol and grenades on a CE map) |
 | Starting weapons | patch: `trait.primary_weapon` and `trait.secondary_weapon` on the settings line, written only for a named weapon or NONE; the loader writes them after the map's kit | built and verified 2026-11-28 (MJOLNIRLobby 0.36.0): PRIMARY WEAPON and SECONDARY WEAPON, MAP DEFAULT (the default), NONE or one of 16 weapons |
 | FF shields-only / explosives-only, Race | none without major work | |
-| Jump height (not a CE setting) | patch: `trait.jump_height`, a percent of the jump's speed ("Jump height", below) | built and measured 2026-12-25 on Blood Gulch, host and one client: HALO 3 (134, the default) or ORIGINAL (100) |
+| Jump height (not a CE setting) | patch: `trait.jump_height` (`score.jump_height` on the settings line), a percent of the jump's speed ("Jump height", below) | built and measured 2026-12-25 on Blood Gulch, host and one client: HALO 3 (134, the default) or ORIGINAL (100) |
 | Sprint (not a CE setting: CE has none) | tag: the globals tag's intrinsic equipment, taken out for the match by MJOLNIRLobby's DLL ("Sprint", below) | built and verified 2026-12-19 on Blood Gulch, host only: SPRINT, ON (the default) or OFF |
 
 ## Design
@@ -236,8 +236,12 @@ client. The client's jump is the same read on either machine.
 
 The trait is an optional field of the variant, so `blam-megalo` writes it at
 100 in every variant for the loader to patch. A variant without the field
-keeps the original jump, and the loader's log says so. A settings line without
-the key means the original jump too, which keeps older films right.
+keeps the original jump, and the loader's log says so.
+
+On the settings line it is `score.jump_height`, though it is no score: loaders
+from before the setting drop `score.` keys, and refuse a whole line that has any
+other key they do not know. A line without it means the original jump, which
+keeps older films right.
 
 A higher jump can reach ledges and roofs a map's author never closed off. ORIGINAL
 is there for those maps.

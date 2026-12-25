@@ -335,8 +335,10 @@ function Settings.variantLine()
     -- refuses a line that carries it, and no key means sprint as shipped.
     if Settings.value(Settings.option("sprint")) == 0 then f.sprint = 0 end
     -- Always written: a line without it, such as an older film's or an older
-    -- host's, means the original jump.
-    f["trait.jump_height"] = Settings.value(Settings.option("jump_height"))
+    -- host's, means the original jump. Not a score: loaders from before the
+    -- setting drop `score.` keys and refuse a line with any other new one
+    -- (VariantSettings.forMode).
+    f["score.jump_height"] = Settings.value(Settings.option("jump_height"))
     -- Reach's active camo: 4 kept a player camouflaged in testing.
     f["trait.camo"] = Settings.value(Settings.option("invisible")) == 1 and 4 or 0
     local map = MAP_DEFAULT
@@ -413,7 +415,7 @@ function Settings.describe(line, mode)
     values.secondary_weapon = f["trait.secondary_weapon"]
     if f["trait.shields"] then values.shields = f["trait.shields"] == 1 and 0 or 1 end
     values.sprint = f.sprint == 0 and 0 or 1
-    if next(f) then values.jump_height = f["trait.jump_height"] or JUMP_ORIGINAL end
+    if next(f) then values.jump_height = f["score.jump_height"] or JUMP_ORIGINAL end
     if f["trait.camo"] then values.invisible = f["trait.camo"] ~= 0 and 1 or 0 end
     if f.map_flags then
         values.grenades = math.floor(f.map_flags / MAP_GRENADES) % 2

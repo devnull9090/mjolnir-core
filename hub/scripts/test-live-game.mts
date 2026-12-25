@@ -158,8 +158,8 @@ test("default rules are the score and the time limit alone", () => {
 
 test("changed rules are named, and unknown keys and values are left out", () => {
   const rules = matchRules(
-    "bots=4;bot_type=1;bot_level=1;kit=1;map_flags=22;respawn_seconds=0;score.ctf=5;sprint=0;suicide_seconds=10;" +
-      "time_limit=15;trait.camo=4;trait.jump_height=100;trait.primary_weapon=4;trait.secondary_weapon=99;trait.shields=1;" +
+    "bots=4;bot_type=1;bot_level=1;kit=1;map_flags=22;respawn_seconds=0;score.ctf=5;score.jump_height=100;sprint=0;suicide_seconds=10;" +
+      "time_limit=15;trait.camo=4;trait.primary_weapon=4;trait.secondary_weapon=99;trait.shields=1;" +
       "vehicles.blue=8;vehicles.red=1;future.key=7",
     "ctf",
   );

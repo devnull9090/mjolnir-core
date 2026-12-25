@@ -1059,7 +1059,7 @@ end)
 Live.memberMods = {}       -- host: [name] = { verdict, at }
 Live.memberSeen = {}       -- host: [name] = os.time() first seen this session
 Live.toldHost = {}         -- host: [name] = the verdict this host last told them
-Live.toldRules = {}        -- host: [controller] = it has heard what this match runs
+Live.toldRules = {}        -- host: [controller] = times it was told what this match runs
 local MODS_SILENT_GRACE = 90      -- seconds a member may send no verdict
 local MODS_UNCHECKED_GRACE = 240  -- seconds a member may stay "unchecked"
 
@@ -5728,11 +5728,14 @@ local function hookPauseMenu()
     if pauseHooked then log("pause menu: hooked") end
 end
 
---- The host: what this match runs, once to each player in it. One who came in
+--- The host: what this match runs, to each player in it. One who came in
 --- during the countdown or the match had no "starting" message, and saved
 --- their film with the settings of an earlier game. The loader's own note of
 --- this machine's match is what goes out (match_stamp.lua). By controller,
---- so a player who drops out and comes back hears it again.
+--- so a player who drops out and comes back hears it again, and for their
+--- first minute: a late joiner's loader clears the note as it switches to
+--- the match, which can come after the first message.
+Live.RULES_TIMES = 12
 function Live.tellRules(players)
     local code, mode, line
     if not inFrontend() then
@@ -5741,7 +5744,11 @@ function Live.tellRules(players)
     local told = {}
     for _, p in ipairs(code and players or {}) do
         local ok, key = pcall(function() return tostring(p.pc:GetAddress()) end)
-        if ok and (Live.toldRules[key] or Net.toClient(p.pc, "rules", code, mode, line)) then told[key] = true end
+        if ok then
+            local n = Live.toldRules[key] or 0
+            if n < Live.RULES_TIMES and Net.toClient(p.pc, "rules", code, mode, line) then n = n + 1 end
+            told[key] = n
+        end
     end
     Live.toldRules = told
 end

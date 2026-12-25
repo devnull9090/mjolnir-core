@@ -20,8 +20,8 @@ end
 
 -- Defaults: the rules MJOLNIR's variants have always had.
 eq(Settings.variantLine(),
-    "bot_level=2;bot_type=0;bots=0;map_flags=31;respawn_seconds=5;score.assault=3;score.ctf=3;score.slayer=25;score.team_slayer=50;suicide_seconds=5;"
-        .. "time_limit=0;trait.camo=0;trait.jump_height=134;trait.shields=0;vehicles.blue=0;vehicles.red=0",
+    "bot_level=2;bot_type=0;bots=0;map_flags=31;respawn_seconds=5;score.assault=3;score.ctf=3;score.jump_height=134;score.slayer=25;score.team_slayer=50;suicide_seconds=5;"
+        .. "time_limit=0;trait.camo=0;trait.shields=0;vehicles.blue=0;vehicles.red=0",
     "defaults")
 -- The loader keeps the score of the game type it stages.
 local forCtf = VariantSettings.forMode(VariantSettings.parse(Settings.variantLine()), "ctf")
@@ -63,8 +63,8 @@ for _, id in ipairs({ "time_limit", "shields", "invisible", "grenades", "powerup
 end
 Settings.step(Settings.option("respawn"), -1)
 local line = Settings.variantLine()
-eq(line, "bot_level=2;bot_type=0;bots=0;map_flags=22;respawn_seconds=0;score.assault=3;score.ctf=3;score.slayer=50;score.team_slayer=50;suicide_seconds=5;"
-    .. "time_limit=5;trait.camo=4;trait.jump_height=134;trait.shields=1;vehicles.blue=0;vehicles.red=0", "changed line")
+eq(line, "bot_level=2;bot_type=0;bots=0;map_flags=22;respawn_seconds=0;score.assault=3;score.ctf=3;score.jump_height=134;score.slayer=50;score.team_slayer=50;suicide_seconds=5;"
+    .. "time_limit=5;trait.camo=4;trait.shields=1;vehicles.blue=0;vehicles.red=0", "changed line")
 eq(table.concat(Settings.changes("slayer"), "|"),
     "KILLS TO WIN: 50|TIME LIMIT: 5 MINUTES|RESPAWN TIME: INSTANT|SHIELDS: OFF|INVISIBLE PLAYERS: YES|"
         .. "GRENADES ON MAP: NO|POWERUPS ON MAP: NO", "the lobby card's rules")
@@ -113,7 +113,7 @@ do
     local line = Settings.variantLine()
     eq(VariantSettings.get(staged(line), "trait.jump_height"), 134, "the default line")
     eq(#Settings.describe(line, "slayer"), 0, "the default is no change")
-    local old = line:gsub("trait%.jump_height=%d+;?", "")
+    local old = line:gsub("score%.jump_height=%d+;?", "")
     eq(VariantSettings.get(staged(old), "trait.jump_height"), 100, "a line from before the setting")
     eq(table.concat(Settings.describe(old, "slayer"), "|"), "JUMP HEIGHT: ORIGINAL", "and a client says so")
     Settings.step(opt, 1)
