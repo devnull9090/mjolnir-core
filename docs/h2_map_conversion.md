@@ -301,6 +301,20 @@ units and axes, so every later step reads them unchanged:
   staged beside them (`starting_equipment`). What the level generator does
   with both is in [ce_map_conversion.md](ce_map_conversion.md), "Pickups by
   game type" and "Starting equipment".
+  Halo 2 tilts every pickup that floats (65 on 20 maps, most of them muzzle
+  up), so they carry the staged yaw, pitch and roll into the baked
+  placement's own rotation field (`tilt` in gen_ce_level.py), which the match
+  builds the object's forward and up from. A pickup that falls keeps its yaw
+  alone: 206 of the 1,132 lean more than 5 degrees in Halo 2, but they turn
+  as they land, and the height they start at (`ITEM_LIFT`, `ground_rise`) is
+  worked out for an upright item. A vehicle falls into place too, so it is
+  tilted only where that stands it closer to square on the ground under it
+  (`leans_with_ground`): Relic's Warthog (28 degrees) and Burial Mounds' two
+  tilted turrets (10 and 3), which started inside their slopes upright. The
+  other eleven that lean do so over level ground or a shaft, by 32 degrees
+  (Containment's Banshees), 9 (District's Warthog) or under 3, and stay
+  upright: tilted, the Banshees would start 0.1 wu inside the floor. The
+  other games' vehicles still keep their yaw alone.
   Netgame flags take CE's names where CE has the thing (`CtfFlag`,
   `OddballSpawn`, `HillFlag` with its hill index, `TeleportFrom`/`TeleportTo`
   paired by identifier); assault, territories and headhunter keep names the
@@ -927,8 +941,21 @@ units and axes, so every later step reads them unchanged:
   found in the game: every battle rifle became an assault rifle (a weapon
   Halo 2's multiplayer does not have), the Brute plasma rifle and sentinel
   beam plasma rifles, battle rifle and SMG ammo assault rifle ammo, and
-  shotgun and needler ammo were dropped. The Gauss Warthog still spawns as
-  the chaingun one (the vehicle variant is staged, not used).
+  shotgun and needler ammo were dropped.
+- **Vehicle variants.** A vehicle collection names a model variant
+  (`collection_permutations[].variant`): the gauss Warthog is the `gauss`
+  variant of the same tag as the chaingun one, `default`. Five placements on
+  Containment, Headlong, Terminal and Zanzibar are gauss Warthogs, two on
+  Containment the `multiplayer` Scorpion (a cannon of its own) and three on
+  Terminal and Waterworks the `multiplayer` Wraith (its mortar, no gunner's
+  turret). `VEHICLE_VARIANTS` in gen_ce_level.py maps a vehicle and variant
+  to this game's, and is empty, so all ten spawn as the plain vehicle and the
+  generator says so. This game's Warthog model does have a `gauss` variant,
+  but its turret's tag names no actor Blueprint, where the chaingun turret's
+  does: like the rocket turret (playtest, 2026-10-03) it would be an unseen
+  gun with a gunner who vanishes. Its Scorpion and Wraith models have no
+  variant like Halo 2's: the default, the destroyed ones and a Scorpion for
+  cinematics.
 
 ## Specular
 

@@ -134,16 +134,33 @@ def spread(seconds, k):
     """A respawn time spread by placement: `seconds` plus 0..RESPAWN_SPREAD-1."""
     return seconds + (k * 7) % RESPAWN_SPREAD
 
-# CE vehicles that are a model variant of a Campaign Evolved one, by CE tag:
-# the rocket Warthog would be the Warthog with its "rocket" turret
-# (warthog-model variants: default, gauss, troop, rocket, ...). Empty for now,
-# so rocket hogs spawn as chaingun hogs, as gen_bloodgulch_level.py does: the
-# rocket turret (warthog_rocket) has no Unreal actor Blueprint, so its gun was
-# invisible and its gunner vanished (playtest, 2026-10-03). The real fix points
-# its tag wrapper at the chaingun turret's Blueprint (crates/ue-asset
-# tagwrap); the mapping code below stays so the variant can come back:
-#   "vehicles/rwarthog/rwarthog": "rocket"
+# Vehicles that are a model variant of a Campaign Evolved one, by source tag
+# and the variant its vehicle collection names (staged_variant; None in CE,
+# whose rocket Warthog is a tag of its own). Empty for now, so all of them
+# spawn as the default:
+# - The rocket Warthog would be the Warthog with its "rocket" turret
+#   (warthog-model variants: default, gauss, troop, rocket, ...), but that
+#   turret (warthog_rocket) has no Unreal actor Blueprint, so its gun was
+#   invisible and its gunner vanished (playtest, 2026-10-03). Halo 2's gauss
+#   Warthog (Containment, Headlong, Terminal, Zanzibar) has the same trouble:
+#   warthog_gauss names no Blueprint either. The real fix points their tag
+#   wrappers at the chaingun turret's Blueprint (crates/ue-asset tagwrap).
+# - Halo 2's multiplayer Scorpion has a cannon of its own and its multiplayer
+#   Wraith no gunner's turret. This game's Scorpion and Wraith models have no
+#   such variant (the default, the destroyed ones and a Scorpion for
+#   cinematics), so nothing stands in for either.
+# The mapping code below stays so the variants can come back:
+#   ("vehicles/rwarthog/rwarthog", None): "rocket"
+#   ("objects/vehicles/warthog/warthog", "gauss"): "gauss"
 VEHICLE_VARIANTS = {}
+
+
+def staged_variant(e):
+    """The model variant a vehicle placement's collection names for it, or
+    None. Only Halo 2's vehicle collections name one: Containment's Warthogs
+    are the `gauss` variant of the tag Coagulation places as `default`."""
+    return next((p["variant"] for p in e.get("collection_permutations") or []
+                 if p.get("variant") and p.get("asset") == e.get("asset")), None)
 
 # The bake creates every placed object "at rest" (placement flag 0x20). This
 # override clears it, so an object placed above the floor falls into place
@@ -158,6 +175,20 @@ def pickup_flags(levitate):
     levitating pickup keeps the at-rest flag, which MJOLNIR Lobby reads as
     "hold it here"; every other one clears it and falls into place."""
     return {} if levitate else dict(NOT_AT_REST)
+
+
+def tilt(rot):
+    """The override that gives a placement its whole staged rotation (yaw,
+    pitch and roll, the radians and order the scenario's own field takes); {}
+    when it has no pitch or roll. `yaw` alone stands every object upright.
+    Halo 2 tilts all 65 of its floating pickups (Containment's battle rifles
+    float muzzle up, pitch -42 and roll -86 degrees) and some vehicles
+    (Relic's Warthog 28 degrees from upright on its dune). The bake writes
+    `set` after the rotation it makes from `yaw`, and the match builds the
+    object's forward and up from this field."""
+    if not any(round(angle, 6) for angle in rot[1:]):
+        return {}
+    return {"object data.rotation": "({:.6f}, {:.6f}, {:.6f})".format(*rot)}
 
 
 def _norm_key(path):
@@ -321,6 +352,10 @@ def infer_vehicle_role(spec, asset="", vehicle_type=None, vehicle_types_map=None
 # 0.001 wu over the floor, which leaves the part below their origin in it.
 VEHICLE_LIFT = {"banshee": 0.3, "scorpion": 0.3}
 VEHICLE_LIFT_DEFAULT = 0.05
+# Ground this many wu under a vehicle's origin is what it stands on
+# (leans_with_ground): Relic's Warthog is 0.19 over its dune, Containment's
+# Banshees 3.1 over the floor of the shaft they span.
+VEHICLE_GROUND = 0.5
 
 # Weapons and equipment start this many wu over their CE height and fall into
 # place: created at rest at CE's height, the part of a weapon below its origin
@@ -3267,6 +3302,28 @@ def ground_rise(tris, pos, reach):
     return high - under
 
 
+def leans_with_ground(tris, pos, rot):
+    """Whether a vehicle's staged rotation (`rot`, CE radians) stands it
+    closer to square on the ground under its origin than upright would.
+    Halo 2 leans Burial Mounds' turrets and Relic's Warthog with their
+    slopes, and started upright the first turret stood 0.18 wu inside the
+    hill and the Warthog 0.10 inside its dune. It leans others over level
+    ground (District's Warthog 9 degrees) or a shaft (Containment's Banshees
+    32): the lift that keeps an upright vehicle clear of the floor does not
+    clear those, and a Banshee that starts in the floor is thrown."""
+    x, y, step = pos[0], pos[1], 0.05
+    near = [t for t in tris if all(min(v[i] for v in t) <= pos[i] + step and max(v[i] for v in t) >= pos[i] - step
+                                   for i in (0, 1))]
+    here, east, north = (ground_below(near, x + dx, y + dy, pos[2] + VEHICLE_GROUND)
+                         for dx, dy in ((0, 0), (step, 0), (0, step)))
+    if None in (here, east, north) or pos[2] - here > VEHICLE_GROUND:
+        return False
+    # (here - east, here - north, step) points along the ground's normal, so
+    # this is the staged up against it, and `step` is straight up against it.
+    up = [row[2] for row in ce_rotation(*rot)]
+    return up[0] * (here - east) + up[1] * (here - north) + up[2] * step > step
+
+
 def landing_nudge(tris, pos, facing):
     """How far along `facing` (CE radians) a teleporter's landing spot at
     `pos` (world units, on the floor) moves so a standing Spartan clears the
@@ -5071,6 +5128,7 @@ def main():
         return {"type": kind, "section": section, "object_type": index}, None
 
     vehicle_sets = []
+    plain_variants = collections.Counter()
     hidden_items = 0
     ground = collision_triangles(a.staging)
     unit_meters = placement.get("world_unit_meters") or 3.048
@@ -5121,8 +5179,13 @@ def main():
                     v["tag"] = custom_tag
                 if lift:
                     v["set"].update(NOT_AT_REST)
-                if asset in VEHICLE_VARIANTS:
-                    v["set"]["permutation data.variant name"] = VEHICLE_VARIANTS[asset]
+                if source == "halo2_mcc" and tilt(e["rot"]) and leans_with_ground(ground, e["pos"], e["rot"]):
+                    v["set"].update(tilt(e["rot"]))
+                variant = staged_variant(e)
+                if (asset, variant) in VEHICLE_VARIANTS:
+                    v["set"]["permutation data.variant name"] = VEHICLE_VARIANTS[asset, variant]
+                elif variant not in (None, "default"):
+                    plain_variants[f"{asset} as the plain {kind}: nothing stands in for its {variant} variant"] += 1
                 vehicles.append(v)
                 vehicle_sets.append({"type": set_type, "team": team,
                                      "default": flags & 0xF, "allowed": (flags >> 8) & 0xF})
@@ -5218,6 +5281,11 @@ def main():
                 item["tag"] = custom_tag
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
             item["set"].update(pickup_flags(e.get("levitate")))
+            # A floating pickup stays the way it was put. One that falls
+            # turns as it lands, and its lift is worked out for an upright
+            # item, so it keeps the yaw alone.
+            if source == "halo2_mcc" and e.get("levitate"):
+                item["set"].update(tilt(e["rot"]))
             if families != all_families(halo2):
                 # Placed hidden under its set's label, as the spawn points
                 # only some game types use are: the loader adds the label's
@@ -5813,6 +5881,8 @@ def main():
         steep = max(raised)
         print(f"  {len(raised)} pickup(s) start higher on sloping ground, by up to {steep[0]:.3f} wu "
               f"({steep[1]} at {', '.join(f'{v:.1f}' for v in steep[2])})")
+    for what, n in sorted(plain_variants.items()):
+        print(f"  placed  {n:3} x {what}")
     for what, n in sorted(dropped.items()):
         print(f"  dropped {n:3} x {what}")
 

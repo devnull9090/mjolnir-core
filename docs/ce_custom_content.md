@@ -57,8 +57,10 @@ the containers with a full Unreal side (an animation Blueprint and a
 - **Weapons:** battle rifle, SMG, shotgun, fuel rod (`flak_cannon`), energy
   sword, beam rifle. The campaign places the SMG (A15, A30, A50) and the
   beam rifle (A30, A50).
-- **Vehicles:** Pelican, Seraph, Wraith, space Banshee, plus the Gauss
-  Warthog turret.
+- **Vehicles:** Pelican, Seraph, Wraith, space Banshee. Not the Gauss
+  Warthog's turret: the Warthog model has a `gauss` variant, but the tags it
+  mounts (`warthog_gauss`, vehicle and weapon) name no actor Blueprint, as
+  the rocket Warthog's do not, and no gauss gun mesh ships.
 - **Ammo:** battle rifle, shotgun and needler ammo, besides the four the
   canvas has.
 
