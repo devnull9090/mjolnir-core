@@ -126,7 +126,7 @@ pub fn look(cache: &Cache, object: &Tag<'_>, named: &str) -> Look {
 /// MCC's have.
 #[cfg(test)]
 pub(crate) mod testing {
-    use super::super::{Cache, CacheFile, Group, Tag};
+    use super::super::{Cache, CacheFile, Group, Struct, Tag};
 
     const META: usize = 0x1000;
     const INDEX: usize = 0x400;
@@ -222,6 +222,10 @@ pub(crate) mod testing {
 
     pub fn tag(cache: &Cache, n: u32) -> Tag<'_> {
         cache.tag(&cache.map, n).expect("the tag")
+    }
+    /// A struct that is no tag's root (a placement).
+    pub fn at(cache: &Cache, place: usize) -> Struct<'_> {
+        Struct { file: &cache.map, at: META + place }
     }
 }
 

@@ -177,10 +177,17 @@ units and axes, so every later step reads them unchanged:
   (`<stem>__mp.png`) and each prop placement carries its object's colour
   permutations (obje +0xAC) as `change_colors`, Halo 2's weights (shares:
   the truck's off-white 0.4, red 0.2, tan 0.2) summed into CE's running
-  cut-offs, so tools/level/merge_ce_scene.py draws one per placement into
-  the object lighting page as it does for CE scenery; a placement's own
-  colours (active bits at +0x38, ARGB at +0x3C) win. Read without the mask,
-  every truck drew its untinted off-white base.
+  cut-offs and drawn by the object's position as Halo 2 draws them
+  (`halo2.dll` 0x8da380), so tools/level/merge_ce_scene.py puts that one
+  into the object lighting page as it does for CE scenery; a placement's own
+  colours (active bits at +0x38, ARGB at +0x3C; scenery, bipeds and crates
+  only, a control has its device flags there) win. A permutation that names
+  a variant (+0x1C) is only drawn for an object in that variant: Turf's
+  eight bins have one each for blue, yellow and orange, and all stand in
+  blue. The two ends of a permutation mix by hue, the short way round
+  (0x69a410): Headlong's and District's crates between yellow and blue come
+  out green, where a red-green-blue mix made them grey. Read without the
+  mask, every truck drew its untinted off-white base.
   Self-illumination (`tex_bump_illum` and its kin) is a pass of its own,
   `default_self_illumination`: saturate(glow map x pass constant 1),
   added over the lit surface, not lit with it (Turf's light fixtures are
