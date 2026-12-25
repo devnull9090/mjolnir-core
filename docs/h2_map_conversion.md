@@ -705,11 +705,17 @@ units and axes, so every later step reads them unchanged:
   parts kept from the first came back as bare grid (fixed 2026-11-15).
 
   The keypad gets B40's switch panel; machines and switch share one device
-  group (`zan_group0`, Halo 2's position group 0, baked into the
-  scenario), so a player pressing the keypad opens the gate, collision and
-  all, for everyone in the match. The install stage installs every
+  group (`gate`, Halo 2's position group 0 under its own name, baked into
+  the scenario), so a player pressing the keypad opens the gate, collision
+  and all, for everyone in the match. The install stage installs every
   machine's containers (machine_containers.py).
-  `device_group_set none zan_group0 1` opens it from the console.
+  `device_group_set none gate 1` opens it from the console. The group
+  starts at Halo 2's value and keeps its flags, staged on each machine and
+  control as `device_groups`: Zanzibar's `gate` and Relic's `shrouds` may
+  change only once (bit 0), so the gate, once open, stays open and the
+  keypad takes no second press; Gemini's `lift_power` starts at 1. A level
+  built before this named the group `zan_group0`, with neither, beside an
+  unused `gate` that had both.
 
   **Every machine that moves in parts is staged the same way**, whatever
   its type. Staging tries a one-node gear first (`gear_turn`); any other
@@ -740,9 +746,10 @@ units and axes, so every later step reads them unchanged:
     once, nearest first;
   - a machine tag is built once and placed per placement (Triplicate's
     three garage gates);
-  - Halo 2's position group number is the device group
-    (`<code>_group<n>`), shared by every machine and control of that number
-    (Containment's gate and its switch), each control placed once.
+  - Halo 2's position group is the device group, under Halo 2's name for
+    it (`<code>_group<n>` for a group with none), shared by every machine
+    and control of that number (Containment's gate and its switch), each
+    control placed once.
 
   A fresh conversion (`convert_ce_map.sh`) does the same as the upgrade
   pipeline: after `level collision`, `h2_door_machines.py <staging> <CODE>

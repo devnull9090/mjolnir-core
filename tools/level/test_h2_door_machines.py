@@ -1,9 +1,12 @@
-"""A Halo 2 machine placement's flags reach the simulation's placement; a
-part moves from the pose its mesh is drawn in."""
+"""A Halo 2 machine placement's flags and device groups reach the
+simulation's placement; a part moves from the pose its mesh is drawn in."""
 import unittest
+from unittest import mock
 
 import numpy as np
 
+import gen_ce_level
+import h2_door_machines
 from h2_door_machines import moving_parts, node_matrices, placement_flags, rest_matrices, root_frames
 
 
@@ -45,6 +48,61 @@ class PlacementFlagTests(unittest.TestCase):
     def test_a_staging_without_flags_sets_none(self):
         self.assertEqual(placement_flags({"h2_device": {"position_group": 0}}), {})
         self.assertEqual(placement_flags({}), {})
+
+
+def build(entries, controls=(), code="ZAN"):
+    """`h2_door_machines.build` over a map's placed machines, one stand-in
+    machine tag each, with the CLI's calls recorded instead of run. Returns
+    (every placement's build, [the arguments of each new-tag call])."""
+    calls = []
+    part = {"tag": "objects\\mjolnir\\part", "node": "part", "origin": [0, 0, 0], "root": [([0, 0, 0, 1], [0, 0, 0])],
+            "containers": [], "m_sets": [], "m_name": "M", "reach": 1.0}
+    cache = {"tags": {e["asset"]: [dict(part)] for e in entries}}
+    with mock.patch.object(h2_door_machines.subprocess, "run", lambda args, **kw: calls.append(args)):
+        built = [h2_door_machines.build("", e, list(controls), code, "", "mjolnir", cache) for e in entries]
+    return built, calls
+
+
+class DeviceGroupTests(unittest.TestCase):
+    # Zanzibar's house gate and its keypad, as staged.
+    GATE = {"name": "gate", "initial": 0.0, "initial_value": 0.0, "flags": 1}
+    device = {"power_group": -1, "position_group": 0, "position_group_name": "gate"}
+    gate = {"asset": "house_gate", "pos": [0, 0, 0], "h2_device": device, "device_groups": {"position": GATE}}
+    keypad = {"asset": "house_gate_control", "pos": [1, 0, 0], "h2_device": device,
+              "device_groups": {"position": GATE}}
+
+    def test_the_gate_and_its_keypad_use_the_once_only_group(self):
+        (door,), _ = build([self.gate], [self.keypad])
+        self.assertEqual([o["position_group"] for o in door["blam"]["objects"]], ["gate", "gate"])
+        self.assertEqual(door["blam"]["device_groups"], [{"name": "gate", "initial_value": 0.0, "flags": 1}])
+
+    def test_the_level_has_no_second_group_of_the_same_name(self):
+        (door,), _ = build([self.gate], [self.keypad])
+        level = {"blam": {"objects": door["blam"]["objects"], "device_groups": door["blam"]["device_groups"]}}
+        placement = {"device_groups": [{"name": "gate", "initial_value": 0.0, "flags": 1}]}
+        groups, _ = gen_ce_level.staged_device_groups_and_names(placement, level)
+        self.assertEqual(groups, [{"name": "gate", "initial_value": 0.0, "flags": 1}])
+
+    def test_two_groups_of_one_name_stay_two(self):
+        # Containment's two gates have a group each; no map repeats a name,
+        # but a scenario may.
+        def gate(n):
+            return {"asset": f"base_gate{n}", "pos": [n, 0, 0],
+                    "h2_device": {"position_group": n, "position_group_name": "device_groups_2"}}
+        doors, _ = build([gate(0), gate(1)], code="CNT")
+        self.assertEqual([d["blam"]["objects"][0]["position_group"] for d in doors], ["device_groups_2", "cnt_group1"])
+        self.assertEqual([g["name"] for d in doors for g in d["blam"]["device_groups"]],
+                         ["device_groups_2", "cnt_group1"])
+
+    def test_halo_3_keeps_its_numbered_group(self):
+        # Bunkerworld's base group: Halo 3's staging names it apart.
+        entry = {"asset": "shutter", "pos": [0, 0, 0], "h2_device": {"power_group": 0, "position_group": 1},
+                 "h3_device_groups": {"power": {"name": "a", "initial": 1.0, "flags": 0},
+                                      "position": {"name": "b", "initial": 0.0, "flags": 1}}}
+        (door,), _ = build([entry], code="BNK")
+        self.assertEqual(door["blam"]["objects"][0]["position_group"], "bnk_group1")
+        self.assertNotIn("power_group", door["blam"]["objects"][0])
+        self.assertEqual(door["blam"]["device_groups"], [{"name": "bnk_group1", "initial_value": 0.0, "flags": 1}])
 
 
 if __name__ == "__main__":

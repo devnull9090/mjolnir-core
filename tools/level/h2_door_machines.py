@@ -130,6 +130,21 @@ def placement_flags(entry):
     return out
 
 
+def group_name(device, key, code, cache):
+    """The simulation's device group for a device's `key` group (position),
+    by its number in the scenario: Halo 2's own name where the staging gives
+    it (Zanzibar's `gate`), which gen_ce_level.py also knows it by, so the
+    level has the group once and a script naming it moves these machines.
+    Without a name (Halo 3's staging), or with one another group of the map
+    took, `<code>_group<n>`."""
+    number = device.get(f"{key}_group", -1)
+    names = cache.setdefault("group_names", {})
+    if number not in names:
+        name = str(device.get(f"{key}_group_name") or "").strip()[:31]
+        names[number] = name if name and name not in names.values() else f"{code.lower()}_group{number}"
+    return names[number]
+
+
 def rest_matrices(door):
     """Object-space matrices of every node at the render model's rest pose,
     where the scene's part meshes are drawn (merge_ce_scene.py --doors)."""
@@ -310,9 +325,9 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
 
     # Halo 2's position group (device 0x36): every machine and control of
     # one number moves together (Containment's gate and its switch share 0),
-    # so it is one device group of the simulation's, named for the number.
+    # so it is one device group of the simulation's (`group_name`).
     grp = (entry.get("h2_device") or {}).get("position_group", -1)
-    group = f"{code.lower()}_group{grp}"
+    group = group_name(entry.get("h2_device") or {}, "position", code, cache)
     # Each placed machine's own machine tag (its shared animation, collision,
     # physics and model under it) names an actor of its own: the elevator
     # Blueprint wearing the placement's part (`write_actors`), so Unreal
@@ -355,9 +370,9 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
     groups = []
     if machines and grp >= 0 and group not in cache.setdefault("groups", set()):
         cache["groups"].add(group)
-        # The scenario's own group when the staging names it (`h3_device_groups`
-        # or Reach/Gen4 `device_groups`: Bunkerworld's base groups change only once,
-        # flag bit 0, so its shutters stay open); else Halo 2's default.
+        # The scenario's own starting value and flags, as staged (`device_groups`,
+        # Halo 3's `h3_device_groups`): Zanzibar's gate and Bunkerworld's base
+        # groups change only once, flag bit 0, so they stay open.
         own = (entry.get("h3_device_groups") or entry.get("device_groups") or {}).get("position") or {}
         groups.append({"name": group, "initial_value": float(own.get("initial") or 0.0),
                        "flags": int(own.get("flags") or 0)})
