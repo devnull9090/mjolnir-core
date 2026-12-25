@@ -472,29 +472,45 @@ def generate(source, entries):
 
 
 class Tilt(unittest.TestCase):
-    """The whole staged rotation of Halo 2's floating pickups and vehicles:
-    `yaw` alone stands every one of them upright."""
+    """The whole staged rotation of Halo 2's floating pickups, and of the
+    vehicles that lean with the ground: `yaw` alone stands them upright."""
 
     BATTLE_RIFLE = [-2.070239782333374, -0.7393441796302795, -1.5029536485671997]
     BANSHEE = [-2.5528297424316406, -0.4811234176158905, -0.28791406750679016]
+    # Relic's Warthog, 0.19 wu over a dune that rises 0.28 along x and 0.18
+    # along y.
+    DUNE = [77.76619720458984, -203.69500732421875, -3.403510093688965]
+    WARTHOG = [-3.1266353130340576, 0.4607006013393402, 0.17859779298305511]
     ROTATION = "object data.rotation"
 
-    def level(self, source, weapon, banshee):
-        """Containment's floating battle rifle, its Banshee and its brute
-        shot (which falls), and a level pickup, from a staging of `source`."""
+    def dune(self):
+        x, y, z = self.DUNE
+        return [tuple((a + x, b + y, c) for a, b, c in t)
+                for t in square(lambda a, b: z - 0.185 + 0.282 * a + 0.180 * b)]
+
+    def level(self, source, weapon, vehicle):
+        """Containment's floating battle rifle, its brute shot (which falls)
+        and a level pickup, Relic's Warthog on its dune and Containment's
+        Banshee with no ground near, from a staging of `source`."""
+        from unittest import mock
+
         def pickup(pos, rot, levitate):
             return {"kind": "netgame_equipment", "asset": weapon, "tag_class": "weap", "pos": pos, "rot": rot,
                     "game_types": ["AllGames"], "spawn_time": 60, "levitate": levitate}
 
-        return generate(source, [
-            pickup([-2.280519962310791, 53.62220001220703, 0.9308189749717712], self.BATTLE_RIFLE, True),
-            pickup([-76.6539535522461, -15.45378303527832, 1.2625036239624023],
-                   [-1.6130691766738892, -0.9770165681838989, -2.295806646347046], False),
-            pickup([0.0, 0.0, 1.0], [1.5707963705062866, 0.0, 0.0], True),
-            {"kind": "vehicle", "asset": banshee, "tag_class": "vehi", "spawn_flags": 3855, "team": 0,
-             "game_types": ["AllGames"], "spawn_time": 50, "respawn_on_empty_time": 75,
-             "pos": [2.775602340698242, 61.30679702758789, -0.4374980032444], "rot": self.BANSHEE},
-        ])[0]
+        def placed(pos, rot):
+            return {"kind": "vehicle", "asset": vehicle, "tag_class": "vehi", "spawn_flags": 3855, "team": 0,
+                    "game_types": ["AllGames"], "spawn_time": 50, "respawn_on_empty_time": 75, "pos": pos, "rot": rot}
+
+        with mock.patch.object(g, "collision_triangles", return_value=self.dune()):
+            return generate(source, [
+                pickup([-2.280519962310791, 53.62220001220703, 0.9308189749717712], self.BATTLE_RIFLE, True),
+                pickup([-76.6539535522461, -15.45378303527832, 1.2625036239624023],
+                       [-1.6130691766738892, -0.9770165681838989, -2.295806646347046], False),
+                pickup([0.0, 0.0, 1.0], [1.5707963705062866, 0.0, 0.0], True),
+                placed(self.DUNE, self.WARTHOG),
+                placed([2.775602340698242, 61.30679702758789, -0.4374980032444], self.BANSHEE),
+            ])[0]
 
     def same_pose(self, placement, rot):
         text = placement["set"][self.ROTATION]
@@ -503,33 +519,50 @@ class Tilt(unittest.TestCase):
             for j in range(3):
                 self.assertAlmostEqual(got[i][j], want[i][j], places=5)
 
-    def test_halo_2s_floating_pickups_and_vehicles_keep_pitch_and_roll(self):
+    def test_halo_2s_floating_pickups_and_leaning_vehicles_keep_pitch_and_roll(self):
         blam = self.level("halo2_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle",
-                          "objects\\vehicles\\banshee\\banshee")
+                          "objects\\vehicles\\warthog\\warthog")
         rifle, falling, level = blam["weapons"]
-        banshee, = blam["vehicles"]
+        warthog, banshee = blam["vehicles"]
         self.same_pose(rifle, self.BATTLE_RIFLE)
-        self.same_pose(banshee, self.BANSHEE)
-        # The rifle points up, 64 degrees from level; the Banshee stands 32
-        # degrees from upright.
+        self.same_pose(warthog, self.WARTHOG)
+        # The rifle points up, 64 degrees from level.
         self.assertAlmostEqual(g.ce_rotation(*self.BATTLE_RIFLE)[2][0], 0.898, places=3)
-        self.assertAlmostEqual(g.ce_rotation(*self.BANSHEE)[2][2], 0.850, places=3)
         # What falls turns as it lands, and what is upright needs no override.
         self.assertNotIn(self.ROTATION, falling["set"])
         self.assertNotIn(self.ROTATION, level["set"])
-        self.assertEqual([p["yaw"] for p in (rifle, falling, level, banshee)], [118.6, 92.4, -90.0, 146.3])
+        self.assertNotIn(self.ROTATION, banshee["set"])
+        self.assertEqual([p["yaw"] for p in (rifle, falling, level, warthog, banshee)],
+                         [118.6, 92.4, -90.0, 179.1, 146.3])
+
+    def test_a_vehicle_leans_only_with_the_ground_under_it(self):
+        self.assertTrue(g.leans_with_ground(self.dune(), self.DUNE, self.WARTHOG))
+        # Leaning the other way on the same dune, it would dig in.
+        self.assertFalse(g.leans_with_ground(self.dune(), self.DUNE, [-a for a in self.WARTHOG]))
+        # Burial Mounds' turret, on a hill of the same 10 degrees.
+        turret, hill = [0.21218490600585938, 0.16605201363563538, 0.031616464257240295], lambda x, y: 0.177 * x + 0.044 * y
+        self.assertTrue(g.leans_with_ground(square(hill), [0.0, 0.0, 0.017], turret))
+        # District's Warthog leans 9 degrees over a level street.
+        self.assertFalse(g.leans_with_ground(square(lambda x, y: 0.0), [0.0, 0.0, 0.0002],
+                                             [-1.9927936792373657, 7.781182365107497e-10, 0.15098772943019867]))
+        # The floor of the shaft Containment's Banshees span is too far down
+        # to say anything, even one sloped as they lean.
+        shaft = square(lambda x, y: -3.08 - 0.54 * x - 0.29 * y)
+        self.assertFalse(g.leans_with_ground(shaft, [0.0, 0.0, 0.0], self.BANSHEE))
+        self.assertTrue(g.leans_with_ground(shaft, [0.0, 0.0, -3.0], self.BANSHEE))
+        self.assertFalse(g.leans_with_ground([], [0.0, 0.0, 0.0], self.BANSHEE))
 
     def test_other_games_keep_the_yaw_alone(self):
-        for source, weapon, banshee in (
-                ("halo1_classic", "weapons\\sniper rifle\\sniper rifle", "vehicles\\banshee\\banshee_mp"),
-                ("halo_ce", "weapons\\sniper rifle\\sniper rifle", "vehicles\\banshee\\banshee_mp"),
-                ("halo3_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle", "objects\\vehicles\\banshee\\banshee"),
-                ("haloreach_mcc", "objects\\weapons\\rifle\\dmr\\dmr", "objects\\vehicles\\banshee\\banshee"),
-                ("halo4_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle", "objects\\vehicles\\banshee\\banshee")):
+        for source, weapon, vehicle in (
+                ("halo1_classic", "weapons\\sniper rifle\\sniper rifle", "vehicles\\warthog\\mp_warthog"),
+                ("halo_ce", "weapons\\sniper rifle\\sniper rifle", "vehicles\\warthog\\mp_warthog"),
+                ("halo3_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle", "objects\\vehicles\\warthog\\warthog"),
+                ("haloreach_mcc", "objects\\weapons\\rifle\\dmr\\dmr", "objects\\vehicles\\human\\warthog\\warthog"),
+                ("halo4_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle", "objects\\vehicles\\human\\warthog\\warthog")):
             with self.subTest(source):
-                blam = self.level(source, weapon, banshee)
+                blam = self.level(source, weapon, vehicle)
                 placed = blam["weapons"] + blam["vehicles"]
-                self.assertEqual(len(placed), 4)
+                self.assertEqual(len(placed), 5)
                 self.assertFalse([p for p in placed if self.ROTATION in p["set"]])
 
 

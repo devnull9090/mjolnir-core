@@ -183,9 +183,9 @@ def tilt(rot):
     when it has no pitch or roll. `yaw` alone stands every object upright.
     Halo 2 tilts all 65 of its floating pickups (Containment's battle rifles
     float muzzle up, pitch -42 and roll -86 degrees) and some vehicles
-    (Containment's Banshees 32 degrees from upright, Relic's Warthog 28 on
-    its dune). The bake writes `set` after the rotation it makes from `yaw`,
-    and the match builds the object's forward and up from this field."""
+    (Relic's Warthog 28 degrees from upright on its dune). The bake writes
+    `set` after the rotation it makes from `yaw`, and the match builds the
+    object's forward and up from this field."""
     if not any(round(angle, 6) for angle in rot[1:]):
         return {}
     return {"object data.rotation": "({:.6f}, {:.6f}, {:.6f})".format(*rot)}
@@ -352,6 +352,10 @@ def infer_vehicle_role(spec, asset="", vehicle_type=None, vehicle_types_map=None
 # 0.001 wu over the floor, which leaves the part below their origin in it.
 VEHICLE_LIFT = {"banshee": 0.3, "scorpion": 0.3}
 VEHICLE_LIFT_DEFAULT = 0.05
+# Ground this many wu under a vehicle's origin is what it stands on
+# (leans_with_ground): Relic's Warthog is 0.19 over its dune, Containment's
+# Banshees 3.1 over the floor of the shaft they span.
+VEHICLE_GROUND = 0.5
 
 # Weapons and equipment start this many wu over their CE height and fall into
 # place: created at rest at CE's height, the part of a weapon below its origin
@@ -3280,6 +3284,28 @@ def ground_rise(tris, pos, reach):
     return high - under
 
 
+def leans_with_ground(tris, pos, rot):
+    """Whether a vehicle's staged rotation (`rot`, CE radians) stands it
+    closer to square on the ground under its origin than upright would.
+    Halo 2 leans Burial Mounds' turrets and Relic's Warthog with their
+    slopes, and started upright the first turret stood 0.18 wu inside the
+    hill and the Warthog 0.10 inside its dune. It leans others over level
+    ground (District's Warthog 9 degrees) or a shaft (Containment's Banshees
+    32): the lift that keeps an upright vehicle clear of the floor does not
+    clear those, and a Banshee that starts in the floor is thrown."""
+    x, y, step = pos[0], pos[1], 0.05
+    near = [t for t in tris if all(min(v[i] for v in t) <= pos[i] + step and max(v[i] for v in t) >= pos[i] - step
+                                   for i in (0, 1))]
+    here, east, north = (ground_below(near, x + dx, y + dy, pos[2] + VEHICLE_GROUND)
+                         for dx, dy in ((0, 0), (step, 0), (0, step)))
+    if None in (here, east, north) or pos[2] - here > VEHICLE_GROUND:
+        return False
+    # (here - east, here - north, step) points along the ground's normal, so
+    # this is the staged up against it, and `step` is straight up against it.
+    up = [row[2] for row in ce_rotation(*rot)]
+    return up[0] * (here - east) + up[1] * (here - north) + up[2] * step > step
+
+
 def landing_nudge(tris, pos, facing):
     """How far along `facing` (CE radians) a teleporter's landing spot at
     `pos` (world units, on the floor) moves so a standing Spartan clears the
@@ -5135,7 +5161,7 @@ def main():
                     v["tag"] = custom_tag
                 if lift:
                     v["set"].update(NOT_AT_REST)
-                if source == "halo2_mcc":
+                if source == "halo2_mcc" and tilt(e["rot"]) and leans_with_ground(ground, e["pos"], e["rot"]):
                     v["set"].update(tilt(e["rot"]))
                 variant = staged_variant(e)
                 if (asset, variant) in VEHICLE_VARIANTS:

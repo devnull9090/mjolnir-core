@@ -284,15 +284,19 @@ units and axes, so every later step reads them unchanged:
   with both is in [ce_map_conversion.md](ce_map_conversion.md), "Pickups by
   game type" and "Starting equipment".
   Halo 2 tilts every pickup that floats (65 on 20 maps, most of them muzzle
-  up) and some vehicles (Containment's Banshees 32 degrees from upright,
-  Relic's Warthog 28, a Burial Mounds turret 10, District's Warthog 9), so
-  both carry the staged yaw, pitch and roll into the baked placement's own
-  rotation field (`tilt` in gen_ce_level.py), which the match builds the
-  object's forward and up from. A pickup that falls keeps its yaw alone: 206
-  of the 1,132 lean more than 5 degrees in Halo 2, but they turn as they
-  land, and the height they start at (`ITEM_LIFT`, `ground_rise`) is worked
-  out for an upright item. The other games' vehicles still keep their yaw
-  alone.
+  up), so they carry the staged yaw, pitch and roll into the baked
+  placement's own rotation field (`tilt` in gen_ce_level.py), which the match
+  builds the object's forward and up from. A pickup that falls keeps its yaw
+  alone: 206 of the 1,132 lean more than 5 degrees in Halo 2, but they turn
+  as they land, and the height they start at (`ITEM_LIFT`, `ground_rise`) is
+  worked out for an upright item. A vehicle falls into place too, so it is
+  tilted only where that stands it closer to square on the ground under it
+  (`leans_with_ground`): Relic's Warthog (28 degrees) and Burial Mounds' two
+  tilted turrets (10 and 3), which started inside their slopes upright. The
+  other eleven that lean do so over level ground or a shaft, by 32 degrees
+  (Containment's Banshees), 9 (District's Warthog) or under 3, and stay
+  upright: tilted, the Banshees would start 0.1 wu inside the floor. The
+  other games' vehicles still keep their yaw alone.
   Netgame flags take CE's names where CE has the thing (`CtfFlag`,
   `OddballSpawn`, `HillFlag` with its hill index, `TeleportFrom`/`TeleportTo`
   paired by identifier); assault, territories and headhunter keep names the
