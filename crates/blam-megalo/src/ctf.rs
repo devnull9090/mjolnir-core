@@ -636,16 +636,17 @@ mod tests {
     /// from the writer before the blue type was added (2026-10-21).
     #[test]
     fn the_single_type_script_is_unchanged() {
-        let bytes = Variant::ctf(Ctf {
+        let mut v = Variant::ctf(Ctf {
             flag_type: 18,
             blue_flag_type: None,
             score_to_win: 3,
             reset_ticks: 900,
             assault: None,
             debug: false,
-        })
-        .write()
-        .unwrap();
+        });
+        // The base traits' jump height came later.
+        v.base.player_traits.jump_height = None;
+        let bytes = v.write().unwrap();
         let sum = bytes
             .iter()
             .fold(0u32, |h, &b| h.wrapping_mul(31).wrapping_add(b as u32));

@@ -3021,7 +3021,7 @@
           },
           "settings": {
             "type": "string",
-            "maxLength": 400,
+            "maxLength": 1024,
             "pattern": "^([a-z0-9_.]{1,40}=\\d{1,5}(;[a-z0-9_.]{1,40}=\\d{1,5})*)?$",
             "example": "score.ctf=3;score.slayer=15;time_limit=5;trait.shields=1"
           },
@@ -3086,7 +3086,7 @@
           },
           "settings": {
             "type": "string",
-            "maxLength": 400,
+            "maxLength": 1024,
             "pattern": "^([a-z0-9_.]{1,40}=\\d{1,5}(;[a-z0-9_.]{1,40}=\\d{1,5})*)?$",
             "example": "score.ctf=3;score.slayer=15;time_limit=5;trait.shields=1"
           },
