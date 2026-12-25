@@ -117,14 +117,23 @@ vehicle classes, 8 grenade, 9 powerup: what the game variant's vehicle and
 weapon settings key on), position 0x40, yaw/pitch/roll 0x4C, item or vehicle
 collection reference 0x58; halo2.dll 0x699a30 runs them and 0x68a7b0 spawns
 one), starting equipment 0x128 (0x9C: flags (bit 0 no starting grenades, bit
-1 they are plasma), four game types at 0x04, item collections 1-6 at 0x3C, 8
-bytes apart; halo2.dll 0x6aa460), player starting profiles 0xF8 (0x44: name,
+1 they are plasma), four game types at 0x04, item collections at 0x3C, 8
+bytes apart: room for six, of which the engine reads five and stops once it
+has two different weapons; halo2.dll 0x6aa460), player starting profiles
+0xF8 (0x44: name,
 starting health and shield damage 0x20, primary weapon 0x28 with rounds
 loaded and total 0x30, secondary 0x34 with rounds 0x3C, grenade counts 0x40;
 not read in multiplayer), structure BSPs 0x210 (0x44: sbsp reference
 0x10, ltmp 0x18), crates 0x328 / palette 0x330. Placements share a 0x34-byte
-header (palette index, name index, flags, position 0x08, yaw/pitch/roll 0x14,
-scale 0x20, 0 meaning 1). Scenery +0x5A is the multiplayer game types it
+header (palette index, name index, flags 0x04, position 0x08, yaw/pitch/roll
+0x14, scale 0x20, 0 meaning 1). Flag bit 0 means not placed at the start:
+the object exists only once a script creates it (halo2.dll 0x903470). 66
+placements on six maps carry it (Elongation 24, Backwash 12, Colossus 12,
+Relic 8, Zanzibar 8, Turf 2) and the scripts create 28 of them; the stage
+does not read it yet and builds them all. Device groups 0xA0 (0x28: name,
+initial value f32 0x20, flags u32 0x24, bit 0 can change only once:
+Zanzibar's `gate` and Relic's `shrouds`; Gemini's `lift_power` starts at 1).
+Scenery +0x5A is the multiplayer game types it
 appears in (bit 1 Slayer; 0 all). Decals 0x138 (0x10: i16 palette index, i8
 yaw, i8 pitch, position 0x04) / palette 0x140 (`deca` references); a
 `deca`: u16 flags, u16 type (0 scratch, 1 splatter, 2 burn, 3 painted
@@ -133,9 +142,12 @@ sign), u16 layer 0x04 (1 lit alpha blend: every decal on Zanzibar), radius
 
 Game types (player starts, netgame equipment, starting equipment): 1 CTF, 2
 Slayer, 3 Oddball, 4 King of the Hill, 5 Race, 6 Headhunter, 7 Juggernaut, 8
-Territories, 9 Assault, 12 all, 13 all except CTF, 14 all except CTF and
-Race. The engine reads a slot of 1 or 9 as both CTF and Assault, and 14 as
-13 (halo2.dll 0x698ff0).
+Territories, 9 Assault, 12 all, 13 and 14 all except CTF and Assault. The
+engine reads a slot of 1 or 9 as both CTF and Assault (halo2.dll 0x698ff0).
+It runs that test for pickups and starting equipment only: a player start's
+game types, spawn types and team are never read when Halo 2 picks a
+multiplayer spawn, so every start serves every game. The spawn zones choose
+among them.
 
 **itmc** and **vehc** (item and vehicle collections): permutations 0x00
 (0x10: f32 weight, object reference 0x04, variant name string id 0x0C: a
@@ -146,10 +158,11 @@ at each spawn (halo2.dll 0x6ab640).
 Netgame flag types: 0 CTF flag spawn, 1 CTF flag return, 2 assault bomb
 spawn, 3 assault bomb return, 4 oddball, 5 unused, 6 race checkpoint, 7
 teleporter source, 8 teleporter destination (paired by identifier), 9
-headhunter bin, 10 territory, 11-18 King of the Hill hills 0-7 (each hill a
-ring of about eight flags). Game types: 0 none, 1 CTF, 2 Slayer, 3 Oddball,
-4 KotH, 5 Race, 6 Headhunter, 7 Juggernaut, 8 Territories, 12 all, 13 all but
-CTF, 14 all but CTF and Race.
+headhunter bin, 10 territory, 11-18 King of the Hill hills 0-7. A hill's
+flags with identifier 0, 4 to 16 of them in the scenario's order, draw its
+closed outline; those with identifier 1 only stretch its height, which runs
+from 0.1 world units below the lowest flag to 0.8 above the highest
+(halo2.dll 0x7acb70). Game types: 0 none, then as above.
 
 **sbsp** (base 0x23C): collision materials 0x0C (0x14: old shader ref, i16
 global material index, i16 conveyor surface, shader ref at 0x0C), collision
@@ -229,7 +242,8 @@ facing colour, N.V) x lerp(glancing, facing brightness, N.V) x albedo alpha
 x min(1, 0.753 (r + g + b) of the light); the two colours sit just before
 the first pair of pixel constants holding only alpha (the brightnesses).
 The cube's bitmap slot differs by template. `tex_bump`'s lightmap pass has
-no specular term, and its specular-sphere pass has no implementation.
+four variants, three of them with a highlight (docs/h2_map_conversion.md,
+Specular); its specular-sphere pass has no implementation.
 The alpha-test templates' `lightmap_tex_detail_alpha_test` pass discards
 where an alpha rounds to 0: the base map's for `tex_bump_alpha_test`, the
 bump map's for the `single_pass` variants (Zanzibar's foliage, whose
@@ -259,8 +273,12 @@ multiplayer map has one light; Lockout's has no radiosity flags and its
 lightmaps' incident directions (yaw 78, pitch 48 degrees over flat ground)
 match the sky model's brightness, not the light.
 
-**Planar fog**: sbsp fog planes at 0x64 (i16 scenario planar fog index,
-i16 material, plane i, j, k, d; at most one, horizontal, on the 24 maps);
+**Planar fog**: sbsp fog planes at 0x64 (0x18: i16 scenario planar fog index,
+i16 material, plane i, j, k, d; at most one, horizontal, on the 25 maps);
+a cluster's planar fog byte (0x70, 0xFF none) with its high bit set names
+one of those planes, and with it clear means the whole cluster is in the fog
+its low bits pick from the scenario's palette (one Waterworks cluster, far
+below play; halo2.dll 0x763b90);
 the scenario's planar fog palette at 0x348 (0x10: name, `fog ` reference
 0x04, i16 material); `fog ` (0x60): flags 0x00 (bit 0 render only
 submerged geometry, bit 5 do not render unless submerged), priority 0x02,
@@ -269,7 +287,7 @@ depth 0x14 (world units), atmospheric-planar depth 0x18, eye offset scale
 0x20, colour 0x24, patchy fog block 0x30 (0x34: colour, density range
 0x18, distance range 0x20, minimum depth fraction 0x28, `fpch` 0x2C;
 Lockout's `clouds`, Dune's and Needle's `water`), background sound 0x38,
-sound environment 0x40. Eleven maps have a plane; Ascension's `big_fog`
+sound environment 0x40. Ten maps have a plane; Ascension's `big_fog`
 is density 1, distance 0, depth 18, (0.38, 0.41, 0.40) at z = -1.89, no
 patchy fog. Planar fog is drawn per surface by every opaque template's
 `fog_planar` pass (z-test equal over the lit surface); there is no

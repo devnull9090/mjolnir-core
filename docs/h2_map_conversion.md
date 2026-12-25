@@ -261,12 +261,19 @@ units and axes, so every later step reads them unchanged:
   at CE's usual power, 0.2 (at 1, Ascension's lit the player and weapons
   3.8 times too bright). Lockout's light lit nothing (its radiosity flags are
   clear; the sky model lit the lightmaps), so its sun comes from the
-  lightmaps' incident directions, as for a CE map without one. Halo 2's
-  atmospheric fog covers the sky as well: one at full density (Backwash's
-  swamp, opaque at 20 world units) also gives the level `sky_fog`, so
-  everything past the opaque distance, the black sky dome included, is the
-  fog's colour (gen_ce_level.py `sky_and_weather`; Backwash's sky drew
-  black above the fog).
+  lightmaps' incident directions, as for a CE map without one. An
+  atmospheric fog at full density (Backwash's swamp, opaque at 20 world
+  units) also gives the level `sky_fog`, so everything past the opaque
+  distance, the black sky dome included, is the fog's colour
+  (gen_ce_level.py `sky_and_weather`; Backwash's sky drew black above the
+  fog). That rule is wrong in general: Halo 2's distance fog does not cover
+  the sky. A separate colour and density in the sky tag (0x58) does, and
+  only Backwash (density 1, its fog's own colour) and Tombstone (0.15) have
+  one. Headlong has none, so its painted sky is hidden behind a flat brown
+  in our conversion. The sky tag also has a rotation (0x80, radians) that
+  turns the sky model and the sun together: 190 degrees on Headlong, 90 on
+  District, 0 elsewhere. It is not read yet, so on those two maps the sun
+  and its shadows come from the wrong side.
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,
@@ -289,7 +296,10 @@ units and axes, so every later step reads them unchanged:
   every one: Containment, Relic, Sanctuary and Warlock list none on any
   start, and Terminal's 88 untyped starts stand beside 61 All games ones.
   The level generator places them by game type ([ce_map_conversion.md](ce_map_conversion.md),
-  "Spawn sets"); spawn types are not used yet. Props are
+  "Spawn sets"). Halo 2 itself reads neither the game types nor the spawn
+  types when it picks a multiplayer spawn; holding a start to its game
+  types costs places on Desolation, Elongation, Gemini, District and Turf.
+  Props are
   scenery and crates (`bloc`), staged with their
   render and collision models. A prop with no collision model collides in
   Halo 2 by its physics model's solid shapes alone (the boxes, polyhedra
@@ -311,8 +321,9 @@ units and axes, so every later step reads them unchanged:
   fog does. The fog belongs to the clusters the BSP puts in it, not to
   everything under the plane: each cluster's planar fog designator (byte
   0x70 of the cluster block, 0xFF for none, else the plane's index in its
-  low seven bits; what its high bit, set on most, means is not known) names
-  the plane it is in. Headlong's plane is its harbour's water surface
+  low seven bits; its high bit clear means the whole cluster is in the fog,
+  see docs/h2_cache_format.md) names the plane it is in. Headlong's plane is
+  its harbour's water surface
   (olive, 90% at most, opaque a world unit away), and only the harbour, 1
   of its 65 clusters, is in it; drawn under the whole plane, it filled dry
   rooms elsewhere whose floors sit a world unit below the water's height
@@ -372,9 +383,9 @@ units and axes, so every later step reads them unchanged:
   them as `motion`, and MJOLNIRLevelLoader turns the actor about the pivot.
   A machine that opens or runs in several parts (doors, Triplicate's train)
   becomes machines of the simulation's own (see "A door" under "Props that
-  move and break" below). One whose motion does not decode (Backwash's
-  monitor) is left out, listed in staging's notes. A lift's push does not
-  need its motion; see the next item.
+  move and break" below). One whose motion does not decode is left out,
+  listed in staging's notes. A lift's push does not need its motion; see the
+  next item.
 - **Lifts, jump pads and vents.** Halo 2 pushes through physics model
   phantoms (`crate::h2::phantom`): shapes nothing collides with, each with a
   phantom type (accelerations and top speeds along a render model marker's
@@ -455,9 +466,13 @@ units and axes, so every later step reads them unchanged:
   clock) for the sounds. Checked on Ascension: a player dropped on an arm
   stands on it and is carried round as it turns.
 - **Props that move and break.** A crate (`bloc`) whose physics model has
-  a rigid body that is neither keyframed nor fixed moves in Halo 2; one
-  with constraints (Zanzibar's hanging lights, crane, awnings) is held and
-  stays still. `crate::h2::props` reads it from the tags and the stage
+  a rigid body that is neither keyframed nor fixed moves in Halo 2. One
+  with constraints is left still by the conversion, but not by Halo 2: of
+  the 24 placed on five maps, the hanging lamps, Turf's sprung doors and
+  Headlong's beam and plate swing from the start, and Zanzibar's crane and
+  awnings and Turf's brace bridges are rigid only until damage loosens a
+  joint (16, 30 and 20 damage). `crate::h2::props` reads it from the tags and
+  the stage
   writes it onto the placement: `h2_physics` (mass, motion type, bodies,
   constraints), `h2_damage` (the model's damage info, 0x60: vitality and
   every instant response with its effect, damage effect, and the sounds
@@ -809,9 +824,12 @@ units and axes, so every later step reads them unchanged:
   down); a loop's distance bounds come from its `lsnd` (most loop samples
   carry none) unless the sound scenery overrides them. Halo 2 adds its
   sound class's gain to the sound's own (halo2.dll 0x6e5bd0: the class's
-  upper gain bound and the sound's scale bound at scale 1; -7 dB for the
-  ambient classes, -11 dB for machinery), so the entry's `gain` carries
-  it. The class also caps how many of one sound play at once ("max sounds
+  upper gain bound and the sound's scale bound at scale 1), so the entry's
+  `gain` carries it. The stage takes -7 dB for the ambient classes and
+  -11 dB for machinery, from the remastered sounds' class table; classic
+  sounds, which are the ones we stage, have a table of their own with -4
+  and -9 dB. The class also caps how many of one sound play at once ("max
+  sounds
   per tag", 4 for these classes), which becomes the emitter's `max`: the
   loader gives each such sound a concurrency group that keeps the nearest
   playing (Elongation places its belt hum 100 times with two tracks; all
@@ -883,6 +901,15 @@ page) are left without: they have no incident direction per texel, so a
 flat face took one and saturated white (Turf's dumpster). 25
 templates take it, 61% of the multiplayer maps' triangles
 (docs/h2_shader_census.md).
+
+Halo 2 does not decide it this way in play. The moving-light pass above
+never draws in a match; the highlight comes from the lightmap pass, by a
+field of the shader tag, its lightmap highlight type: 0 none, 1 sharp
+(power 8), 2 broad (power 2), 3 tighter still. The strength is the shader's
+own lightmap highlight brightness and the colour a constant of that pass.
+Of the 758 opaque level shaders with a lightmap pass, 378 should shine and
+ours agree on 230. 85 of ours shine that should not and 148 should and do
+not, most of those faintly. The conversion still uses the rules above.
 
 ## Decorators
 
@@ -1007,8 +1034,9 @@ hard, then breaks and lets players through, as in Halo 2.
   (`M_CE_Hidden`) and throws glass chips (`NS_Impact_Glass_Lrg` without its crack decal, over a 3 x 3
   grid). A sheet stays broken until the map loads again.
 - Not done: the break's sound (the game's `HaloAudioSound` has no script
-  call to play it), and glass in the structure BSP itself (the world shell's
-  packing drops the breakable bit; Turf's is all instanced geometry).
+  call to play it). Glass in the structure BSP itself (Headlong, District)
+  is built breakable too, not yet tried in game. Halo 2 breaks one pane at a
+  time where we clear every touching pane in the same plane.
 
 ## How the open items were closed
 
@@ -1046,9 +1074,12 @@ hard, then breaks and lets players through, as in Halo 2.
   (`pakchunk981-MJOLNIRH2-Windows`) installed: without it the level
   loader finds no parent for the plasma's slots ("parent material not
   found").
-- The loops' detail sounds (Ascension's thunder and wind gusts, at random
-  periods and directions) are staged in `sounds.json` but not played; a
-  loop attached to a marker plays at the object's origin.
+- The loops' detail sounds (Ascension's thunder and wind gusts) play at
+  random periods but centred, without Halo 2's random direction. Twelve
+  packs published before they were read (Beaver Creek, Burial Mounds,
+  Backwash, Colossus, Desolation, Elongation, Gemini, Relic, Sanctuary,
+  Terminal, Uplift, Warlock) carry none, and no cluster zones either, so
+  all their background loops play everywhere until they are rebuilt.
 - On maps other than Lockout, CTF sides and vehicle teams come from the
   nearer CTF flag and vehicle game types from Halo 2's; Lockout and
   Ascension have been started, Ascension only by a test camera.
