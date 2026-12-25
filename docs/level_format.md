@@ -199,7 +199,7 @@ Two more keys come from a CE map's sky and BSP:
   defaults to 0.5. `height` (default 400,000 cm) is how far above the canvas
   origin the fog sits. `max_opacity` (default 1) lets the sky show through:
   a Halo 2 sky tag gives its own fog a density, 0.15 on Tombstone
-  (MJOLNIRLevelLoader 0.30.1 and later; an older one draws it at 1).
+  (MJOLNIRLevelLoader 0.31.1 and later; an older one draws it at 1).
 - `weather: { system, copies, params, follow }`. A Niagara system the game
   ships, `copies` of it (1 to 16), each given `params` (user parameters by
   name, floats). The PNW snow fills a box around its component, not around

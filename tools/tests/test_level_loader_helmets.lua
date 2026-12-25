@@ -23,7 +23,8 @@ local function arm(missing)
         VariantSettings = { exactVariant = function() end, parse = function() return {} end, sprintExport = nothing },
         Teams = { TEAM_GAMES = {}, colors = function(get, paint) files.colors = type(get) .. " " .. paint end, warfare = { init = nothing, select = nothing },
             Script = { call = function() return true end } },
-        dofile = function(name) return name == "mod\\Scripts\\helmet_mask.lua" and "3f" or name == "mod\\Scripts\\armor_paint.lua" and "painter" end,
+        dofile = function(name) return name == "mod\\Scripts\\helmet_mask.lua" and "3f" or name == "mod\\Scripts\\armor_paint.lua" and "painter"
+            or name == "mod\\Scripts\\match_stamp.lua" and dofile("mods/MJOLNIRLevelLoader/Scripts/match_stamp.lua") end,
         package = { loadlib = function(_, name)
             if missing and name:find("helmet", 1, true) then return nil end
             return function(value)

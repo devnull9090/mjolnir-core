@@ -13,6 +13,7 @@ import { gzipSync } from "node:zlib";
 
 import { hub } from "./hub-harness.mjs";
 import { AUTO_UPLOAD_MAX_BYTES, MAX_REPLAY_BYTES } from "../src/lib/api/replays";
+import { safeReplay } from "../src/lib/api/replay-privacy";
 
 const { sqlite, env, account, call, raw, settle } = hub();
 
@@ -396,5 +397,31 @@ test("reject unsafe raw and compressed films before storage, allow a clean retry
     assert.equal((await share(path)).status, 400);
     assert.equal(objects.size, before);
     assert.equal((await share(clean)).status, 200);
+  }
+});
+
+test("a film may end in our own match stamp and nothing else", async () => {
+  const ends = (tail: string) => {
+    const bytes = new Uint8Array(gzipSync(Buffer.concat([sampleFilm(true), Buffer.from(tail, "latin1")])));
+    return safeReplay(bytes, "gzip", 0x20400 + tail.length);
+  };
+  const stamp = (settings: string, more = "") =>
+    `\n#MJOLNIR-MATCH {"v":1,"map":"BGL","game_type":"slayer","settings":"${settings}"${more}}\n`;
+  assert.ok(await ends(""));
+  assert.ok(await ends(stamp("sprint=0;trait.primary_weapon=11", ',"runtime":"1.37.0"')));
+  assert.ok(await ends(stamp("")));
+  assert.ok(await ends(stamp("a=1;".repeat(500))));
+  for (const bad of [
+    "\nhello\n",
+    stamp("a=x/y"),
+    stamp("a b"),
+    stamp("a=1", ',"note":"x"'),
+    stamp("a=1") + "x",
+    stamp("a=1") + stamp("a=1"),
+    stamp("a=1").trimEnd(),
+    "\0".repeat(20) + stamp("a=1"),
+    stamp("a=1;".repeat(2000)),
+  ]) {
+    assert.equal(await ends(bad), false, JSON.stringify(bad.slice(0, 70)));
   }
 });
