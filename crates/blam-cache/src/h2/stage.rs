@@ -29,6 +29,7 @@ use crate::h1::script::cstr_lossy;
 use crate::h2::collision::{self, Collision, ARRAY_ORDER, CE_SIZES, TWO_SIDED};
 use crate::h2::render::Renderer;
 use crate::h2::sound::Sounds;
+use crate::h2::variant::{self, Look};
 use crate::h2::{Cache, Group, Struct, Tag};
 use crate::Error;
 
@@ -321,15 +322,17 @@ fn write_collision(dir: &Path, bsp_idx: usize, sbsp: &Tag<'_>, col: &Collision, 
 /// `mjolnir level machine-collision`: the collision model the simulation
 /// turns with the part. `None` (with a note) unless the model has exactly
 /// one BSP on its first node (Ascension's antennas, Zanzibar's wheels,
-/// Foundation's fans).
-fn machine_bsp(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<String>) -> Result<Option<String>, Error> {
+/// Foundation's fans). A machine placement names no variant, so every one of
+/// a kind has the same `look` and its files need no name for it.
+fn machine_bsp(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>) -> Result<Option<String>, Error> {
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(None) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else { return Ok(None) };
     let bsps: Vec<Struct<'_>> = coll
         .root
         .block(0x1C, 0x0C)
         .iter()
-        .filter_map(|region| region.block(0x04, 0x14).get(0))
+        .enumerate()
+        .filter_map(|(r, region)| region.block(0x04, 0x14).get(look.collision(r)?))
         .flat_map(|perm| perm.block(0x04, 0x44).iter().collect::<Vec<_>>())
         .collect();
     if bsps.len() != 1 || bsps[0].i16(0) > 0 {
@@ -359,12 +362,12 @@ fn machine_bsp(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<Stri
 /// `collision/<object>.node<n>_<k>.bsp.json` (node-local, as `machine_bsp`
 /// writes a gear's), with the node it hangs on: the parts that move become
 /// machines of their own (tools/level/h2_door_machines.py).
-fn door_bsps(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<(i16, String)>, Error> {
+fn door_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<(i16, String)>, Error> {
     let mut out = Vec::new();
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(out) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else { return Ok(out) };
-    for region in coll.root.block(0x1C, 0x0C).iter() {
-        let Some(perm) = region.block(0x04, 0x14).get(0) else { continue };
+    for (r, region) in coll.root.block(0x1C, 0x0C).iter().enumerate() {
+        let Some(perm) = look.collision(r).and_then(|p| region.block(0x04, 0x14).get(p)) else { continue };
         for (k, b) in perm.block(0x04, 0x44).iter().enumerate() {
             let node = b.i16(0);
             let col = collision::read(b.at(0x04));
@@ -458,6 +461,12 @@ fn starting_equipment(cache: &Cache, root: Struct<'_>, notes: &mut Vec<String>) 
         })
         .collect()
 }
+
+/// A placement's flag (+0x04) for "not placed automatically": the map does
+/// not start with the object, a script creates it when it wants it. Every
+/// pass that places a map's objects skips it (halo2.dll 0x903470, asked by
+/// 0x902a50, 0x902760 and 0x9032b0).
+const CREATED_BY_SCRIPT: u32 = 1;
 
 /// placement.json: player starts, netgame flags, netgame equipment (as
 /// halo2ue's `netgame_equipment` and `vehicle` entries), scenery and crates.
@@ -618,6 +627,12 @@ fn placements<'c>(
                 continue;
             }
             let Some(object) = palette.get(i as usize).and_then(|p| follow(cache, p, 0x00, &mut notes)) else { continue };
+            // Left for a script to create, lift and all: Backwash's two
+            // short vents, Zanzibar's E3 coils, Elongation's crates.
+            if e.u32(0x04) & CREATED_BY_SCRIPT != 0 {
+                *skipped.entry(format!("{} (created only by a script)", object.name())).or_default() += 1;
+                continue;
+            }
             // Scenery for some game types only (+0x5A, bit 1 Slayer): the
             // CTF and territory flag bases, which the level generator's own
             // CTF stands replace. Teleporter scenery is placed like any other:
@@ -679,7 +694,15 @@ fn placements<'c>(
                 s if s == 0.0 || (s - 1.0).abs() < 1e-4 => 1.0,
                 s => s,
             };
-            let collision = if door { None } else { stage_object_collision(cache, &object, dir, &mut notes, scale)? };
+            // The variant it wears (crate::h2::variant): the placement's own,
+            // else its object's. A machine's or a control's placement has
+            // neither a variant nor colours; its device's fields are there.
+            let dressed = matches!(group, "scen" | "bipd" | "bloc");
+            let look = variant::look(cache, &object, if dressed { e.sid(0x34) } else { "" });
+            for (region, from, chosen) in &look.random {
+                notes.push(format!("{}: Halo 2 draws its {region} at random from {}; here it is always {chosen}", object.name(), from.join(", ")));
+            }
+            let collision = if door { None } else { stage_object_collision(cache, &object, &look, dir, &mut notes, scale)? };
             let mut entry = json!({
                 "kind": if group == "bipd" { "biped" } else { "scenery" },
                 "asset": object.name(),
@@ -754,7 +777,7 @@ fn placements<'c>(
                                 "automatic_radius": r.f32(0x118),
                             },
                         });
-                        let bsps = door_bsps(cache, &object, dir, &mut notes)?;
+                        let bsps = door_bsps(cache, &object, &look, dir, &mut notes)?;
                         entry["h2_door"]["collision"] =
                             json!(bsps.iter().map(|(n, p)| json!({"node": n, "bsp": p})).collect::<Vec<_>>());
                         // Its sounds (mach: open 0xDC, close 0xE4, opened
@@ -769,7 +792,7 @@ fn placements<'c>(
                 }
             }
             if group != "mach" {
-                if let Some(cc) = change_colors(&object, &e) {
+                if let Some(cc) = change_colors(&object, &e, &look.variant, dressed) {
                     entry["change_colors"] = cc;
                 }
                 // What Halo 2 does with it (crate::h2::props): a prop whose
@@ -813,7 +836,7 @@ fn placements<'c>(
             }
             if let Some(model) = object_model(cache, &object, &mut notes) {
                 let jmad = object_jmad(cache, &object);
-                if let Some(record) = render.model(&model, jmad.as_ref(), object.name(), group, scale)? {
+                if let Some(record) = render.model_look(&model, jmad.as_ref(), object.name(), group, scale, &look)? {
                     entry["model"] = record["gltf"].clone();
                     if record["skeletal"].as_bool().unwrap_or(false) {
                         entry["skeletal"] = json!(true);
@@ -830,7 +853,7 @@ fn placements<'c>(
             }
             if let Some(turn) = &turn {
                 entry["h2_motion"] = turn.to_json();
-                if let Some(bsp) = machine_bsp(cache, &object, dir, &mut notes)? {
+                if let Some(bsp) = machine_bsp(cache, &object, &look, dir, &mut notes)? {
                     entry["h2_motion"]["bsp"] = json!(bsp);
                 }
                 // The sounds its turn raises (the antennas' starts and
@@ -1473,24 +1496,28 @@ fn quat_pose([x, y, z, w]: [f32; 4], t: [f32; 3], parent: Option<&Pose>) -> Pose
 
 /// A placed object's change colours A-D in halo2ue's terms
 /// (`[{permutations: [{weight, lower, upper}]}]`), each already chosen, as
-/// the engine chooses it at spawn (`object_choose_random_change_colors`,
-/// the same in Halo 1): not at random but by the object's position, a
-/// draw of fmod(|315.89313 x + 587.12946 y + 744.12415 z + 431.12894 k|, 1)
-/// against the permutations' running cut-offs, and a blend of
-/// fmod(|y| + 0.71211 k, 1) between the chosen one's lower and upper colour.
+/// Halo 2 chooses it when it makes the object (halo2.dll 0x8da380): not at
+/// random but by the object's position, a draw of
+/// fmod(|315.89313 x + 587.12946 y + 744.12415 z + 431.12894 k|, 1) against
+/// the permutations' running cut-offs, and a blend of
+/// fmod(|y + 0.71211 k|, 1) between the chosen one's lower and upper colour,
+/// by hue ([`mix_by_hue`]).
 /// The object's permutations (obje +0xAC, 0x10 each: permutations 0x00 of
 /// 0x20: weight, lower RGB 0x04, upper RGB 0x10, variant string id 0x1C)
 /// carry Halo 2's weights as shares (the panel truck: off-white 0.4, red
 /// 0.2, tan 0.2), summed into cut-offs over their total: both of Turf's
-/// trucks draw 0.96 and 0.83, tan, as MCC paints them every game. A
-/// placement that sets a colour itself (its active change colours, bits at
-/// +0x38 after the 0x34-byte header, ARGB at +0x3C) keeps it. Each slot
-/// goes out as one permutation of weight 1, so
-/// tools/level/merge_ce_scene.py's own draw takes it as it is. `None` when
-/// there is no colour.
-fn change_colors(object: &Tag<'_>, placement: &Struct<'_>) -> Option<Value> {
+/// trucks draw 0.96 and 0.83, tan, as MCC paints them every game. One that
+/// names a variant is only for an object in that `variant`: Turf's bins have
+/// a colour each for `blue`, `yellow` and `orange`, and all eight stand in
+/// their model's first, blue. A slot with none left stays white. A
+/// placement that sets a colour itself (`dressed`: a scenery, biped or crate
+/// placement; its active change colours, bits at +0x38 after the 0x34-byte
+/// header, ARGB at +0x3C) keeps it. Each slot goes out as one permutation of
+/// weight 1, so tools/level/merge_ce_scene.py's own draw takes it as it is.
+/// `None` when there is no colour.
+fn change_colors(object: &Tag<'_>, placement: &Struct<'_>, variant: &str, dressed: bool) -> Option<Value> {
     let slots = object.root.block(0xAC, 0x10);
-    let active = placement.u32(0x38);
+    let active = if dressed { placement.u32(0x38) } else { 0 };
     let [x, y, z] = placement.vec3(0x08);
     let fixed = |rgb: [f32; 3]| json!({"permutations": [{"weight": 1.0, "lower": rgb, "upper": rgb}]});
     let mut out = Vec::new();
@@ -1500,21 +1527,19 @@ fn change_colors(object: &Tag<'_>, placement: &Struct<'_>) -> Option<Value> {
             out.push(fixed([placement.u8(at + 2), placement.u8(at + 1), placement.u8(at)].map(|c| c as f32 / 255.0)));
             continue;
         }
-        let perms: Vec<Struct<'_>> = slots.get(k).map(|s| s.block(0x00, 0x20).iter().collect()).unwrap_or_default();
-        let total: f32 = perms.iter().map(|p| p.f32(0).max(0.0)).sum();
-        let draw = ((x * 315.89313 + y * 587.12946 + z * 744.12415 + k as f32 * 431.12894).abs()) % 1.0;
-        let blend = (y.abs() + k as f32 * 0.71211) % 1.0;
+        let mut perms: Vec<Struct<'_>> = slots.get(k).map(|s| s.block(0x00, 0x20).iter().collect()).unwrap_or_default();
+        perms.retain(|p| ["", variant].contains(&p.sid(0x1C)));
+        let total: f32 = perms.iter().map(|p| p.f32(0)).sum();
+        let draw = (x * 315.89313 + y * 587.12946 + z * 744.12415 + k as f32 * 431.12894).abs() % 1.0;
+        let blend = (k as f32 * 0.71211 + y).abs() % 1.0;
         let mut running = 0.0;
-        let chosen = perms.iter().find(|p| {
-            running += if total > 0.0 { p.f32(0).max(0.0) / total } else { 1.0 / perms.len() as f32 };
-            draw <= running + 1e-6
+        let reached = perms.iter().find(|p| {
+            running += p.f32(0);
+            draw * total <= running
         });
-        match chosen {
-            Some(p) => {
-                let (lo, hi) = (p.vec3(0x04), p.vec3(0x10));
-                out.push(fixed(std::array::from_fn(|i| (lo[i] + (hi[i] - lo[i]) * blend).clamp(0.0, 1.0))));
-            }
-            None => out.push(json!({"permutations": []})),
+        match reached.or(perms.last()) {
+            Some(p) if total > 0.0 => out.push(fixed(mix_by_hue(p.vec3(0x04), p.vec3(0x10), blend).map(|c| c.clamp(0.0, 1.0)))),
+            _ => out.push(json!({"permutations": []})),
         }
     }
     while out.last().is_some_and(|s| s["permutations"].as_array().is_some_and(|a| a.is_empty())) {
@@ -1523,13 +1548,54 @@ fn change_colors(object: &Tag<'_>, placement: &Struct<'_>) -> Option<Value> {
     (!out.is_empty()).then(|| json!(out))
 }
 
+/// Two colours mixed as Halo 2 mixes a change colour's ends (halo2.dll
+/// 0x69a410): hue, saturation and value each on a straight line, the hue the
+/// short way round. The way from Headlong's yellow crates to the blue ones
+/// leads through green, where a mix of red, green and blue gives grey. A
+/// colour with no saturation counts as hue 0.
+fn mix_by_hue(from: [f32; 3], to: [f32; 3], t: f32) -> [f32; 3] {
+    // Hue in turns, saturation, value.
+    let split = |[r, g, b]: [f32; 3]| {
+        let value = r.max(g).max(b);
+        let range = value - r.min(g).min(b);
+        if range <= 0.0 || value <= 0.0 {
+            return [0.0, 0.0, value];
+        }
+        let sixths = match value {
+            v if v == r => (g - b) / range,
+            v if v == g => (b - r) / range + 2.0,
+            _ => (r - g) / range + 4.0,
+        };
+        [(sixths / 6.0).rem_euclid(1.0), range / value, value]
+    };
+    let (mut a, mut b) = (split(from), split(to));
+    if (a[0] - b[0]).abs() > 0.5 {
+        if a[0] < b[0] {
+            a[0] += 1.0;
+        } else {
+            b[0] += 1.0;
+        }
+    }
+    let [hue, saturation, value]: [f32; 3] = std::array::from_fn(|i| a[i] * (1.0 - t) + b[i] * t);
+    // Each channel is full within a sixth of a turn of its own hue, and falls
+    // to its least over the next sixth on either side.
+    [0.0, 2.0, 4.0].map(|own| {
+        let away = (hue * 6.0 - own).rem_euclid(6.0);
+        let lit = (away.min(6.0 - away) - 1.0).clamp(0.0, 1.0);
+        value * (1.0 - saturation * lit)
+    })
+}
+
 /// A placed object's collision model as `collision/<name>.json`: every
-/// region's first permutation, each BSP's polygons placed by its node's rest
-/// pose (the BSP's vertices are node-local) and fan-split into a flat
-/// triangle list (9 floats each, object space, world units).
+/// region's permutation in `look`, each BSP's polygons placed by its node's
+/// rest pose (the BSP's vertices are node-local) and fan-split into a flat
+/// triangle list (9 floats each, object space, world units). A look whose
+/// collision is not every region's first permutation is a file of its own,
+/// `<name>__<variant>.json`.
 fn stage_object_collision(
     cache: &Cache,
     object: &Tag<'_>,
+    look: &Look,
     dir: &Path,
     notes: &mut Vec<String>,
     scale: f32,
@@ -1537,7 +1603,9 @@ fn stage_object_collision(
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(None) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else {
         // No collision model: the physics model's solid shapes are what
-        // Halo 2 collides with (crate::h2::phantom::solid_triangles).
+        // Halo 2 collides with (crate::h2::phantom::solid_triangles). All
+        // of them: no such prop on MCC's maps has a rigid body its variant
+        // leaves out (hlmt region +0x05, permutation +0x06, phmo +0xC0).
         let solid = crate::h2::phantom::solid_triangles(cache, object);
         if solid.is_empty() {
             return Ok(None);
@@ -1553,8 +1621,8 @@ fn stage_object_collision(
     let coll_nodes = coll.root.block(0x2C, 0x0C);
     let mut tris = Vec::new();
     let mut unplaced = 0;
-    for region in coll.root.block(0x1C, 0x0C).iter() {
-        let Some(perm) = region.block(0x04, 0x14).get(0) else { continue };
+    for (r, region) in coll.root.block(0x1C, 0x0C).iter().enumerate() {
+        let Some(perm) = look.collision(r).and_then(|p| region.block(0x04, 0x14).get(p)) else { continue };
         for bsp in perm.block(0x04, 0x44).iter() {
             let node = bsp.i16(0).max(0) as usize;
             let pose = poses.get(node).copied();
@@ -1585,7 +1653,7 @@ fn stage_object_collision(
     if tris.is_empty() {
         return Ok(None);
     }
-    let rel = format!("collision/{}{}.json", sanitize(object.name()), scale_suffix(scale));
+    let rel = format!("collision/{}{}{}.json", sanitize(object.name()), scale_suffix(scale), look.collision_suffix());
     write_json(&dir.join(&rel), &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris}))?;
     Ok(Some(rel))
 }
@@ -2223,13 +2291,14 @@ mod tests {
             (tmp, placement, sounds)
         };
 
-        // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), bipeds (2).
+        // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), and no
+        // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
         assert!(zan_p["object_names"].as_array().unwrap().iter().any(|o| o["name"].as_str() == Some("bob")));
         assert!(zan_p["device_groups"].as_array().unwrap().iter().any(|g| g["name"].as_str() == Some("gate")));
         assert!(zan_p["trigger_volumes"].as_array().unwrap().iter().any(|v| v["name"].as_str() == Some("kill_sharks")));
         let bipeds = zan_p["entries"].as_array().unwrap().iter().filter(|e| e["kind"].as_str() == Some("biped")).count();
-        assert_eq!(bipeds, 2);
+        assert_eq!(bipeds, 0);
         let _ = std::fs::remove_dir_all(&t1);
 
         // 2. Containment: starting_profiles with primary/secondary weapon + object_name/device_group links.
@@ -2265,5 +2334,193 @@ mod tests {
             assert_eq!(hdl_p["trigger_volumes"].as_array().unwrap().len(), 9);
             let _ = std::fs::remove_dir_all(&t4);
         }
+    }
+
+    /// One of MCC's maps staged for a test: its placement.json and its
+    /// manifest.json. `None` where MCC is not installed.
+    fn live_stage(map: &str, tag: &str) -> Option<(Value, Value)> {
+        let dir = Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo2\h2_maps_win64_dx11");
+        let path = dir.join(map);
+        if !path.exists() {
+            return None;
+        }
+        let tmp = std::env::temp_dir().join(format!("blam_cache_test_h2_{tag}"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let cache = Cache::open(&path, None).expect("open h2 map");
+        stage(&cache, &tmp).expect("stage h2 map");
+        let [placement, manifest] = ["placement.json", "manifest.json"].map(|f| serde_json::from_slice(&std::fs::read(tmp.join(f)).unwrap()).unwrap());
+        let _ = std::fs::remove_dir_all(&tmp);
+        Some((placement, manifest))
+    }
+
+    /// The staged entries of the object tag whose path ends in `leaf`.
+    fn placed<'a>(placement: &'a Value, class: &str, leaf: &str) -> Vec<&'a Value> {
+        let entries = placement["entries"].as_array().unwrap().iter();
+        entries.filter(|e| e["tag_class"] == class && e["asset"].as_str().is_some_and(|a| a.rsplit('\\').next() == Some(leaf))).collect()
+    }
+
+    /// Placements with flag bit 0 wait for a script: Zanzibar's three E3
+    /// coils (its other 22 stand), Backwash's two short vents with their
+    /// lifts (its four real ones stay). Terminal's trains, which its script
+    /// also names, are not flagged and stay.
+    #[test]
+    fn optional_live_h2_objects_only_a_script_creates_are_left_out() {
+        if let Some((zan, manifest)) = live_stage("zanzibar.map", "zan_script") {
+            assert_eq!(placed(&zan, "bloc", "fusion_coil").len(), 22);
+            assert_eq!(placed(&zan, "scen", "battle_rifle").len() + placed(&zan, "scen", "energy_blade").len(), 0);
+            let note = "3 x objects\\gear\\human\\military\\fusion_coil\\fusion_coil (created only by a script) not placed";
+            assert!(manifest["notes"].as_array().unwrap().iter().any(|n| n == note), "{}", manifest["notes"]);
+        }
+        if let Some((bws, _)) = live_stage("backwash.map", "bws_script") {
+            let lifts: Vec<&str> = bws["lifts"].as_array().unwrap().iter().map(|l| l["asset"].as_str().unwrap()).collect();
+            assert_eq!(lifts.len(), 4, "{lifts:?}");
+            assert!(lifts.iter().all(|a| a.ends_with("backwash_lift")), "{lifts:?}");
+            assert_eq!(placed(&bws, "bloc", "hvac_lift_short").len() + placed(&bws, "scen", "resupply_capsule_crate").len(), 0);
+        }
+        if let Some((trm, _)) = live_stage("triplicate.map", "trm_script") {
+            for train in ["ze_train", "ze_train_west", "ze_train_deathball", "ze_train_west_deathball"] {
+                assert_eq!(placed(&trm, "mach", train).len(), 1, "{train}");
+            }
+        }
+    }
+
+    /// A prop is drawn in its variant: a teleporter placed as a `receiver`
+    /// has 174 triangles of rings where the sender has 348 (Coagulation, and
+    /// Gemini's own teleporter), and Colossus's empty gas container, whose
+    /// default variant hides the gas, loses its 176. Turf's white trucks name
+    /// a variant too, but the parts are the first ones: same file as ever.
+    #[test]
+    fn optional_live_h2_props_wear_their_variant() {
+        let triangles = |manifest: &Value, gltf: &Value| -> u64 {
+            let models = manifest["models"].as_array().unwrap();
+            models.iter().find(|m| m["gltf"] == *gltf).unwrap_or_else(|| panic!("{gltf} is not staged"))["triangles"].as_u64().unwrap()
+        };
+        for (map, tag, leaf) in [("coagulation.map", "coa_look", "2way_teleporter"), ("gemini.map", "gmn_look", "2way_teleporter_variant")] {
+            let Some((placement, manifest)) = live_stage(map, tag) else { continue };
+            let (receivers, senders): (Vec<&Value>, Vec<&Value>) = placed(&placement, "scen", leaf)
+                .into_iter()
+                .map(|e| &e["model"])
+                .partition(|m| m.as_str().unwrap().ends_with("__receiver__scen.gltf"));
+            assert_eq!(receivers.len(), 2, "{map}");
+            assert!(!senders.is_empty() && senders.iter().all(|m| m.as_str().unwrap().ends_with(&format!("_{leaf}__scen.gltf"))), "{senders:?}");
+            // The rings, and a plasma sheet of its own (16 and 24).
+            assert_eq!(triangles(&manifest, senders[0]), 348 + 16, "{map}");
+            assert_eq!(triangles(&manifest, receivers[0]), 174 + 24, "{map}");
+        }
+        if let Some((placement, manifest)) = live_stage("colossus.map", "col_look") {
+            let cans = placed(&placement, "bloc", "gas_container");
+            assert_eq!(cans.len(), 4);
+            for can in cans {
+                assert!(can["model"].as_str().unwrap().ends_with("gas_container__default__bloc.gltf"), "{}", can["model"]);
+                assert!(can["collision"].as_str().unwrap().ends_with("gas_container.json"), "{}", can["collision"]);
+                assert_eq!(triangles(&manifest, &can["model"]), 712 - 176);
+            }
+        }
+        if let Some((placement, _)) = live_stage("turf.map", "trf_look") {
+            let trucks = placed(&placement, "bloc", "panel_truck");
+            assert_eq!(trucks.len(), 2);
+            assert!(trucks.iter().all(|t| t["model"].as_str().unwrap().ends_with("panel_truck__bloc.gltf")), "{trucks:?}");
+        }
+    }
+
+    /// What `change_colors` settles on: an object whose slots hold `slots`
+    /// (weight, lower, upper, variant), in `variant`, placed at `at` with
+    /// `active` at +0x38 and `own` at +0x3C.
+    #[allow(clippy::type_complexity)]
+    fn painted(slots: &[&[(f32, [f32; 3], [f32; 3], &str)]], variant: &str, at: [f32; 3], own: (u32, [u8; 4]), dressed: bool) -> Vec<Option<[f64; 3]>> {
+        use crate::h2::variant::testing::{at as struct_at, tag, Image};
+        let mut m = Image::new();
+        let obje = m.tag(b"bloc", 0xC0);
+        let list = m.block(obje + 0xAC, slots.len(), 0x10);
+        for (k, permutations) in slots.iter().enumerate() {
+            let p = m.block(list + 0x10 * k, permutations.len(), 0x20);
+            for (j, (weight, lower, upper, name)) in permutations.iter().enumerate() {
+                m.floats(p + 0x20 * j, &[*weight, lower[0], lower[1], lower[2], upper[0], upper[1], upper[2]]);
+                m.sid(p + 0x20 * j + 0x1C, name);
+            }
+        }
+        let placement = m.alloc(0x4C);
+        m.floats(placement + 0x08, &at);
+        m.put(placement + 0x38, &own.0.to_le_bytes());
+        m.put(placement + 0x3C, &own.1);
+        let cache = m.cache();
+        let cc = change_colors(&tag(&cache, 0), &struct_at(&cache, placement), variant, dressed);
+        let slots = cc.map(|v| v.as_array().unwrap().clone()).unwrap_or_default();
+        slots
+            .iter()
+            .map(|s| {
+                let p = s["permutations"].get(0)?;
+                assert!(p["weight"] == 1.0 && p["lower"] == p["upper"], "{p}");
+                Some(std::array::from_fn(|i| p["lower"][i].as_f64().unwrap()))
+            })
+            .collect()
+    }
+
+    fn near(got: &[Option<[f64; 3]>], want: &[Option<[f64; 3]>]) {
+        let close = |a: &Option<[f64; 3]>, b: &Option<[f64; 3]>| match (a, b) {
+            (Some(a), Some(b)) => (0..3).all(|i| (a[i] - b[i]).abs() < 2e-3),
+            _ => a.is_none() && b.is_none(),
+        };
+        assert!(got.len() == want.len() && got.iter().zip(want).all(|(a, b)| close(a, b)), "{got:?} is not {want:?}");
+    }
+
+    /// Turf's `res_container` has a colour for each of its variants, and all
+    /// eight stand in the model's first, `blue`. Drawn from all three, the
+    /// last three of these places give yellow, yellow and orange. A variant
+    /// none of them names leaves a bin white.
+    #[test]
+    fn a_change_colour_of_another_variant_is_not_drawn() {
+        let [blue, yellow, orange] = [[0.1333, 0.1333, 0.8667], [1.0, 0.251, 0.0], [1.0, 0.8627, 0.0]];
+        let bin: &[(f32, [f32; 3], [f32; 3], &str)] = &[(1.0, blue, blue, "blue"), (1.0, yellow, yellow, "yellow"), (1.0, orange, orange, "orange")];
+        for at in [[-8.46909, -10.74709, 2.90951], [-7.40259, 1.92698, 2.00024], [-6.8342, -7.89168, 1.95096], [-9.60418, -0.63916, 2.00695]] {
+            near(&painted(&[bin], "blue", at, (0, [0; 4]), true), &[Some([0.1333, 0.1333, 0.8667])]);
+            near(&painted(&[bin], "", at, (0, [0; 4]), true), &[]);
+        }
+        // The panel truck's name no variant: 0.4, 0.2, 0.2 shares whatever
+        // it wears, and Turf's two are tan.
+        let truck: &[(f32, [f32; 3], [f32; 3], &str)] = &[
+            (0.4, [0.8118, 0.8078, 0.7804], [0.7686, 0.7529, 0.6667], ""),
+            (0.2, [0.7725, 0.0549, 0.251], [0.6274, 0.0274, 0.0471], ""),
+            (0.2, [0.502, 0.4, 0.2902], [0.4157, 0.3333, 0.2431], ""),
+        ];
+        near(&painted(&[truck], "white_panel_truck", [12.96765, 8.17643, -0.0498], (0, [0; 4]), true), &[Some([0.4868, 0.3882, 0.2819])]);
+    }
+
+    /// Headlong's crates, slot by slot: the ends mixed by hue, by a share
+    /// that takes its absolute value after the slot's offset (this `crate_multi`
+    /// stands at a negative y, so slots 1 to 3 differ from |y| + the offset).
+    #[test]
+    fn change_colours_mix_by_hue() {
+        let single: &[(f32, [f32; 3], [f32; 3], &str)] = &[(1.0, [0.8235, 0.7608, 0.3098], [0.3137, 0.4863, 0.7451], "")];
+        near(&painted(&[single], "", [-13.26789, -11.42596, 5.40965], (0, [0; 4]), true), &[Some([0.312, 0.790, 0.330])]);
+        let multi: [&[(f32, [f32; 3], [f32; 3], &str)]; 4] = [
+            &[(1.0, [0.7372, 0.2863, 0.2863], [0.6588, 0.651, 0.2667], "")],
+            &[(1.0, [0.3137, 0.3451, 0.5726], [0.2627, 0.5726, 0.5333], "")],
+            &[(1.0, [0.502, 0.3333, 0.5177], [0.6588, 0.3922, 0.4], "")],
+            &[(1.0, [0.4157, 0.5216, 0.4039], [0.4471, 0.6039, 0.6118], "")],
+        ];
+        near(
+            &painted(&multi, "", [-23.53825, -6.84564, 7.60836], (0, [0; 4]), true),
+            &[Some([0.671, 0.602, 0.270]), Some([0.307, 0.375, 0.573]), Some([0.577, 0.360, 0.499]), Some([0.435, 0.586, 0.543])],
+        );
+        // The short way round passes through red: the panel truck's crimson
+        // and the tech crate's yellow lie either side of it.
+        for (got, want) in [
+            (mix_by_hue([0.7725, 0.0549, 0.251], [0.7177, 0.6549, 0.302], 0.5), [0.7451, 0.3450, 0.1832]),
+            (mix_by_hue([0.7177, 0.6549, 0.302], [0.7725, 0.0549, 0.251], 0.25), [0.7314, 0.5209, 0.2438]),
+        ] {
+            assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-3), "{got:?} is not {want:?}");
+        }
+    }
+
+    /// A placement's own colour wins over its object's, by slot. A control's
+    /// placement has device flags at the same place (Relic's teleporter
+    /// switch: 1) and no colours.
+    #[test]
+    fn only_a_dressed_placement_sets_a_colour() {
+        let single: &[(f32, [f32; 3], [f32; 3], &str)] = &[(1.0, [0.8235, 0.7608, 0.3098], [0.3137, 0.4863, 0.7451], "")];
+        let red = (1, [0x00, 0x33, 0xFF, 0x00]);
+        near(&painted(&[single], "", [1.0, 2.0, 3.0], red, true), &[Some([1.0, 0.2, 0.0])]);
+        near(&painted(&[], "", [1.0, 2.0, 3.0], (1, [0; 4]), false), &[]);
     }
 }

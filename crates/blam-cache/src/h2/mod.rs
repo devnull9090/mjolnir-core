@@ -22,6 +22,7 @@ pub mod scenario_ai;
 pub mod script;
 pub mod sound;
 pub mod stage;
+pub mod variant;
 
 use std::path::{Path, PathBuf};
 

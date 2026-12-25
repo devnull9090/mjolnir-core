@@ -177,10 +177,17 @@ units and axes, so every later step reads them unchanged:
   (`<stem>__mp.png`) and each prop placement carries its object's colour
   permutations (obje +0xAC) as `change_colors`, Halo 2's weights (shares:
   the truck's off-white 0.4, red 0.2, tan 0.2) summed into CE's running
-  cut-offs, so tools/level/merge_ce_scene.py draws one per placement into
-  the object lighting page as it does for CE scenery; a placement's own
-  colours (active bits at +0x38, ARGB at +0x3C) win. Read without the mask,
-  every truck drew its untinted off-white base.
+  cut-offs and drawn by the object's position as Halo 2 draws them
+  (`halo2.dll` 0x8da380), so tools/level/merge_ce_scene.py puts that one
+  into the object lighting page as it does for CE scenery; a placement's own
+  colours (active bits at +0x38, ARGB at +0x3C; scenery, bipeds and crates
+  only, a control has its device flags there) win. A permutation that names
+  a variant (+0x1C) is only drawn for an object in that variant: Turf's
+  eight bins have one each for blue, yellow and orange, and all stand in
+  blue. The two ends of a permutation mix by hue, the short way round
+  (0x69a410): Headlong's and District's crates between yellow and blue come
+  out green, where a red-green-blue mix made them grey. Read without the
+  mask, every truck drew its untinted off-white base.
   Self-illumination (`tex_bump_illum` and its kin) is a pass of its own,
   `default_self_illumination`: saturate(glow map x pass constant 1),
   added over the lit surface, not lit with it (Turf's light fixtures are
@@ -313,7 +320,29 @@ units and axes, so every later step reads them unchanged:
   without it. A prop with both keeps its
   collision model, which is what projectiles hit in Halo 2. Game-type props
   (the CTF and territory flag bases) are left out: the level's own CTF
-  stands replace them.
+  stands replace them. So is every placement marked as not placed
+  automatically (flags +0x04 bit 0): Halo 2 starts the map without the
+  object, lift and all, until a script creates it. That is 63 props on six
+  maps: Elongation's 24 crates, Colossus's 12 dropped gas containers,
+  Backwash's nine resupply capsules and two short vents, Relic's five pods,
+  crate and shield gate, two of Turf's crates, and on Zanzibar three coils,
+  a battle rifle, an energy sword, an Elite and a Master Chief. The scripts
+  of Elongation and Colossus do create theirs (16 and 12); that is not
+  converted, so those crates and containers never appear.
+  A prop wears its variant (`crate::h2::variant`): the one its placement
+  names, else its object's default, else its model's first. The variant
+  picks one permutation for each region of the model, or hides the region,
+  for what is drawn and for its collision alike. On MCC's maps that changes
+  what is drawn of 13 props: the nine teleporters placed as a `receiver`
+  (Ascension 1, Coagulation, Containment, Waterworks and Gemini 2 each) get
+  their one ring and their own plasma, and Colossus's four empty gas
+  containers lose the gas. No prop's collision changes, and no door or other
+  machine does. A model whose parts are not every region's first ones is
+  staged as `<name>__<variant>__<class>.gltf` (its collision as
+  `<name>__<variant>.json`), so every other file keeps its name. Where Halo
+  2 draws a region at random each game (Zanzibar's pillars pick their core
+  from two), the heaviest choice, the first of equals, always stands, and
+  the stage notes it.
 - **Planar fog.** A BSP's fog plane (Ascension's cloud deck, Lockout's
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
@@ -483,7 +512,8 @@ units and axes, so every later step reads them unchanged:
   15 vitality), takes the props out of the merged meshes and builds their
   meshes; the level loader (props.lua) dresses each crate as the prop placed
   nearest where it first appears, so every type shares one crate actor
-  class. Zanzibar: 11 types over 55 placements. A dying prop plays our
+  class. Zanzibar: 11 types over 55 placements (52 from its next
+  conversion: three of the coils wait for a script). A dying prop plays our
   fuel-rod explosion and fire, a plasma scorch and Halo 2's own death sound
   (`sound\visual_effects\fusion_coil_destroyed`, 13 variants; this game's
   Wwise events cannot be posted from a mod), and stays, burnt. A coil's
@@ -562,8 +592,8 @@ units and axes, so every later step reads them unchanged:
   The other eight plain maps with such props, converted with this and
   checked on PC 1 (2026-12-01; Slayer solo, every crate compared with its
   placement, one prop shot from the nearest player start or pickup):
-  Colossus's 6 crates and District's 4 rest on their placements, and most
-  others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
+  Colossus's 6 crates (a new conversion has 4: the rest wait for a script)
+  and District's 4 rest on their placements, and most others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
   Turf's two pallets, two coils each on Headlong and Waterworks, one on
   Tombstone, and Foundation's coil 71 onto its stack. Some leave their spot
   within 3 s of the start and stay where they land (the same 25 s later).
@@ -581,9 +611,10 @@ units and axes, so every later step reads them unchanged:
   Ivory Tower, Tombstone, Foundation, Headlong and Colossus, for the marker
   reason above (#526). With #529's markers installed, a coil on Foundation
   set off its neighbour and a frag at the player's feet hurt.
-  Colossus's six full gas containers stand in two stacks of three at one
+  Colossus's six full gas containers stood in two stacks of three at one
   point each (three empty ones share the points), above the ceiling and out
-  of reach.
+  of reach: its script drops them from there, and since the stage leaves
+  such placements out a new conversion has none of the twelve.
 
   A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
@@ -1056,8 +1087,7 @@ hard, then breaks and lets players through, as in Halo 2.
 ## Not yet done
 
 - Only BSP 0 is converted (every multiplayer map has one).
-- Placed object models take each region's first permutation at its most
-  detailed level.
+- Placed object models are staged at their most detailed level only.
 - Specular's colour blends by the view (N.V) where Halo 2's blends by the
   light (N.L), and alpha-tested templates other than `tex_alpha_test` have
   none (see Specular).
