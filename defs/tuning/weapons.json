@@ -11,6 +11,16 @@
         "damage lower bound": { "shipped": "18", "tuned": "6" },
         "damage upper bound": { "shipped": "(18, 18)", "tuned": "(6, 6)" }
       }
+    },
+    {
+      "name": "battle-rifle",
+      "why": "Three bursts killed a full-health Spartan. Halo 3's damage, 6 a bullet: with every bullet on the head, the fourth burst kills (#648). Shields and health already equal Halo 3's.",
+      "group": "damage_effect",
+      "tag": "objects/weapons/rifle/battle_rifle/projectiles/battle_rifle_bullet",
+      "fields": {
+        "damage lower bound": { "shipped": "11", "tuned": "6" },
+        "damage upper bound": { "shipped": "(11, 11)", "tuned": "(6, 6)" }
+      }
     }
   ]
 }
