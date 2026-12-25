@@ -293,6 +293,43 @@ from the same settings line, but which machine's tag decides a joiner's
 biped is not measured), a Halo 2 or Halo 3 map, and Theater, which stages
 no settings and so plays a sprint-off match back with sprint available.
 
+### Weapon tuning
+
+Not a host setting. The CE runtime pack overrides a few of the game's own
+tags (`defs/tuning/weapons.json`, packed by
+`tools/level/build_weapon_tuning.py` as `pakchunk990-MJOLNIRTUNE-<name>_P`).
+Every map loads the shipped weapon tags, so no map is rebuilt. Campaign and
+Firefight load them too while the pack is installed. The builder stops when a
+game update has changed a tag it tunes. To tune another weapon, add an entry.
+
+| Weapon | Shipped | Tuned | Full-health kill |
+|---|---|---|---|
+| Battle rifle | 11 damage a bullet | 6 damage a bullet, Halo 3's | 3 head-shot bursts shipped, 4 tuned |
+| Needle rifle | 18 damage, spills from shield to body | 6 damage, no spill | 2 head shots shipped, 7 tuned |
+
+Checked on Steam CU5 with two copies of the game in one match (2026-12-24):
+six needles take the shield to zero with health untouched, the seventh kills.
+The battle rifle the same way on 2026-12-25: eleven of its bullets leave 6% of
+the shield, and the twelfth, the last of the fourth burst, kills. That takes
+every bullet on the head; one miss makes it five bursts.
+
+### Films and settings
+
+A film runs the match's inputs again with the tags and variant loaded at
+playback. Measured on one film of that match, before films carried their
+settings:
+
+| Played back with | Result |
+|---|---|
+| the pack and the match's settings | the last exchange, 6 minutes in, lands all eight hits and the kill within a tick or two of the match's spacing |
+| the match's settings without the pack | the second needle of the first exchange kills, not the seventh, and the film drifts from there |
+| the pack alone | both players hold the map's plasma pistol, not the needle rifle the host chose |
+
+So a film needs both. Theater now saves the settings line and the runtime
+pack's version with each film and plays it back with those settings
+([theater_replays.md](theater_replays.md)). The tuning is not saved: a film
+recorded under other tuning than is installed can still drift.
+
 ### The round clock
 
 The engine counts the round clock down and raises `30_seconds_remaining`
