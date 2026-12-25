@@ -36,7 +36,9 @@ MJOLNIRLevelLoader 0.31.0 save them with each multiplayer film, except Forge:
    the game type and the settings line it staged (`match_stamp.txt`).
 2. `mjolnir_theater.dll` takes the note as recording starts. After the match
    it adds the CE runtime version the launcher installed and writes
-   `<film>.match.json` beside the film, once the film is on disk.
+   `<film>.match.json` beside the film, once the film is on disk. CU5
+   first writes a raw film to `BlamData/autosave`, packs it and deletes it,
+   so that one is passed over.
 3. When the film plays, the loader stages the same variant and settings.
    The lobby's current settings are never used for a film.
 
@@ -62,8 +64,8 @@ start, sprint off), with another weapon set in the lobby before playback.
 The client's film, and the host's as a raw copy with the stamp at its end,
 showed the match's six needles and kill, with both players where they had
 been. The host's film without a stamp showed plasma pistols and the shooter
-elsewhere. Three matches in a row, slayer then oddball, each kept their own
-stamp on both copies.
+elsewhere. Six matches in a row, slayer and oddball in turn, each kept their
+own stamp on both copies.
 
 ## Playback from the launcher
 

@@ -413,8 +413,8 @@ static char g_last_film_name[128] = "";
    when. The film appears only after the match, under a name of its own. */
 static char g_match_line[2100] = "";
 static uint64_t g_match_started = 0u;
-/* The same for the match just finished, until its film is on disk. The menu
-   starts the simulation again before that, so a new start must not touch it. */
+/* The same for the match just finished, until its film is on disk: the next
+   one may start before that. */
 static char g_due_line[sizeof(g_match_line)] = "";
 static uint64_t g_due_started = 0u;
 static uint64_t g_due_ended = 0u;
@@ -1483,11 +1483,13 @@ static uint32_t collect_own_films(ListedFilmItem *items) {
 /* After a match: once its film is on disk, save the match's settings beside
    it. The film is the first one on its map written between the match's start
    and shortly after its end, so a match that saved none leaves the next
-   match's film alone. Looks once a second. Not reentrant: Theater, the lobby
-   and the launcher's helper all poll. */
+   match's film alone. CU5 writes a raw film to autosave first, packs it and
+   deletes it, so a raw one counts only once it has stayed. Looks once a
+   second. Not reentrant: Theater, the lobby and the launcher's helper all
+   poll. */
 static void find_and_stamp(void) {
     static uint64_t next_look = 0u;
-    const uint64_t slack = 15u * 10000000u; /* 15 s in FILETIME units */
+    const uint64_t second = 10000000u; /* in FILETIME units */
     char line[sizeof(g_due_line)], map[33];
     EnterCriticalSection(&g_lock);
     uint64_t until = g_due_until, started = g_due_started, ended = g_due_ended;
@@ -1503,9 +1505,13 @@ static void find_and_stamp(void) {
         ListedFilmItem *items = (ListedFilmItem *)calloc(MJOLNIR_THEATER_MAX_LISTED_FILMS, sizeof(ListedFilmItem));
         if (!items) return;
         uint32_t count = collect_own_films(items);
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        uint64_t now = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
         for (uint32_t i = count; i > 0u && !done; i--) {
             ListedFilmItem *it = &items[i - 1u];
-            if (it->mtime < started || it->mtime > ended + slack) continue;
+            if (it->mtime < started || it->mtime > ended + 15u * second) continue;
+            if (!mjolnir_theater_is_archive(it->film_name) && now < ended + 20u * second) continue;
             describe_film(it);
             if (it->replay_url[0] || !it->hdr.valid || _stricmp(it->hdr.map_code, map) != 0) continue;
             done = mjolnir_film_write_stamp(it->path, line);
