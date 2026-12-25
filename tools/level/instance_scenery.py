@@ -74,7 +74,7 @@ def main():
         if not rule:
             continue
         # A tree or plant only where it stands on its origin: the swap plants its stand-in
-        # upright there. Zanzibar's cliff trees lean 35 degrees out of the
+        # upright under it, on the landscape. Zanzibar's cliff trees lean 35 degrees out of the
         # rock face, their origin half way up their bounds in the air beside
         # it, and a 13 m tree planted there hung in the sky (2026-11-12).
         # By the bounds, not the frame: Coagulation's cedars are modelled

@@ -75,21 +75,25 @@ function Tools.new(ui, c, env)
         -- Unwind CommonUI one screen at a time. Never start a tool over
         -- a different screen, during travel or with UI-only input.
         local tries = 0
+        -- A tool that never starts looks like #635 to the player, so the log
+        -- names the tool and what it waited for.
+        local function again(step, reason)
+            tries = tries + 1
+            if tries < 10 then return ExecuteInGameThreadWithDelay(50, step) end
+            ui.log("pause tools: gave up on " .. cmd .. ", " .. reason)
+        end
         local function resume()
             if not live() or not ui.valid(menu) or current ~= menu then return end
-            if not menu:IsActivated() then
-                tries = tries + 1
-                if tries < 10 then ExecuteInGameThreadWithDelay(50, resume) end
-                return
-            end
-            menu:DeactivateWidget()
+            if not menu:IsActivated() then return again(resume, "the pause menu did not come back") end
+            -- The pause screen is four widgets, and its background keeps the
+            -- game in menu input until it is removed. Closing this one alone
+            -- locked the player out (#635). RESUME removes all four.
+            menu:ResumeGame()
             tries = 0
             local function launch()
                 if not live() or current ~= menu then return end
                 if gate or (ui.valid(menu) and menu:IsActivated()) then
-                    tries = tries + 1
-                    if tries < 10 then ExecuteInGameThreadWithDelay(50, launch) end
-                    return
+                    return again(launch, "a menu still has the input")
                 end
                 for _, a in ipairs(actions()) do
                     if a.command == cmd then

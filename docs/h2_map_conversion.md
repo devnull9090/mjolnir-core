@@ -1064,14 +1064,16 @@ hard, then breaks and lets players through, as in Halo 2.
 A converted Halo 2 map goes through the same pipeline as the CE remasters
 (`tools/level/upgrade_ce_map.py`, configured in
 `tools/level/ce_upgrade_maps.json`). Coagulation (`COA`) is the first, built
-2026-11-12 and seen in game on PC 1 as local builds; it is not published.
+2026-11-12 and published on the hub as `h2-coagulation`.
 Convert from the `.map` itself, not from a staging folder elsewhere: the
 pipeline reads the staging beside the conversion (`<conversion>/staging`),
 and the level takes the map's name.
 
-- **Stages:** land, foliage, swap, editor, cook, bake, assemble, install.
-  `collision` is skipped, so the bake uses the conversion's own BSP with its
-  glass and physics-model surfaces; a swapped tree keeps Halo 2's collision.
+- **Stages:** land, foliage, swap, collision, editor, cook, bake, assemble,
+  install. `collision` adds the swapped trees and rocks and the cladding to
+  the conversion's collision and writes a BSP to the work folder. The bake
+  uses that one whenever it is there, so run `collision` again after
+  anything `swap` places has moved.
 - **Ground and cliffs by name.** Halo 2's detail bitmaps are not named
   `detail_grass` or `detail_cliff`, so the config names them: `shaders`,
   `cliff_shaders` (Coagulation's boulders, `coag_rocks`, among them, which
@@ -1106,7 +1108,14 @@ and the level takes the map's name.
   `instance_swap: {"redcedar": "tree_pine"}` has
   `tools/level/instance_scenery.py` turn the instances with such a shader
   into scenery entries for the swap: its three red cedars stand as A30's
-  pines, sized to each cedar's height, their Halo 2 slots hidden.
+  pines, sized to each cedar's height, their Halo 2 slots hidden. The swap
+  plants the trunk just below the rendered landscape. A pine's longest
+  roots reach several metres below its trunk. Over a hole or where no
+  landscape crosses the source root span, the swap uses the model bounds,
+  which can leave the trunk in the air: it names each such tree, and its
+  last line counts them. After moving a tree run `collision` to `assemble`
+  again, so its trunk, branches, leaf clusters and falling leaves stay
+  together.
 - **Chunk 1001.** Halo 2 remasters take numbers from 1001 up
   (docs/chunk_numbering.md). The landscape container's library holds the
   same two shader maps as every CE remaster's, so a textured landscape on
@@ -1133,8 +1142,10 @@ and the level takes the map's name.
   `real_base` the ground keeps its base map's own colour, which paints the
   tyre tracks and the dirt by the bases. Its bases are Forerunner, so the
   Forerunner plate stays on their metal (no `structure_metal: false`).
-  Swap and collision are skipped: its scenery is 8 brambles and twig
-  decals (the twigs are `M_H2_Billboard`, hidden). Its gates and switches
+  Its 56 instanced rocks (`containment_rock_medium`) stand as B40's
+  glacial boulders (`instance_swap`), with their collision. Its other
+  scenery is 8 brambles and twig decals (the twigs are `M_H2_Billboard`,
+  hidden). Its gates and switches
   come from the conversion's own machines, as a fresh conversion places
   them; the install takes their actors (`pakchunk987-MJOLNIRACT`) from the
   conversion's `machines` folder (tools/level/machine_containers.py). In
@@ -1174,7 +1185,8 @@ and the level takes the map's name.
   with both.
 - **Measured** on PC 1 at 4K, standing in the grass: 13.9 ms a frame, 2.5 ms
   of it the foliage.
-- **Not done:** the pines against Halo 2's cedar collision is unchecked; no
-  side-by-side from fixed cameras; `instance_swap` replaces the conversion's
-  own scenery list for the swap, so a map with both kinds swaps only its
-  instances.
+- **Not done:** no side-by-side from fixed cameras. The three cedars' own
+  trunks are still in Coagulation's collision, since merge_ce_collision.py
+  can leave out a placed object but not an instance. They are inside the
+  pines' trunk collision near the ground and stand out of it by under a
+  metre from about 9 m up.

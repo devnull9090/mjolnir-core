@@ -32,7 +32,7 @@ local VISIBLE, COLLAPSED = 0, 1
 
 -- The screen's own buttons, hidden on ours.
 local NATIVE_BUTTONS = { "ResumeCampaignButton", "ResumeRemixButton", "ResumeDLCButton", "NewGameButton",
-                         "NewLASOButton", "AdditionalMissionsButton" }
+                         "RemixButton", "NewLASOButton", "AdditionalMissionsButton" }
 
 local log = function(msg) print("[MJOLNIR Lobby] " .. tostring(msg) .. "\n") end
 local nativeDir, bind
