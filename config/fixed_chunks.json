@@ -15,7 +15,7 @@
     { "number": 981, "name": "MJOLNIRH2", "library": true, "named_by": "tools/ue/install_cook.sh, tools/level/build_ce_runtime.sh" },
     { "number": 982, "name": "MJOLNIRWATER", "library": true, "named_by": "tools/level/upgrade_ce_map.py, mods/MJOLNIRLevelLoader/Scripts/main.lua" },
     { "number": 983, "name": "MJOLNIRCETRIAL", "library": true, "named_by": "tools/level/upgrade_ce_map.py" },
-    { "number": 984, "name": "MJOLNIRUI", "library": false, "named_by": "mods/MJOLNIRHud, mods/MJOLNIRLobby, unreal/MJOLNIRMaterials/Scripts/build_mjolnir_ui.py" },
+    { "number": 984, "name": "MJOLNIRUI", "library": true, "named_by": "mods/MJOLNIRHud, mods/MJOLNIRLobby, unreal/MJOLNIRMaterials/Scripts/build_mjolnir_ui.py" },
     { "number": 985, "name": "MJOLNIRMENU", "library": false, "named_by": "mods/MJOLNIRLobby/Scripts/main.lua, crates/blam-cli/src/ue.rs" },
     { "number": 988, "name": "MJOLNIRMAT", "library": true, "named_by": "unreal/MJOLNIRMaterials/Scripts/build_ce_materials.py, tools/ue/install_cook.sh" },
     { "number": 990, "name": "MJOLNIRCTFMESH", "library": false, "named_by": "tools/level/build_ce_runtime.sh" },

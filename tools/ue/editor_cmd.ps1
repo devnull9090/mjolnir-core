@@ -2,11 +2,15 @@
 # unless a mask limits it (-Mask or MJ_CPU_MASK, hex; see cook.ps1).
 #
 #   powershell -File tools/ue/editor_cmd.ps1 -Script Scripts/build_ce_materials.py [-Mask 0xFF]
+#                                            [-Ddc InstalledNoZenLocalFallback]
+#
+# -Ddc (or MJ_DDC) as in cook.ps1: with it this editor leaves the PC's one Zen
+# server to another engine version that is at work, instead of replacing it.
 #
 # The editor resets its own affinity once it is up; run a watcher that
 # re-pins UnrealEditor-Cmd and ShaderCompileWorker alongside (see cook.ps1).
 param([Parameter(Mandatory = $true)][string]$Script, [int64]$Mask = 0,
-      [switch]$AllowRendering, [switch]$StockRenderer)
+      [switch]$AllowRendering, [switch]$StockRenderer, [string]$Ddc = "")
 if ($StockRenderer -and -not $AllowRendering) { throw '-StockRenderer requires -AllowRendering' }
 # MJ_CPU_MASK (hex) limits a whole batch, e.g. 0x0F for four cores; 0 or unset is every core.
 if ($env:MJ_CPU_MASK) { $Mask = [Convert]::ToInt64($env:MJ_CPU_MASK, 16) }
@@ -19,7 +23,9 @@ $renderArgs = if ($AllowRendering) { " -AllowCommandletRendering" } else { "" }
 # The stock renderer cannot execute Halo's fork buffer layouts. GPU-only bake
 # passes opt out; ordinary authoring and all shipping cook invocations keep them.
 if ($StockRenderer) { $renderArgs += " -DisablePlugins=MjolnirForkLayouts" }
-$cmd = "/c `"`"$exe`" `"$project\Meteorite.uproject`" -run=pythonscript -script=`"$Script`"$renderArgs -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput > `"$log`" 2>&1`""
+if (-not $Ddc) { $Ddc = $env:MJ_DDC }
+$cacheArgs = if ($Ddc) { " -ddc=$Ddc" } else { "" }
+$cmd = "/c `"`"$exe`" `"$project\Meteorite.uproject`" -run=pythonscript -script=`"$Script`"$renderArgs$cacheArgs -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput > `"$log`" 2>&1`""
 # One Unreal process on the project at a time: conversions may run side by
 # side (their staging, collision, lightmaps and bakes are their own), but the
 # editor imports and the cook share unreal/MJOLNIRMaterials and its staging
