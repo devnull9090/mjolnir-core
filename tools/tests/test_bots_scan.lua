@@ -84,9 +84,10 @@ local function simulate()
     sent = {}
 end
 
-local seated = {}
+local seated, taken = {}, nil
 local now = 100
-eq(Bots.begin(3, now, function(index) seated[#seated + 1] = index end, { kind = 0 }), true, "bots start")
+eq(Bots.begin(3, now, function(index) seated[#seated + 1] = index end,
+    { kind = 0, isPlayer = function(at) return at == taken end }), true, "bots start")
 local function run(seconds)
     local stop = now + seconds
     while now < stop do
@@ -113,14 +114,22 @@ assert(perSecond > 3 * 3, "the bots out of the pool are read every scan: " .. pe
 -- seconds later it is placed again on a new actor.
 local victim
 for _, a in pairs(placed) do victim = victim or a end
+local held = Bots.seatOf(victim)
+eq(Bots.ownerOf(victim), held, "a living bot's body")
 victim.dead = true
 run(3)
+eq(Bots.seatOf(victim), nil, "a dead bot has no body")
+eq(Bots.ownerOf(victim), held, "but the one that lies there was its own")
+taken = victim.address
+eq(Bots.ownerOf(victim), nil, "unless a player has it now")
+taken = nil
 victim.dead, victim.X, victim.Y, victim.Z = false, 0, 0, 0
 local before = #seated
 run(8)
 eq(#seated, before + 1, "the dead bot is placed again")
 eq(#Bots.seats(), 3, "still three bots")
 eq(Bots.seatOf(victim), nil, "the dead bot's old actor is no one's")
+eq(Bots.ownerOf(victim), nil, "nor was it anyone's, back in the pool")
 
 -- An Elite out of the pool that no placement brought (a player's old body):
 -- it is never taken for the Spartan bot placed next.
@@ -137,6 +146,7 @@ before = #seated
 run(8)
 eq(#seated, before + 1, "the next bot is placed")
 eq(Bots.seatOf(elites[1]), nil, "the stray Elite is no bot's")
+eq(Bots.ownerOf(elites[1]), nil)
 local onSpartans = 0
 for _, a in ipairs(spartans) do if Bots.seatOf(a) then onSpartans = onSpartans + 1 end end
 eq(onSpartans, 3, "every bot is on a Spartan")

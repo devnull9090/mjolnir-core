@@ -1,7 +1,8 @@
 -- Run from the repository root with Lua 5.4, or Python + lupa.
 -- HubNames.avatar (mods/MJOLNIRHud/Scripts/hubnames.lua): a kept texture is
 -- reused; a collected one is imported again, never looked for by name (a
--- StaticFindObject that only misses, ~22 ms on a map).
+-- StaticFindObject that only misses, ~22 ms on a map); and one that another
+-- account's avatar has replaced in memory is not taken for the old one.
 local checks = 0
 local function eq(actual, expected, label)
     checks = checks + 1
@@ -10,7 +11,8 @@ end
 
 local covers = os.tmpname() .. "_covers"
 local function texture(n)
-    local t = { valid = true, n = n }
+    local t = { valid = true, n = n, at = 0x1000 + n }
+    function t.GetAddress(self) return self.at end
     function t.IsValid(self) return self.valid end
     function t.Blueprint_GetSizeX() return 128 end
     function t.Blueprint_GetSizeY() return 128 end
@@ -22,7 +24,7 @@ local library = {
     IsValid = function() return true end,
     ImportFileAsTexture2D = function(_, _, path)
         imports = imports + 1
-        assert(path:find("av_abc%.png$"), "the cached avatar file")
+        assert(path:find("av_abc%.png$") or path:find("av_def%.png$"), "the cached avatar file")
         return texture(imports)
     end,
 }
@@ -39,7 +41,7 @@ local HubNames = assert(loadfile("mods/MJOLNIRHud/Scripts/hubnames.lua", "t", en
 local dir = covers .. "\\MJOLNIRMaps\\_covers\\"
 local real = io.open
 env.io = setmetatable({ open = function(path, mode)
-    if path == dir .. "av_abc.png" then return { close = function() end } end
+    if path == dir .. "av_abc.png" or path == dir .. "av_def.png" then return { close = function() end } end
     return real(path, mode)
 end }, { __index = io })
 HubNames.init({ modsDir = covers .. "\\Mods" })
@@ -55,6 +57,29 @@ local second = HubNames.avatar("abc", world)
 eq(imports, 2, "a collected texture is imported again")
 assert(second ~= first, "the new texture")
 eq(#finds, 1, "the rendering library looked up once, nothing else")
+
+-- A second account's avatar: both are kept.
+local other = HubNames.avatar("def", world)
+eq(imports, 3)
+eq(HubNames.avatar("abc", world), second); eq(HubNames.avatar("def", world), other)
+eq(imports, 3, "both kept")
+-- The game collects the first and puts the next import in its memory, so the
+-- old handle is good again, with the other account's picture.
+second.valid = false
+other.valid = false
+local make = library.ImportFileAsTexture2D
+library.ImportFileAsTexture2D = function(...)
+    local t = make(...)
+    t.at, second.valid = second.at, true
+    return t
+end
+local moved = HubNames.avatar("def", world)
+eq(imports, 4); eq(moved:GetAddress(), second:GetAddress(), "in the first one's memory")
+library.ImportFileAsTexture2D = make
+local third = HubNames.avatar("abc", world)
+eq(imports, 5, "the first account's picture is imported again")
+assert(third ~= second and third ~= moved, "its own picture")
+eq(HubNames.avatar("def", world), moved, "the second account's stays"); eq(imports, 5)
 
 eq(HubNames.avatar(nil, world), nil, "no account, no avatar")
 
