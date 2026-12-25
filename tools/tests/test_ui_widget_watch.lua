@@ -79,4 +79,25 @@ watched(rows)
 eq(UI.liveWidget("WBP_Row_C", shown), rows, "capped list keeps the newest")
 eq(scans, 3, "one walk per class")
 
+-- Tools borrows the campaign screen. Its own activation can bring Campaign
+-- Remix back when the player returns from the Armory (#635).
+local screen = widget("Tools", "WBP_CampaignMenu_C", true)
+function screen:GetAddress() return 123 end
+local remix = widget("RemixButton", "Button", true)
+function remix:SetVisibility(value) self.visibility = value end
+screen.RemixButton = remix
+local layout = widget("Layout", "WBP_MeteoriteUILayout_C", true)
+layout.ContentStack = { BP_AddWidget = function() return screen end }
+local activate
+env.RegisterHook = function(path, fn)
+    if path:find(":BP_OnActivated$") then activate = fn end
+end
+env.ExecuteInGameThreadWithDelay = function(_, fn) fn() end
+UI.ensureClass = function() return {} end
+UI.push({ layout = layout, title = "MJOLNIR TOOLS" })
+eq(remix.visibility, 1, "campaign remix collapsed on push")
+remix.visibility = 0
+activate({ get = function() return screen end })
+eq(remix.visibility, 1, "campaign remix collapsed on return")
+
 print("ui widget watch: " .. checks .. " checks passed")
