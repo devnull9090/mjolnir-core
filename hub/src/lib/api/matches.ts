@@ -387,7 +387,7 @@ export type Row = Record<string, unknown>;
 /**
  * A seat's kills on players, in SQL, for a `match_players` row under this
  * alias. The `kills` column is the scoreboard's count, bots included
- * (migrations/0036), so everything that ranks or rates a player reads this.
+ * (migrations/0037), so everything that ranks or rates a player reads this.
  */
 export const playerKills = (alias: string) => `(${alias}.kills - ${alias}.bot_kills)`;
 
@@ -718,7 +718,7 @@ function reportStatements(db: Db, id: string, userId: string, body: MatchReport)
   }
   // The scoreboard counts a kill on a bot like any other. A bot has no seat
   // here, so the log names no victim for it: whatever the logged kills on
-  // players leave over is bots (migration 0036, which filled in older matches
+  // players leave over is bots (migration 0037, which filled in older matches
   // the same way). A kill the log does not show was on nobody we can name, so
   // it counts as one too.
   const onPlayers = new Map<number, number>();

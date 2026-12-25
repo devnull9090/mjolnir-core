@@ -1,4 +1,4 @@
--- Migration number: 0036 	 2026-12-25
+-- Migration number: 0037 	 2026-12-25
 -- Kills on bots, kept apart (docs/match_stats.md, "Bot kills"). Anyone can
 -- fill a lobby with bots, so a kill on one counts for no leaderboard and no
 -- K/D. `kills` stays what the game's scoreboard said; `bot_kills` is how many

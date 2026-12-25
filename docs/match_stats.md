@@ -265,7 +265,7 @@ per-host history) before it trusts a report.
 them unseen. Like every migration it must be applied to production by hand
 before the hub deploy that uses it (`pnpm db:migrate:prod`).
 
-`0036_bot_kills.sql` adds `bot_kills` and fills it in for every stored match
+`0037_bot_kills.sql` adds `bot_kills` and fills it in for every stored match
 from its events. The old hub leaves the column at 0 in a match reported between
 the migration and the deploy, so run the file's `UPDATE` once more after the
 deploy. It gives the same numbers however often it runs.

@@ -240,12 +240,12 @@ test("kills on bots are their own number, in reports new and old", async () => {
   assert.equal(career.fought, career.matches.length);
   assert.deepEqual(career.maps.map((m) => m.code), ["BGL", "COA"]); // The busiest first, bots aside.
 
-  // Migration 0036 fills in the matches stored before it the same way, however
+  // Migration 0037 fills in the matches stored before it the same way, however
   // many times it runs.
   const stored = () => h.sqlite.prepare("SELECT * FROM match_players ORDER BY match_id, player_index").all();
   const reported = stored();
   assert.deepEqual(reported.map((p) => p.kills as number).sort((a, b) => a - b), [1, 1, 1, 1, 2, 2, 7, 30]); // The column keeps the scoreboard's count.
-  const fill = readFileSync(new URL("../migrations/0036_bot_kills.sql", import.meta.url), "utf8").replace(/^ALTER TABLE.*$/m, "");
+  const fill = readFileSync(new URL("../migrations/0037_bot_kills.sql", import.meta.url), "utf8").replace(/^ALTER TABLE.*$/m, "");
   h.sqlite.exec("UPDATE match_players SET bot_kills = 0");
   for (let run = 0; run < 2; run++) {
     h.sqlite.exec(fill);
