@@ -194,11 +194,11 @@ name and what they did. **Enter**, **Space** or **A** asks to go on, and the
 post-game screen follows at once when everyone has asked. The scoreboard is on
 **Tab** or **View** as in the match, the chat on the keyboard's **T**, and the
 pause menu opens over it. END GAME in the host menu closes that menu and the
-pause menu under it (MJOLNIRLobby 0.54.1), so the host sees the podium too.
+pause menu under it (MJOLNIRLobby 0.55.1), so the host sees the podium too.
 
 ![Three Spartans on a deck in space under the word DRAW, a red one in the middle and a blue one on each side. Under each is a nameplate with place, picture, kills, deaths and name, and at the bottom left the seconds run down.](images/podium.jpg)
 
-It needs MJOLNIRHud 0.39.0 and a CE runtime pack with its set (chunk 984) from
+It needs MJOLNIRHud 0.41.0 and a CE runtime pack with its set (chunk 984) from
 the same time or later. Without them a match ends with the final standings, as
 before.
 
