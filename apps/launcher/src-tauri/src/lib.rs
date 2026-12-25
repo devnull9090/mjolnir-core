@@ -1697,8 +1697,9 @@ fn package_start_needs_retry(looks: impl Iterator<Item = (bool, bool)>) -> bool 
         } else if game {
             game_for += 1;
             idle_for = 0;
-            // Longer than the exe lives when it is only fetching the helper.
-            if game_for >= 10 {
+            // Before the helper, the exe can live 20 seconds and still close
+            // for it. After it, the game that stays up is the real one.
+            if game_for >= if helped { 10 } else { 45 } {
                 return false;
             }
         } else {
@@ -3919,6 +3920,8 @@ mod tests {
         // The game shows, fetches the helper and closes (seen 2026-12-22).
         assert!(retry(&[(none, 1), (both, 2), (helper, 15), (none, 5)]));
         assert!(retry(&[(game, 1), (helper, 15), (none, 5)]));
+        // It lived 20 seconds first (seen 2026-12-25).
+        assert!(retry(&[(game, 12), (helper, 5), (none, 5)]));
         assert!(retry(&[(none, 45)]));
         // Still waiting on the player.
         assert!(!retry(&[(both, 2), (helper, 298)]));
