@@ -18,7 +18,7 @@ Capture the combat facts you need during the incident. A pooled actor may repres
 
 The `death` route calls `HandleHudDeathMessage`. It requires valid game information, engine type 4 and a player state for the effect index. It formats `survival_player_died` with the victim's name and posts a banner. That gives a teammate-down message. It cannot identify a weapon, killer or arbitrary AI victim.
 
-For a local player's death, follow `BP_MeteoriteHUD.UnitAttackerDeathEventDelegate`. The `OnUnitAttackerDeathEvent` handler calls `IsScoring`, which checks game information and `bScoringEnabled`. Then `ShowDeathInfoWidget` passes `KilledBy` and `DamagedBy[]` to the recap. Check which machines and modes receive the data before building an assist system around it.
+For a local player's death, follow `BP_MeteoriteHUD.UnitAttackerDeathEventDelegate`. The `OnUnitAttackerDeathEvent` handler calls `IsScoring`, which checks game information and `bScoringEnabled`. Then `ShowDeathInfoWidget` passes `KilledBy` and `DamagedBy[]` to the recap. The simulation makes this report [in the campaign and Firefight only](engine_death_report.md), on the machine that runs the match, and it reaches nobody but the player who died. It cannot feed an assist count for the others.
 
 ### Attribute medals and score separately
 
@@ -28,7 +28,7 @@ The main panel reads player score and multiplier from `HudDataAssetMetagameState
 
 ### Medals on MJOLNIR overlays
 
-MJOLNIRHud draws CU5 art in the existing 26 × 26 feed slot and 64 × 64 centre callout. A settled player award already has the earner and the incident name. The HUD keeps that name with the title through the animation queue. It does not subscribe to a second copy of the same award through `OnMedal`. The [personal feed](firefight_feed.md#see-medals-with-the-text) can also show named awards associated with observed AI kills. Both paths use the same renderer.
+Since **0.40.0** the local player's medals come up in the stock row described above, awarded and drawn by the game ([how it works in our matches](multiplayer_hud.md#your-medals)). MJOLNIRHud draws CU5 art itself in the 26 × 26 slot of its feed and, where the stock row cannot serve, in the older 64 × 64 centre callout. A settled player award already has the earner and the incident name. The HUD matches it with the game's `OnMedal` so that each award comes up once. The [personal feed](firefight_feed.md#see-medals-with-the-text) can also show named awards associated with observed AI kills. Both paths use the same renderer.
 
 1. Find the incident in [the Firefight table](/docs/firefight#incidents?q=multikill_x2). Match flags can select different responses. Follow the **medal** column to the [HUD key](/docs/firefight#hud-lookup?field=row_key&value=medal_multikill_2).
 2. The [icon catalogue](../mods/MJOLNIRHud/Scripts/hudicons.lua) maps each supported incident to its installed texture name. The game’s `WBP_Medals_Entry.SetData` sets the image brush from a soft texture. The [feed renderer](../mods/MJOLNIRHud/Scripts/feed.lua) uses a plain texture brush with white tint and unit scale. The title keeps its category colour. A reused image must shed any tint left by a previous glyph.
@@ -37,14 +37,40 @@ MJOLNIRHud draws CU5 art in the existing 26 × 26 feed slot and 64 × 64 centre 
 
 | Coverage in the inspected build | Result |
 |---|---|
-| Existing multiplayer catalogue | 97 of 100 incidents have usable art. The four older laser entries retain their mapping when raised. |
-| Fallbacks | `vip_kill` has no matching row. `inf_last_man` and `infection_survive` share `T_Medals_Undefined`. |
+| Existing multiplayer catalogue | 98 of 100 incidents have usable art. The four older laser entries retain their mapping when raised. `vip_kill` names a row that the table does not have, so it uses `vip_player_kill_vip`, the one with its art. |
+| Fallbacks | `inf_last_man` and `infection_survive` share `T_Medals_Undefined`. |
 | Additional CU5 incident names | `hero`, `rocket_5x`, `fuelrod_5x`, `beamrifle_5x` and Survival sprees at 10, 20, 30, 40, 50, 100, 500 and 1000. Their English labels come from MJOLNIR. |
-| Combined lookup | 109 incident names resolve to 100 distinct textures. All 77 distinct medals in the Firefight responses are covered. The mod distributes no game textures. |
+| Combined lookup | 110 incident names resolve to 101 distinct textures. All 77 distinct medals in the Firefight responses are covered. The mod distributes no game textures. |
 
 To preview a medal, expand either its incident response or its HUD row and choose **Copy command**. Run the command in the game console during a MJOLNIR match. For example, `mjolnir_medal_demo multikill_x2` uses the incident name. Passing the engine event `ff_multikill_x2` or the table key `medal_multikill_2` will fail. A successful preview confirms the presentation path. A particular mode still has to raise the incident during play.
 
+### The stock row in MJOLNIR matches
+
+MJOLNIRHud 0.40.0 was checked on CU5 build 1174353 with two PCs and two accounts, in two matches of Chill Out Slayer with three lobby bots. Both games stayed open from one match to the next. **Each award made one entry in its earner's row and none on the other PC.** The trace on each PC recorded every incident, every `HandleMedal` and what the row held after it.
+
+| Earned | How it reached the earner's row |
+|---|---|
+| Host, on bots: `sticky_grenade_kill`, `sniper_headshot_kill`, `melee_kill` | Awarded by the game. |
+| Host, on the guest: `first_blood`, `opportunist_kill`, `revenge_kill` | Awarded by the game. |
+| Guest, on the host: `first_blood`, `revenge_kill`, `opportunist_kill` and two of `sniper_headshot_kill` | Awarded by the game on the guest's own PC. |
+| Guest, on bots: three of `headshot_kill`, the last with the winning kill | Handed over 0.2 to 1.3 seconds after the kill, when the host's word of it arrived. |
+
+One host playing alone to five kills got four Headshots and a Killing Spree. The last one came up beside the final standings.
+
+**In split screen** each player keeps the centre callout, in the middle of their own half: a First Blood, then a Headshot, on the second player's (2026-12-25).
+
+**Not seen in a match yet.** The first keeps the centre callout too, and the Lua tests cover all but the last two:
+
+- the two Infection awards without art
+- players who came back into each other's seats
+- an Assist beside its Assist Spree, and a beam rifle spree
+- stock Firefight started after a MJOLNIR match, without restarting the game
+- more than two players
+- a line such as "NAME Left" among the names
+
 ### Check for duplicate medals
+
+The results below are of 0.33.1, which drew its own title in the centre while the stock row stayed shut. From 0.40.0 the stock row is [the display](#the-stock-row-in-mjolnir-matches). Expect one entry there for each award, and nothing in the centre.
 
 Two private Chill Out Slayer matches on CU5 build 1174353 tested MJOLNIRHud 0.33.1 at 3840 × 2160. A solo host played against registered bots in the first match and unseated Grunts in the second. Neither match produced a stock medal entry during play.
 
@@ -64,7 +90,7 @@ Let the previous row clear when comparing two commands with the same title. For 
 
 ### Two-player medal and feed check
 
-We tested three private Chill Out Slayer matches on CU5 build 1174353 with MJOLNIRHud 0.33.1 on two PCs and separate accounts. **Each of six sampled player kills produced one row on each PC.** Each match had a single First Blood badge per feed and a centre title only for the earner. Both PCs took a turn hosting.
+These results are of 0.33.1 too: a centre title then is an entry in the earner's stock row now. We tested three private Chill Out Slayer matches on CU5 build 1174353 with MJOLNIRHud 0.33.1 on two PCs and separate accounts. **Each of six sampled player kills produced one row on each PC.** Each match had a single First Blood badge per feed and a centre title only for the earner. Both PCs took a turn hosting.
 
 The first two matches used the same host. The second also enabled **Grouped** on both PCs and used unseated encounter Grunts. The table covers these first two matches.
 
@@ -97,7 +123,9 @@ With the same MJOLNIRHud installation, a solo **Serverless** Firefight Classic g
 | `multikill_x2` | `medal_multikill_2` | One **Double Kill** medal with two stars. |
 | `multikill_x3` | `medal_multikill_3` | One **Triple Kill** medal with three stars beside the Double Kill. |
 
-The two multikill callbacks arrived about 3 ms apart. CU5 showed both tiers on the left. The two `multikill_comm` incidents added no entries. A monitor that counts every incident, banner and medal as a separate award will overcount. Compare the event name, earner and display path. In the First Strike trace the medal callback also preceded the corresponding `kill` callback by about 8 ms. These are local callback timings from one run.
+MJOLNIRHud 0.40.0 left this display to the game as well, in a run that went straight from the main menu to the same map. The game handed over `medal_multikill_2` to `medal_multikill_5` within 16 ms. That made four entries, with the row in its own place and no MJOLNIR feed in the viewport.
+
+In the table's run the two multikill callbacks arrived about 3 ms apart. CU5 showed both tiers on the left. The two `multikill_comm` incidents added no entries. A monitor that counts every incident, banner and medal as a separate award will overcount. Compare the event name, earner and display path. In the First Strike trace the medal callback also preceded the corresponding `kill` callback by about 8 ms. These are local callback timings from one run.
 
 #### When both PCs join stock Firefight
 
@@ -118,6 +146,35 @@ Two of those six awards had the same name, `medal_deadplayer_kill_player` (**Fro
 The recap is the most useful discovery for AI attribution. `WBP_DeathRecap_Panel.GetMostDamageSource` chooses the largest **body plus shield damage** among contributors. The panel shows it alongside the killer only if that sum reaches **0.5** in the stored units and differs from the killer's sum. `BPFL_DeathInfo_Utils.IsSameDamage` compares numeric totals, so two attackers with equal damage can collapse. This is a display rule. Keep contributor identity and assist credit separate.
 
 Consider a final attacker that dealt 0.25 and an earlier contributor that dealt 0.35 to shields and 0.30 to the body. The contributor's total of 0.65 clears the extra-entry threshold. If each attacker had contributed 0.65, the numeric equality check could hide the other entry. A mod storing contributors should keep their identities even if it draws only one.
+
+### The panel in MJOLNIR matches
+
+Since MJOLNIRHud 0.40.0 with MJOLNIRLobby 0.55.0 on the host, the same panel opens in our multiplayer matches. Three things differ from Firefight:
+
+| | In Firefight | In our matches |
+|---|---|---|
+| Who makes the report | The simulation. | The simulation, once MJOLNIRLobby [lets a player's death through](engine_death_report.md#our-implementation-and-how-to-run-it). |
+| What opens the panel | The HUD's own handler, where the mission is scored. | [`native_deaths.lua`](../mods/MJOLNIRHud/Scripts/native_deaths.lua), in a hook after that handler, with the same `ShowDeathInfoWidget`. |
+| How long it stays | 8 seconds. | Until the player is back, for 2 seconds at least and 8 at most. `OnTimeout`, the panel's own end, closes it. |
+
+**Names.** For a player the game writes the account name and shows its picture for players. The HUD then writes the name that the kill feed has. A lobby bot of the Spartan kind has a Marine's character, so its bucket reads Marine: the HUD sets it to Spartan before the panel opens, then writes the bot's name. The Elite, Grunt and Jackal kinds come with the right picture.
+
+The game picks a player's state by the number of their seat, so the HUD goes by that number even where the state is another player's (two players who came back into each other's seats keep their old states' numbers). A second player on one PC can have a state without a number all match: then the report has only their body, and the HUD asks the simulation who controls it, or goes by the last body that seat had. On a joined PC it does the latter for its own players alone: the bodies it knows of the others can be from long before, and the game gives a body to somebody else afterwards. A bot that died first keeps its name while its body lies there. Only the host knows which body belongs to which bot. A joined PC waits for the host's word of the kill, which came 0.2 to 0.35 seconds after the panel. That word names the killer alone, so another bot under **MOST DAMAGE** keeps the name of its kind there, such as "Spartan".
+
+**Room.** The panel hangs at the lower left. At 16:9 it takes 5 to 22 % across and 81 to 91 % down with one part, 5 to 25 % and 72 to 91 % with two. That is where the grenade counter is, or the motion tracker when the radar is set to the lower left, so the panel has to be gone when the player is back. The kill feed moves up by as much as the panel needs, which in a full view is nothing for one part. The height is the game's and follows the text size setting. In split screen, where the game draws each HUD at half size, the panel is about 1.6 times as large in that HUD's units, so 0.8 of its usual height on the screen. There each player's feed makes room for their own panel. Side by side the two stand clear of each other.
+
+**What was seen on CU5 build 1174353**, with two copies of the game on one PC, one of them joined over the network, on Chill Out and Zanzibar on 2026-12-25:
+
+| Death | On the host's screen | On the joined player's screen |
+|---|---|---|
+| By the other player, from the front | Name, weapon, 100 % and 100 % | The same |
+| By the other player, from behind at full health | Name, Melee, 100 % and 0 % | The same |
+| By a bot | The bot's name | "Spartan", then the bot's name |
+| By a bot after another had done more | Two parts, both bots' names | Two parts, the second "Spartan" |
+| By your own grenade | Your name, Frag Grenade | "Spartan", then your name |
+| By the map or a console command | No panel | No panel |
+
+In split screen, on the same day and in both layouts, each player got their own panel in their own half, with the feed above it. One of those had two parts. A kill by the second player names them ("Player 2"), though [the game finds no player state for them](engine_death_report.md#on-the-unreal-side): the HUD asks who owns the body. With **RESPAWN TIME** at 0 the panel left 2.3 seconds after the death, and at 15 seconds it left after its 8. With the radar at the lower left, the two-part panel stood in the tracker's place and was gone when the tracker came back.
 
 ### Which assets to use for names and icons
 
@@ -162,7 +219,7 @@ Official [challenge progression](https://support.halowaypoint.com/hc/en-us/artic
 
 [The HUD listener](../mods/MJOLNIRHud/Scripts/main.lua) already reads incident name, cause and effect indices, actors, damage tag, modifier and custom value. It activates for recognized LevelLoader matches, discards entries beyond a 64-item queue and resolves registered bots before retiring seats. Its kill scoring rejects negative victims. The [native medal filter](../native/lobby/medals_core.h) intentionally excludes unseated AI to keep PvP clean. The [Pelican Warfare report](firefight_match_review.md#what-the-recordings-show) predates CU5. It recorded 62 of 74 kills with a seated attacker and an effect of −1. A host file also maps named bot seats to −1. The number alone cannot establish a count of wave AI. The [prior CU5 playtests](cu5_multiplayer_ui.md) also found medals can arrive after the kill.
 
-The [personal feed](firefight_feed.md) uses the local actor during the incident and a family name confirmed by a short allowlist. Use `/pve check` to see missing bodies and complete marker sequences. [Match review](/docs/firefight#review) can compare these counts with a saved local check or inspect a host report separately. The stock `KilledBy` and `DamagedBy[]` callback remains a research target. A presentable local killer row requires much less evidence than a reliable host ledger or a multi-attacker recap.
+The [personal feed](firefight_feed.md) uses the local actor during the incident and a family name confirmed by a short allowlist. Use `/pve check` to see missing bodies and complete marker sequences. [Match review](/docs/firefight#review) can compare these counts with a saved local check or inspect a host report separately. The stock `KilledBy` and `DamagedBy[]` report opens [the panel in our matches](#the-panel-in-mjolnir-matches). It reaches the player who died and nobody else, so it cannot fill a host's ledger.
 
 | Fact to retain in a future host ledger | Why it matters |
 |---|---|

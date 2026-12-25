@@ -1,5 +1,5 @@
 {
- "_doc": "The bots every hub map bakes (tools/level/add_bots.py; docs/bots.md): blam.bots without spawns, so each map's player starts serve. A bot starts each life with what a player starts with (the default multiplayer loadout: the assault rifle); weapons on the ground it may pick up. Elites, which have no human-weapon AI, start with the plasma rifle, its Covenant counterpart.",
+ "_doc": "The hub maps use player starts for these squads (tools/level/add_bots.py, docs/bots.md). Each bot spawns with its squad weapon regardless of the players' starting kit. Elites lack human-weapon AI, so they start with a plasma rifle. Bots may pick up other weapons on the ground.",
  "squad": "insertion_cov_elites",
  "count": 15,
  "spacing": 2.5,

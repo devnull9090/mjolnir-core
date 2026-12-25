@@ -310,4 +310,18 @@ fn archived_films_review_only_the_inner_game_film() {
         .unwrap();
     assert_eq!(content, raw);
     assert_eq!(fs::read(&path).unwrap(), saved);
+
+    // With the match's settings beside it, the shared copy ends in them.
+    let stamp = mjolnir_film::stamp::Stamp::from_line("BGL\tslayer\tbots=0", None).unwrap();
+    stamp.save(&path).unwrap();
+    let reviewed = prepare(&[tmp.path().to_owned()], "archive.filmhce").unwrap();
+    content.clear();
+    GzDecoder::new(reviewed.payload.as_slice())
+        .read_to_end(&mut content)
+        .unwrap();
+    assert!(content.starts_with(&raw));
+    assert_eq!(reviewed.preview.raw_bytes, content.len() as u64);
+    let shared = tmp.path().join("shared.film");
+    fs::write(&shared, &content).unwrap();
+    assert_eq!(mjolnir_film::stamp::load(&shared), Some(stamp));
 }

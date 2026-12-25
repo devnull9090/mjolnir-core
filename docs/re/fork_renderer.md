@@ -105,7 +105,7 @@ from the first shifted slot on (`bUsedWithNanite` arrived as `bUsesDistortion`).
 `tools/ue/cook.ps1` now rewrites every staged chunk container that holds
 materials with them re-encoded in the game's property layout
 (`mjolnir ue retarget --rewrite`, `8b8f9e70`); its default `-Classes` are
-`Material,MaterialInstanceConstant`. And the foliage bake can cook a MIC: a
+`Material,MaterialInstanceConstant,StaticMesh`. And the foliage bake can cook a MIC: a
 baked rock's material that only overrides scalars on a never-cooked stand-in of
 the game's own material instance (`build_ce_landscape.py` `decor_material`,
 `83f1825a`, PR #208; only the TST map sets `rock_roughness`). The crash above

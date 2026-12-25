@@ -46,6 +46,7 @@ from machine_containers import extra_containers, extra_pack_path, map_tag_contai
 from owned_map_cook import verified_owned_cook  # noqa: E402
 from cooked_map_container import cooked_map_container  # noqa: E402
 import release_loss  # noqa: E402
+import runtime_needs  # noqa: E402
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 CONFIG = os.path.join(HERE, "ce_upgrade_maps.json")
 LAUNCHER = os.path.join(os.environ.get("APPDATA", ""), "com.devnull9090.mjolnir-launcher")
@@ -238,6 +239,10 @@ def main():
     for code in a.maps:
         m = config[code]
         inst, dst = stage(code, m, a.work, a.out)
+        # A level whose random item groups name object types a later runtime
+        # added is not packed for an older one.
+        with open(os.path.join(dst, f"{code.lower()}.level.json"), encoding="utf-8") as f:
+            runtime_needs.check(json.load(f), a.runtime, code)
         old = replaced(os.path.join(LAUNCHER, "hub-cache", inst["release_id"]), a.against)
         archive = os.path.join(a.out, "packs", f"{m['hub']}-{a.version}.mjolnir")
         cmd = [CLI, "map", "pack", dst, "--code", code, "--version", a.version, "--slug", m["hub"],

@@ -294,9 +294,11 @@ local function matchMarkers(family, module)
     return function()
         clock = clock + 1
         markers.tick(match, clock, pc, false, 0)
+    end, function(hidden)
+        markers.follow(match, clock, pc, hidden, 0)
     end
 end
-local checkCtf = matchMarkers("ctf", FlagMark)
+local checkCtf, hudIs = matchMarkers("ctf", FlagMark)
 checkCtf()
 eq(reads, 0, "loose flags never need the roster")
 local parent = handled(actor(5000, 0, 0), seat.unit - 4294967296)
@@ -333,6 +335,11 @@ checkCtf()
 eq(marks.tracked.Red[1], live, "a dropped flag is tracked directly")
 eq(marks.tracked.Red[2], 120, "normal height on drop")
 eq(marks.Red.spot.helmetGap, nil, "no carrier clearance on a stand")
+-- The HUD goes off (the podium's cut, F7) between two updates, and comes back.
+hudIs(true)
+eq(marks.Red, nil, "the markers go with it"); eq(marks.Blue, nil)
+hudIs(false)
+eq(marks.tracked.Red[1], live, "and come back with it")
 
 -- Oddball's ball (#352), on a module of its own: the actor list is the
 -- module's. The carrier's first-person copy, at their camera, is never it.

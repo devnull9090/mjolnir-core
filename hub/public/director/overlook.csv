@@ -1,0 +1,11 @@
+first_frame,last_frame,frames,shot,direction,sound,sample_frame,wide_x_cm,wide_y_cm,wide_z_cm,wide_pitch_deg,wide_yaw_deg,wide_roll_deg,wide_hfov_deg,portrait_x_cm,portrait_y_cm,portrait_z_cm,portrait_pitch_deg,portrait_yaw_deg,portrait_roll_deg,portrait_hfov_deg
+0,27,28,Label,Hold on the lettering as the camera rises toward the rim.,Leave room for a small glove creak.,9,8336.61,29844.02,2200.17,-4.44,176.21,-2.27,50.58,8336.61,29844.02,2200.17,-4.44,176.21,-2.27,26.38
+28,42,15,Tab,Rise over the rim as the index finger finds the tab.,Bring the metal tick forward.,38,8309.2,29829.6,2218.31,-36.38,118.45,-0.58,49.74,8309.2,29829.6,2218.31,-36.38,118.45,-0.58,25.54
+43,68,26,Pop,Break the seal at 43. Let the droplets rise past the lifted tab.,Snap at 43 and let the hiss trail off.,51,8303,29830.44,2219.05,-40.36,100.66,1.07,49.7,8303,29830.44,2219.05,-40.36,100.66,1.07,25.5
+69,89,21,Release,Lower the tab and let the glove clear the opening.,Carry the fizz across the cut.,78,8292.37,29828.86,2214.65,-29.57,64.74,1.01,50.01,8292.37,29828.86,2214.65,-29.57,64.74,1.01,25.81
+90,146,57,Reveal,Cut to the road. Hold before the slow push. Pull focus onto the pair.,Open up the wind and birds.,90,8040.49,29569.35,2327,-16.7,37.8,0,81,8080,29600,2380,-17.25,37.8,0,46
+147,183,37,Lift,Red raises the can. Keep Blue still for contrast.,Bring up the rustle of the forearm plates.,168,8047.51,29574.8,2321.37,-16.7,37.8,0,81,8091.7,29609.08,2370.43,-17.25,37.8,0,46
+184,241,58,Sip,Meet the visor at 184. Tip the helmet back and follow with the can.,Tap the visor before the gulp.,215,8056.42,29581.71,2314.24,-16.7,37.8,0,81,8106.54,29620.59,2358.41,-17.25,37.8,0,46
+242,270,29,Return,Bring the rim clear of the visor and arc over the knee.,Let the armor rattle as the elbow drops.,256,8064.65,29588.1,2307.63,-16.7,37.8,0,81,8120.27,29631.23,2346.89,-17.25,37.8,0,46
+271,340,70,Rest,Relax the wrist onto the thigh and let the landscape sharpen.,Return attention to the birds.,306,8074.21,29595.51,2299.97,-16.7,37.8,0,81,8136.2,29643.59,2333.76,-17.25,37.8,0,46
+341,391,51,Settle,Raise the can slightly. Finish the push with the same lens.,Fade the mix as the move ends.,391,8087.17,29605.56,2289.59,-16.7,37.8,0,81,8157.79,29660.34,2315.76,-17.25,37.8,0,46

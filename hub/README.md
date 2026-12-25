@@ -122,6 +122,14 @@ are up at once, its picture after a moderator approves it. Migration `0033_looks
 tables. `src/generated/looks-catalog.json`, when present, gives the pieces the game's own names;
 without it they are read out of the tags.
 
+### Profiles
+
+People write a short bio and link their accounts elsewhere on their own profile, from the website or
+the launcher. `PATCH /api/v1/account/profile` saves them with the `profile:write` scope, which linked
+launcher keys carry. They go public at once; a report reaches the ordinary queue, where a moderator
+can empty them. Migration `0036_user_profiles.sql` holds the columns, and the rules are in
+[`src/kit/profile.ts`](src/kit/profile.ts). Names and avatars still come from Discord only.
+
 ### General API
 
 Open by design: reads need no authentication, CORS is `*`, and the spec is generated from the

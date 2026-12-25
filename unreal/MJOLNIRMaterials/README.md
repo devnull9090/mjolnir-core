@@ -27,7 +27,7 @@ that end up inside compiled shaders and cooked packages ([docs/re/fork_renderer.
 | The game's renderer settings (they decide which permutations cook) | `Config/DefaultEngine.ini` `[/Script/Engine.RendererSettings]` |
 | No editor selection colour in the shaders | `r.CompileShadersForDevelopment=0` |
 | Nanite raster: a 992-byte `FPackedNaniteView`, the HW raster's clip position handed to the pixel shader, `FRasterizePassParameters` at the fork's offsets | `MjolnirForkShaders` (patched `Private/Nanite/*`) and `MjolnirForkLayouts` (the parameter offsets) |
-| Property blocks are laid out differently (343's `Material` and `PrimitiveComponent` carry extra slots) | `tools/ue/cook.ps1` re-encodes every staged chunk container in the game's layout after the cook (`mjolnir ue retarget --rewrite`; materials and material instances by default, `-Classes` adds more) |
+| Property blocks are laid out differently (343's `Material` and `PrimitiveComponent` carry extra slots) | `tools/ue/cook.ps1` re-encodes every staged chunk container in the game's layout after the cook (`mjolnir ue retarget --rewrite`; materials, material instances and static meshes by default, `-Classes` names others) |
 | Game assets our masters and instances read (`MPC_DeformationGlobals`, the game's foliage meshes and materials) | never-cooked stand-ins at the game's paths (`Plugins/HaloLandscapeDeformations`, `/Game/Env`, `/Game/Megascans`; `DirectoriesToNeverCook`): in game the references resolve to the game's own. No parameter collection of ours is cooked, and the CE masters' per-slot instances are made at runtime by the level loader |
 
 The engine install itself is never modified. The shader override applies to
@@ -98,7 +98,7 @@ in which container:
 |---|---|---|
 | 988 | the CE masters, shared textures, event sounds, and the maps converted before per-map chunks (`/Game/MJOLNIR/Levels`) | `Scripts/build_ce_materials.py`, `build_ce_textures.py`, `build_ce_sounds.py` |
 | a map's own | a map with a code of its own (`/Game/MJOLNIR/Maps/<CODE>`): its bitmaps and ambient sounds, shipped in its map pack ([docs/map_distribution.md](../../docs/map_distribution.md)) | `Scripts/build_ce_level.py`, `build_ce_sounds.py` |
-| 984 | MJOLNIR's widgets (see [Widgets](#widgets)) | `Scripts/build_mjolnir_ui.py` |
+| 984 | MJOLNIR's widgets (see [Widgets](#widgets)), and the set of the podium at the end of a match | `Scripts/build_podium_stage.py`, then `Scripts/build_mjolnir_ui.py` |
 | 983 | the trial masters and the tessellated cliffs | `Scripts/build_ce_materials.py` (`MJ_CE_ROOT=/Game/MJOLNIR/CETrial`, `MJ_CE_CHUNK=983`), `build_ce_cliffs.py` |
 | 982 | the water masters | `Scripts/build_ce_water.py` |
 | 989 | copies of the CE masters with skeletal mesh usage, for a skinned vehicle's instances (`/Game/MJOLNIR/CESkinned`) | `Scripts/build_ce_skinned_masters.py` |
@@ -108,4 +108,5 @@ in which container:
 
 The project also builds MJOLNIR's own Widget Blueprints (`/Game/MJOLNIR/UI`,
 chunk 984) with `Scripts/build_mjolnir_ui.py` and the editor-only
-`Plugins/MjolnirUIBuilder`. See [docs/custom_ui.md](../../docs/custom_ui.md).
+`Plugins/MjolnirUIBuilder`, and the podium's set beside them
+(`/Game/MJOLNIR/UI/Podium`). See [docs/custom_ui.md](../../docs/custom_ui.md).

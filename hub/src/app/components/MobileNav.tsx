@@ -53,6 +53,7 @@ const navSections = [
     heading: "Create & News",
     links: [
       { href: "/docs", label: "Docs", icon: BookOpen },
+      { href: "/director", label: "Director", icon: Film },
       { href: "/tools", label: "Tools", icon: Wrench },
       { href: "/blog", label: "Blog", icon: Newspaper },
       { href: "/changelog", label: "Changelog", icon: ScrollText },

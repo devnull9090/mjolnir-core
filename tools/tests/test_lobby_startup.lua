@@ -215,4 +215,28 @@ local gmCountdowns = 0
 for _, call in ipairs(calls) do if call == "gm:StartCountdown" then gmCountdowns = gmCountdowns + 1 end end
 eq(gmCountdowns, 1, "CU5 uses BPFL_GameModeMenuHelpers:StartCountdown")
 env.StaticFindObject = origFind
+
+-- HOST MENU's END GAME, over the pause menu of a match: its own screen closes,
+-- the pause menu goes too (pause_tools.lua), and only then the match ends.
+-- Behind that menu nobody would see how it ended.
+worldName = "BGL"
+local did, screen = {}, nil
+modules.net.isHost = function() return true end
+UI.push = function(made) screen = made return made end
+UI.pop = function(gone) did[#did + 1] = gone == screen and "closed" or "another screen" end
+local openHostMenu = upvalue(queued[1], "openHostMenu")
+local function endGame()
+    did = {}
+    openHostMenu()
+    for _, button in ipairs(screen.buttons) do
+        if button.label == "END GAME" then
+            upvalue(button.onClick, "native_", function(name) did[#did + 1] = name return true end)
+            button.onClick()
+            return table.concat(did, ", ")
+        end
+    end
+end
+eq(endGame(), "closed, mjolnir_sim_end_game", "without the pause menu's tools")
+UI.pauseTools = { resume = function(what) did[#did + 1] = "resume for " .. what end }
+eq(endGame(), "closed, resume for END GAME, mjolnir_sim_end_game")
 print("Lobby startup readiness: " .. checks .. " checks passed")

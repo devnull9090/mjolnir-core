@@ -24,8 +24,20 @@
         "forge_guide.md",
         "forge_pack_authoring.md",
         "theater_guide.md",
-        "signal_workshop.md",
         "game_automation.md"
+      ]
+    },
+    {
+      "id": "director",
+      "kind": "guide",
+      "title": "Director",
+      "blurb": "Film your own scene in Blood Gulch, compare the cameras in Grass Detail and Overlook, and edit a playable cutscene in Unreal.",
+      "docs": [
+        "director_first_film.md",
+        "director_grass_detail.md",
+        "director_warthog.md",
+        "director_overlook.md",
+        "signal_workshop.md"
       ]
     },
     {
@@ -131,6 +143,7 @@
         "engine_chud_profiles.md",
         "engine_collision_devices_cinematics.md",
         "engine_combat_weapons.md",
+        "engine_death_report.md",
         "engine_forge.md",
         "engine_haloscript.md",
         "engine_level_and_tags.md",
@@ -198,6 +211,7 @@
     "host_game_settings.md": "plan; cites sources we keep out of the site",
     "lua_native_audit.md": "internal audit",
     "multi_instance.md": "test rig",
+    "multiplayer_balance.md": "tuning reference behind the balance issues",
     "multiplayer_ctf_plan.md": "superseded plan",
     "multiplayer_release_plan.md": "finished plan",
     "pipeline_test_map.md": "test map notes",

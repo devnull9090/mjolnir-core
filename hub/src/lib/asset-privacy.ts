@@ -11,8 +11,9 @@ const checks = Object.entries(rules).map(([code, pattern]) => ({
   code: code as PrivacyIssue, pattern: new RegExp(pattern, "i"),
 }));
 
-export function privateText(text: string, media = false): PrivacyIssue | null {
-  const raw = matchRules(text, media);
+/** `allow` leaves one category out, so it cannot hide a match in a later one. */
+export function privateText(text: string, media = false, allow?: PrivacyIssue): PrivacyIssue | null {
+  const raw = matchRules(text, media, allow);
   if (raw) return raw;
   // JSON strings and file URIs can escape individual characters, including
   // the separators. Do not try to parse arbitrary binary as JSON.
@@ -20,15 +21,16 @@ export function privateText(text: string, media = false): PrivacyIssue | null {
     for (let i = 0; i < 2; i++) {
       text = text.replace(/\\u00([0-9a-f]{2})|%([0-9a-f]{2})|\\(\/)/gi,
         (_, unicode, percent, slash) => slash || String.fromCharCode(parseInt(unicode || percent, 16)));
-      const issue = matchRules(text, media);
+      const issue = matchRules(text, media, allow);
       if (issue) return issue;
     }
   }
   return null;
 }
 
-function matchRules(text: string, media: boolean): PrivacyIssue | null {
+function matchRules(text: string, media: boolean, allow?: PrivacyIssue): PrivacyIssue | null {
   for (const { code, pattern } of checks) {
+    if (code === allow) continue;
     if ((code === "metadata" || code === "binaryEmail") && !media) continue;
     if (code === "email" && media) continue;
     if ((code === "email" || code === "binaryEmail") && !text.includes("@")) continue;

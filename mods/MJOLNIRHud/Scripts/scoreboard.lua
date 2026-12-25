@@ -149,12 +149,13 @@ function Board.rows(players, mode, totals)
         for _, p in ipairs(sorted) do rows[#rows + 1] = { player = p } end
         return rows
     end
-    -- A team row's kills and deaths are its players' (#495), with those who
+    -- A team row's kills, assists and deaths are its players' (#495), with those who
     -- left still counted, as the team's score keeps what they earned.
-    local kills, deaths = {}, {}
+    local kills, assists, deaths = {}, {}, {}
     for _, p in pairs(players) do
         local team = Board.team(p.team) or "Unassigned"
         kills[team] = (kills[team] or 0) + (p.kills or 0)
+        assists[team] = (assists[team] or 0) + (p.assists or 0)
         deaths[team] = (deaths[team] or 0) + (p.deaths or 0)
     end
     for _, team in ipairs({ "Red", "Blue", "Unassigned" }) do
@@ -165,7 +166,7 @@ function Board.rows(players, mode, totals)
         if team ~= "Unassigned" or #members > 0 then
             rows[#rows + 1] = { team = team, count = #members,
                 total = team ~= "Unassigned" and ((totals or {})[team] or 0) or nil,
-                kills = kills[team] or 0, deaths = deaths[team] or 0 }
+                kills = kills[team] or 0, assists = assists[team] or 0, deaths = deaths[team] or 0 }
             for _, p in ipairs(members) do rows[#rows + 1] = { player = p } end
         end
     end
@@ -174,6 +175,7 @@ end
 
 --- Who won: "RED TEAM WINS", "<name> WINS", "DRAW" when the lead is shared
 --- (or nobody scored), or the match's own `winnerTitle` when it has one.
+--- When it is a player, their record comes second.
 function Board.winner(match)
     -- A result the scores cannot show (Pelican Warfare's Covenant win).
     if match.winnerTitle then return match.winnerTitle end
@@ -186,7 +188,7 @@ function Board.winner(match)
     local first, second = rows[1] and rows[1].player, rows[2] and rows[2].player
     if not first or Board.score(first, match.mode) == 0 then return "DRAW" end
     if second and Board.score(second, match.mode) == Board.score(first, match.mode) then return "DRAW" end
-    return string.upper(first.display or first.name or ("Player " .. tostring(first.index + 1))) .. " WINS"
+    return string.upper(first.display or first.name or ("Player " .. tostring(first.index + 1))) .. " WINS", first
 end
 
 local function field(value)
@@ -284,6 +286,9 @@ function Board.results(match, localPlayer, endedAt, matchId)
                 field(Board.score(p, match.mode)), field(p.kills), field(p.deaths),
                 field(match.mode.teams and Board.team(p.team) or "-"), p.index == localPlayer and "1" or "0",
                 field(p.userId or "-"), field(p.display or "-"), field(p.reports or 0), seat or nil }, "\t")
+            -- Optional companion line keeps the seat and identity fields
+            -- readable by older lobbies and independent of medal suppression.
+            if (p.assists or 0) > 0 then lines[#lines + 1] = "assists\t" .. field(p.assists) end
             local medals = Board.medals(p)
             if #medals > 0 then
                 local parts = { "medals" }

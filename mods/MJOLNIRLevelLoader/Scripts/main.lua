@@ -2453,8 +2453,9 @@ end
 --- contact, so the Megalo variants make and take the packs
 --- (blam_megalo::powerups); the pack is equipment cloned from the battle rifle
 --- ammo pickup (tools/level/build_ctf_flag.sh), whose actor gets CE's health
---- pack mesh in place of its own. No CE map places battle rifle ammo, so every
---- such actor is a pack.
+--- pack mesh in place of its own. Real battle rifle ammunition has the same
+--- actor class, and a level may place it or draw it at a random item spot,
+--- so health_packs.lua tells the two apart by where the level makes each.
 local HEALTH_PACK_ACTOR_CLASS_PATH =
     "/Game/_Prototypes/SynchronizationTestContent/Assets/Equipments/BP_Battle_Rifle_ammo_EquipmentActor.BP_Battle_Rifle_ammo_EquipmentActor_C"
 --- The mesh put on each pack actor, by actor full name.
@@ -2567,11 +2568,35 @@ local packsWatched = false
 --- once the crate has fallen and settled.
 local function watchHealthPacks()
     if packsWatched or not mayArm("packs") then return end
+    -- (Loaded here: the main chunk is at Lua's 200 locals.)
+    local okM, HealthPacks = pcall(dofile, MOD_DIR .. "\\Scripts\\health_packs.lua")
+    if not okM then
+        packsWatched = true
+        Log("health packs: health_packs.lua did not load (" .. tostring(HealthPacks) .. "); no pack is dressed")
+        return
+    end
+    -- Where the level makes packs and battle rifle ammunition, read once a level.
+    local sources, sourcesFor, told = nil, nil, false
     packsWatched = pcall(NotifyOnNewObject, HEALTH_PACK_ACTOR_CLASS_PATH, function(actor)
+        -- Asked at the first look, while the actor is where it was made.
+        local isPack = nil
         for _, ms in ipairs({ 50, 500, 2000, 5000 }) do
             ExecuteInGameThreadWithDelay(ms, function()
                 local hp, world = healthPackLevel(), getWorld()
                 if not (hp and world and actor:IsValid()) then return end
+                if isPack == nil then
+                    if sourcesFor ~= Current.level then
+                        sources, sourcesFor = HealthPacks.sources(Current.level), Current.level
+                    end
+                    local l = actor:K2_GetActorLocation()
+                    isPack = HealthPacks.isPack(sources, l.X, l.Y, l.Z)
+                    if not isPack and not told then
+                        told = true
+                        Log("health packs: an actor of the pack's class was made where the level makes battle rifle "
+                            .. "ammunition; left as it is")
+                    end
+                end
+                if not isPack then return end
                 local ok, err = pcall(dressHealthPack, world, actor, hp)
                 if not ok then Log("health pack: " .. tostring(err)) end
             end)
@@ -7814,6 +7839,10 @@ local function loadMegaloSwitch()
         -- type<TAB>title", or no file while no multiplayer map runs.
         os.remove(MOD_DIR .. "\\running.txt")
         os.remove(MOD_DIR .. "\\theater_running.txt")
+        -- The match for its film (match_stamp.lua): gone unless this start
+        -- is a Megalo match, so no other film inherits it.
+        os.remove(MOD_DIR .. "\\match_stamp.txt")
+        os.remove(MOD_DIR .. "\\match_stamp_host.txt")
         if not level and not code then
             Teams.warfare.select(nil, nil)
             -- A travel that names no scenario: the way back to the frontend.
@@ -7834,8 +7863,9 @@ local function loadMegaloSwitch()
             switched.code = nil
             return
         end
-        local chosen
+        local chosen, stamp
         if theaterInfo then
+            stamp = dofile(MOD_DIR .. "\\Scripts\\match_stamp.lua").load(theaterInfo.path, code, Json.decode)
             Teams.warfare.select(nil, nil)
             switched.code, switched.at = code, os.clock()
             local isForge = (tonumber(theaterInfo.engine) == 1) or (theaterInfo.gameType == "forge")
@@ -7858,7 +7888,14 @@ local function loadMegaloSwitch()
                 Log("theater switch: " .. tostring(code) .. " prepared under sandbox engine for film playback")
                 return
             end
-            local gt = theaterInfo.gameType
+            -- Another player's film may have a game type this PC does not. Its
+            -- settings belong to that type, so neither is used.
+            if stamp and not readFile(MOD_DIR .. "\\variants\\" .. stamp.game_type .. ".mglo") then
+                Log("theater switch: this film was played as " .. stamp.game_type
+                    .. ", which has no variant on this PC; it may play differently")
+                stamp = nil
+            end
+            local gt = stamp and stamp.game_type or theaterInfo.gameType
             if gt and readFile(MOD_DIR .. "\\variants\\" .. tostring(gt) .. ".mglo") then
                 chosen = gt
             else
@@ -7867,6 +7904,8 @@ local function loadMegaloSwitch()
             on()
             teamArmor(Teams.TEAM_GAMES[string.lower(tostring(chosen))] == true)
             Log("theater switch: " .. tostring(code) .. " prepared under Megalo engine (" .. tostring(chosen) .. ") for film playback")
+            Log("theater switch: " .. (stamp and ("the match's settings: " .. (stamp.settings ~= "" and stamp.settings or "the variant's own"))
+                or "no saved settings used; the variant's own rules run"))
         else
             -- The game type: the host's choice from the multiplayer menu, which a
             -- client has from match_variant.txt or the travel's slot; else the
@@ -7918,7 +7957,18 @@ local function loadMegaloSwitch()
             -- The host's game settings (MJOLNIRLobby writes them here on the
             -- host and on every fireteam client), patched into the copy the
             -- simulation loads, so every machine runs the same rules.
-            local settingsText = (not theaterInfo) and readFile(MOD_DIR .. "\\variant_settings.txt") or nil
+            -- A film brings its own match's line.
+            local settingsText
+            if theaterInfo then
+                settingsText = stamp and stamp.settings
+            else
+                settingsText = readFile(MOD_DIR .. "\\variant_settings.txt")
+                local noted = io.open(MOD_DIR .. "\\match_stamp.txt", "wb")
+                if noted then
+                    noted:write(dofile(MOD_DIR .. "\\Scripts\\match_stamp.lua").line(code, name, settingsText))
+                    noted:close()
+                end
+            end
             local parsed = VariantSettings.parse(settingsText)
             -- The host's SPRINT. Sprint is an equipment tag the globals tag
             -- hands every player, so no variant field reaches it: the DLL
@@ -7967,7 +8017,8 @@ local function loadMegaloSwitch()
                 local patched, why = VariantSettings.apply(bytes, settings)
                 if patched then
                     bytes = patched
-                    Log("multiplayer switch: game settings " .. VariantSettings.format(settings))
+                    Log("multiplayer switch: game settings " .. VariantSettings.format(settings)
+                        .. (why and " (" .. why .. ")" or ""))
                 else
                     Log("multiplayer switch: game settings not applied (" .. tostring(why) .. "); the variant's own rules run")
                 end
@@ -8007,6 +8058,34 @@ local function loadMegaloSwitch()
                 else
                     Log("multiplayer switch: spawn and vehicle sets not applied (" .. tostring(okV and added or out)
                         .. "); the map's hidden spawn points and vehicles stay hidden")
+                end
+            end
+            -- Random items: the map's item collections of several items,
+            -- which the variant's script draws from by weight at each spot.
+            -- The map's groups for this game type go into the variant's
+            -- slots, once, here (random_items.lua). Their fields are fixed
+            -- in place, so the filters added above do not move them.
+            -- (Loaded here: the main chunk is at Lua's 200 locals.)
+            if bytes and type(level.random_items) == "table" and #level.random_items > 0 then
+                local okR, out, count, skipped = pcall(function()
+                    local RandomItems = dofile(MOD_DIR .. "\\Scripts\\random_items.lua")
+                    local rawLayout = readFile(MOD_DIR .. "\\variants\\" .. name .. ".layout.json")
+                    local layout = rawLayout and Json.decode(rawLayout)
+                    local family = VehicleSets.spawnFamily((Teams.descriptors[name] or {}).vehicleMode or name, level.game)
+                    return RandomItems.apply(bytes, type(layout) == "table" and layout.random_items or nil,
+                        RandomItems.groupsFor(level.random_items, family))
+                end)
+                if okR and out then
+                    bytes = out
+                    Log("multiplayer switch: random items: " .. tostring(count) .. " of the map's "
+                        .. #level.random_items .. " group(s) in this game type")
+                    -- A group that could not be written is left out alone.
+                    for _, why in ipairs(skipped or {}) do
+                        Log("multiplayer switch: random items: " .. why .. "; its spots stay empty")
+                    end
+                else
+                    Log("multiplayer switch: random items not applied (" .. tostring(okR and count or out)
+                        .. "); the map's random item spots stay empty")
                 end
             end
             -- native\variant.mglo is still written: MJOLNIRHud reads the score

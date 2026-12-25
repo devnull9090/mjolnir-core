@@ -306,7 +306,7 @@ async function leave() {
   await sleep(8000);
   const beat = bridgeStatus();
   const native = pc1.log().slice(logStart).split("\n").filter((l) => /watch:|inject:/.test(l));
-  const incidents = newLines().filter((l) => /incident (player_quit|game_over)|game over|final standings|hold_match/.test(l));
+  const incidents = newLines().filter((l) => /incident (player_quit|game_over)|game over|the match is over|hold_match/.test(l));
   for (const l of [...native, ...incidents]) say(`PC 1: ${l.trim()}`);
   const over = incidents.some((l) => l.includes("incident game_over"));
   const still = beat && beat.world?.includes(`/${MAP}/`) && /MeteoritePawn/.test(beat.pawn ?? "");

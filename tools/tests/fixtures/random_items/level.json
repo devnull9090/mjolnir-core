@@ -1,0 +1,13 @@
+{
+  "game": "halo1",
+  "random_items": [
+    {"slot": 0, "order": 1, "label": "random_item", "collection": "item collections/shield-invisibility", "families": ["ctf", "king", "oddball", "race", "slayer"], "respawn_seconds": 60,
+     "items": [{"type": "active_camouflage", "object_type": 22, "weight": 1, "tag_weight": 50.0}, {"type": "overshield", "object_type": 21, "weight": 1, "tag_weight": 50.0}]},
+    {"slot": 1, "order": 2, "label": "random_item", "collection": "ctf only", "families": ["ctf"], "respawn_seconds": 30,
+     "items": [{"type": "sniper_rifle", "object_type": 4, "weight": 3, "tag_weight": 3.0}, {"type": "rocket_launcher", "object_type": 6, "weight": 1, "tag_weight": 1.0}]},
+    {"slot": 1, "order": 3, "label": "random_item", "collection": "multiplayer/powerups/powerup_set", "families": ["slayer"], "respawn_seconds": 0,
+     "items": [{"type": "overshield", "object_type": 21, "weight": 9, "tag_weight": 90.0}, {"type": "active_camouflage", "object_type": 22, "weight": 7, "tag_weight": 70.0}, {"type": "frag_grenade", "object_type": 23, "weight": 4, "tag_weight": 40.0}]},
+    {"slot": 7, "order": 4, "label": "random_item", "collection": "long wait", "families": ["slayer", "king"], "respawn_seconds": 900,
+     "items": [{"type": "shotgun", "object_type": 5, "weight": 1, "tag_weight": 1.0}, {"type": "needler", "object_type": 10, "weight": 2, "tag_weight": 2.0}, {"type": "magnum", "object_type": 3, "weight": 3, "tag_weight": 3.0}, {"type": "smg", "object_type": 2, "weight": 4, "tag_weight": 4.0}]}
+  ]
+}

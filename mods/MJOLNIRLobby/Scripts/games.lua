@@ -37,6 +37,8 @@ local UPLOAD_TIMEOUT = 130    -- the same for a picture; the DLL gives up first
 local RENDER_TIMEOUT = 30     -- and for turning an exported PNG into JPEGs
 local LOBBY_LOST_SECONDS = 15 -- this long without a lobby in the menu, it is gone
 local MAX_PLAYERS = 16        -- the hub's ceiling, and the fireteam's
+local LIVE_FRESH = 25         -- seconds; an older scoreboard's match is not running here
+local LIVE_MAX = 8192         -- bytes; sixteen of the longest names take under 5000
 
 local nativeDir, listingFile, noticeFile, Json, Net, log, Session, guest
 -- Until Games.init: from this script's own path (<mod>\Scripts\games.lua), for
@@ -671,6 +673,21 @@ local function shareLink(data)
     return code and (Games.SHARE_BASE .. code) or nil
 end
 
+--- The scoreboard of the match under way, as the hub's LiveMatch JSON, or nil.
+--- MJOLNIRHud's match log keeps it in a shared variable (matchlog.lua,
+--- LIVE_KEY), empty between matches; an older HUD sets none. Read only here,
+--- once a heartbeat. JSON that does not parse would cost the whole heartbeat,
+--- and with it the listing.
+local function liveMatch()
+    local modRef = rawget(_G, "ModRef")
+    if not modRef then return nil end
+    local got, text = pcall(modRef.GetSharedVariable, modRef, "MJOLNIR.live_match")
+    if not got or type(text) ~= "string" or #text > LIVE_MAX then return nil end
+    local at, live = text:match("^(%d+)\n({.*})$")
+    if not at or math.abs(os.time() - tonumber(at)) > LIVE_FRESH then return nil end
+    return pcall(Json.decode, live) and live or nil
+end
+
 local function beat()
     local info = Host.info and Host.info()
     if not (info and info.map_code and info.game_type) then return end
@@ -783,7 +800,7 @@ local function beat()
         end)
         return
     end
-    hub("POST", "/lobbies/" .. Host.id .. "/heartbeat", {
+    local body = encode({
         token = Host.token,
         players = players,
         max_players = Host.maxPlayers,
@@ -794,7 +811,12 @@ local function beat()
         settings = info.settings,
         map_release_id = info.map_release_id,
         map_version = info.map_version,
-    }, function(status, data)
+    })
+    -- Who is playing and the score, for the game's page: a public game's
+    -- alone. The hub clears what it has when a heartbeat carries none.
+    local live = want == "public" and info.in_game and liveMatch()
+    if live then body = body:sub(1, -2) .. ',"live":' .. live .. "}" end
+    hub("POST", "/lobbies/" .. Host.id .. "/heartbeat", body, function(status, data)
         if generation ~= Host.generation then return end
         Host.busy = false
         Host.confirmed = status == 200 and os.time() or nil

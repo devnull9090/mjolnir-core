@@ -9,6 +9,7 @@ import {
   BOARDS,
   MIN_KD_KILLS,
   MIN_KD_MATCHES,
+  MIN_LINKED_SEATS,
   MIN_RATE_FINISHED,
   PERIODS,
   leaderboard,
@@ -32,13 +33,17 @@ export const metadata = marketingMetadata(
 // Live data: never cached.
 export const dynamic = "force-dynamic";
 
-const BOARD_INFO: Record<Board, { label: string; unit: string; rule?: string }> = {
-  kills: { label: "Kills", unit: "kills" },
-  kd: { label: "K/D", unit: "kills per death", rule: `At least ${MIN_KD_KILLS} kills over ${MIN_KD_MATCHES} matches to place.` },
-  wins: { label: "Wins", unit: "wins" },
-  win_rate: { label: "Win rate", unit: "of finished matches won", rule: `At least ${MIN_RATE_FINISHED} finished matches to place.` },
-  headshots: { label: "Headshots", unit: "headshot kills" },
-  best_match: { label: "Best match", unit: "kills in one match" },
+const COUNTED = `A match counts when at least ${MIN_LINKED_SEATS} hub accounts played in it`;
+const NO_BOT_KILLS = "Kills on bots don't count.";
+const NO_BOT_WINS = "Matches with bot kills in them don't count.";
+
+const BOARD_INFO: Record<Board, { label: string; unit: string; rule: string }> = {
+  kills: { label: "Kills", unit: "kills", rule: NO_BOT_KILLS },
+  kd: { label: "K/D", unit: "kills per death", rule: `At least ${MIN_KD_KILLS} kills over ${MIN_KD_MATCHES} matches to place. Kills on bots don't count, nor do matches with no other kills.` },
+  wins: { label: "Wins", unit: "wins", rule: NO_BOT_WINS },
+  win_rate: { label: "Win rate", unit: "of finished matches won", rule: `At least ${MIN_RATE_FINISHED} finished matches to place. ${NO_BOT_WINS}` },
+  headshots: { label: "Headshots", unit: "headshot kills", rule: NO_BOT_KILLS },
+  best_match: { label: "Best match", unit: "kills in one match", rule: NO_BOT_KILLS },
 };
 
 const PERIOD_LABEL: Record<Period, string> = { all: "All time", "30d": "30 days", "7d": "7 days" };
@@ -127,7 +132,7 @@ export default async function LeaderboardsPage({
                 title="Nobody has placed here yet"
                 action={period === "all" ? <ButtonLink href="/multiplayer">Get multiplayer</ButtonLink> : <ButtonLink href={href({ period: "all" })}>See all time</ButtonLink>}
               >
-                {info.rule ?? "Public matches with two hub accounts in them count here."}
+                {COUNTED}. {info.rule}
               </EmptyState>
             </div>
           ) : (
@@ -181,10 +186,8 @@ export default async function LeaderboardsPage({
               )}
 
               <p className="mt-6 max-w-2xl text-xs leading-relaxed text-text-dim">
-                {info.rule && <>{info.rule} </>}
-                From {matches} public match{matches === 1 ? "" : "es"}, as their hosts reported them. A match counts when at
-                least two hub accounts played in it, so a board can read lower than a career total on a profile. Link your
-                account from the game to place.
+                {info.rule} From {matches} public match{matches === 1 ? "" : "es"}, as their hosts reported them. {COUNTED},
+                so a board can read lower than a career total on a profile. Link your account from the game to place.
               </p>
             </>
           )}

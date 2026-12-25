@@ -145,7 +145,8 @@ function SeatResult({ match: m }: { match: MatchSummary }) {
       <div className="min-w-0 flex-1">
         {outcome ? <Pill tone={outcome.tone}>{outcome.label}</Pill> : <Pill>Abandoned</Pill>}
         <p className="mt-1 text-xs text-text-muted">
-          {p.place} of {m.player_count} · {p.kills} kills · {p.deaths} deaths · {kd(p.kills, p.deaths)} K/D
+          {p.place} of {m.player_count} · {p.kills} kills · {p.bot_kills > 0 && <>{p.bot_kills} on bots · </>}
+          {p.assists} assists · {p.deaths} deaths · {kd(p.kills, p.deaths)} K/D
         </p>
       </div>
       <div className="text-right">

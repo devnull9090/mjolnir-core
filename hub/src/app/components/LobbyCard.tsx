@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Signal, Users } from "lucide-react";
 
 import { GAME_TYPE_NAMES } from "@/kit/types";
@@ -9,12 +10,15 @@ import { MapCover, Pill } from "./ui";
  * A game you can join right now: its map, its mode, how full it is, and
  * the Join hand-off to the launcher. Used by the live games page and the
  * "Live now" strip above the match history.
+ *
+ * The whole card opens the game's page through one link laid over it, as a
+ * match card does; Join sits above that link and stays its own.
  */
 export function LobbyCard({ lobby: l, coverUrl, compact = false }: { lobby: Lobby; coverUrl: string | null; compact?: boolean }) {
   const full = l.state === "full" || l.players >= l.max_players;
   const fill = Math.min(100, Math.round((l.players / Math.max(1, l.max_players)) * 100));
   return (
-    <article className="group flex w-full overflow-hidden rounded-2xl border border-border bg-surface transition-colors hover:border-gold/40">
+    <article className="group relative flex w-full overflow-hidden rounded-2xl border border-border bg-surface transition-colors hover:border-gold/40">
       <MapCover
         src={coverUrl}
         code={l.map_code}
@@ -56,9 +60,19 @@ export function LobbyCard({ lobby: l, coverUrl, compact = false }: { lobby: Lobb
             </div>
             {!compact && <p className="mt-1.5 truncate">Hosted by {l.host}</p>}
           </div>
-          <JoinButton lobbyId={l.id} full={full} />
+          <div className="relative z-[2] shrink-0">
+            <JoinButton lobbyId={l.id} full={full} />
+          </div>
         </div>
       </div>
+      {/* The inset ring keeps the focus outline inside the card's clipped edge. */}
+      <Link
+        href={`/games/${l.id}`}
+        // A game is live or over: a prefetched copy would only be stale.
+        prefetch={false}
+        aria-label={`${l.name}: ${GAME_TYPE_NAMES[l.game_type] ?? l.game_type} on ${l.map_title ?? l.map_code}, ${l.players} of ${l.max_players} players`}
+        className="absolute inset-0 z-[1] rounded-2xl focus-visible:-outline-offset-2"
+      />
     </article>
   );
 }

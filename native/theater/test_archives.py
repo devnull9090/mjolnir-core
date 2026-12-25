@@ -62,6 +62,15 @@ def exercise(root):
     damaged[-21:-17] = b"oops"
     broken.write_bytes(archive(damaged))
 
+    launcher = root / "com.devnull9090.mjolnir-launcher"
+    launcher.mkdir()
+    (launcher / "hub_state.json").write_text(json.dumps({"installed": [
+        {"slug": "foundry", "version": "0.2.0", "deps": [{"slug": "mjolnir-ce-runtime", "range": "^1"}]},
+        {"slug": "mjolnir-ce-runtime", "version": "1.37.0"}]}))
+    stamp = {"v": 1, "map": "BGL", "game_type": "slayer", "settings": "bots=0", "runtime": "1.36.1"}
+    Path(f"{film}.match.json").write_text(json.dumps(stamp))
+    (old / "hub.film").write_bytes(raw + b"\n#MJOLNIR-MATCH " + json.dumps(stamp).encode() + b"\n")
+
     dll = ctypes.CDLL(str(root / "mjolnir_theater.dll"))
     dll.mjolnir_theater_exec_cmd.restype = None
 
@@ -75,6 +84,9 @@ def exercise(root):
     assert len(items) == index["count"] == 5
     assert not items["partial.filmhce"]["valid"]
     assert items["hub.film"]["valid"] and items["packaged.filmhce"]["valid"]
+    assert index["runtime"] == "1.37.0"
+    assert items["hub.film"]["runtime"] == items[film.name]["runtime"] == "1.36.1"
+    assert items["packaged.filmhce"]["runtime"] == ""
     row = items[film.name]
     assert row["valid"] and Path(row["path"]) == film
     assert row["map_code"] == "SUR_PLAGUESHIP" and row["engine_index"] == 2
@@ -108,11 +120,13 @@ def exercise(root):
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         # Isolate the DLL's working files and unload it before removing the directory.
-        with TemporaryDirectory() as folder:
-            dll = Path(__file__).resolve().parents[2] / "mods/MJOLNIRTheater/native/mjolnir_theater.dll"
-            shutil.copy(dll, folder)
-            subprocess.run([sys.executable, __file__, "-saveddirsuffix=Test", folder], check=True,
-                           env=dict(os.environ, LOCALAPPDATA=folder, TEMP=folder, TMP=folder))
+        # Again under a user name that is not ASCII, as the ANSI paths carry it.
+        for prefix in ("tmp", "Jos\u00e9"):
+            with TemporaryDirectory(prefix=prefix) as folder:
+                dll = Path(__file__).resolve().parents[2] / "mods/MJOLNIRTheater/native/mjolnir_theater.dll"
+                shutil.copy(dll, folder)
+                subprocess.run([sys.executable, __file__, "-saveddirsuffix=Test", folder], check=True,
+                               env=dict(os.environ, LOCALAPPDATA=folder, APPDATA=folder, TEMP=folder, TMP=folder))
         print("Theater archive discovery, staging, cancellation and corruption checks passed")
     elif len(sys.argv) == 3 and sys.argv[1] == "-saveddirsuffix=Test" and sys.argv[2] == os.environ["LOCALAPPDATA"]:
         exercise(Path(sys.argv[2]))

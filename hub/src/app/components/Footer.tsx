@@ -21,6 +21,7 @@ const columns: { title: string; links: { href: string; label: string; external?:
     title: "Developers",
     links: [
       { href: "/docs/guides/level-authoring", label: "Make a Map" },
+      { href: "/director", label: "Director" },
       { href: "/docs", label: "Docs" },
       { href: "/docs/tags", label: "Tag Reference" },
       { href: "/docs/console", label: "Console Commands" },

@@ -18,6 +18,12 @@ The heading remembers its collapsed state during the session. **Ctrl+M**
 also expands a collapsed panel. When focus is already inside, **Ctrl+M**
 goes back one level. Shortcuts are registered only if available.
 
+**Last multiplayer** shows the last finished match's map and game type
+below the actions. It works for a host or a guest. The line disappears
+when the panel is collapsed or needs the space for a notice. Selecting a
+map in the lobby leaves the line unchanged. The game's campaign Resume
+buttons still describe the campaign save.
+
 For chat, text entry, Warfare and the sound mixer, see the
 [controller and keyboard guide](controller_support.md).
 

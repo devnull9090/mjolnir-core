@@ -164,15 +164,17 @@ uses. `mjolnir customization catalog` lists all of them as `hidden`.
   to the game's settings.
 - `mods/MJOLNIRArmory/Scripts/extras.lua` lists them. It is generated: run
   `mjolnir customization extras` after a game update, with `helmet-mask`,
-  `meshes` and `hub-names`. It leaves out what looks like a piece the game
-  offers.
+  `armor-parts`, `meshes` and `hub-names`. It leaves out what looks like a
+  piece the game offers.
 
 ## Custom colors
 
 - The preview softens one thing. The visor of the Mark V colors is a layer of
   bare metal with almost no roughness, a mirror: with no world around it to
-  reflect, it showed the stage's lights as a glare. `Stage.softener` raises the
-  roughness of any such layer, on the preview's own figure only.
+  reflect, it showed the stage's lights as a glare. `Wardrobe.softener`
+  (`wardrobe.lua`) raises the roughness of any such layer, on the preview's own
+  figure and on [the podium's](multiplayer_postgame.md#the-podium), never on a
+  player's.
 - The game's Mark V and Mark V Classic colors are one material each with a tint.
   **CUSTOM**, after the game's own swatches, puts any color over that tint. No
   other set has a material that takes one, and weapons have none.
@@ -234,4 +236,6 @@ Replacing a look's pieces removes its pictures. An account can keep 100 looks.
 
 Team games dress everyone in the team armor. Your own armor and helmet do not
 show there, to you or to anyone else, and there is no setting for it. Only
-weapon skins show. Your armor is back in the next match without teams.
+weapon skins show. Your armor is back in the next match without teams, and on
+[the podium](multiplayer_postgame.md#the-podium) at the end of any match if you
+are among its best three.

@@ -1,0 +1,4 @@
+# The steel is drawn by deck_textures.py in half a minute, the same bytes every
+# time; build_podium_stage.py runs it when these are missing.
+T_MJPodiumDeckNormal.png
+T_MJPodiumDeckMask.png

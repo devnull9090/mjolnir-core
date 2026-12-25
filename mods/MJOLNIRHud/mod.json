@@ -1,6 +1,6 @@
 {
-  "version": "0.35.1",
-  "summary": "Match HUD with individual feeds, medals, scores and respawn timers for each local player. Hold Tab or View for standings. Hold View and press D-pad Left for chat or Right for team chat.",
+  "version": "0.41.0",
+  "summary": "Match HUD with individual feeds, medals, scores and respawn timers for each local player, and a podium for the best three at the end. Hold Tab or View for standings. Hold View and press D-pad Left for chat or Right for team chat.",
   "category": "multiplayer",
   "settings": [
     {
@@ -8,7 +8,7 @@
       "type": "select",
       "section": "Kill feed",
       "label": "Personal AI encounters",
-      "description": "Show your AI kills, deaths and personal medal callouts in MJOLNIR matches. Grouped combines similar kills in a burst. Type /pve for your summary or /pve check to investigate missing rows. Applies next match.",
+      "description": "Show your AI kills, deaths and medals in MJOLNIR matches. Grouped combines similar kills in a burst. Type /pve for your summary or /pve check to investigate missing rows. Applies next match.",
       "default": "off",
       "options": [
         { "value": "off", "label": "Off" },

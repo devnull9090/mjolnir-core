@@ -6,9 +6,11 @@
  * Plain script under tsx, like the other hub checks. `pnpm test` runs it.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { nameAccount, playerMapMarks, playerRecord, type RecordMatch } from "../src/lib/api/player-record.js";
+import type { MatchDetail, MatchSummary } from "../src/lib/api/matches.js";
 import { medalTotal, personalBests, runningRatio, styleShares, styleTitle, winRate } from "../src/app/players/_components/record.js";
 import { hub } from "./hub-harness.mjs";
 
@@ -73,12 +75,14 @@ event("m1", "kill", 0, 1, { weapon: "Shotgun", causeAt: [7, 8, 9], effectAt: [1,
 event("m1", "kill", 1, 0, { weapon: "Melee", causeAt: [2, 2, 2], effectAt: [3, 3, 3] });
 event("m1", "first_blood", 1, 0); // Someone else's medal.
 event("m1", "assist", 0, 1);
+// The scoreboard has one more assist than the truncated event log.
+sqlite.exec("UPDATE match_players SET assists = 2 WHERE match_id = 'm1' AND player_index = 0");
 event("m1", "kill", 0, 0, { weapon: "FragGrenade", causeAt: [0, 0, 0], effectAt: [0, 0, 0] }); // A suicide.
 
 // Match two, on Prisoner, later: the same rival account under another name.
 match("m2", "2026-10-02 10:00:00", "PRS");
 seat("m2", 3, "Chief", { kills: 1, deaths: 0, outcome: "loss" });
-seat("m2", 4, "RivalTwo", { user: "rival" });
+seat("m2", 4, "RivalTwo", { user: "rival", deaths: 1 }); // Dying is taking part.
 event("m2", "kill", 3, 4, { weapon: "SniperRifle", causeAt: [9, 9, 9], effectAt: [8, 8, 8] });
 
 // A seat that never fought: counted as a match, not drawn as one.
@@ -96,8 +100,159 @@ test("spokes are the matches fought in, oldest first", async () => {
 test("a medal counts once, and only the earner's", async () => {
   const r = await playerRecord(db, { name: "Chief" });
   assert.deepEqual(r.medals, { first_blood: 1, headshot_kill: 1 });
-  assert.equal(r.assists, 1);
+  assert.equal(r.assists, 2);
   assert.equal(medalTotal(r), 2);
+});
+
+test("kill assists survive report, detail, history and profile without scoring twice", async () => {
+  const h = hub();
+  const host = await h.account("helper");
+  const report = {
+    host_match_id: "0123456789abcdef",
+    lobby_id: "lobby-assists",
+    map_code: "BGL",
+    game_type: "slayer",
+    started_at: Math.floor(Date.now() / 1000) - 180,
+    duration_ms: 150000,
+    end_reason: "game_over",
+    host_index: 0,
+    players: [
+      { index: 0, name: "Helper", score: 0, assists: 4 },
+      { index: 1, name: "Killer", score: 1, kills: 1, assists: 0 },
+      { index: 2, name: "Victim", score: 0, deaths: 1 },
+    ],
+    events: [
+      { t_ms: 1000, type: "kill", cause: 1, effect: 2 },
+      { t_ms: 1000, type: "assist", cause: 0, effect: 2 },
+      { t_ms: 1000, type: "assist_5x", cause: 0, effect: 2 },
+      { t_ms: 1000, type: "assist_comm", cause: 0, effect: 2 },
+      { t_ms: 2000, type: "assist", cause: 0, effect: -1 },
+      { t_ms: 3000, type: "assist", cause: 0, effect: 0 },
+      { t_ms: 4000, type: "assist", cause: 1, effect: 0 },
+    ],
+  };
+  for (const invalid of [-1, 1.5, 100001]) {
+    const bad = { ...report, players: [{ ...report.players[0], assists: invalid }] };
+    assert.equal((await h.call("POST", "/matches", host, bad)).status, 400);
+  }
+  const sent = await h.call("POST", "/matches", host, report);
+  assert.equal(sent.status, 201);
+  const detail = await h.call("GET", `/matches/${sent.body.id}`, null);
+  assert.equal(detail.status, 200);
+  const players = (detail.body as MatchDetail).players;
+  assert.deepEqual(players.map((p) => [p.index, p.assists, p.score]), [[1, 0, 1], [0, 4, 0], [2, 0, 0]]);
+  const history = await h.call("GET", "/matches?user=helper", null);
+  const [game] = history.body.matches as MatchSummary[];
+  assert.equal(game.player?.assists, 4);
+  assert.equal(game.podium[1].assists, 4);
+  // A pre-upgrade host only sends events. Same victim, two distinct
+  // assists. Ignore spree medals, self and missing seats.
+  const legacy = {
+    ...report,
+    host_match_id: "0123456789abcdea",
+    players: report.players.map((p) => ({ ...p, assists: undefined })),
+    events: [...report.events, { t_ms: 5000, type: "assist", cause: 0, effect: 2 }],
+  };
+  assert.equal((await h.call("POST", "/matches", host, legacy)).status, 201);
+  assert.equal((await h.call("POST", "/matches", host, legacy)).status, 200);
+  assert.equal((await h.call("GET", "/players/Helper/stats", null)).body.assists, 6);
+  assert.equal((await h.call("GET", "/users/helper/match-stats", null)).body.assists, 6);
+  assert.equal((await h.call("GET", "/players/Killer/stats", null)).body.assists, 1);
+  const record = await playerRecord(h.env.DB as never, { user: "helper" });
+  assert.equal(record.assists, 6);
+  assert.equal(record.medals.assist, undefined);
+});
+
+test("kills on bots are their own number, in reports new and old", async () => {
+  const h = hub();
+  const host = await h.account("hunter");
+  const at = { cause_pos: [1, 2, 3], effect_pos: [4, 5, 6] };
+  const report = {
+    host_match_id: "0123456789abcdef",
+    lobby_id: "lobby-bots",
+    map_code: "BGL",
+    game_type: "slayer",
+    started_at: Math.floor(Date.now() / 1000) - 180,
+    duration_ms: 150000,
+    end_reason: "game_over",
+    host_index: 0,
+    players: [
+      { index: 0, name: "Hunter", score: 7, kills: 7, deaths: 1 },
+      { index: 1, name: "Rival", score: 3, kills: 1, deaths: 2 }, // Ahead, but for the bots.
+    ],
+    events: [
+      { t_ms: 1000, type: "kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at },
+      { t_ms: 1000, type: "sniper_kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at }, // The same kill again.
+      { t_ms: 1500, type: "kill", cause: 0, effect: 0 }, // A suicide.
+      { t_ms: 2000, type: "kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at },
+      { t_ms: 3000, type: "kill", cause: 1, effect: 0, weapon: "Shotgun", ...at },
+      ...[4000, 5000, 6000, 7000, 8000].map((t_ms) => ({
+        t_ms, type: "kill", cause: 0, effect: -1, weapon: "AssaultRifle", modifier: 1, ...at,
+      })),
+      { t_ms: 5000, type: "multikill_x2", cause: 0, effect: -1 }, // A medal earned on bots.
+      { t_ms: 9000, type: "kill", cause: -1, effect: -1 }, // One bot on another.
+    ],
+  };
+  const sent = await h.call("POST", "/matches", host, report);
+  assert.equal(sent.status, 201);
+
+  const detail = (await h.call("GET", `/matches/${sent.body.id}`, null)).body as MatchDetail;
+  assert.deepEqual(detail.players.map((p) => [p.name, p.score, p.kills, p.bot_kills]), [["Hunter", 7, 2, 5], ["Rival", 3, 1, 0]]);
+  assert.equal(detail.winner, "0"); // Who won stays as the game had it.
+  const [game] = (await h.call("GET", "/matches?user=hunter", null)).body.matches as MatchSummary[];
+  assert.deepEqual([game.player?.kills, game.player?.bot_kills], [2, 5]);
+  assert.deepEqual(game.podium.map((p) => [p.kills, p.bot_kills]), [[2, 5], [1, 0]]);
+  for (const path of ["/players/Hunter/stats", "/users/hunter/match-stats"]) {
+    const totals = (await h.call("GET", path, null)).body;
+    assert.deepEqual([totals.kills, totals.bot_kills, totals.deaths, totals.wins], [2, 5, 1, 1]);
+    assert.deepEqual(totals.weapons, [{ weapon: "SniperRifle", kills: 2 }]);
+  }
+  const hdb = h.env.DB as never;
+  const record = await playerRecord(hdb, { user: "hunter" });
+  assert.deepEqual(record.matches.map((m) => [m.kills, m.deaths]), [[2, 1]]);
+  assert.deepEqual(record.weapons, [{ weapon: "SniperRifle", kills: 2, headshots: 0 }]);
+  assert.deepEqual(record.maps.map((m) => [m.kills, m.wins]), [[2, 1]]);
+  assert.equal(record.medals.multikill_x2, 1);
+  const marks = await playerMapMarks(hdb, { user: "hunter" }, "BGL");
+  assert.equal(marks.filter((m) => m.kind === "kill").length, 2);
+
+  // Pelican Warfare's AI are in the log but were never on the scoreboard.
+  const warfare = {
+    ...report,
+    host_match_id: "0123456789abcdea",
+    players: [{ index: 0, name: "Hunter", kills: 2 }, { index: 1, name: "Rival", kills: 1 }],
+  };
+  assert.equal((await h.call("POST", "/matches", host, warfare)).status, 201);
+  assert.equal((await h.call("GET", "/players/Hunter/stats", null)).body.bot_kills, 5);
+
+  // Hunter took over a seat mid-match: the log has two kills on players, his scoreboard one.
+  const tookOver = { ...warfare, host_match_id: "0123456789abcdeb", players: [{ index: 0, name: "Hunter", kills: 1 }, { index: 1, name: "Rival", kills: 1 }] };
+  assert.equal((await h.call("POST", "/matches", host, tookOver)).status, 201);
+  const totals = (await h.call("GET", "/players/Hunter/stats", null)).body;
+  assert.deepEqual([totals.kills, totals.bot_kills], [5, 5]);
+
+  // A win over nothing but bots, without dying, is a match on the record and in
+  // the run of wins, with no kill in it and no mark on its map.
+  const onlyBots = { ...report, host_match_id: "0123456789abcdec", map_code: "PRS", players: [{ index: 0, name: "Hunter", score: 2, kills: 2 }], events: [] };
+  assert.equal((await h.call("POST", "/matches", host, onlyBots)).status, 201);
+  const manyBots = { ...onlyBots, host_match_id: "0123456789abcded", map_code: "COA", players: [{ index: 0, name: "Hunter", kills: 30, deaths: 1 }] };
+  assert.equal((await h.call("POST", "/matches", host, manyBots)).status, 201);
+  const career = await playerRecord(hdb, { user: "hunter" });
+  assert.deepEqual(career.matches.filter((m) => m.map_code === "PRS").map((m) => [m.kills, m.deaths, m.outcome]), [[0, 0, "win"]]);
+  assert.equal(career.fought, career.matches.length);
+  assert.deepEqual(career.maps.map((m) => m.code), ["BGL", "COA"]); // The busiest first, bots aside.
+
+  // Migration 0037 fills in the matches stored before it the same way, however
+  // many times it runs.
+  const stored = () => h.sqlite.prepare("SELECT * FROM match_players ORDER BY match_id, player_index").all();
+  const reported = stored();
+  assert.deepEqual(reported.map((p) => p.kills as number).sort((a, b) => a - b), [1, 1, 1, 1, 2, 2, 7, 30]); // The column keeps the scoreboard's count.
+  const fill = readFileSync(new URL("../migrations/0037_bot_kills.sql", import.meta.url), "utf8").replace(/^ALTER TABLE.*$/m, "");
+  h.sqlite.exec("UPDATE match_players SET bot_kills = 0");
+  for (let run = 0; run < 2; run++) {
+    h.sqlite.exec(fill);
+    assert.deepEqual(stored(), reported);
+  }
 });
 
 test("weapons count kills, not siblings or suicides", async () => {
@@ -118,7 +273,7 @@ test("a rival is one row however many names they used", async () => {
 
 test("a record reads the same by account", async () => {
   const r = await playerRecord(db, { user: "rival" });
-  assert.deepEqual(r.matches.map((m) => m.id), ["m1"]);
+  assert.deepEqual(r.matches.map((m) => m.id), ["m1", "m2"]);
   assert.equal(r.rivals[0].name, "Chief");
   assert.equal(r.rivals[0].user, null);
   assert.equal(r.rivals[0].kills, 1);

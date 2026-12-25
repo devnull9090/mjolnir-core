@@ -72,7 +72,12 @@ const MatchPlayerInputSchema = z
     name: PLAYER_NAME,
     team: z.enum(["red", "blue"]).nullable().optional(),
     score: z.number().int().min(-1000).max(100000).default(0),
-    kills: z.number().int().min(0).max(100000).default(0),
+    kills: z.number().int().min(0).max(100000).default(0).openapi({
+      description: "As the game's scoreboard counts them, bots included. The report's kill events tell the two apart.",
+    }),
+    assists: z.number().int().min(0).max(100000).optional().openapi({
+      description: "Kill assists. If omitted, counted from the report's assist events.",
+    }),
     deaths: z.number().int().min(0).max(100000).default(0),
     suicides: z.number().int().min(0).max(100000).default(0),
     captures: z.number().int().min(0).max(100000).default(0),
@@ -162,13 +167,22 @@ const LinkedUserSchema = z.object({
   avatar_url: z.string().nullable(),
 });
 
+/** A seat's kills, as every read of a reported match gives them: on players, with the ones on bots apart. */
+const KILLS = {
+  kills: z.number().openapi({ description: "Kills on players." }),
+  bot_kills: z.number().openapi({
+    description: "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together.",
+  }),
+};
+
 const MatchPlayerSchema = z
   .object({
     index: z.number(),
     name: z.string(),
     team: z.enum(["red", "blue"]).nullable(),
     score: z.number(),
-    kills: z.number(),
+    ...KILLS,
+    assists: z.number(),
     deaths: z.number(),
     suicides: z.number(),
     captures: z.number(),
@@ -186,7 +200,8 @@ const PodiumSeatSchema = z
     name: z.string(),
     team: z.enum(["red", "blue"]).nullable(),
     score: z.number(),
-    kills: z.number(),
+    ...KILLS,
+    assists: z.number(),
     deaths: z.number(),
     place: z.number(),
     outcome: z.enum(OUTCOMES).nullable(),
@@ -291,7 +306,8 @@ const PlayerTotalsSchema = z
     wins: z.number(),
     losses: z.number(),
     draws: z.number(),
-    kills: z.number(),
+    ...KILLS,
+    assists: z.number(),
     deaths: z.number(),
     suicides: z.number(),
     captures: z.number(),
@@ -368,6 +384,13 @@ function matchTimes(startedAt: number, durationMs: number): { started: string; e
 
 export type Row = Record<string, unknown>;
 
+/**
+ * A seat's kills on players, in SQL, for a `match_players` row under this
+ * alias. The `kills` column is the scoreboard's count, bots included
+ * (migrations/0037), so everything that ranks or rates a player reads this.
+ */
+export const playerKills = (alias: string) => `(${alias}.kills - ${alias}.bot_kills)`;
+
 export function linkedUser(r: Row, prefix = "u_"): z.infer<typeof LinkedUserSchema> | null {
   if (!r[`${prefix}id`]) return null;
   return {
@@ -383,7 +406,9 @@ function playerFromRow(r: Row): Omit<MatchPlayer, "user"> {
     name: r.name as string,
     team: (r.team as "red" | "blue" | null) ?? null,
     score: r.score as number,
-    kills: r.kills as number,
+    kills: (r.kills as number) - (r.bot_kills as number),
+    bot_kills: r.bot_kills as number,
+    assists: r.assists as number,
     deaths: r.deaths as number,
     suicides: r.suicides as number,
     captures: r.captures as number,
@@ -404,7 +429,8 @@ const SUMMARY_COLUMNS = `
    ORDER BY md.position, md.created_at LIMIT 1) AS map_cover_id,
   (SELECT json_group_array(json_object(
             'index', pp.player_index, 'name', pp.name, 'team', pp.team, 'score', pp.score,
-            'kills', pp.kills, 'deaths', pp.deaths, 'place', pp.place, 'outcome', pp.outcome,
+            'kills', ${playerKills("pp")}, 'bot_kills', pp.bot_kills,
+            'assists', pp.assists, 'deaths', pp.deaths, 'place', pp.place, 'outcome', pp.outcome,
             'u_id', pu.id, 'u_display_name', pu.display_name, 'u_username', pu.discord_username,
             'u_avatar', pu.discord_avatar))
    FROM (SELECT * FROM match_players WHERE match_id = m.id ORDER BY place, player_index LIMIT 3) pp
@@ -432,6 +458,8 @@ function podiumFromJson(json: unknown): MatchPodiumSeat[] {
     team: (r.team as "red" | "blue" | null) ?? null,
     score: r.score as number,
     kills: r.kills as number,
+    bot_kills: r.bot_kills as number,
+    assists: r.assists as number,
     deaths: r.deaths as number,
     place: r.place as number,
     outcome: (r.outcome as (typeof OUTCOMES)[number] | null) ?? null,
@@ -474,6 +502,13 @@ export interface MatchListQuery {
   player?: string;
   /** A hub account, through its linked seats. */
   user?: string;
+  /**
+   * Played under this lobby registration. `lobby_id` has no index, so pass
+   * `since` with it: that bounds the read to the recent end of idx_matches_ended.
+   */
+  lobby?: string;
+  /** Ended at or after this UTC time ("2026-10-03 21:14:05"). */
+  since?: string;
   /** ended_at of the last match on the previous page. */
   before?: string;
   limit?: number;
@@ -509,6 +544,8 @@ export async function listMatches(db: Db, q: MatchListQuery): Promise<{ matches:
   }
   if (q.map) clauses.push(`m.map_code = ${bind(q.map)}`);
   if (q.game_type) clauses.push(`m.game_type = ${bind(q.game_type)}`);
+  if (q.lobby) clauses.push(`m.lobby_id = ${bind(q.lobby)}`);
+  if (q.since) clauses.push(`m.ended_at >= ${bind(q.since)}`);
   if (q.before) clauses.push(`m.ended_at < ${bind(q.before)}`);
   if (q.real) clauses.push(REAL_MATCH);
   const rows = await db
@@ -620,7 +657,8 @@ export async function playerTotals(db: Db, who: { name: string } | { user: strin
               SUM(p.outcome = 'win') AS wins,
               SUM(p.outcome = 'loss') AS losses,
               SUM(p.outcome = 'draw') AS draws,
-              SUM(p.kills) AS kills, SUM(p.deaths) AS deaths,
+              SUM(${playerKills("p")}) AS kills, SUM(p.bot_kills) AS bot_kills,
+              SUM(p.assists) AS assists, SUM(p.deaths) AS deaths,
               SUM(p.suicides) AS suicides, SUM(p.captures) AS captures,
               MAX(m.ended_at) AS last_played
        FROM match_players p JOIN matches m ON m.id = p.match_id
@@ -630,7 +668,8 @@ export async function playerTotals(db: Db, who: { name: string } | { user: strin
       `SELECT e.weapon, COUNT(*) AS kills
        FROM match_players p
        JOIN match_events e ON e.match_id = p.match_id AND e.cause = p.player_index
-       WHERE ${seat} AND e.type = 'kill' AND e.effect <> p.player_index AND e.weapon IS NOT NULL
+       WHERE ${seat} AND e.type = 'kill' AND e.effect >= 0 AND e.effect <> p.player_index
+         AND e.weapon IS NOT NULL
        GROUP BY e.weapon ORDER BY kills DESC LIMIT 5`,
     ).bind(key),
   ]);
@@ -643,6 +682,8 @@ export async function playerTotals(db: Db, who: { name: string } | { user: strin
     losses: n(t.losses),
     draws: n(t.draws),
     kills: n(t.kills),
+    bot_kills: n(t.bot_kills),
+    assists: n(t.assists),
     deaths: n(t.deaths),
     suicides: n(t.suicides),
     captures: n(t.captures),
@@ -664,12 +705,36 @@ function reportStatements(db: Db, id: string, userId: string, body: MatchReport)
   const teamScores = body.team_game
     ? body.team_scores ?? { red: sum(body.players, "red"), blue: sum(body.players, "blue") }
     : null;
+  // Legacy hosts sent just the incidents (see migration 0034). Prefer a
+  // supplied tally, including zero after a seat changed hands. The event
+  // log can also reach its cap before the end of the match.
+  const legacyAssists = new Map<number, number>();
+  if (body.players.some((p) => p.assists === undefined)) {
+    for (const e of body.events) {
+      if (e.type === "assist" && e.cause >= 0 && e.effect >= 0 && e.cause !== e.effect) {
+        legacyAssists.set(e.cause, (legacyAssists.get(e.cause) ?? 0) + 1);
+      }
+    }
+  }
+  // The scoreboard counts a kill on a bot like any other. A bot has no seat
+  // here, so the log names no victim for it: whatever the logged kills on
+  // players leave over is bots (migration 0037, which filled in older matches
+  // the same way). A kill the log does not show was on nobody we can name, so
+  // it counts as one too.
+  const onPlayers = new Map<number, number>();
+  for (const e of body.events) {
+    if (e.type === "kill" && e.cause >= 0 && e.effect >= 0 && e.cause !== e.effect) {
+      onPlayers.set(e.cause, (onPlayers.get(e.cause) ?? 0) + 1);
+    }
+  }
   const seats = body.players.map((p) => ({
     index: p.index,
     name: p.name,
     team: body.team_game ? p.team ?? null : null,
     score: p.score,
     kills: p.kills,
+    bot_kills: Math.max(0, p.kills - (onPlayers.get(p.index) ?? 0)),
+    assists: p.assists ?? legacyAssists.get(p.index) ?? 0,
     deaths: p.deaths,
     suicides: p.suicides,
     captures: p.captures,
@@ -716,11 +781,12 @@ function reportStatements(db: Db, id: string, userId: string, body: MatchReport)
       body.client_version ?? null,
     ),
     db.prepare(
-      `INSERT INTO match_players (match_id, player_index, name, team, score, kills, deaths, suicides,
-         captures, place, outcome, left_early, is_host, user_id)
+      `INSERT INTO match_players (match_id, player_index, name, team, score, kills, bot_kills, assists, deaths,
+         suicides, captures, place, outcome, left_early, is_host, user_id)
        SELECT ?1, json_extract(s.value, '$.index'), json_extract(s.value, '$.name'),
               json_extract(s.value, '$.team'), json_extract(s.value, '$.score'),
-              json_extract(s.value, '$.kills'), json_extract(s.value, '$.deaths'),
+              json_extract(s.value, '$.kills'), json_extract(s.value, '$.bot_kills'),
+              json_extract(s.value, '$.assists'), json_extract(s.value, '$.deaths'),
               json_extract(s.value, '$.suicides'), json_extract(s.value, '$.captures'),
               json_extract(s.value, '$.place'), json_extract(s.value, '$.outcome'),
               json_extract(s.value, '$.left'), json_extract(s.value, '$.host'),

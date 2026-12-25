@@ -6,17 +6,21 @@
 # light while that is being investigated.
 #
 #   powershell -File tools/ue/cook.ps1 [-Mask 0x0F] [-Map /Game/Levels/X/X] [-TaggedProperties] [-Classes A,B]
-#                                      [-NeverCook /Game/A+/Game/B]
+#                                      [-NeverCook /Game/A+/Game/B] [-Ddc InstalledNoZenLocalFallback]
 #
 # -Map also cooks that world (only /Game/MJOLNIR is cooked by default);
 # -TaggedProperties cooks properties tagged rather than unversioned (the
 # landscape spike's contrast case, see unreal/MJOLNIRMapKit/README.md);
-# -Classes the classes the retarget below re-encodes (default materials;
-# add StaticMesh when the cook carries meshes of ours, the cliffs' Nanite
-# meshes in chunk 983).
+# -Classes the classes the retarget below re-encodes (default materials and
+# static meshes: the podium's set in chunk 984, the cliffs' Nanite meshes in
+# chunk 983); -Ddc the engine's graph of data caches. The Zen server of the
+# default graph is one for every engine on the PC, and another version's editor
+# replaces it as it starts: what this cook builds in that moment is lost, and
+# UAT calls the cook a success. InstalledNoZenLocalFallback keeps files instead
+# (MJ_DDC sets it for a build that calls this script and editor_cmd.ps1).
 #
 # After a cook (unversioned) every staged chunk container that holds
-# materials is rewritten with them re-encoded in the game's property layout
+# any of them is rewritten with them re-encoded in the game's property layout
 # (`mjolnir ue retarget --rewrite`; MJOLNIR names the CLI, else this
 # checkout's target/release or target/debug build). Copy containers out of
 # staging only after this script returns.
@@ -25,8 +29,8 @@
 # CommonActivatableWidget), which makes UAT treat it as a code project: the
 # editor target (our plugins and a receipt) is compiled before the cook, so
 # there is no -nocompileeditor.
-param([int64]$Mask = 0, [string]$Map = "", [switch]$TaggedProperties, [string]$Classes = "Material,MaterialInstanceConstant",
-      [string]$NeverCook = "")
+param([int64]$Mask = 0, [string]$Map = "", [switch]$TaggedProperties, [string]$Classes = "Material,MaterialInstanceConstant,StaticMesh",
+      [string]$NeverCook = "", [string]$Ddc = "")
 # Nested uv/PowerShell sessions can inherit another edition's PSModulePath.
 # Load the host's utilities explicitly before a cook needs hashes/JSON.
 Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
@@ -39,9 +43,11 @@ $extra = ""
 if ($Map) { $extra += " -map=$Map" }
 # -NeverCook: /Game folders (a+b) this cook leaves out as DirectoriesToNeverCook
 # would: the stand-ins of a Halo 1 map's own textures (tools/level/clad_materials.py).
+if (-not $Ddc) { $Ddc = $env:MJ_DDC }
 $cooker = @()
 if ($TaggedProperties) { $cooker += "-ini:Engine:[Core.System]:CanUseUnversionedPropertySerialization=False" }
 if ($NeverCook) { $cooker += "-NEVERCOOKDIR=$NeverCook" }
+if ($Ddc) { $cooker += "-ddc=$Ddc" }
 if ($cooker.Count) { $extra += " `"-AdditionalCookerOptions=$($cooker -join ' ')`"" }
 $args = "/c `"`"$uat`" BuildCookRun -project=`"$project\Meteorite.uproject`" -noP4 -platform=Win64 -clientconfig=Shipping -cook -stage -pak -iostore -skipbuild -unattended -utf8output -skipcookingeditorcontent$extra > `"$log`" 2>&1`""
 # One Unreal process on the project at a time: conversions may run side by
@@ -58,6 +64,9 @@ try {
     "cook exit $($p.ExitCode)"
     Select-String -Path $log -Pattern "fork layouts:|Shader compiler errors|BUILD SUCCESSFUL|BUILD FAILED" | ForEach-Object { $_.Line.Substring(0, [Math]::Min(200, $_.Line.Length)) }
     if ($p.ExitCode -ne 0) { throw "Cook failed ($($p.ExitCode)); see $log" }
+    # UAT packages a texture that could not be built as an empty one.
+    $lost = @(Select-String -Path $log -Pattern "Texture build failed for (\S+?)\." | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+    if ($lost.Count) { throw "Textures missing from this cook: $($lost -join ', '). Cook again; with another Unreal Engine running, with -Ddc (or MJ_DDC) InstalledNoZenLocalFallback" }
     # The stock editor writes property blocks in stock 5.5's layout and 343's
     # engine reads them in its own, so every cooked material was misread from
     # the first shifted slot on (bUsedWithNanite arrived as bUsesDistortion:

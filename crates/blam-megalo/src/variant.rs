@@ -592,7 +592,12 @@ impl Default for BaseOptions {
             team_changing: 0,
             social_flags: 0,
             map_flags: MAP_FLAGS,
-            player_traits: Traits::default(),
+            // 100%: no change, but the field is there for the host's JUMP
+            // HEIGHT (MJOLNIRLevelLoader patches fields, it adds none).
+            player_traits: Traits {
+                jump_height: Some(100),
+                ..Traits::default()
+            },
         }
     }
 }
@@ -2775,10 +2780,13 @@ pub(crate) mod tests {
 
     /// The Slayer variant proven in game (2026-09-30), byte for byte: the
     /// teams, strings, variables and filters support writes the same stream
-    /// when none of it is used.
+    /// when none of it is used. Without the base traits' jump height, which
+    /// came later and says 100%.
     #[test]
     fn slayer_bytes_are_unchanged() {
-        let bytes = Variant::slayer(25).write().unwrap();
+        let mut v = Variant::slayer(25);
+        assert_eq!(v.base.player_traits.jump_height.take(), Some(100));
+        let bytes = v.write().unwrap();
         let sum = bytes
             .iter()
             .fold(0u32, |h, &b| h.wrapping_mul(31).wrapping_add(b as u32));
@@ -3015,7 +3023,7 @@ pub(crate) mod tests {
     /// the `*_default.mglo` fixtures; the result must equal `*_settings.mglo`.
     const FIXTURE_SETTINGS: &str = "betrayal_seconds=0;lives=3;map_flags=0;respawn_seconds=10;\
         score=15;social_flags=5;suicide_seconds=15;time_limit=10;trait.camo=4;trait.health=4;\
-        trait.shields=1";
+        trait.jump_height=134;trait.shields=1";
 
     fn fixture_variants() -> Vec<(&'static str, Variant)> {
         // As released: red and blue flag types, a 30 s reset at 60 ticks.
@@ -3052,6 +3060,7 @@ pub(crate) mod tests {
                 "betrayal_seconds" => b.betrayal_seconds = value as u8,
                 "social_flags" => b.social_flags = value as u8,
                 "map_flags" => b.map_flags = value as u8,
+                "trait.jump_height" => b.player_traits.jump_height = Some(value),
                 _ => {
                     let name = key.strip_prefix("trait.").unwrap();
                     b.player_traits.set(name, value as u8).unwrap();

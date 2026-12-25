@@ -27,7 +27,7 @@ Relay.WINDOW = 2.5
 Relay.MAX = 16 -- incidents in one message
 
 local CARRIED = {
-    kill = true, suicide = true, death = true, first_blood = true, flag_scored = true,
+    kill = true, assist = true, suicide = true, death = true, first_blood = true, flag_scored = true,
     player_joined = true, player_rejoined = true, player_quit = true, player_booted_player = true,
     ball_taken = true, hill_controlled = true,
     -- The hill line's place in the rotation: nobody is its player, so a
@@ -58,6 +58,10 @@ function Relay.carried(name)
     if type(name) ~= "string" then return false end
     return CARRIED[name] or Relay.isMedal(name) == true
 end
+
+--- Whom `inc` is over, for telling its copies apart: main.lua settles what a
+--- client's own copy and the host's call a lobby bot.
+Relay.victim = function(inc) return inc.effect end
 
 --- Incidents whose value tells two apart: a score, or a rank.
 local BY_VALUE = { ball_taken = true, hill_controlled = true, checkpoint_reached = true, final_lap = true }
@@ -123,7 +127,7 @@ end
 --- earlier way removed a record at its first match, so a capture's third copy
 --- found nothing and was taken again (#486, #487).
 function Relay.seen(recent, inc)
-    local key = inc.name .. "|" .. tostring(inc.cause) .. "|" .. tostring(inc.effect)
+    local key = inc.name .. "|" .. tostring(inc.cause) .. "|" .. tostring(Relay.victim(inc))
     if BY_VALUE[inc.name] then key = key .. "|" .. tostring(inc.value) end
     local source = inc.source or (inc.relayed and "feed" or "own")
     local list = recent[key] or {}
@@ -141,6 +145,18 @@ function Relay.seen(recent, inc)
         match.from[source] = true
         return true
     end
+    -- Over a lobby bot this machine's own copy names nobody, so the host's is
+    -- a second record. The first still says when it happened here (`ownAt`):
+    -- one medal hides another of the same moment, however late the host's
+    -- word of one of them comes.
+    if source == "feed" then
+        for _, r in ipairs(recent[inc.name .. "|" .. tostring(inc.cause) .. "|-1"] or {}) do
+            if r.from.own and not (r.from.feed or r.timed) and math.abs(inc.at - r.at) < Relay.WINDOW then
+                r.timed, inc.ownAt = true, r.at
+                break
+            end
+        end
+    end
     list[#list + 1] = { at = inc.at, from = { [source] = true } }
     return false
 end
@@ -152,6 +168,7 @@ end
 local remotes = {}   -- address -> controller
 local rosterSent = {} -- address -> the bot roster it has had (Relay.syncBots)
 local teamsSent = {} -- address -> the team roster it has had (Relay.syncTeams)
+local seatsSent = {} -- address -> the seats it has had (Relay.syncSeats)
 local watching = false
 
 local function track(pc)
@@ -165,6 +182,7 @@ function Relay.arm()
     remotes = {}
     rosterSent = {}
     teamsSent = {}
+    seatsSent = {}
     for _, pc in ipairs(FindAllOf("PlayerController") or {}) do track(pc) end
     if not watching then
         watching = pcall(NotifyOnNewObject, "/Script/Engine.PlayerController", track)
@@ -276,22 +294,28 @@ function Relay.decodeTeams(text)
     return teams
 end
 
---- Sends the team roster `message` to each remote player that has not had
---- it. Returns how many got it.
-function Relay.syncTeams(message)
+--- Sends `message` to each remote player whose last one, in `had`, differs.
+--- Returns how many got it.
+local function sync(had, message)
     local kind = FName("MJOLNIR")
     local sent = 0
     for _, pc in ipairs(Relay.controllers()) do
         local ok, address = pcall(function() return pc:GetAddress() end)
-        if ok and address and teamsSent[address] ~= message then
+        if ok and address and had[address] ~= message then
             if pcall(function() pc:ClientMessage(message, kind, 0) end) then
-                teamsSent[address] = message
+                had[address] = message
                 sent = sent + 1
             end
         end
     end
     return sent
 end
+
+--- The team roster, to each remote player that has not had it.
+function Relay.syncTeams(message) return sync(teamsSent, message) end
+
+--- The seats whose player states are wrong (Scripts/standings.lua), likewise.
+function Relay.syncSeats(message) return sync(seatsSent, message) end
 
 --- Sends `incidents` to every remote player. Returns how many got it.
 function Relay.send(incidents)

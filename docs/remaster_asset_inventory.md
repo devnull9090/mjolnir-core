@@ -657,12 +657,17 @@ published).
     runs it at assemble; `light_gain` 50 brings Halo 2's intensity (0.9)
     to the bases' look. The red base is warm and shaded, the blue base
     cooler; the valley matches its before shot.
-- **Coagulation's pines floated** (2026-11-14). A swapped Halo 2 instance
-  tree (instance_scenery.py) was planted at the instance's origin, which on
-  Coagulation's cedars sits 4.4 m up the trunk. scenery_swap.py now puts
-  the stand-in's lowest point (its recipe parts' bounds) 20 cm under the
-  instance's lowest point: all three pines came down 98 cm and stand in
-  the grass. Halo CE trees are unchanged: a CE tree's origin is its ground
+- **Coagulation's pines floated** (2026-11-14, fixed 2026-12-24, #634).
+  A swapped Halo 2 instance tree
+  (instance_scenery.py) was planted at the instance's origin, which on
+  Coagulation's cedars sits 4.4 m up the trunk. Putting the stand-in's
+  lowest point under the instance's lowest point (2026-11-14) was not
+  enough: a pine's longest roots reach 3.6 m below its trunk, which still
+  stood 0.7 to 2.1 m above the ground. scenery_swap.py now puts the trunk
+  20 cm under the landscape, and keeps the lowest-point rule only where
+  there is no landscape under the tree. The packs up to 1.8.0 still had the
+  trees at the instance's origin.
+  Halo CE trees are unchanged: a CE tree's origin is its ground
   point and its roots run up to 5 m below it into the terrain, so planting
   those at their lowest point would bury them.
 - **The bases' light strips, redrawn** (2026-11-14). levels/b30/bitmaps/

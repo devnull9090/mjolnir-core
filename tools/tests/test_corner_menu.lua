@@ -110,7 +110,23 @@ local ui = {
         end,
     },
 }
+local reads = 0
+local result = { variant = "team_slayer", title = "Blood Gulch", modeTitle = "TEAM SLAYER", endedAt = 42 }
+local expected = "LAST MULTIPLAYER\nBlood Gulch   /   TEAM SLAYER"
+eq(Corner.lastMultiplayer(nil, 42), nil)
+eq(Corner.lastMultiplayer({}, 42), nil)
+eq(Corner.lastMultiplayer(result, 41), nil)
+eq(Corner.lastMultiplayer(result, 42), expected)
+for _, variant in ipairs({ "forge", "theater", "" }) do
+    eq(Corner.lastMultiplayer({ variant = variant, title = "Map", modeTitle = "MODE", endedAt = 42 }, 43), nil)
+end
+eq(Corner.lastMultiplayer({ variant = "ctf", code = "COA", title = "", modeTitle = " CTF ", endedAt = 1 }, 10),
+    "LAST MULTIPLAYER\nCOA   /   CTF")
+eq(Corner.lastMultiplayer({ variant = "ctf", title = "Test", modeTitle = "\255", endedAt = 1 }, 10), nil)
+eq(Corner.lastMultiplayer({ variant = "ctf", title = string.rep("é", 40), modeTitle = "CTF", endedAt = 1 }, 10),
+    "LAST MULTIPLAYER\n" .. string.rep("é", 31) .. "…   /   CTF")
 local env = {
+    lastMatch = function() reads = reads + 1 return result end,
     ready = function(m) return m == menu and not m.popup end,
     back = function(keyboard) eq(keyboard, paired and not stock and options.keyboard) return down end,
     theaterAvailable = function() return theater end,
@@ -130,8 +146,9 @@ function fake.new(_, m, activate)
     function v:remember() self.previous = m.mode end
     function v:restore() self.selected, m.mode = nil, self.previous end
     function v:focus(index) self.selected = assert(self.rows[index]).id end
-    function v:draw(rows, note, first)
+    function v:draw(rows, note, first, _, history)
         assert(#rows <= 6 and rows[first])
+        self.history = history
         self.rows, self.note, self.first = rows, note, first
     end
     view = v
@@ -150,6 +167,7 @@ local c = Corner.new(ui, fake, panel, env)
 menu.mode = "Firefight"
 c.sync(menu, true)
 eq(built, 0, "leave shader progress unobstructed")
+eq(reads, 0)
 eq(panel.visible(), false)
 hotkey()
 eq(built, 0, "locked")
@@ -165,6 +183,10 @@ step()
 eq(built, 1)
 eq(view.visible, true)
 eq(#ticks, 1, "one focus watcher")
+eq(view.history, expected)
+local before = reads
+c.sync(menu, false)
+eq(reads, before, "a menu refresh needs no file read")
 eq(entry("split").value, "1 / 2")
 eq(entry("fold").value, "CTRL+M   -")
 eq(entry("mod:Maps.open").label, "MAP SELECT")
@@ -173,6 +195,7 @@ press("theater")
 eq(opened, 1)
 press("split")
 eq(view.selected, "add")
+eq(view.history, nil, "split-screen settings have their own space")
 eq(entry("add").value, "CTRL+Y")
 pad = true
 step()
@@ -184,16 +207,19 @@ eq(options.keyboard and options.vertical, true)
 stock = true
 press("add")
 eq(view.note, "Wait for the host.")
+eq(view.history, nil)
 eq(view.selected, "add")
 stock = false
 press("add")
 eq(menu.mode, "Firefight")
 eq(view.selected, nil)
 eq(entry("split").value, "2 / 2")
+eq(view.history, expected)
 eq(entry("theater"), nil)
 eq(entry("mod:Maps.open"), nil)
 press("fold")
 eq(#view.rows, 1)
+eq(view.history, nil, "folded")
 eq(entry("fold").value, "2 / 2   +")
 press("fold")
 press("split")
@@ -261,11 +287,15 @@ step()
 eq(#ticks, 0)
 eq(panel.visible(), false)
 menu.popup = false
+result = { variant = "ctf", title = "Coagulation", modeTitle = "CTF", endedAt = 43 }
 c.sync(menu, false)
+eq(view.history, "LAST MULTIPLAYER\nCoagulation   /   CTF", "returning reads the new result")
 eq(panel.visible(), true)
 local old = view
+result = nil
 menu = {}
 c.sync(menu, false)
+eq(view.history, nil, "no history left on the new menu")
 old:activate(2)
 eq(entry("sounds"), nil)
 eq(old.released, true)
@@ -304,4 +334,23 @@ eq(restored, true)
 eq(v:gamepad(), false)
 v.input = { GetCurrentInputType = function() return 1 end }
 eq(v:gamepad(), true)
+
+-- The real footer only edits two passive widgets. It cannot change a
+-- Resume label, focus, or a navigation rule when the text changes.
+FText = function(s) return s end
+local line, ink, visibility
+local footer = setmetatable({ ui = ui, rows = {}, count = 0, start = 1,
+    note = { SetVisibility = function(_, n) visibility = n end },
+    message = { SetText = function(_, s) line = s end,
+        SetColorAndOpacity = function(_, c) ink = c.SpecifiedColor end },
+}, View)
+footer:draw({}, nil, 1, nil, expected)
+eq(line, expected); eq(visibility, 3)
+local historyInk = ink
+footer:draw({}, "Please wait", 1, nil, expected)
+eq(line, "Please wait"); eq(ink ~= historyInk, true)
+footer:draw({}, nil, 1, nil, expected)
+eq(ink, historyInk)
+footer:draw({}, nil, 1, nil)
+eq(visibility, 1)
 print(string.format("MJOLNIR corner: %d checks passed", checks))

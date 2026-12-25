@@ -91,7 +91,10 @@ pub struct PackArgs {
     /// One line for the hub card.
     #[arg(long, default_value = "")]
     pub summary: String,
-    /// The CE runtime pack's version range this map needs.
+    /// The CE runtime pack's version range this map needs. A level whose
+    /// `random_items` name object types a later runtime added
+    /// (defs/level/object-types.json `runtime`) is refused for a range that
+    /// admits an older one.
     #[arg(long, default_value = "^1.0.0")]
     pub runtime: String,
     /// A README for the hub page.
@@ -420,6 +423,16 @@ fn pack(a: PackArgs) -> Result<()> {
         bail!(
             "{} is not a multiplayer level (\"multiplayer\": true)",
             level_path.display()
+        );
+    }
+    // A level whose random item groups name object types a later runtime
+    // added would lose its game types' scripts on an older one.
+    let problems = crate::megalo::random_item_runtime_problems(&level, &a.runtime)?;
+    if !problems.is_empty() {
+        bail!(
+            "{}: on an older runtime these would cost every game type its script:\n  {}\nNothing was packed. Pass a --runtime range that starts at that runtime.",
+            level_path.display(),
+            problems.join("\n  ")
         );
     }
     let reg = registration(&a.dir, &code, &level)?;

@@ -3,7 +3,7 @@
   "info": {
     "title": "MJOLNIR Hub API",
     "version": "1.0.0",
-    "description": "Open API for the MJOLNIR mod platform for Halo Campaign Evolved. Reads are public and unauthenticated. Browser sessions use Discord OAuth with an HttpOnly cookie; third-party tools authenticate with `Authorization: Bearer mjc_…` API keys carrying scopes (mods:read, mods:write, ratings:write, comments:write, lobbies:write, looks:write), minted at /account/api-keys. Desktop clients with no browser session pair instead: /auth/device/start, show the user the code, and poll /auth/device/token for a scoped key. Any authenticated write may additionally answer 401 (no identity), 403 (missing scope), or 429 (per-subject hourly write budget) with the standard Error shape."
+    "description": "Open API for the MJOLNIR mod platform for Halo Campaign Evolved. Reads are public and unauthenticated. Browser sessions use Discord OAuth with an HttpOnly cookie; third-party tools authenticate with `Authorization: Bearer mjc_…` API keys carrying scopes (mods:read, mods:write, ratings:write, comments:write, lobbies:write, looks:write, profile:write), minted at /account/api-keys. Desktop clients with no browser session pair instead: /auth/device/start, show the user the code, and poll /auth/device/token for a scoped key. Any authenticated write may additionally answer 401 (no identity), 403 (missing scope), or 429 (per-subject hourly write budget) with the standard Error shape."
   },
   "servers": [
     {
@@ -136,7 +136,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             },
             "description": "What approval will grant — echoed back so a client can show it too."
@@ -180,7 +181,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             },
             "description": "What the key carries. Sent with the key so a client can check it got what it asked for instead of failing later at the write."
@@ -1828,7 +1830,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             }
           },
@@ -1897,7 +1900,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             },
             "minItems": 1,
@@ -2394,12 +2398,58 @@
             "properties": {
               "trust_level": {
                 "type": "integer"
+              },
+              "bio": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Plain text; may hold line breaks."
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProfileLink"
+                }
               }
             },
             "required": [
-              "trust_level"
+              "trust_level",
+              "bio",
+              "links"
             ]
           }
+        ]
+      },
+      "ProfileLink": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "twitch",
+              "x",
+              "tiktok",
+              "instagram",
+              "bluesky",
+              "github"
+            ]
+          },
+          "handle": {
+            "type": "string",
+            "example": "mjolnir",
+            "description": "Without the @."
+          },
+          "url": {
+            "type": "string",
+            "example": "https://www.youtube.com/@mjolnir"
+          }
+        },
+        "required": [
+          "platform",
+          "handle",
+          "url"
         ]
       },
       "UserStats": {
@@ -2456,6 +2506,102 @@
           "media_contributed",
           "player_reports"
         ]
+      },
+      "ProfileAbout": {
+        "type": "object",
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text; may hold line breaks."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileLink"
+            }
+          }
+        },
+        "required": [
+          "bio",
+          "links"
+        ]
+      },
+      "ProfilePatch": {
+        "type": "object",
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1200,
+            "description": "Plain text, up to 300 characters. Null or empty removes it."
+          },
+          "links": {
+            "type": "object",
+            "properties": {
+              "youtube": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "twitch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "x": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "tiktok": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "instagram": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "bluesky": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "github": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              }
+            },
+            "additionalProperties": false,
+            "description": "Platform to handle, @handle or profile address. Null or empty removes one; a platform left out stays as it is.",
+            "example": {
+              "youtube": "@mjolnir",
+              "x": null
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "CodeSyncResult": {
         "type": "object",
@@ -2875,7 +3021,7 @@
           },
           "settings": {
             "type": "string",
-            "maxLength": 400,
+            "maxLength": 1024,
             "pattern": "^([a-z0-9_.]{1,40}=\\d{1,5}(;[a-z0-9_.]{1,40}=\\d{1,5})*)?$",
             "example": "score.ctf=3;score.slayer=15;time_limit=5;trait.shields=1"
           },
@@ -2940,7 +3086,7 @@
           },
           "settings": {
             "type": "string",
-            "maxLength": 400,
+            "maxLength": 1024,
             "pattern": "^([a-z0-9_.]{1,40}=\\d{1,5}(;[a-z0-9_.]{1,40}=\\d{1,5})*)?$",
             "example": "score.ctf=3;score.slayer=15;time_limit=5;trait.shields=1"
           },
@@ -2951,6 +3097,10 @@
           "map_version": {
             "type": "string",
             "maxLength": 40
+          },
+          "live": {
+            "type": "object",
+            "description": "A `LiveMatch`: the match under way in a public game."
           }
         },
         "required": [
@@ -3081,13 +3231,112 @@
                   "string",
                   "null"
                 ]
+              },
+              "live": {
+                "$ref": "#/components/schemas/LiveMatch"
               }
             },
             "required": [
               "unlisted",
-              "code"
+              "code",
+              "live"
             ]
           }
+        ]
+      },
+      "LiveMatch": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "elapsed_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "team_scores": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "red": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "blue": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              }
+            },
+            "default": null,
+            "required": [
+              "red",
+              "blue"
+            ]
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "team": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "red",
+                    "blue",
+                    null
+                  ],
+                  "default": null
+                },
+                "score": {
+                  "type": "integer",
+                  "minimum": -1000,
+                  "maximum": 100000
+                },
+                "kills": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "description": "As the game's scoreboard counts them, bots included."
+                },
+                "assists": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "default": 0
+                },
+                "deaths": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100000
+                }
+              },
+              "required": [
+                "name",
+                "score",
+                "kills",
+                "deaths"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "elapsed_s",
+          "players"
         ]
       },
       "MatchReplayCreated": {
@@ -3545,7 +3794,14 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100000,
-            "default": 0
+            "default": 0,
+            "description": "As the game's scoreboard counts them, bots included. The report's kill events tell the two apart."
+          },
+          "assists": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "Kill assists. If omitted, counted from the report's assist events."
           },
           "deaths": {
             "type": "integer",
@@ -4066,6 +4322,14 @@
                 "type": "number"
               },
               "kills": {
+                "type": "number",
+                "description": "Kills on players."
+              },
+              "bot_kills": {
+                "type": "number",
+                "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
+              },
+              "assists": {
                 "type": "number"
               },
               "deaths": {
@@ -4105,6 +4369,8 @@
               "team",
               "score",
               "kills",
+              "bot_kills",
+              "assists",
               "deaths",
               "suicides",
               "captures",
@@ -4168,6 +4434,14 @@
             "type": "number"
           },
           "kills": {
+            "type": "number",
+            "description": "Kills on players."
+          },
+          "bot_kills": {
+            "type": "number",
+            "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
+          },
+          "assists": {
             "type": "number"
           },
           "deaths": {
@@ -4220,6 +4494,8 @@
           "team",
           "score",
           "kills",
+          "bot_kills",
+          "assists",
           "deaths",
           "place",
           "outcome",
@@ -4427,6 +4703,14 @@
             "type": "number"
           },
           "kills": {
+            "type": "number",
+            "description": "Kills on players."
+          },
+          "bot_kills": {
+            "type": "number",
+            "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
+          },
+          "assists": {
             "type": "number"
           },
           "deaths": {
@@ -4491,6 +4775,8 @@
           "team",
           "score",
           "kills",
+          "bot_kills",
+          "assists",
           "deaths",
           "suicides",
           "captures",
@@ -4692,6 +4978,14 @@
             "type": "number"
           },
           "kills": {
+            "type": "number",
+            "description": "Kills on players."
+          },
+          "bot_kills": {
+            "type": "number",
+            "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
+          },
+          "assists": {
             "type": "number"
           },
           "deaths": {
@@ -4735,6 +5029,8 @@
           "losses",
           "draws",
           "kills",
+          "bot_kills",
+          "assists",
           "deaths",
           "suicides",
           "captures",
@@ -7125,7 +7421,8 @@
                         "ratings:write",
                         "comments:write",
                         "lobbies:write",
-                        "looks:write"
+                        "looks:write",
+                        "profile:write"
                       ]
                     },
                     "minItems": 1,
@@ -7281,7 +7578,8 @@
                           "ratings:write",
                           "comments:write",
                           "lobbies:write",
-                          "looks:write"
+                          "looks:write",
+                          "profile:write"
                         ]
                       }
                     }
@@ -7386,7 +7684,8 @@
                           "ratings:write",
                           "comments:write",
                           "lobbies:write",
-                          "looks:write"
+                          "looks:write",
+                          "profile:write"
                         ]
                       }
                     },
@@ -10791,6 +11090,146 @@
         }
       }
     },
+    "/api/v1/account/profile": {
+      "patch": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Edit your own bio and links",
+        "description": "Changes what the caller's public profile says about them. Links are stored as handles, so one can only lead to its own platform. Needs `profile:write`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfilePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Both, as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileAbout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A handle that does not fit its platform, or a bio too long or with private details in it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing profile:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/moderation/users/{id}/profile": {
+      "delete": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Empty someone's bio and links (moderators)",
+        "description": "What it said is kept in the audit log. Emptying an empty profile changes nothing.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Emptied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Moderators only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/code-mods/sync": {
       "post": {
         "tags": [
@@ -11368,6 +11807,7 @@
           "lobbies"
         ],
         "summary": "Keep a listed game alive, and update what changed",
+        "description": "Fields left out keep their value, except `live`, the scoreboard of the match under way: each heartbeat replaces it, and one without it clears it. It is ignored for a private (`unlisted`) game, and one that does not fit the schema is dropped, not refused.",
         "parameters": [
           {
             "schema": {

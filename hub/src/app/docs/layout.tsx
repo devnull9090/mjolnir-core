@@ -75,13 +75,16 @@ export default function DocsLayout({ children }: { children: React.ReactNode }) 
   const sidebar = sections.map((section) => ({
     id: section.id,
     title: section.title,
-    href: section.kind === "guide" ? "/docs/guides" : `/docs/notes#${section.id}`,
+    href: section.id === "director"
+      ? "/director"
+      : section.kind === "guide" ? "/docs/guides" : `/docs/notes#${section.id}`,
     links: section.docs.map((doc) => ({ href: docHref(section, doc), label: doc.title })),
   }));
 
   const pages: SearchPage[] = [
     { href: "/docs", title: "Documentation", description: "Where the docs start: guides, sections and references." },
     { href: "/docs/guides", title: "Guides", description: "Every step-by-step guide." },
+    { href: "/director", title: "MJOLNIR Core Director", description: "Compare Grass Detail and Overlook, get FlyCam camera settings and download shot lists." },
     ...referenceLinks.map(({ href, label, description }) => ({ href, title: label, description })),
   ];
   const suggestions: SearchPage[] = getGuides()

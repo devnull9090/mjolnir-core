@@ -2,7 +2,7 @@
 
 See which AI you killed and which AI killed you in a MJOLNIR multiplayer match. A grenade can produce one compact **You → Grunt x3** row while the local summary still counts three victims. Players and named bots keep their usual rows and scoring.
 
-**MJOLNIRHud 0.33.1** streams CU5 medal images alongside personal award callouts in this opt-in feed. It uses the incident listener in LevelLoader matches. Stock Firefight, Campaign and Theater keep their own HUDs. The [live HUD check](firefight_hud.md#check-for-duplicate-medals) covers previews, registered bots and a [Grunt encounter](#live-grunt-encounter).
+This opt-in feed shows CU5 medal images beside your personal awards. Since **MJOLNIRHud 0.40.0** the medals themselves come up in the game's own [medal row](multiplayer_hud.md#your-medals). It uses the incident listener in LevelLoader matches. Stock Firefight, Campaign and Theater keep their own HUDs. The [live HUD check](firefight_hud.md#check-for-duplicate-medals) covers previews, registered bots and a [Grunt encounter](#live-grunt-encounter).
 
 ## Turn it on for one match
 
@@ -22,13 +22,13 @@ See which AI you killed and which AI killed you in a MJOLNIR multiplayer match. 
 
 ## See medals with the text
 
-In a MJOLNIR match, open the **game console** and run `mjolnir_medal_demo` for an Overkill preview. Try `mjolnir_medal_demo sniper_headshot_kill` for a centre-only title or `mjolnir_medal_demo hero` for a Survival medal. These previews work with observation off. They display locally without simulating an incident, changing the score or triggering the announcer. The [Firefight incident browser](/docs/firefight#incidents?q=multikill_x2) has a **Copy command** button inside each medal response.
+In a MJOLNIR match, open the **game console** and run `mjolnir_medal_demo` for an Overkill preview. Try `mjolnir_medal_demo sniper_headshot_kill` for one that stays out of the feed or `mjolnir_medal_demo hero` for a Survival medal. These previews work with observation off. They display locally without simulating an incident, changing the score or triggering the announcer. The [Firefight incident browser](/docs/firefight#incidents?q=multikill_x2) has a **Copy command** button inside each medal response.
 
-For real encounter awards, use **match chat** to enter `/pve grouped` or `/pve all`. The HUD listens for named incidents. Three Grunt kills alone never create a Triple Kill. If the simulation also sends `multikill_x2` and `multikill_x3` for a quick burst, you can see **You → Grunt x3**, one **You → Triple Kill** line and the matching large medal above **TRIPLE KILL**. A separate spree can follow it.
+For real encounter awards, use **match chat** to enter `/pve grouped` or `/pve all`. The HUD listens for named incidents. Three Grunt kills alone never create a Triple Kill. If the simulation also sends `multikill_x2` and `multikill_x3` for a quick burst, you can see **You → Grunt x3**, one **You → Triple Kill** line and both medals in your row. A separate spree can follow it.
 
 | What arrived | Personal display |
 |---|---|
-| `headshot_kill`, a confirmed kill, then `sniper_headshot_kill` | One Sniper Headshot title. The small headshot marker on the weapon line stays. |
+| `headshot_kill`, a confirmed kill, then `sniper_headshot_kill` | One Sniper Headshot. The small headshot marker on the weapon line stays. |
 | `melee_kill` and `assassination_kill` for one kill | Beat Down replaces Pummel. |
 | `beamrifle_5x` and `sniper_5x` for one kill | Beam Rifle Spree replaces Sniper Spree. Rocket and Fuel Rod have their own five-kill names. |
 | `survival_10_in_a_row` with `10_in_a_row` | The Survival award takes priority. Its icon is Killing Spree. The ordinary ten-kill icon would be Killing Frenzy. |
@@ -56,7 +56,7 @@ See [how to review a match](firefight_match_review.md) for the full hint rules, 
 
 ## What the other player sees
 
-In [two-player testing](firefight_hud.md#two-player-medal-and-feed-check), a player kill showed once on both PCs. A shared First Blood badge also appeared once on both, with the large medal and title on the earner's screen. Each player's Grunt kills and personal awards stayed on their own screen. A Grunt killing the guest produced **Grunt → You** for the guest and a single death notice for the host.
+In [two-player testing](firefight_hud.md#two-player-medal-and-feed-check), a player kill showed once on both PCs. A shared First Blood badge also appeared once on both, with the medal itself on the earner's screen only. Each player's Grunt kills and personal awards stayed on their own screen. A Grunt killing the guest produced **Grunt → You** for the guest and a single death notice for the host.
 
 If you see two nearby Grunt rows and one Double Kill, compare the kill times. The grouping window lasts 0.8 seconds from the first kill. The game can award a Double Kill even when the two kills are far enough apart to need separate rows.
 

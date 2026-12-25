@@ -19,7 +19,10 @@
 #                                    Halo CE maps: MJ_MCC_HALO1_MAPS)
 #   pakchunk984-MJOLNIRUI-Windows    the multiplayer screens and HUD widgets
 #                                    (Scripts/build_mjolnir_ui.py, same cook,
-#                                    chunk 984; docs/custom_ui.md)
+#                                    chunk 984; docs/custom_ui.md) and the
+#                                    victory podium's set
+#                                    (Scripts/build_podium_stage.py). MJOLNIRHud
+#                                    shows the final standings without it
 #   pakchunk966-MJOLNIRKOTH-Windows  King's hill: its field and beacon materials
 #                                    and their shader library
 #                                    (Scripts/build_koth_materials.py, same
@@ -33,11 +36,17 @@
 #   pakchunk990-MJOLNIRFLAG_P, -FLAGB_P, -STAND_P, -MOTL_P
 #                                    the red and blue CTF flags, their stand,
 #                                    and the object type list that adds them
-#                                    (entries 18 and 20; build_ctf_flag.sh).
-#                                    Release this pack before, or with, the
-#                                    mods release whose ctf.mglo creates type
-#                                    20: the simulation wipes a variant naming
-#                                    a type the installed list lacks
+#                                    (entries 18 and 20; build_ctf_flag.sh),
+#                                    and the pickups a random item spot draws
+#                                    (entries 21-32). Release this pack
+#                                    before, or with, the mods release whose
+#                                    ctf.mglo creates type 20, and before
+#                                    the maps with random item groups (the
+#                                    loader declares a group's types in the
+#                                    variant; the shared variants declare
+#                                    none of 21-32): the simulation wipes a
+#                                    variant naming a type the installed
+#                                    list lacks
 #   pakchunk994-MJOLNIRSPAWN_P, 993-MJOLNIRTELES_P, 992-MJOLNIRTELER_P,
 #   991-MJOLNIRTELE2_P               spawn point and teleporter scenery
 #                                    (build_spawn_point.sh)
@@ -90,7 +99,7 @@ python "$here/ce_flag_cloth.py" "$mcc_h1" "$out/cloth_textures"
 echo "== 2/5 the event sounds"
 python "$here/ce_sounds.py" --events "$maps/sounds.map" "$out/events"
 
-echo "== 3/5 masters, flag textures and event sounds (chunk 988) and the UI (chunk 984)"
+echo "== 3/5 masters, flag textures and event sounds (chunk 988), the UI and the podium (chunk 984)"
 run() { powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script "$1" | grep -E "editor exit|MJOLNIR"; }
 # M_CE_Plasma's noise: MCC's plasma shield noise volume as an atlas.
 python "$here/mcc_tags.py" --plasma-noise "$out/T_CE_PlasmaNoise.png"
@@ -101,6 +110,8 @@ MSYS2_ENV_CONV_EXCL="MJ_CE_TEXTURE_ROOT" MJ_CE_TEXTURES="$(cygpath -w "$out/clot
   MJ_CE_TEXTURE_ROOT="/Game/MJOLNIR/H2" run Scripts/build_ce_textures.py
 MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/events")" \
   MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Sounds/Events" run Scripts/build_ce_sounds.py
+# The podium first: the UI's label takes in what it finds under its folder.
+run Scripts/build_podium_stage.py
 run Scripts/build_mjolnir_ui.py
 run Scripts/build_h2_materials.py
 run Scripts/build_koth_materials.py
@@ -147,6 +158,9 @@ MJOLNIR="$mjolnir" "$here/build_ctf_flag.sh" "$out" > "$out/ctf_flag.log"
 # on pickup (the battle rifle ships as an "ordinary" object) takes the
 # settings every other weapon has: pakchunk990-MJOLNIRWRESPAWN-<type>_P.
 MJOLNIR="$mjolnir" python "$here/build_weapon_respawn.py" "$out" > "$out/weapon_respawn.log"
+# Weapon tuning (defs/tuning/weapons.json): pakchunk990-MJOLNIRTUNE-<name>_P,
+# overrides of the game's own tags. Stops when a game update changed one.
+MJOLNIR="$mjolnir" python "$here/build_weapon_tuning.py" "$out" > "$out/weapon_tuning.log"
 # The shipped Spartan model puts both its materials, body and head, on damage
 # section 1 ("head", headshot-able), so a bullet anywhere on a Spartan was a
 # headshot: a sniper round to the leg killed a shielded Spartan. The Elite's

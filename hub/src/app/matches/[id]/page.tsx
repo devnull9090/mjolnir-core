@@ -191,6 +191,7 @@ function Scoreboard({
             <th scope="col" className="text-left px-4 py-3">Player</th>
             <th scope="col" className="text-right px-4 py-3">{match.game_type === "ctf" ? "Captures" : "Score"}</th>
             <th scope="col" className="text-right px-4 py-3">Kills</th>
+            <th scope="col" className="text-right px-4 py-3">Assists</th>
             <th scope="col" className="text-right px-4 py-3">Deaths</th>
             <th scope="col" className="hidden sm:table-cell text-right px-4 py-3">Suicides</th>
             <th scope="col" className="text-right px-4 py-3">K/D</th>
@@ -206,7 +207,7 @@ function Scoreboard({
               <tr className="border-t border-border bg-surface-raised/60">
                 <th
                   scope="colgroup"
-                  colSpan={8}
+                  colSpan={9}
                   className={`px-4 py-2 text-left text-xs font-bold uppercase tracking-wide border-l-4 ${TEAM_BORDER[g.team ?? ""] ?? "border-l-transparent"} ${TEAM_TEXT[g.team ?? ""] ?? "text-foreground"}`}
                 >
                   {g.label}
@@ -251,7 +252,13 @@ function Scoreboard({
                   </div>
                 </td>
                 <td className="px-4 py-3 text-right text-base font-black tabular-nums text-foreground">{p.score}</td>
-                <td className="px-4 py-3 text-right tabular-nums text-text-muted">{p.kills}</td>
+                <td className="px-4 py-3 text-right tabular-nums text-text-muted">
+                  {p.kills}
+                  {p.bot_kills > 0 && (
+                    <span className="block whitespace-nowrap text-[11px] text-text-dim">+{p.bot_kills} on bots</span>
+                  )}
+                </td>
+                <td className="px-4 py-3 text-right tabular-nums text-text-muted">{p.assists}</td>
                 <td className="px-4 py-3 text-right tabular-nums text-text-muted">{p.deaths}</td>
                 <td className="hidden sm:table-cell px-4 py-3 text-right tabular-nums text-text-muted">{p.suicides}</td>
                 <td className="px-4 py-3 text-right tabular-nums text-text-muted">{kd(p.kills, p.deaths)}</td>
@@ -318,6 +325,7 @@ function Result({ match }: { match: MatchDetail }) {
           <p className="truncate text-2xl font-black text-foreground">{winner.name}</p>
           <p className="text-sm text-text-muted">
             {winner.score} score · {winner.kills} kills
+            {winner.bot_kills > 0 && <> · {winner.bot_kills} on bots</>}
           </p>
         </div>
       </div>

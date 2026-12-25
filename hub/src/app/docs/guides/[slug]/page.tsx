@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, BookOpen, ExternalLink } from "lucide-react";
+import { ArrowLeft, BookOpen, ExternalLink, Film } from "lucide-react";
 import { getGuide, getGuides } from "@/lib/docs";
 import { Markdown } from "../../_components/Markdown";
 import { ControllerReference } from "../ControllerReference";
@@ -63,6 +63,15 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
         <ArrowLeft className="h-4 w-4" />
         Guides
       </Link>
+      {guide.section === "director" && (
+        <Link
+          href="/director"
+          className="ml-5 inline-flex items-center gap-2 text-sm font-semibold text-gold hover:underline"
+        >
+          <Film aria-hidden className="h-4 w-4 shrink-0" />
+          {slug === SIGNAL ? "Director · Camera studies" : "Director"}
+        </Link>
+      )}
 
       <header className="mt-6 border-b border-border pb-9">
         <div className="flex items-start gap-4">

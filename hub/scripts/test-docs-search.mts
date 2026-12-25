@@ -40,6 +40,12 @@ const slugsFor = (query: string, limit = 5) =>
 const expectations: Array<[string, string, number]> = [
   ["sound mixer", "sound-mixer", 1],
   ["texture swap", "texture-swapping", 3],
+  ["Director first film", "director-first-film", 3],
+  ["Grass Detail Magnum", "director-grass-detail", 3],
+  ["Warthog jump", "director-warthog", 3],
+  ["Blood Gulch Lager", "director-overlook", 1],
+  ["Overlook pull tab", "director-overlook", 3],
+  ["Signal Workshop", "signal-workshop", 3],
   ["forge pack authoring", "forge-pack-authoring", 3],
   ["game pass", "game-pass", 3],
   ["crash report", "crash-reports", 3],

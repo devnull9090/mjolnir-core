@@ -29,6 +29,19 @@
 #   scenery as the flag stand is, placed where CE put a health pack and
 #   labelled `ce_health_pack`.
 #
+# - object type list entries 21 on: the game's own powerups, grenades and
+#   ammunition (the list ships with weapons only), which a random item spot
+#   draws from (blam_megalo::random_items). defs/level/object-types.json is
+#   the list by index, which `mjolnir megalo write` and gen_ce_level.py read;
+#   tools/level/test_random_items.py holds this script to it. Append only.
+#
+# No variant declares these entries as `megalo write` makes it: the loader
+# declares the ones a map's random item groups name when a match starts, so
+# the list ships before, or with, the maps that have such groups (their
+# packs' runtime range starts at this list's pack: the pack tools check it
+# against each entry's `runtime` in object-types.json, which is set to the
+# runtime release that first ships the entry when that release is tagged).
+#
 # Ship the list and the blue flag before, or with, a CTF variant that names
 # entry 20: a variant naming an object type the installed list lacks is
 # wiped by the simulation, and CTF then has no rules at all. `megalo write
@@ -113,5 +126,41 @@ stub_for pakchunk990-MJOLNIRHPSPOT
   --duplicate 'object types[19]' \
   --set 'object types[20].name=flag_blue' \
   --set 'object types[20].object=weap:objects\weapons\multiplayer\flag\flag_blue' \
+  --duplicate 'object types[20]' \
+  --set 'object types[21].name=overshield' \
+  --set 'object types[21].object=eqip:objects\equipment\overshield\overshield' \
+  --duplicate 'object types[21]' \
+  --set 'object types[22].name=active_camouflage' \
+  --set 'object types[22].object=eqip:objects\equipment\active_camouflage\active_camouflage' \
+  --duplicate 'object types[22]' \
+  --set 'object types[23].name=frag_grenade' \
+  --set 'object types[23].object=eqip:objects\weapons\grenade\frag_grenade\frag_grenade' \
+  --duplicate 'object types[23]' \
+  --set 'object types[24].name=plasma_grenade' \
+  --set 'object types[24].object=eqip:objects\weapons\grenade\plasma_grenade\plasma_grenade' \
+  --duplicate 'object types[24]' \
+  --set 'object types[25].name=assault_rifle_ammo' \
+  --set 'object types[25].object=eqip:objects\gear\human\military\assault_rifle_ammo\assault_rifle_ammo' \
+  --duplicate 'object types[25]' \
+  --set 'object types[26].name=pistol_ammo' \
+  --set 'object types[26].object=eqip:objects\gear\human\military\pistol_ammo\pistol_ammo' \
+  --duplicate 'object types[26]' \
+  --set 'object types[27].name=sniper_rifle_ammo' \
+  --set 'object types[27].object=eqip:objects\gear\human\military\sniper_rifle_ammo\sniper_rifle_ammo' \
+  --duplicate 'object types[27]' \
+  --set 'object types[28].name=rocket_launcher_ammo' \
+  --set 'object types[28].object=eqip:objects\gear\human\military\rocket_launcher_ammo\rocket_launcher_ammo' \
+  --duplicate 'object types[28]' \
+  --set 'object types[29].name=battle_rifle_ammo' \
+  --set 'object types[29].object=eqip:objects\gear\human\military\battle_rifle_ammo\battle_rifle_ammo' \
+  --duplicate 'object types[29]' \
+  --set 'object types[30].name=shotgun_ammo' \
+  --set 'object types[30].object=eqip:objects\gear\human\military\shotgun_ammo\shotgun_ammo' \
+  --duplicate 'object types[30]' \
+  --set 'object types[31].name=needler_ammo' \
+  --set 'object types[31].object=eqip:objects\gear\human\military\needler_ammo\needler_ammo' \
+  --duplicate 'object types[31]' \
+  --set 'object types[32].name=ammo_box' \
+  --set 'object types[32].object=eqip:objects\gear\human\military\ammo_box\ammo_box' \
   --out-dir "$out" --name pakchunk990-MJOLNIRMOTL_P
 stub_for pakchunk990-MJOLNIRMOTL

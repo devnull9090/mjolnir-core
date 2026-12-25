@@ -110,10 +110,10 @@ do
     end
 end
 
-local function readFile(path)
+local function readFile(path, firstLine)
     local f = io.open(path, "rb")
     if not f then return nil end
-    local data = f:read("*a")
+    local data = f:read(firstLine and "*l" or "*a")
     f:close()
     return data
 end
@@ -1059,6 +1059,7 @@ end)
 Live.memberMods = {}       -- host: [name] = { verdict, at }
 Live.memberSeen = {}       -- host: [name] = os.time() first seen this session
 Live.toldHost = {}         -- host: [name] = the verdict this host last told them
+Live.toldRules = {}        -- host: [controller] = times it was told what this match runs
 local MODS_SILENT_GRACE = 90      -- seconds a member may send no verdict
 local MODS_UNCHECKED_GRACE = 240  -- seconds a member may stay "unchecked"
 
@@ -3688,12 +3689,13 @@ end
 
 --- MJOLNIRHud's standings: { code, variant, title, modeTitle, winner,
 --- endedAt, matchId, teams = { {team, total} }, players = { {name, score,
---- kills, deaths, team, you, userId, hubName, reports} } } in standing order
+--- kills, assists, deaths, team, you, userId, hubName, reports} } } in standing order
 --- (scoreboard.lua, Board.results). A HUD from before hub identities writes
 --- no account fields; the lobby's roster may still know the player.
-local function readResults()
-    local raw = readFile(RESULTS)
+local function readResults(headerOnly)
+    local raw = readFile(RESULTS, headerOnly)
     if not raw then return nil end
+    if headerOnly and not raw:match("^match\t") then return nil end
     local r = { teams = {}, players = {} }
     for line in raw:gmatch("[^\r\n]+") do
         local f = {}
@@ -3703,10 +3705,11 @@ local function readResults()
             r.code, r.variant, r.title, r.modeTitle, r.winner = f[2], f[3], f[4], f[5], f[6]
             r.endedAt = tonumber(f[7])
             r.matchId = f[8] and f[8]:match("^%x+$") or nil
+            if headerOnly then return r end
         elseif f[1] == "team" then
             r.teams[#r.teams + 1] = { team = f[2], total = tonumber(f[3]) or 0 }
         elseif f[1] == "player" then
-            local p = { name = f[2], score = f[3], kills = f[4], deaths = f[5],
+            local p = { name = f[2], score = f[3], kills = f[4], assists = "0", deaths = f[5],
                 team = f[6] ~= "-" and f[6] or nil, you = f[7] == "1",
                 userId = f[8] and f[8]:match("^%x[%x%-]+$") or nil, hubName = f[9] ~= "" and f[9] ~= "-" and f[9] or nil,
                 reports = tonumber(f[10] or ""), seat = f[11] }
@@ -3714,6 +3717,8 @@ local function readResults()
             local known = p.seat ~= "P2" and not p.userId and Identity.lookup(p.name)
             if known then p.userId, p.hubName, p.reports = known.id, known.name, known.reports end
             r.players[#r.players + 1] = p
+        elseif f[1] == "assists" and #r.players > 0 then
+            r.players[#r.players].assists = (f[2] or ""):match("^%d+$") or "0"
         elseif f[1] == "medals" and #r.players > 0 then
             -- The player just above's medals: { { name, count } } by the
             -- medal's incident name, most earned first (a HUD from before
@@ -3991,6 +3996,9 @@ local function drawResults()
         for _, p in ipairs(r.players) do rows[#rows + 1] = { player = p } end
     end
     Post.rowPlayers = {}
+    local okA, hasAssists = pcall(function() return s.AssistsH:IsValid() end)
+    local separate = okA and hasAssists
+    if not separate then setText(s.KillsH, "K / A") end
     for i = 0, RESULT_ROWS - 1 do
         local item, row = rows[i + 1], s["Row" .. i]
         setShown(row, item ~= nil)
@@ -4009,7 +4017,8 @@ local function drawResults()
             pcall(function() s["RowButton" .. i]:SetIsEnabled(reportable and true or false) end)
             setText(s["Marker" .. i], p and (p.seat or (p.you and "YOU")) or "")
             setText(s["Score" .. i], p and p.score or (item.total and tostring(item.total) or ""))
-            setText(s["Kills" .. i], p and p.kills or "")
+            setText(s["Kills" .. i], p and (separate and p.kills or (p.kills .. " / " .. p.assists)) or "")
+            if separate then setText(s["Assists" .. i], p and p.assists or "") end
             setText(s["Deaths" .. i], p and p.deaths or "")
             -- A column a UI container from before the pages does not have.
             setText(s["Medals" .. i], p and ((p.medalCount or 0) > 0 and tostring(p.medalCount) or "-") or "")
@@ -5593,6 +5602,8 @@ openHostMenu = function()
         { label = "END GAME", description = "End the match now. Everyone sees the results and votes on the next game.",
             onClick = function()
                 closeHostMenu()
+                -- The podium (MJOLNIRHud) would be behind the pause menu.
+                if UI.pauseTools then UI.pauseTools.resume("END GAME") end
                 native_("mjolnir_sim_end_game")
             end },
         { label = "RETURN TO LOBBY", description = "Take everyone back to the lobby to change the map or game type.",
@@ -5719,6 +5730,31 @@ local function hookPauseMenu()
     if pauseHooked then log("pause menu: hooked") end
 end
 
+--- The host: what this match runs, to each player in it. One who came in
+--- during the countdown or the match had no "starting" message, and saved
+--- their film with the settings of an earlier game. The loader's own note of
+--- this machine's match is what goes out (match_stamp.lua). By controller,
+--- so a player who drops out and comes back hears it again, and for their
+--- first minute: a late joiner's loader clears the note as it switches to
+--- the match, which can come after the first message.
+Live.RULES_TIMES = 12
+function Live.tellRules(players)
+    local code, mode, line
+    if not inFrontend() then
+        code, mode, line = (readFile(LOADER_DIR .. "\\match_stamp.txt") or ""):match("^([^\t\r\n]+)\t([^\t\r\n]+)\t([^\r\n]*)")
+    end
+    local told = {}
+    for _, p in ipairs(code and players or {}) do
+        local ok, key = pcall(function() return tostring(p.pc:GetAddress()) end)
+        if ok then
+            local n = Live.toldRules[key] or 0
+            if n < Live.RULES_TIMES and Net.toClient(p.pc, "rules", code, mode, line) then n = n + 1 end
+            told[key] = n
+        end
+    end
+    Live.toldRules = told
+end
+
 --- Each 5 s on the host: send banned names back, and open the lobby after
 --- RETURN TO LOBBY once the frontend's main menu is up.
 local function watchHost()
@@ -5747,6 +5783,7 @@ local function watchHost()
                     Live.toldHost[p.name] = mine
                 end
             end
+            Live.tellRules(players)
         end)
         UI.reportSlow("host watch", started)
         ExecuteInGameThreadWithDelay(5000, poll)
@@ -5987,6 +6024,7 @@ local function initialize()
     UI.corner = dofile(MOD_DIR .. "\\Scripts\\corner_menu.lua").new(UI,
         dofile(MOD_DIR .. "\\Scripts\\corner_view.lua"), dofile(MOD_DIR .. "\\Scripts\\menu_api.lua"), {
             ready = UI.cornerReady, back = Games.menuBack,
+            lastMatch = function() return readResults(true) end,
             theater = Pick.theater.open, theaterAvailable = Pick.theater.availableFn,
             multiplayer = function(menu)
                 if nativeEntry(menu) then return menu.MultiplayerButton end
@@ -6046,6 +6084,16 @@ local function initialize()
     end)
     -- The host's own verdict. A host with mods sends its guests home; a guest
     -- of an older host hears nothing and stays.
+    -- The match this player is in, as the host runs it (Live.tellRules):
+    -- mjolnir_theater.dll saves it with the film in place of this machine's
+    -- own note, and the loader clears it as the next match starts.
+    Net.on("rules", function(f)
+        if Net.isHost() or inFrontend() or not (f[1] and f[2] and f[3]) then return end
+        local out = io.open(LOADER_DIR .. "\\match_stamp_host.txt", "wb")
+        if not out then return end
+        out:write(f[1], "\t", f[2], "\t", f[3], "\n")
+        out:close()
+    end)
     Net.on("hostcheck", function(f)
         if Net.isHost() or not Outdated.verdictHasMods(f[1]) then return end
         -- Once per leave: the host repeats itself only when its verdict changes.

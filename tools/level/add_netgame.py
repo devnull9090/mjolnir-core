@@ -17,11 +17,14 @@ netgame lanes are taken; everything a later tool gave the published pack
 - `blam.weapons` and `blam.equipment` are replaced;
 - `blam.vehicles` keeps the shipped rows and takes only the fresh spawn and
   abandonment times, and only when the rows are the same kinds one for one;
-- `spawn_sets` is replaced, and must still begin with the shipped sets, whose
-  labels the shipped spawn points carry;
-- `starting_equipment` and `generic_equipment` are added.
+- the generated player starts and their spawn scenery are refreshed together;
+  the fresh spawn sets must begin with the shipped sets (pickups share them);
+- `starting_equipment` and `generic_equipment` are added;
+- `random_items` and the random item spots among `blam.objects` (the
+  pickups drawn from an item collection of several items) are replaced.
 
-The script stops if anything else would change, or if the shipped level
+Use --spawns-only to leave the shipped equipment, vehicles and kits alone.
+The script stops if anything else would change, or skips the pack if it
 already equals the result. The rebake and the pack go through
 add_objectives.repack: the map container's other packages must come out byte
 for byte, and the new pack may differ from the old only in that container,
@@ -35,19 +38,89 @@ import os
 import sys
 
 import add_objectives
+import runtime_needs
 from add_bots import BOTS, CLI, EXTRACT, REPO
+from gen_ce_level import HIDE_UNLESS_REQUIRED, RANDOM_ITEM_LABEL, SPAWN_SCENERY
 
 SPAWN = "multiplayer data.spawn time"
 ABANDON = "multiplayer data.abandonment time"
 # What this script may write at the top of a level file and in `blam`.
-LEVEL_KEYS = {"spawn_sets", "starting_equipment", "generic_equipment"}
+LEVEL_KEYS = {"spawn_sets", "starting_equipment", "generic_equipment", "random_items"}
 BLAM_KEYS = {"weapons", "equipment", "vehicles"}
+LABEL = "multiplayer data.megalo label"
+FLAGS = "multiplayer data.spawn flags"
+OWNER = "multiplayer data.owner team"
 
 
-def splice(shipped, fresh):
+def random_spot(o):
+    return (o.get("set") or {}).get(LABEL) == RANDOM_ITEM_LABEL
+
+
+def is_spawn(row):
+    return row.get("tag") == SPAWN_SCENERY and row.get("group") == "scenery"
+
+
+def refresh_starts(level, fresh, removed):
+    """Update only converter-owned starts. Return a reason to stop on a
+    different transform, a custom placement, or an unreviewed removal."""
+    old, new = level["blam"], fresh["blam"]
+    before, after = ([r for r in b.get("objects", []) if is_spawn(r)] for b in (old, new))
+    if not before and not after and not removed:
+        return None
+    if (not before or not after or not level.get("name") or level["name"] != fresh.get("name")
+            or level.get("game", "halo1") != fresh.get("game", "halo1")):
+        return "expected the same map with player spawn scenery in both levels"
+    for data, rows in ((level, before), (fresh, after)):
+        b = data["blam"]
+        labels = {s["label"] for s in data.get("spawn_sets", []) if s.get("families")}
+        # The converter writes the spawns first. Do not shuffle custom
+        # scenery or discard hand-authored placement fields on a rebuild.
+        if b["objects"][:len(rows)] != rows:
+            return "player spawns are interleaved with other scenery"
+        for row in rows:
+            values = row.get("set", {})
+            if (set(row) != {"tag", "group", "pos", "rot", "set"}
+                    or set(values) - {LABEL, FLAGS, OWNER}
+                    or values.get(OWNER) != "neutral" or values.get(FLAGS) not in (None, HIDE_UNLESS_REQUIRED)
+                    or len(row["pos"]) != 3 or len(row["rot"]) != 3 or any(row["rot"][::2])):
+                return "custom player spawn placement, review before replacing it"
+            tag = values.get(LABEL)
+            if tag not in ("ctf_spawn_red", "ctf_spawn_blue", "ctf_spawn_none"):
+                if tag not in labels or FLAGS not in values:
+                    return f"unresolved or visible player spawn set {tag}"
+        # A split CTF/non-CTF placement still has just one player start.
+        points = {(tuple(r["pos"]), r["rot"][1]) for r in rows}
+        starts = b.get("player_starts", [])
+        if (any(set(r) != {"pos", "yaw"} for r in starts) or len(points) != len(starts)
+                or points != {(tuple(r["pos"]), r["yaw"]) for r in starts}):
+            return "player starts do not match the spawn scenery"
+    missing = [r for r in old["player_starts"] if r not in new["player_starts"]]
+    if missing != removed:
+        return f"unexpected player starts removed or moved (check the transform): {missing}"
+    old["player_starts"] = copy.deepcopy(new["player_starts"])
+    old["objects"][:len(before)] = copy.deepcopy(after)
+    return None
+
+
+def splice(shipped, fresh, *, spawns_only=False, removed=None):
     """`shipped` with `fresh`'s netgame lanes, or (None, why)."""
     level = copy.deepcopy(shipped)
     blam, new = level["blam"], fresh["blam"]
+    old_sets, new_sets = shipped.get("spawn_sets", []), fresh.get("spawn_sets", [])
+    if new_sets[: len(old_sets)] != old_sets:
+        return None, f"the shipped spawn sets {old_sets} are not the first of the fresh ones {new_sets}"
+    why = refresh_starts(level, fresh, removed or [])
+    if why:
+        return None, why
+    if spawns_only:
+        # New spawn labels precede the pickup-only sets in gen_ce_level.
+        # Do not introduce filters for pickups we are not installing.
+        used = {r["set"][LABEL] for r in blam.get("objects", []) if is_spawn(r)}
+        new_sets = old_sets + [s for s in new_sets[len(old_sets):] if s["label"] in used]
+    if new_sets:
+        level["spawn_sets"] = copy.deepcopy(new_sets)
+    if spawns_only:
+        return level, None
     blam["weapons"] = copy.deepcopy(new.get("weapons", []))
     blam["equipment"] = copy.deepcopy(new.get("equipment", []))
     # The vehicles are the conversion's rows in its order when they are the
@@ -66,27 +139,39 @@ def splice(shipped, fresh):
     # pack ships is still where the fresh level puts one (a level made with
     # another transform would move them all). Only across the ground: a
     # newer gen_ce_level may start a pickup higher (its slope lift).
+    # A fixed pickup the fresh level draws at random stands where its spot does.
     spot = lambda r: tuple(round(v) for v in r.get("pos", ())[:2])
     fresh_spots = {spot(r) for lane in ("weapons", "equipment") for r in new.get(lane, [])}
-    moved = [r for lane in ("weapons", "equipment") for r in shipped["blam"].get(lane, []) if spot(r) not in fresh_spots]
+    fresh_spots |= {spot(o) for o in new.get("objects", []) if random_spot(o)}
+    old_pickups = [r for lane in ("weapons", "equipment") for r in shipped["blam"].get(lane, [])]
+    old_pickups.extend(o for o in shipped["blam"].get("objects", []) if random_spot(o))
+    moved = [r for r in old_pickups if spot(r) not in fresh_spots]
     if moved:
         return None, (f"{len(moved)} shipped pickup(s) are nowhere in the fresh level (first: {moved[0]}): "
                       "it is not this pack's conversion")
-    old_sets, new_sets = shipped.get("spawn_sets", []), fresh.get("spawn_sets", [])
-    if new_sets[: len(old_sets)] != old_sets:
-        return None, f"the shipped spawn sets {old_sets} are not the first of the fresh ones {new_sets}"
-    if new_sets:
-        level["spawn_sets"] = copy.deepcopy(new_sets)
     for key in ("starting_equipment", "generic_equipment"):
         if fresh.get(key):
             level[key] = copy.deepcopy(fresh[key])
+    # The random item spots and their groups go together: a spot's spawn
+    # order is its group's number. Disjoint mode families may share a slot.
+    spots = [copy.deepcopy(o) for o in new.get("objects", []) if random_spot(o)]
+    if spots or any(random_spot(o) for o in blam.get("objects", [])):
+        blam["objects"] = [o for o in blam.get("objects", []) if not random_spot(o)] + spots
+    level.pop("random_items", None)
+    if fresh.get("random_items"):
+        level["random_items"] = copy.deepcopy(fresh["random_items"])
     return level, None
 
 
-def rest(level):
+def rest(level, spawns_only=False):
     """A level less what splice may write."""
-    out = {k: v for k, v in level.items() if k not in LEVEL_KEYS}
-    out["blam"] = {k: v for k, v in level["blam"].items() if k not in BLAM_KEYS}
+    skip = {"spawn_sets"} if spawns_only else LEVEL_KEYS
+    out = {k: v for k, v in level.items() if k not in skip}
+    out["blam"] = {k: v for k, v in level["blam"].items() if k != "player_starts" and (spawns_only or k not in BLAM_KEYS)}
+    out["blam"]["objects"] = [r for r in level["blam"].get("objects", [])
+                              if not is_spawn(r) and (spawns_only or not random_spot(r))]
+    if spawns_only:
+        return out
     out["blam"]["vehicles"] = [{**v, "set": {k: x for k, x in v.get("set", {}).items() if k not in (SPAWN, ABANDON)}}
                                for v in level["blam"].get("vehicles", [])]
     return out
@@ -103,15 +188,23 @@ def one(pack, a, bots):
         sys.exit(f"{p.code}: no {path}")
     with open(path, encoding="utf-8") as stream:
         fresh = json.load(stream)
-    level, why = splice(p.level, fresh)
+    level, why = splice(p.level, fresh, spawns_only=a.spawns_only, removed=a.removed_starts)
     if level is None:
         sys.exit(f"{p.code}: {why}")
     if level == p.level:
-        print(f"== {p.code}: already has its netgame equipment", flush=True)
+        print(f"== {p.code}: already up to date", flush=True)
         return None
-    if rest(level) != rest(p.level):
+    if rest(level, a.spawns_only) != rest(p.level, a.spawns_only):
         sys.exit(f"{p.code}: more than the netgame lanes would change")
+    # Random item groups may name object types the pack's runtime range is
+    # too old for; said here, before the summary and the bake.
+    runtime_needs.check(level, p.runtime, p.code)
     print(f"== {p.code} ({p.slug}) {p.manifest['version']} -> {p.version}", flush=True)
+    for description, data in (("old", p.level), ("new", level)):
+        points = [r for r in data["blam"].get("objects", []) if is_spawn(r)]
+        print(f"  {description}: {len(points)} player spawns, {sum(FLAGS in r['set'] for r in points)} hidden", flush=True)
+    if a.spawns_only:
+        return add_objectives.repack(p, level, a, bots)
     for lane in ("weapons", "equipment"):
         was, now = counts(p.level["blam"].get(lane, [])), counts(level["blam"][lane])
         if was != now:
@@ -131,6 +224,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("packs", nargs="+")
     ap.add_argument("--levels", required=True, help="the folder of fresh <CODE>.level.json files")
+    ap.add_argument("--spawns-only", action="store_true", help="refresh player starts without changing equipment")
+    ap.add_argument("--removed-starts", help="JSON list of reviewed player_starts to remove, in shipped order (one map)")
     ap.add_argument("--version", help="the new version (one map); else --version-bump of each pack's")
     ap.add_argument("--version-bump", choices=("major", "minor", "patch"), default="minor")
     ap.add_argument("--runtime", help="the runtime pack range; else the pack's own")
@@ -145,10 +240,17 @@ def main():
     if not a.paks:
         sys.exit("set HCE_PAKS or pass --paks")
     a.paks = os.path.abspath(a.paks)
-    # The bake reads defs/ from the working folder.
-    os.chdir(REPO)
     if a.version and len(a.packs) > 1:
         sys.exit("--version takes one pack")
+    if a.removed_starts:
+        if len(a.packs) != 1:
+            sys.exit("--removed-starts takes one pack")
+        with open(a.removed_starts, encoding="utf-8") as stream:
+            a.removed_starts = json.load(stream)
+        if not isinstance(a.removed_starts, list):
+            sys.exit("--removed-starts expects a JSON list of player_starts")
+    # The bake reads defs/ from the working folder.
+    os.chdir(REPO)
     for tool in (CLI, EXTRACT):
         if not os.path.exists(tool):
             sys.exit(f"no {tool}: set MJOLNIR or EXTRACT_FILE")

@@ -104,6 +104,12 @@ export const DESKTOP_NAV: readonly DesktopNavEntry[] = [
         icon: "wrench",
       },
       {
+        href: "/director",
+        label: "Director",
+        description: "Film scenes & compare cameras",
+        icon: "film",
+      },
+      {
         href: "/forge",
         label: "Forge Packs",
         description: "Modular Forge building kits",

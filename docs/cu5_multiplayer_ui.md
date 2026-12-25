@@ -87,9 +87,10 @@ are four seconds in multiplayer and three in survival and campaign.
 
 | Area | CU5 behavior found in the local build | Decision for MJOLNIR lobbies |
 | --- | --- | --- |
-| Medal popups | `BPC_MeteoriteIncidentHandlerComponent.HandleMedal` checks the local earner and looks up `DT_Medals`. In `WBP_HUD_Main`, `ApplySurvivalHudVisibility` gates medal display on the scoring HUD or a visible survival HUD. `PostMedalMessage` checks that flag. | The HUD reuses settled incidents. Player credit and relay stay in `MedalBook.settle`. [Stock Firefight on Plague Ship](firefight_hud.md#stock-firefight-comparison) displayed three earned medals without the custom overlay. |
+| Medal popups | `BPC_MeteoriteIncidentHandlerComponent.HandleMedal` checks the local earner and looks up `DT_Medals`. In `WBP_HUD_Main`, `ApplySurvivalHudVisibility` gates medal display on the scoring HUD or a visible survival HUD. `PostMedalMessage` checks that flag. | MJOLNIRHud 0.40.0 [opens this row](multiplayer_hud.md#your-medals) for the local player's medals. Player credit and relay stay in `MedalBook.settle`. [Stock Firefight on Plague Ship](firefight_hud.md#stock-firefight-comparison) displayed three earned medals without the custom overlay. |
 | Death feed and scoreboard | `HandleHudDeathMessage` uses the survival death path. `BP_MeteoritePlayerController.IsScoreboardEnabled` checks `GameInfo.bScoringEnabled`. | Retain player names, team scoring, event feed and Tab board. Verify in a custom match with scoring on and off where available. |
-| Medal art | The stock entry uses a plain image brush. Multiple definitions can share a texture. | MJOLNIRHud 0.33.1 streams [installed art](firefight_hud.md#medals-on-mjolnir-overlays) for titles and feed rows. Run `mjolnir_medal_demo` in a MJOLNIR match and [check the stock panel separately](firefight_hud.md#check-for-duplicate-medals). |
+| "KILLED BY" panel | The simulation reports a death to the HUD in the campaign and Firefight only, and the HUD opens the panel only in a scored mission. | From MJOLNIRLobby 0.55.0 and MJOLNIRHud 0.40.0 [our matches use it](multiplayer_hud.md#killed-by). Scoring stays off. |
+| Medal art | The stock entry uses a plain image brush. Multiple definitions can share a texture. | MJOLNIRHud streams [installed art](firefight_hud.md#medals-on-mjolnir-overlays) for feed rows. Run `mjolnir_medal_demo` in a MJOLNIR match and [check the stock panel separately](firefight_hud.md#check-for-duplicate-medals). |
 | Announcer | Nine of the 25 incident names in the 29-entry catalog match stock tags. Six produce overlapping voices in a custom game. | CU5 handles the six voices. MJOLNIR still plays the other 23 entries covering 19 incidents. |
 | Postgame | The frontend can automatically open a native summary before the lobby poll. | Intercept that automatic return for a completed MJOLNIR match. Preserve our standings, timeline, player reports, vote and rotation. |
 
@@ -116,11 +117,14 @@ and Running Riot to fifteen in a row.
 
 On a host end, Game Over also overlapped. Even with the CE copy muted,
 travel after 650 ms cut off the 1.25 s stock line on both PCs. The host
-now waits 2 s on `game_over` and normally holds the standings for 7 s
-on `round_over`. In a race to ten on Blood Gulch, the guest's last rocket
-queued Killing Frenzy behind Double Kill, Triple Kill and Overkill. The
-last line started 6.6 s after the shot. Travel now waits until 10 s
-after a human Overkill or higher, overlapping the normal hold.
+now waits for [the podium](multiplayer_postgame.md#when-it-leaves), 6.65 s
+after either end. A host alone without one waits 2 s on `game_over` and
+normally holds the standings for 7 s on `round_over`. In a race to ten on
+Blood Gulch, the guest's last rocket queued Killing Frenzy behind Double Kill,
+Triple Kill and Overkill. The last line started 6.6 s after the shot. Travel
+now waits until 10 s after a human Overkill or higher, overlapping the normal
+hold. It never waits longer than 7.5 s after a `game_over`, and with a podium
+it leaves when everyone has asked to go on.
 
 The loader checks the engine's content update suffix when reading
 `events.json`. On CU5 and later it removes these six keys in memory
@@ -132,12 +136,13 @@ batch before retiring any bot seat. Unseated AI still fail the victim check.
 
 In Team Slayer one four-kill rocket occupied eight feed lines. It lost
 two of the four victim names and counted down from Overkill through
-Triple and Double. The feed and callout now show the highest rapid tier
-per player plus any separate spree. On one guest shot the last two
+Triple and Double. The feed now shows the highest rapid tier per player
+plus any separate spree. On one guest shot the last two
 kills arrived 4 ms apart on the host, straddling the medal cutoff. Two
 relays reached the guest 100 ms apart. For 350 ms the HUD can upgrade
-the same row and callout without another animation. The report still
-receives all earned tiers. A final burst can also reach the score limit
+the same feed line without another animation. The earner's
+[medal row](multiplayer_hud.md#your-medals) keeps every tier, as in
+Firefight. The report also receives all earned tiers. A final burst can also reach the score limit
 inside the 50 ms settlement window. The host flushes the medals before
 sending the end marker. Both PCs count them before saving the report.
 
@@ -544,7 +549,7 @@ lua tools/tests/test_lobby_postgame.lua
 3. End two matches in a row, including one with a slow guest. Step through
    the return frame by frame. Expect only MJOLNIR's postgame, a shared
    vote, working report controls and travel together. Check Back, host
-   Quit during final standings and a quick restart with old standings.
+   Quit during the podium and a quick restart with old standings.
 4. Play stock Firefight and Campaign after a custom game. Confirm their
    normal end flow and manual previous-report access wherever offered.
    Repeat with the custom postgame widget unavailable. The guard should
