@@ -204,6 +204,8 @@ export function ActionButton({
   tone = "gold",
   size = "md",
   title,
+  type = "button",
+  autoFocus,
   children,
 }: {
   onClick?: () => void;
@@ -211,6 +213,8 @@ export function ActionButton({
   tone?: "gold" | "neutral" | "danger";
   size?: "sm" | "md";
   title?: string;
+  type?: "button" | "submit";
+  autoFocus?: boolean;
   children: ReactNode;
 }) {
   const tones = {
@@ -222,7 +226,8 @@ export function ActionButton({
   const sizes = { sm: "px-2.5 py-1 text-xs [@media(pointer:coarse)]:min-h-9", md: "px-3 py-1.5 text-sm [@media(pointer:coarse)]:min-h-10" };
   return (
     <button
-      type="button"
+      type={type}
+      autoFocus={autoFocus}
       title={title}
       onClick={onClick}
       disabled={disabled}

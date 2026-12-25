@@ -145,6 +145,21 @@ export default function ModerationPage() {
     }
   };
 
+  // Resolves the report too: emptying the profile is the decision.
+  const clearProfile = async (report: Report) => {
+    setBusy(report.id);
+    setBanner(null);
+    try {
+      await client.clearProfile(report.subject_id);
+      await client.decideReport(report.id, "resolve");
+      setReports((r) => (r ? r.filter((x) => x.id !== report.id) : r));
+    } catch (e) {
+      setBanner(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const decideReport = async (id: string, action: "resolve" | "dismiss") => {
     setBusy(id);
     setBanner(null);
@@ -376,7 +391,14 @@ export default function ModerationPage() {
                           {r.reason}
                         </span>
                         <span className="text-xs text-text-dim">
-                          {r.subject_type} <span className="font-mono">{r.subject_id.slice(0, 8)}…</span>{" "}
+                          {r.subject_type}{" "}
+                          {r.subject_type === "user" ? (
+                            <Link href={`/users/${r.subject_id}`} className="text-gold hover:underline">
+                              profile
+                            </Link>
+                          ) : (
+                            <span className="font-mono">{r.subject_id.slice(0, 8)}…</span>
+                          )}{" "}
                           reported by <span className="text-text-muted">{r.reporter}</span>
                         </span>
                       </div>
@@ -396,6 +418,15 @@ export default function ModerationPage() {
                         >
                           Dismiss
                         </button>
+                        {r.subject_type === "user" && (
+                          <button
+                            onClick={() => clearProfile(r)}
+                            disabled={busy === r.id}
+                            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 disabled:opacity-40 transition-colors cursor-pointer"
+                          >
+                            Remove bio and links
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

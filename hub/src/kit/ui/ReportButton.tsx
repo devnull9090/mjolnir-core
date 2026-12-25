@@ -22,6 +22,15 @@ const REASONS: { value: ReportReason; label: string }[] = [
   { value: "other", label: "Something else" },
 ];
 
+/** A profile is only words and links, so "crashes the game" has no place. */
+const PROFILE_REASONS: typeof REASONS = [
+  { value: "nsfw", label: "Offensive or adult content" },
+  { value: "stolen", label: "Pretending to be someone else" },
+  { value: "malware", label: "Unsafe link" },
+  { value: "spam", label: "Spam" },
+  { value: "other", label: "Something else" },
+];
+
 export function ReportButton({
   subjectType = "mod",
   subjectId,
@@ -32,8 +41,9 @@ export function ReportButton({
   label?: string;
 }) {
   const { client, user, signIn } = useHub();
+  const reasons = subjectType === "user" ? PROFILE_REASONS : REASONS;
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState<ReportReason>("broken");
+  const [reason, setReason] = useState<ReportReason>(subjectType === "user" ? "nsfw" : "broken");
   const [detail, setDetail] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -80,7 +90,7 @@ export function ReportButton({
       <Select
         value={reason}
         onChange={setReason}
-        options={REASONS}
+        options={reasons}
         ariaLabel="Reason"
         size="sm"
         className="w-full"
