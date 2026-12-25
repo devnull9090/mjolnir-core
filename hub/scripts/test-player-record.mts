@@ -82,7 +82,7 @@ event("m1", "kill", 0, 0, { weapon: "FragGrenade", causeAt: [0, 0, 0], effectAt:
 // Match two, on Prisoner, later: the same rival account under another name.
 match("m2", "2026-10-02 10:00:00", "PRS");
 seat("m2", 3, "Chief", { kills: 1, deaths: 0, outcome: "loss" });
-seat("m2", 4, "RivalTwo", { user: "rival" });
+seat("m2", 4, "RivalTwo", { user: "rival", deaths: 1 }); // Dying is taking part.
 event("m2", "kill", 3, 4, { weapon: "SniperRifle", causeAt: [9, 9, 9], effectAt: [8, 8, 8] });
 
 // A seat that never fought: counted as a match, not drawn as one.
@@ -178,7 +178,7 @@ test("kills on bots are their own number, in reports new and old", async () => {
     host_index: 0,
     players: [
       { index: 0, name: "Hunter", score: 7, kills: 7, deaths: 1 },
-      { index: 1, name: "Rival", score: 1, kills: 1, deaths: 2 },
+      { index: 1, name: "Rival", score: 3, kills: 1, deaths: 2 }, // Ahead, but for the bots.
     ],
     events: [
       { t_ms: 1000, type: "kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at },
@@ -189,6 +189,7 @@ test("kills on bots are their own number, in reports new and old", async () => {
       ...[4000, 5000, 6000, 7000, 8000].map((t_ms) => ({
         t_ms, type: "kill", cause: 0, effect: -1, weapon: "AssaultRifle", modifier: 1, ...at,
       })),
+      { t_ms: 5000, type: "multikill_x2", cause: 0, effect: -1 }, // A medal earned on bots.
       { t_ms: 9000, type: "kill", cause: -1, effect: -1 }, // One bot on another.
     ],
   };
@@ -196,21 +197,22 @@ test("kills on bots are their own number, in reports new and old", async () => {
   assert.equal(sent.status, 201);
 
   const detail = (await h.call("GET", `/matches/${sent.body.id}`, null)).body as MatchDetail;
-  assert.deepEqual(detail.players.map((p) => [p.name, p.score, p.kills, p.bot_kills]), [["Hunter", 7, 2, 5], ["Rival", 1, 1, 0]]);
+  assert.deepEqual(detail.players.map((p) => [p.name, p.score, p.kills, p.bot_kills]), [["Hunter", 7, 2, 5], ["Rival", 3, 1, 0]]);
   assert.equal(detail.winner, "0"); // Who won stays as the game had it.
   const [game] = (await h.call("GET", "/matches?user=hunter", null)).body.matches as MatchSummary[];
   assert.deepEqual([game.player?.kills, game.player?.bot_kills], [2, 5]);
   assert.deepEqual(game.podium.map((p) => [p.kills, p.bot_kills]), [[2, 5], [1, 0]]);
   for (const path of ["/players/Hunter/stats", "/users/hunter/match-stats"]) {
     const totals = (await h.call("GET", path, null)).body;
-    assert.deepEqual([totals.kills, totals.bot_kills, totals.deaths], [2, 5, 1]);
+    assert.deepEqual([totals.kills, totals.bot_kills, totals.deaths, totals.wins], [2, 5, 1, 1]);
     assert.deepEqual(totals.weapons, [{ weapon: "SniperRifle", kills: 2 }]);
   }
   const hdb = h.env.DB as never;
   const record = await playerRecord(hdb, { user: "hunter" });
   assert.deepEqual(record.matches.map((m) => [m.kills, m.deaths]), [[2, 1]]);
   assert.deepEqual(record.weapons, [{ weapon: "SniperRifle", kills: 2, headshots: 0 }]);
-  assert.deepEqual(record.maps.map((m) => m.kills), [2]);
+  assert.deepEqual(record.maps.map((m) => [m.kills, m.wins]), [[2, 1]]);
+  assert.equal(record.medals.multikill_x2, 1);
   const marks = await playerMapMarks(hdb, { user: "hunter" }, "BGL");
   assert.equal(marks.filter((m) => m.kind === "kill").length, 2);
 
@@ -271,7 +273,7 @@ test("a rival is one row however many names they used", async () => {
 
 test("a record reads the same by account", async () => {
   const r = await playerRecord(db, { user: "rival" });
-  assert.deepEqual(r.matches.map((m) => m.id), ["m1"]);
+  assert.deepEqual(r.matches.map((m) => m.id), ["m1", "m2"]);
   assert.equal(r.rivals[0].name, "Chief");
   assert.equal(r.rivals[0].user, null);
   assert.equal(r.rivals[0].kills, 1);

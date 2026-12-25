@@ -1,7 +1,7 @@
 /**
  * The leaderboards: hub accounts ranked over public matches.
  *
- * Three rules decide what counts, all about trust (docs/match_stats.md):
+ * Four rules decide what counts, all about trust (docs/match_stats.md):
  *
  * - Only a linked seat ranks. Anyone can play under any name, so a name on a
  *   board would be a way to wear someone else's record. A seat is linked by
@@ -9,6 +9,7 @@
  * - Only a match three linked seats took part in counts, and only for the
  *   seats that did. A report is its host's word, and one or two accounts
  *   could otherwise fill the board between them.
+ * - Only a match with something in it to rank counts (`counted`, below).
  * - A kill on a bot counts for nothing. Anyone can fill a lobby with them.
  *
  * So a board reads lower than a career total on a profile, on purpose.
@@ -82,27 +83,31 @@ export interface Leaderboard {
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
 /**
- * The matches a board counts, as a CTE. Somebody must have scored or killed:
- * three friends who only died to Pelican Warfare's AI beat nobody.
+ * The matches a board counts, as a CTE: there must be something in one to rank.
  *
- * Kills on bots come off a kill count one by one, but not off a result: a
- * match with any, whoever made them, is no win and no loss. A report does not
- * say how much the bots in it helped, and three friends who beat a team of
- * them should not climb for it.
+ * For the boards about kills that is a kill on a player, or a match of nothing
+ * but bot kills would be one of the three K/D needs.
+ *
+ * For who won it is a score or a kill: three friends who only died to Pelican
+ * Warfare's AI beat nobody. (A suicide can take a score below zero, which is
+ * nobody scoring.) Kills on bots come off a kill count one by one, but not off
+ * a result, so a match with any, whoever made them, is no win and no loss. A
+ * report does not say how much the bots in it helped, and three friends who
+ * beat a team of them should not climb for it.
  */
 function counted(board: Board, period: Period) {
-  const noBots =
+  const seat = (what: string) => `EXISTS (SELECT 1 FROM match_players q WHERE q.match_id = m.id AND ${what})`;
+  const worthRanking =
     board === "wins" || board === "win_rate"
-      ? `AND NOT EXISTS (SELECT 1 FROM match_players q WHERE q.match_id = m.id AND q.bot_kills > 0)`
-      : "";
+      ? `${seat("(q.score > 0 OR q.kills > 0)")} AND NOT ${seat("q.bot_kills > 0")}`
+      : seat(`${playerKills("q")} > 0`);
   return `WITH counted AS (
     SELECT m.id, m.map_code
     FROM matches m
     WHERE (SELECT COUNT(*) FROM match_players q
            WHERE q.match_id = m.id AND q.user_id IS NOT NULL
              AND ${tookPart("q")}) >= ${MIN_LINKED_SEATS}
-      AND EXISTS (SELECT 1 FROM match_players q WHERE q.match_id = m.id AND (q.score <> 0 OR q.kills > 0))
-      ${noBots}
+      AND ${worthRanking}
       ${SINCE[period]}
   )`;
 }

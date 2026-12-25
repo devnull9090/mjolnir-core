@@ -193,16 +193,19 @@ the same account.
 ### Leaderboards
 
 `/leaderboards` ranks hub accounts by kills, K/D, wins, win rate, headshots and
-best match, all time or over 30 or 7 days (`lib/api/leaderboards.ts`). Three
+best match, all time or over 30 or 7 days (`lib/api/leaderboards.ts`). Four
 rules decide what counts, all about trust:
 
 - Only a linked seat places. Anyone can play under any name, so a name on a
   board would be a way to wear someone else's record.
 - Only a match three linked accounts took part in counts, and only for the
   accounts that did (each has a score, a kill or a death: holding a seat is not
-  enough). Somebody in it must have scored or killed, so three friends who only
-  died to Pelican Warfare's AI beat nobody. A report is its host's word, and a
-  host alone, or with one friend, could otherwise fill a board.
+  enough). A report is its host's word, and a host alone, or with one friend,
+  could otherwise fill a board.
+- There must be something in the match to rank. For wins and win rate somebody
+  scored or killed, so three friends who only died to Pelican Warfare's AI beat
+  nobody. For the other boards somebody killed a player, so a match of nothing
+  but bot kills is not one of the three that K/D needs.
 - A kill on a bot counts for nothing, and a match with one in it, whoever made
   it, is left out of wins and win rate, because bots can decide who won. Three
   linked accounts took part in 12 finished Slayer and Team Slayer matches with

@@ -39,7 +39,7 @@ const NO_BOT_WINS = "Matches with bot kills in them don't count.";
 
 const BOARD_INFO: Record<Board, { label: string; unit: string; rule: string }> = {
   kills: { label: "Kills", unit: "kills", rule: NO_BOT_KILLS },
-  kd: { label: "K/D", unit: "kills per death", rule: `At least ${MIN_KD_KILLS} kills over ${MIN_KD_MATCHES} matches to place. ${NO_BOT_KILLS}` },
+  kd: { label: "K/D", unit: "kills per death", rule: `At least ${MIN_KD_KILLS} kills over ${MIN_KD_MATCHES} matches to place. Kills on bots don't count, nor do matches with no other kills.` },
   wins: { label: "Wins", unit: "wins", rule: NO_BOT_WINS },
   win_rate: { label: "Win rate", unit: "of finished matches won", rule: `At least ${MIN_RATE_FINISHED} finished matches to place. ${NO_BOT_WINS}` },
   headshots: { label: "Headshots", unit: "headshot kills", rule: NO_BOT_KILLS },

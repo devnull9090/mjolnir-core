@@ -48,12 +48,12 @@ function seat(
 }
 
 let seq = 0;
-function kill(matchId: string, cause: number, effect: number, modifier: number | null) {
+function kill(matchId: string, cause: number, effect: number, modifier: number | null, type = "kill") {
   sqlite
     .prepare(
-      `INSERT INTO match_events (match_id, seq, t_ms, type, cause, effect, modifier) VALUES (?1, ?2, 0, 'kill', ?3, ?4, ?5)`,
+      `INSERT INTO match_events (match_id, seq, t_ms, type, cause, effect, modifier) VALUES (?1, ?2, 0, ?6, ?3, ?4, ?5)`,
     )
-    .run(matchId, seq++, cause, effect, modifier);
+    .run(matchId, seq++, cause, effect, modifier, type);
 }
 
 // Counts: three linked seats took part. A guest's seat is in it but cannot place.
@@ -65,6 +65,8 @@ seat("three-linked", 3, null, 99, 0, "loss");
 seat("three-linked", 4, "dee", 0, 0, "win"); // On ace's side, and never moved.
 kill("three-linked", 0, 1, 1);
 kill("three-linked", 0, 1, 1);
+kill("three-linked", 0, 1, 1, "headshot_kill"); // The medal for the same kill.
+kill("three-linked", 0, 1, null); // A kill, but no headshot.
 kill("three-linked", 0, 0, 1); // A suicide is no headshot.
 kill("three-linked", 1, 0, 1);
 
@@ -80,11 +82,13 @@ seat("idle-third", 0, "solo", 400, 0, "win");
 seat("idle-third", 1, "bee", 0, 400, "loss");
 seat("idle-third", 2, "cee", 0, 0, "loss");
 
-// Does not count: they only died, as three friends against Pelican Warfare's AI do.
+// Does not count: they only died, as three friends against Pelican Warfare's AI
+// do. A suicide took bee below zero, which is not somebody scoring.
 match("only-died");
 seat("only-died", 0, "ace", 0, 4, "win");
 seat("only-died", 1, "bee", 0, 3, "win");
 seat("only-died", 2, "cee", 0, 2, "win");
+sqlite.exec("UPDATE match_players SET score = -1 WHERE match_id = 'only-died' AND player_index = 1");
 
 // Counts, but a banned account never shows.
 match("with-banned");
@@ -126,6 +130,12 @@ test("K/D needs enough kills and matches to place", async () => {
   // ace has the kills but only two matches; bee has the matches but only 15 kills.
   assert.ok(15 < MIN_KD_KILLS);
   assert.deepEqual(ids(await leaderboard(db, "kd", "all")), ["cee"]);
+  // Nor is a match of nothing but bot kills ace's third.
+  match("kd-bots");
+  seat("kd-bots", 0, "ace", 9, 0, null, 9);
+  seat("kd-bots", 1, "bee", 1, 0, null, 1);
+  seat("kd-bots", 2, "cee", 1, 0, null, 1);
+  assert.deepEqual(ids(await leaderboard(db, "kd", "all")), ["cee"]);
   match("third-kd");
   seat("third-kd", 0, "ace", 0, 1, null);
   seat("third-kd", 1, "cee", 0, 1, null);
@@ -150,7 +160,7 @@ test("win rate needs enough finished matches to place", async () => {
   assert.equal(after.standings[1].finished, 4);
 });
 
-test("headshots are kills by modifier, not suicides", async () => {
+test("headshots are kills by modifier, not suicides, medals or body shots", async () => {
   const b = await leaderboard(db, "headshots", "all");
   assert.deepEqual(b.standings.map((s) => [s.user.id, s.value]), [["ace", 2], ["cee", 1], ["bee", 1]]);
 });
@@ -182,13 +192,18 @@ test("a kill on a bot moves nobody up any board", async () => {
   seat("bots", 3, "dee", 9, 0, "loss", 9);
   kill("bots", 0, -1, 1);
   kill("bots", 0, 1, 1); // On a player, so this headshot counts.
-  // Only the guest killed a bot here, and all cee did was score.
+  // One bot kill is enough, here a guest's among 19 on players. All cee did was score.
   match("guest-bots");
   seat("guest-bots", 0, "ace", 0, 1, "win");
   seat("guest-bots", 1, "bee", 0, 1, "loss");
   seat("guest-bots", 2, "cee", 0, 0, "loss");
-  seat("guest-bots", 3, null, 9, 0, "loss", 9);
+  seat("guest-bots", 3, null, 20, 0, "loss", 1);
   sqlite.exec("UPDATE match_players SET score = 3 WHERE match_id = 'guest-bots' AND player_index = 2");
+  // Only the winner's kill, on a bot: no win, and nothing for the other boards.
+  match("winner-bots");
+  seat("winner-bots", 0, "ace", 1, 0, "win", 1);
+  seat("winner-bots", 1, "bee", 0, 7, "loss");
+  seat("winner-bots", 2, "cee", 0, 7, "loss");
   const after = await boards();
 
   const was = values(before.kills);
@@ -208,6 +223,7 @@ test("a kill on a bot moves nobody up any board", async () => {
   // The bots may have decided who won, so it is nobody's win or loss.
   assert.deepEqual(after.wins, before.wins);
   assert.deepEqual(after.win_rate, before.win_rate);
+  assert.equal(after.wins.matches, 5); // Nor is an abandoned one with bots, kd-bots, among them.
 });
 
 test("a tie shares its place", async () => {
@@ -219,6 +235,17 @@ test("a tie shares its place", async () => {
   won("fourth", "bee");
   // Two share first, so whoever comes next is third.
   assert.deepEqual(await wins(), [["ace", 2, 1], ["bee", 2, 1], ["cee", 1, 3]]);
+});
+
+test("a hill held without a kill is a win, and nothing on the boards about kills", async () => {
+  const before = await leaderboard(db, "kills", "all");
+  match("hill");
+  seat("hill", 0, "dee", 0, 0, "win");
+  seat("hill", 1, "bee", 0, 1, "loss");
+  seat("hill", 2, "cee", 0, 1, "loss");
+  sqlite.exec("UPDATE match_players SET score = 60 WHERE match_id = 'hill' AND player_index = 0");
+  assert.equal(values(await leaderboard(db, "wins", "all")).dee, 1);
+  assert.deepEqual(await leaderboard(db, "kills", "all"), before);
 });
 
 test("podium rings run oldest first, and only matches fought in with players", async () => {
