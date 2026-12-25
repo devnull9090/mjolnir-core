@@ -102,6 +102,18 @@ fn build_from_containers(containers: Vec<Container>) -> Index {
     Index { containers, tags }
 }
 
+/// The first tag whose path holds `want`: as it is written, else in any case.
+/// Game updates rename folders (CU5's `Props/covenant` became
+/// `Props/Covenant`), and the package names the game asks for ignore case.
+pub fn find_path<'a>(entries: &[&'a TagEntry], want: &str) -> Option<&'a TagEntry> {
+    let lower = want.to_ascii_lowercase();
+    entries
+        .iter()
+        .find(|e| e.path.contains(want))
+        .or_else(|| entries.iter().find(|e| e.path.to_ascii_lowercase().contains(&lower)))
+        .copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +134,16 @@ mod tests {
     fn ignores_non_tag_paths() {
         assert_eq!(group_from_path("/Game/Blueprints/BP_Foo.uasset"), None);
         assert_eq!(group_from_path("no-slash-at-all"), None);
+    }
+
+    #[test]
+    fn a_path_is_found_in_any_case_but_its_own_first() {
+        let chunk = ChunkEntry { index: 0, chunk_id: 0, chunk_index: 0, chunk_type: 0, offset: 0, length: 0 };
+        let entry = |path: &str| TagEntry { container: 0, chunk, path: path.into(), group: "crate".into() };
+        let (new, old) = (entry("/Game/Tags/Props/Covenant/a-crate.ubulk"), entry("/Game/Tags/props/covenant/a-crate.ubulk"));
+        let found = |entries: &[&TagEntry], want| find_path(entries, want).map(|e| e.path.clone());
+        assert_eq!(found(&[&new], "covenant/a"), Some(new.path.clone()));
+        assert_eq!(found(&[&new, &old], "covenant/a"), Some(old.path.clone()));
+        assert_eq!(found(&[&new, &old], "human/a"), None);
     }
 }

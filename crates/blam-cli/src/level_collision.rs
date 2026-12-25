@@ -271,8 +271,7 @@ pub fn run_machine(a: MachineCollisionArgs) -> Result<()> {
     let by_group = idx.by_group();
     let entry = by_group
         .get("collision_model")
-        .and_then(|es| es.iter().find(|e| e.path.contains(&a.donor)))
-        .copied()
+        .and_then(|es| index::find_path(es, &a.donor))
         .with_context(|| format!("no collision model matching {:?}", a.donor))?;
     let donor = idx.read(entry, None, &a.src.oodle_roots())?;
     let surfaces: usize = parts.iter().map(|p| p.collision.surfaces.len()).sum();
