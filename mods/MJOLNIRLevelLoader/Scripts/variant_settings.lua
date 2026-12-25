@@ -14,8 +14,8 @@
 local VariantSettings = {}
 
 -- Reach's player traits in stream order: name, width
--- (blam_megalo::variant::TRAITS). The movement group's optional jump height
--- sits before "camo".
+-- (blam_megalo::variant::TRAITS). The movement group's optional jump height,
+-- a whole percent of the jump's speed, sits before "camo".
 local TRAITS = {
     { "damage_resistance", 4 }, { "health", 3 }, { "health_regen", 4 }, { "shields", 3 },
     { "shield_regen", 4 }, { "overshield_regen", 4 }, { "headshot_immunity", 2 }, { "vampirism", 3 },
@@ -27,7 +27,8 @@ local TRAITS = {
     { "camo", 3 }, { "waypoint", 2 }, { "name_visible", 2 }, { "aura", 3 }, { "forced_color", 4 },
     { "radar", 3 }, { "radar_range", 3 }, { "directional_damage", 2 },
 }
-local JUMP_HEIGHT_BEFORE = "camo"
+local JUMP_HEIGHT_BEFORE, JUMP_HEIGHT_BITS = "camo", 9
+local JUMP_HEIGHT = "trait.jump_height"
 
 local function reader(bytes)
     local r = { at = 0, bits = #bytes * 8 }
@@ -57,7 +58,10 @@ end
 --- Where each field sits: name -> { at = bit offset, bits = width }.
 local function traits(r, fields, prefix)
     for _, t in ipairs(TRAITS) do
-        if t[1] == JUMP_HEIGHT_BEFORE and r.bool() then r.skip(9) end
+        if t[1] == JUMP_HEIGHT_BEFORE and r.bool() then
+            if fields then fields[prefix .. "jump_height"] = { at = r.at, bits = JUMP_HEIGHT_BITS } end
+            r.skip(JUMP_HEIGHT_BITS)
+        end
         if fields then fields[prefix .. t[1]] = { at = r.at, bits = t[2] } end
         r.skip(t[2])
     end
@@ -314,10 +318,20 @@ end
 
 --- The variant with every setting written in, or nil and why. A setting
 --- that is not a field, or too wide for it, is refused: the variant is
---- either patched as asked or left alone.
+--- either patched as asked or left alone. The jump height is the one field a
+--- variant may lack (one written before the setting, or by hand): that one is
+--- left out, and the second result says so.
 function VariantSettings.apply(bytes, settings)
     local fields, err = VariantSettings.layout(bytes)
     if not fields then return nil, err end
+    local note
+    if settings and settings[JUMP_HEIGHT] and not fields[JUMP_HEIGHT] then
+        local rest = {}
+        for key, value in pairs(settings) do
+            if key ~= JUMP_HEIGHT then rest[key] = value end
+        end
+        settings, note = rest, "this variant has no jump height field, so players jump as the game ships"
+    end
     for key, value in pairs(settings or {}) do
         local f = fields[key]
         if not f then return nil, "no setting " .. tostring(key) end
@@ -329,7 +343,7 @@ function VariantSettings.apply(bytes, settings)
         local f = fields[key]
         bytes = putBits(bytes, f.at, f.bits, value)
     end
-    return bytes
+    return bytes, note
 end
 
 --- One field's value, or nil (for the HUD and tests).

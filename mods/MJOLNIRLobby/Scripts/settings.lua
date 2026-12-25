@@ -78,6 +78,9 @@ local function weaponChoices()
     return out
 end
 
+-- JUMP HEIGHT, as the variant's jump trait: percent of the shipped speed.
+local JUMP_HALO_3, JUMP_ORIGINAL = 134, 100
+
 Settings.OPTIONS = {
     {
         id = "score", page = 1,
@@ -113,6 +116,15 @@ Settings.OPTIONS = {
         id = "sprint", page = 2, label = "SPRINT",
         choices = choices({ 1, 0 }, onOff), default = 1,
         help = "With sprint off, nobody can sprint: every player has Halo 1's one running speed.",
+    },
+    {
+        -- The engine's jump trait, a percent of the jump's speed (2.3 world
+        -- units a second here). 134 gives Halo 2's and Halo 3's 3.08.
+        id = "jump_height", page = 2, label = "JUMP HEIGHT",
+        choices = choices({ JUMP_HALO_3, JUMP_ORIGINAL }, function(v)
+            return v == JUMP_ORIGINAL and "ORIGINAL" or "HALO 3"
+        end), default = JUMP_HALO_3,
+        help = "HALO 3: jump as high as in Halo 2 and Halo 3. ORIGINAL: this game's own lower jump.",
     },
     {
         id = "invisible", page = 2, label = "INVISIBLE PLAYERS",
@@ -322,6 +334,9 @@ function Settings.variantLine()
     -- Written only when off, as `kit` is: a loader from before the key
     -- refuses a line that carries it, and no key means sprint as shipped.
     if Settings.value(Settings.option("sprint")) == 0 then f.sprint = 0 end
+    -- Always written: a line without it, such as an older film's or an older
+    -- host's, means the original jump.
+    f["trait.jump_height"] = Settings.value(Settings.option("jump_height"))
     -- Reach's active camo: 4 kept a player camouflaged in testing.
     f["trait.camo"] = Settings.value(Settings.option("invisible")) == 1 and 4 or 0
     local map = MAP_DEFAULT
@@ -398,6 +413,7 @@ function Settings.describe(line, mode)
     values.secondary_weapon = f["trait.secondary_weapon"]
     if f["trait.shields"] then values.shields = f["trait.shields"] == 1 and 0 or 1 end
     values.sprint = f.sprint == 0 and 0 or 1
+    if next(f) then values.jump_height = f["trait.jump_height"] or JUMP_ORIGINAL end
     if f["trait.camo"] then values.invisible = f["trait.camo"] ~= 0 and 1 or 0 end
     if f.map_flags then
         values.grenades = math.floor(f.map_flags / MAP_GRENADES) % 2

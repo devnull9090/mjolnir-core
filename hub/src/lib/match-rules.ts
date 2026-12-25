@@ -93,6 +93,9 @@ export function matchRules(settings: string | null, gameType: string): Rule[] {
   // The variant's shield multiplier: 1 is no shields, 0 leaves them alone.
   if (f.get("trait.shields") === 1) add("Shields", "Off");
   if (f.get("sprint") === 0) add("Sprint", "Off");
+  // The jump trait: Halo 3's 134% is the default, and a host from before the
+  // setting sends no key.
+  if (f.get("trait.jump_height") === 100) add("Jump height", "Original");
   if ((f.get("trait.camo") ?? 0) !== 0) add("Invisible players", "Yes");
 
   const bots = f.get("bots") ?? 0;

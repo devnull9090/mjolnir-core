@@ -157,6 +157,7 @@ Megalo script or user options; **data** = new tag data in the runtime pack;
 | Starting equipment | data + patch: the map's kit is baked into the scenario's starting profile and the loader sets the weapon and grenade traits at match start (ce_map_conversion.md, "Starting equipment") | built and verified 2026-11-28: STARTING EQUIPMENT, CUSTOM (the map's, the default) or GENERIC (CE's assault rifle, pistol and grenades on a CE map) |
 | Starting weapons | patch: `trait.primary_weapon` and `trait.secondary_weapon` on the settings line, written only for a named weapon or NONE; the loader writes them after the map's kit | built and verified 2026-11-28 (MJOLNIRLobby 0.36.0): PRIMARY WEAPON and SECONDARY WEAPON, MAP DEFAULT (the default), NONE or one of 16 weapons |
 | FF shields-only / explosives-only, Race | none without major work | |
+| Jump height (not a CE setting) | patch: `trait.jump_height`, a percent of the jump's speed ("Jump height", below) | built and measured 2026-12-25 on Blood Gulch, host and one client: HALO 3 (134, the default) or ORIGINAL (100) |
 | Sprint (not a CE setting: CE has none) | tag: the globals tag's intrinsic equipment, taken out for the match by MJOLNIRLobby's DLL ("Sprint", below) | built and verified 2026-12-19 on Blood Gulch, host only: SPRINT, ON (the default) or OFF |
 
 ## Design
@@ -217,6 +218,29 @@ rules.
 
 A changed variant applies at the next match: test C0 ran straight after C1
 from the post-game vote with the new file.
+
+### Jump height
+
+A Spartan here leaves the ground at 2.3 world units a second, as in Reach;
+Halo 2's and Halo 3's leaves at 3.08 under the same gravity. JUMP HEIGHT
+(PLAYERS page) writes the engine's own jump trait, a percent of that speed:
+134 for HALO 3, the default, or 100 for ORIGINAL. Campaign is untouched.
+
+| Setting | Height | Time in the air |
+|---|---|---|
+| ORIGINAL | 2.05 m | 1.1 s |
+| HALO 3 | 3.63 m | 1.5 s |
+
+Measured from the biped's position, three jumps each by the host and by a
+client. The client's jump is the same read on either machine.
+
+The trait is an optional field of the variant, so `blam-megalo` writes it at
+100 in every variant for the loader to patch. A variant without the field
+keeps the original jump, and the loader's log says so. A settings line without
+the key means the original jump too, which keeps older films right.
+
+A higher jump can reach ledges and roofs a map's author never closed off. ORIGINAL
+is there for those maps.
 
 ### Sprint
 
