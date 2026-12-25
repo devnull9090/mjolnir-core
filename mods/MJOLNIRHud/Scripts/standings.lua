@@ -231,6 +231,8 @@ function Standings.apply(match, snap, stats, t)
         local p = stats(index)
         for _, name in ipairs(TALLIES) do p[name] = from[name] end
         p.objectiveScore, p.medals, p.left, p.dead = from.objectiveScore, from.medals, from.left, from.dead
+        -- Dead since before this machine came in: it has not seen their armor.
+        p.unseen = from.dead or nil
     end
     if not (match.mode and match.mode.authoritativeTeams) then
         match.teams = { [0] = snap.red, [1] = snap.blue }

@@ -5602,6 +5602,8 @@ openHostMenu = function()
         { label = "END GAME", description = "End the match now. Everyone sees the results and votes on the next game.",
             onClick = function()
                 closeHostMenu()
+                -- The podium (MJOLNIRHud) would be behind the pause menu.
+                if UI.pauseTools then UI.pauseTools.resume("END GAME") end
                 native_("mjolnir_sim_end_game")
             end },
         { label = "RETURN TO LOBBY", description = "Take everyone back to the lobby to change the map or game type.",

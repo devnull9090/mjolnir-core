@@ -92,9 +92,10 @@ function container:ReplaceButtonContainerChildAt(i, w) self[i + 1] = w end
 menu.PauseButtonContainer, menu.RestartMissionButton = container, restart
 local logs = {}
 local ui = {
-    valid = function(w) return w ~= nil end, addressOf = function(w) return w end,
+    valid = function(w) return w ~= nil and not w.gone end, addressOf = function(w) return w end,
     log = function(line) logs[#logs + 1] = line end,
     label = function(button, text) button.widget.text = text end,
+    forgetButton = function() end,
     playerController = function() return pc end,
     split = { active = function() return paired end },
     button = function(_, _, fn)
@@ -103,8 +104,9 @@ local ui = {
     push = function(spec) pushed = spec; menu.active = false; return spec end,
     pop = function(rec) eq(rec, pushed); menu.active = true end,
 }
+local playing = true
 local tools = Tools.new(ui, C, {
-    match = function() return true end, privateSolo = function() return private end,
+    match = function() return playing end, privateSolo = function() return private end,
     armory = function() return armory end,
     run = function(controller, cmd)
         if cmd ~= "mjolnir_armory open" then eq(menu.active, false) end
@@ -238,4 +240,47 @@ eq(resumes, before)
 eq(#ran, 6)
 eq(logs[2], "pause tools: gave up on mjolnir_sounds, the pause menu did not come back")
 ui.pop = popNow
+-- END GAME has closed the host menu's screen. The pause menu goes too, once it
+-- is back on top, whichever player's it is, and nothing is started.
+local theirs = setmetatable({ owner = {} }, { __index = menu })
+for _, m in ipairs({ menu, theirs }) do
+    m.active, paired = true, m == theirs
+    pause(true)
+    tools.adopt(m)
+    m.active = false
+    before = resumes
+    tools.resume("END GAME")
+    table.remove(queued, 1)()
+    eq(resumes, before)
+    m.active = true
+    finish()
+    eq(resumes, before + 1)
+    eq(m.active, false)
+end
+paired = false
+-- Not in a world that is being left, nor for ever.
+playing, menu.active, before = false, true, resumes
+tools.adopt(menu)
+tools.resume("END GAME")
+finish()
+playing, menu.active = true, false
+tools.resume("END GAME")
+finish()
+menu.active, menu.gone = true, true
+tools.resume("END GAME")
+finish()
+menu.gone = nil
+eq(resumes, before)
+-- A tool does not start from a pause menu that another one has replaced.
+open()
+pushed.buttons[2].onClick()
+tools.adopt(setmetatable({ active = false }, { __index = menu }))
+finish()
+eq(resumes, before)
+eq(#ran, 6)
+eq(#logs, 3)
+eq(logs[3], "pause tools: gave up on END GAME, the pause menu did not come back")
+-- The host menu can also be opened at the console, with no pause menu yet.
+Tools.new(ui, C, {}).resume("END GAME")
+eq(#queued, 0)
 print("Pause tools: " .. checks .. " checks passed")

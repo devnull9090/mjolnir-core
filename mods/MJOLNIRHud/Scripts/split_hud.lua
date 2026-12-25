@@ -3,11 +3,31 @@
 -- server travel, and in CU5 the guest can have a new LocalPlayer as well.
 local Split = {}
 local nativeHud = {}
+local unhushed = {} -- those of them that hush() has yet to see to
 
 -- Reuse the flag marker's HUD creation notification. No object-array
 -- searches in a match. The newest two may arrive before the first tick.
 function Split.remember(widget)
     nativeHud[2], nativeHud[1] = nativeHud[1], widget
+    unhushed[2], unhushed[1] = unhushed[1], widget
+end
+
+-- When the game itself ends a match, its HUD writes VICTORY or DEFEAT over
+-- the picture. It has no word for a draw and its own idea of the score, so
+-- the podium could say another thing a second later. The game shows and hides
+-- that widget by its visibility; nothing of the game's sets its opacity. Every
+-- poll of a match calls this: a respawn can bring a new HUD.
+function Split.hush()
+    for i = 1, 2 do
+        local hud = unhushed[i]
+        if hud then
+            local there = hud:IsValid()
+            -- On the screen it has its parts.
+            local ready = there and hud:IsInViewport()
+            if ready or not there then unhushed[i] = nil end
+            if ready then hud.WBP_MatchOutro:SetRenderOpacity(0) end
+        end
+    end
 end
 
 -- CU5 scales each player's native HUD to half size. In a side-by-side
