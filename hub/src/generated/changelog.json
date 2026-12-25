@@ -39,6 +39,35 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.32.0",
+      "tag": "launcher-v0.32.0",
+      "title": "A bio and social links on your profile",
+      "date": "2026-12-25",
+      "summary": "Add a short bio and your social links to your profile from the launcher, and films you play or share from the launcher now keep their match's settings.",
+      "body": "### Added\n\n- **Edit your profile in the launcher.** Open your account menu, choose **Your profile**, then **Edit profile**. You can write a bio of up to 300 characters and link YouTube, Twitch, X, TikTok, Instagram, Bluesky and GitHub. The same form is on your profile at mjolnircore.com.\n- Type an account name or paste the profile's address. Links open in your browser.\n- **Report profile** on another player's profile, if a bio or link breaks the rules.\n\n### Fixed\n\n- **Films in the game's current format keep their match's settings.** Playing or sharing one from the launcher now carries the game type and host settings saved with it. Playing them back needs MJOLNIRTheater 0.5.0 or later. Films recorded before that version have no saved settings and play as before.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Edit your profile in the launcher. Open your account menu, choose Your profile, then Edit profile. You can write a bio of up to 300 characters and link YouTube, Twitch, X, TikTok, Instagram, Bluesky and GitHub. The same form is on your profile at mjolnircore.com.",
+            "Type an account name or paste the profile's address. Links open in your browser.",
+            "Report profile on another player's profile, if a bio or link breaks the rules."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Films in the game's current format keep their match's settings. Playing or sharing one from the launcher now carries the game type and host settings saved with it. Playing them back needs MJOLNIRTheater 0.5.0 or later. Films recorded before that version have no saved settings and play as before."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.32.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.32.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.32.0"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.84.0",
