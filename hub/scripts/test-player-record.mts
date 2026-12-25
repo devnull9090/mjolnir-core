@@ -182,13 +182,13 @@ test("kills on bots are their own number, in reports new and old", async () => {
     ],
     events: [
       { t_ms: 1000, type: "kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at },
+      { t_ms: 1000, type: "sniper_kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at }, // The same kill again.
+      { t_ms: 1500, type: "kill", cause: 0, effect: 0 }, // A suicide.
       { t_ms: 2000, type: "kill", cause: 0, effect: 1, weapon: "SniperRifle", ...at },
       { t_ms: 3000, type: "kill", cause: 1, effect: 0, weapon: "Shotgun", ...at },
-      ...[4000, 5000, 6000, 7000].map((t_ms) => ({
+      ...[4000, 5000, 6000, 7000, 8000].map((t_ms) => ({
         t_ms, type: "kill", cause: 0, effect: -1, weapon: "AssaultRifle", modifier: 1, ...at,
       })),
-      // The fifth bot was a teammate: the scoreboard counts it, with no kill to show for it.
-      { t_ms: 8000, type: "kill_betrayal", cause: 0, effect: -1 },
       { t_ms: 9000, type: "kill", cause: -1, effect: -1 }, // One bot on another.
     ],
   };
@@ -223,11 +223,28 @@ test("kills on bots are their own number, in reports new and old", async () => {
   assert.equal((await h.call("POST", "/matches", host, warfare)).status, 201);
   assert.equal((await h.call("GET", "/players/Hunter/stats", null)).body.bot_kills, 5);
 
+  // Hunter took over a seat mid-match: the log has two kills on players, his scoreboard one.
+  const tookOver = { ...warfare, host_match_id: "0123456789abcdeb", players: [{ index: 0, name: "Hunter", kills: 1 }, { index: 1, name: "Rival", kills: 1 }] };
+  assert.equal((await h.call("POST", "/matches", host, tookOver)).status, 201);
+  const totals = (await h.call("GET", "/players/Hunter/stats", null)).body;
+  assert.deepEqual([totals.kills, totals.bot_kills], [5, 5]);
+
+  // A win over nothing but bots, without dying, is a match on the record and in
+  // the run of wins, with no kill in it and no mark on its map.
+  const onlyBots = { ...report, host_match_id: "0123456789abcdec", map_code: "PRS", players: [{ index: 0, name: "Hunter", score: 2, kills: 2 }], events: [] };
+  assert.equal((await h.call("POST", "/matches", host, onlyBots)).status, 201);
+  const manyBots = { ...onlyBots, host_match_id: "0123456789abcded", map_code: "COA", players: [{ index: 0, name: "Hunter", kills: 30, deaths: 1 }] };
+  assert.equal((await h.call("POST", "/matches", host, manyBots)).status, 201);
+  const career = await playerRecord(hdb, { user: "hunter" });
+  assert.deepEqual(career.matches.filter((m) => m.map_code === "PRS").map((m) => [m.kills, m.deaths, m.outcome]), [[0, 0, "win"]]);
+  assert.equal(career.fought, career.matches.length);
+  assert.deepEqual(career.maps.map((m) => m.code), ["BGL", "COA"]); // The busiest first, bots aside.
+
   // Migration 0036 fills in the matches stored before it the same way, however
   // many times it runs.
   const stored = () => h.sqlite.prepare("SELECT * FROM match_players ORDER BY match_id, player_index").all();
   const reported = stored();
-  assert.deepEqual(reported.map((p) => p.kills).sort(), [1, 1, 2, 7]); // The column keeps the scoreboard's count.
+  assert.deepEqual(reported.map((p) => p.kills as number).sort((a, b) => a - b), [1, 1, 1, 1, 2, 2, 7, 30]); // The column keeps the scoreboard's count.
   const fill = readFileSync(new URL("../migrations/0036_bot_kills.sql", import.meta.url), "utf8").replace(/^ALTER TABLE.*$/m, "");
   h.sqlite.exec("UPDATE match_players SET bot_kills = 0");
   for (let run = 0; run < 2; run++) {

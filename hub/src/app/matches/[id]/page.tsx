@@ -255,7 +255,7 @@ function Scoreboard({
                 <td className="px-4 py-3 text-right tabular-nums text-text-muted">
                   {p.kills}
                   {p.bot_kills > 0 && (
-                    <span className="block whitespace-nowrap text-[11px] text-text-dim">+{p.bot_kills} bots</span>
+                    <span className="block whitespace-nowrap text-[11px] text-text-dim">+{p.bot_kills} on bots</span>
                   )}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums text-text-muted">{p.assists}</td>

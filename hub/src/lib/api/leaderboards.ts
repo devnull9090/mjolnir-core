@@ -6,9 +6,9 @@
  * - Only a linked seat ranks. Anyone can play under any name, so a name on a
  *   board would be a way to wear someone else's record. A seat is linked by
  *   the player's own game claiming it.
- * - Only a match three linked seats took part in counts. A report is its
- *   host's word, and one or two accounts could otherwise fill the board
- *   between them.
+ * - Only a match three linked seats took part in counts, and only for the
+ *   seats that did. A report is its host's word, and one or two accounts
+ *   could otherwise fill the board between them.
  * - A kill on a bot counts for nothing. Anyone can fill a lobby with them.
  *
  * So a board reads lower than a career total on a profile, on purpose.
@@ -40,6 +40,9 @@ const SINCE: Record<Period, string> = {
   "30d": `AND m.ended_at >= datetime('now', '-30 days')`,
   "7d": `AND m.ended_at >= datetime('now', '-7 days')`,
 };
+
+/** A seat that took part. Holding one is not enough to count for anything. */
+const tookPart = (alias: string) => `(${alias}.score <> 0 OR ${alias}.kills > 0 OR ${alias}.deaths > 0)`;
 
 const KILLS = playerKills("p");
 const KD = `CAST(SUM(${KILLS}) AS REAL) / MAX(SUM(p.deaths), 1)`;
@@ -79,10 +82,10 @@ export interface Leaderboard {
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
 /**
- * The matches a board counts, as a CTE. An account that sat a match out makes
- * up no numbers. Kills on bots come off a kill count one by one, but not off a
- * result: they decide who wins a Slayer game, so a match with any counts for
- * no win and no loss.
+ * The matches a board counts, as a CTE. Kills on bots come off a kill count
+ * one by one, but not off a result: a match with any, whoever made them, is
+ * no win and no loss. A report does not say how much the bots in it helped,
+ * and three friends who beat a team of them should not climb for it.
  */
 function counted(board: Board, period: Period) {
   const noBots =
@@ -94,7 +97,7 @@ function counted(board: Board, period: Period) {
     FROM matches m
     WHERE (SELECT COUNT(*) FROM match_players q
            WHERE q.match_id = m.id AND q.user_id IS NOT NULL
-             AND (q.score <> 0 OR q.kills > 0 OR q.deaths > 0)) >= ${MIN_LINKED_SEATS}
+             AND ${tookPart("q")}) >= ${MIN_LINKED_SEATS}
       ${noBots}
       ${SINCE[period]}
   )`;
@@ -127,7 +130,7 @@ export async function leaderboard(db: Db, board: Board, period: Period): Promise
               u.id AS u_id, u.display_name AS u_display_name, u.discord_username AS u_username,
               u.discord_avatar AS u_avatar${bestColumns}
        FROM counted c
-       JOIN match_players p ON p.match_id = c.id
+       JOIN match_players p ON p.match_id = c.id AND ${tookPart("p")}
        JOIN users u ON u.id = p.user_id AND u.banned_at IS NULL
        ${headshots}
        ${bestJoin}

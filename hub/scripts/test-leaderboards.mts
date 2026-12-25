@@ -13,7 +13,7 @@ import { hub } from "./hub-harness.mjs";
 const { sqlite, env, account } = hub();
 const db = env.DB as never;
 
-for (const id of ["ace", "bee", "cee", "solo", "banned"]) await account(id);
+for (const id of ["ace", "bee", "cee", "dee", "solo", "banned"]) await account(id);
 sqlite.prepare(`UPDATE users SET banned_at = datetime('now') WHERE id = 'banned'`).run();
 
 const daysAgo = (n: number) =>
@@ -62,6 +62,7 @@ seat("three-linked", 0, "ace", 30, 10, "win");
 seat("three-linked", 1, "bee", 10, 30, "loss");
 seat("three-linked", 2, "cee", 0, 1, "loss");
 seat("three-linked", 3, null, 99, 0, "loss");
+seat("three-linked", 4, "dee", 0, 0, "win"); // On ace's side, and never moved.
 kill("three-linked", 0, 1, 1);
 kill("three-linked", 0, 1, 1);
 kill("three-linked", 0, 0, 1); // A suicide is no headshot.
@@ -84,6 +85,7 @@ match("with-banned");
 seat("with-banned", 0, "banned", 900, 0, "win");
 seat("with-banned", 1, "bee", 5, 5, "loss");
 seat("with-banned", 2, "cee", 5, 5, "loss");
+kill("with-banned", 2, 1, 1);
 
 // Counts all time, and not this week.
 match("old", daysAgo(20), "PRS");
@@ -101,6 +103,10 @@ test("a match needs three accounts that took part, and a guest never places", as
   assert.deepEqual(ids(b), ["cee", "ace", "bee"]);
   assert.deepEqual(values(b), { cee: 45, ace: 32, bee: 15 });
   assert.equal(b.matches, 3);
+});
+
+test("an account that sat a match out gets nothing from it", async () => {
+  assert.deepEqual(values(await leaderboard(db, "wins", "all")), { ace: 1, cee: 1 });
 });
 
 test("a period keeps only its matches", async () => {
@@ -139,7 +145,7 @@ test("win rate needs enough finished matches to place", async () => {
 
 test("headshots are kills by modifier, not suicides", async () => {
   const b = await leaderboard(db, "headshots", "all");
-  assert.deepEqual(b.standings.map((s) => [s.user.id, s.value]), [["ace", 2], ["bee", 1]]);
+  assert.deepEqual(b.standings.map((s) => [s.user.id, s.value]), [["ace", 2], ["cee", 1], ["bee", 1]]);
 });
 
 test("best match names the match it was", async () => {
@@ -161,19 +167,35 @@ test("a kill on a bot moves nobody up any board", async () => {
     best_match: await leaderboard(db, "best_match", "all"),
   });
   const before = await boards();
-  // 70 on the scoreboard for ace, 60 of them bots; cee's only kill was one.
+  // 70 on the scoreboard for ace, 60 of them bots; cee and dee killed nothing else.
   match("bots");
   seat("bots", 0, "ace", 70, 2, "win", 60);
-  seat("bots", 1, "bee", 3, 1, "loss");
+  seat("bots", 1, "bee", 43, 1, "loss", 40);
   seat("bots", 2, "cee", 1, 1, "loss", 1);
+  seat("bots", 3, "dee", 9, 0, "loss", 9);
   kill("bots", 0, -1, 1);
+  kill("bots", 0, 1, 1); // On a player, so this headshot counts.
+  // Only the guest killed a bot here, and all cee did was score.
+  match("guest-bots");
+  seat("guest-bots", 0, "ace", 0, 1, "win");
+  seat("guest-bots", 1, "bee", 0, 1, "loss");
+  seat("guest-bots", 2, "cee", 0, 0, "loss");
+  seat("guest-bots", 3, null, 9, 0, "loss", 9);
+  sqlite.exec("UPDATE match_players SET score = 3 WHERE match_id = 'guest-bots' AND player_index = 2");
   const after = await boards();
 
   const was = values(before.kills);
   assert.deepEqual(values(after.kills), { ace: was.ace + 10, bee: was.bee + 3, cee: was.cee });
-  assert.equal(after.kills.matches, before.kills.matches + 1);
-  assert.equal(values(after.kd).ace, (32 + 1 + 10) / (51 + 2));
-  assert.deepEqual(values(after.headshots), values(before.headshots));
+  assert.equal(values(after.kd).ace, (32 + 1 + 10) / (51 + 2 + 1));
+  assert.equal(values(after.kd).bee, undefined); // 58 on the scoreboard, 18 on players.
+  const shots = values(before.headshots);
+  assert.deepEqual(values(after.headshots), { ...shots, ace: shots.ace + 1 });
+  assert.deepEqual(ids(after.headshots), ids(before.headshots)); // Nor do they settle a tie.
+  for (const b of ["kills", "kd", "headshots", "best_match"] as const) {
+    assert.equal(after[b].matches, before[b].matches + 2);
+    // The kills beside a row's headline leave them out as well.
+    assert.equal(after[b].standings.find((s) => s.user.id === "ace")?.kills, was.ace + 10);
+  }
   // The kills left in it make no best match, so ace's stays the one it was.
   assert.deepEqual(values(after.best_match), values(before.best_match));
   // The bots may have decided who won, so it is nobody's win or loss.

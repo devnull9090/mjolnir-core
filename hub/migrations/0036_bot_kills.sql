@@ -7,9 +7,8 @@
 -- A bot sits past the sixteen player seats, and the host's log writes any
 -- such victim as -1. So the kills on players are the logged ones that name a
 -- seat, and the rest of the scoreboard's count is bots. Counting the -1
--- victims instead would take in Pelican Warfare's AI, which the scoreboard
--- never counted, and miss a betrayed bot, which it counted with no kill
--- event to show for it.
+-- victims instead would come out too high: the log also has AI that never had
+-- a seat, Pelican Warfare's among them, and the scoreboard counted none.
 --
 -- Additive: the hub deployed before this keeps working on the migrated table,
 -- so apply it ahead of the deploy, whose reports write this column. The

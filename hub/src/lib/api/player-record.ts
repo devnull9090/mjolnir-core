@@ -123,8 +123,8 @@ export interface PlayerRecord {
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
 const KILLS = playerKills("p");
-/** A match the player killed someone or died in. */
-const FOUGHT = `(${KILLS} > 0 OR p.deaths > 0)`;
+/** A match the player died in or killed in, bots included: a win over them is still in the run of wins. */
+const FOUGHT = `(p.kills > 0 OR p.deaths > 0)`;
 
 /** The seats a record covers, as a CTE and as a bare condition on match_players. */
 function seats(who: PlayerSeatKey) {
@@ -224,6 +224,7 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
        GROUP BY COALESCE(u.id, r.name COLLATE NOCASE)
        ORDER BY SUM(t.mine) + SUM(t.theirs) DESC LIMIT 6`,
     ).bind(key),
+    // A map with nothing but bot kills has no mark to show, so it is no row.
     db.prepare(
       `SELECT m.map_code AS code, ml.title, COUNT(*) AS matches,
               SUM(${KILLS}) AS kills, SUM(p.deaths) AS deaths, SUM(p.outcome = 'win') AS wins
@@ -232,6 +233,7 @@ export async function playerRecord(db: Db, who: PlayerSeatKey): Promise<PlayerRe
        LEFT JOIN map_listings ml ON ml.code = m.map_code
        WHERE p.${where} AND ${FOUGHT}
        GROUP BY m.map_code
+       HAVING SUM(${KILLS}) + SUM(p.deaths) > 0
        ORDER BY SUM(${KILLS}) + SUM(p.deaths) DESC, matches DESC`,
     ).bind(key),
   ]);

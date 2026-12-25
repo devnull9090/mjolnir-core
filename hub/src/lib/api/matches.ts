@@ -167,11 +167,11 @@ const LinkedUserSchema = z.object({
   avatar_url: z.string().nullable(),
 });
 
-/** A seat's kills, as every read gives them: on players, with the ones on bots apart. */
+/** A seat's kills, as every read of a reported match gives them: on players, with the ones on bots apart. */
 const KILLS = {
   kills: z.number().openapi({ description: "Kills on players." }),
   bot_kills: z.number().openapi({
-    description: "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the scoreboard shows the two together.",
+    description: "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together.",
   }),
 };
 

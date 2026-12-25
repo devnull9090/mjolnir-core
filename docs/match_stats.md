@@ -138,21 +138,24 @@ Anyone can fill a lobby with bots, so a kill on one is counted apart from a
 kill on a player. A report gives the kills the game's scoreboard had for a
 seat, bots included. The hub stores that in `match_players.kills`, and next to
 it `bot_kills`: that count, less the seat's `kill` events on another seated
-player. Counting the `-1` victims instead would be wrong both ways. A teammate
-bot raises `kill_betrayal` and no `kill`, and Pelican Warfare's AI are in the
-log but were never on the scoreboard.
+player. Counting the `-1` victims instead would come out too high: the log also
+has AI that never had a seat, Pelican Warfare's among them, and the scoreboard
+counted none of those.
 
-Everything the API and the pages show has the two apart. `kills` is on players:
-it is what K/D, the weapons, the career map and the leaderboards use.
-`bot_kills` is a number of its own on a profile, a match history and a
-scoreboard. A match's score, places and winner stay as the game had them, a
+The API and the pages give a reported match's kills as two numbers. `kills` is
+on players: it is what K/D, the weapons, the career map and the leaderboards
+use. `bot_kills` is a number of its own on a profile, a match history and a
+match's page. A match's score, places and winner stay as the game had them, a
 death to a bot is still a death, and a medal earned on a bot is still a medal.
+Two numbers still have bots in them: the kills of a match under way, which are
+the game's own scoreboard, and the home page's total of kills recorded.
 
 Checked on the 323 public matches up to 2026-12-25: every kill on the
 scoreboard is in the log as one on a player or one on a bot. A seat that passes
 to another player starts from nothing on the scoreboard while the log keeps the
-first one's kills, so `bot_kills` can come out low there; none of the 37 seats
-that emptied and filled again in those matches did.
+first one's kills, so `bot_kills` can come out low there; none of the 38 seats
+that emptied and filled again in those matches did. A kill past the log's
+20,000 events counts as one on a bot; the longest of those logs has 3,434.
 
 ### The combat record
 
@@ -163,8 +166,8 @@ figure and nothing else.
 
 - The **career signature** (`CareerRing.tsx`): every match the player fought
   in as a spoke around a ring, oldest at the top and clockwise, kills reaching
-  out and deaths reaching in, wins gold. Matches with no kill or death are left
-  off it, and it keeps the newest 200.
+  out and deaths reaching in, wins gold. A match with no death and no kill, not
+  even on a bot, is left off it, and it keeps the newest 200.
 - **Form**: career K/D match by match, and personal bests.
 - **Battlegrounds**: where the player stood for each kill and died, over the
   map (`?map=<CODE>`, the newest 600 marks). It defaults to their busiest map.
@@ -195,13 +198,18 @@ rules decide what counts, all about trust:
 
 - Only a linked seat places. Anyone can play under any name, so a name on a
   board would be a way to wear someone else's record.
-- Only a match three linked accounts took part in counts (each has a score, a
-  kill or a death: holding a seat is not enough). A report is its host's word,
-  and a host alone, or with one friend, could otherwise fill a board.
-- A kill on a bot counts for nothing, and a match with one in it is left out of
-  wins and win rate, because bots can decide who won: of 12 finished Slayer and
-  Team Slayer matches with bot kills, 4 would have gone another way without
-  them (2026-12-25).
+- Only a match three linked accounts took part in counts, and only for the
+  accounts that did (each has a score, a kill or a death: holding a seat is not
+  enough). A report is its host's word, and a host alone, or with one friend,
+  could otherwise fill a board.
+- A kill on a bot counts for nothing, and a match with one in it, whoever made
+  it, is left out of wins and win rate, because bots can decide who won. Three
+  linked accounts took part in 12 finished Slayer and Team Slayer matches with
+  bot kills, and 4 of those would have gone another way without them
+  (2026-12-25). Taking bot kills off the winner's score is not enough: outside
+  Slayer they are no points, and three friends could beat a team of bots to a
+  hill. So a loser can void a result by killing a bot, but only where the host
+  added bots, and a host can void one anyway by going back to the lobby.
 
 So a board can read lower than the career total on a profile, and the page says
 so. K/D needs 20 kills over 3 matches, and win rate 3 finished matches, to place. Banned
