@@ -326,6 +326,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-levitate.ps1
 
+      - name: Test multiplayer weapon tuning (written only over shipped values, put back, #647)
+        shell: pwsh
+        run: .\native\lobby\test-tuning.ps1
+
       - name: Test look pictures (made from an export, sent to a hub of our own)
         shell: pwsh
         run: .\native\lobby\test-looks.ps1
