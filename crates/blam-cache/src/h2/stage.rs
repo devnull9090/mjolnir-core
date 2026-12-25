@@ -358,6 +358,24 @@ fn machine_bsp(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: 
     Ok(Some(format!("{stem}.json")))
 }
 
+/// A placed machine's or control's device groups, by its power and position
+/// indices (-1: none), each with the value it starts the match at and its
+/// flags: bit 0, it may change only once (halo2.dll 0x921120 refuses the
+/// second change). Zanzibar's `gate` has it, so its keypad opens the gate for
+/// good, and Relic's `shrouds`; Gemini's `lift_power` starts at 1.
+/// h2_door_machines.py gives them to the simulation's group.
+fn placed_device_groups(groups: &[Value], power: i16, position: i16) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    for (key, index) in [("power", power), ("position", position)] {
+        if let Some(g) = usize::try_from(index).ok().and_then(|i| groups.get(i)) {
+            let mut g = g.clone();
+            g["initial"] = g["initial_value"].clone();
+            out.insert(key.to_string(), g);
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
 /// Every collision BSP of a door's collision model, each written as
 /// `collision/<object>.node<n>_<k>.bsp.json` (node-local, as `machine_bsp`
 /// writes a gear's), with the node it hangs on: the parts that move become
@@ -735,6 +753,9 @@ fn placements<'c>(
                     dev["position_group_name"] = json!(s);
                 }
                 entry["h2_device"] = dev;
+                if let Some(g) = placed_device_groups(&device_groups, pg, posg) {
+                    entry["device_groups"] = g;
+                }
             }
             // A machine placement's own flags (device 0x38: initially open,
             // initially off, position reversed...; machine 0x3C: bit 0 does
@@ -744,6 +765,17 @@ fn placements<'c>(
             if group == "mach" {
                 entry["h2_device"]["device_flags"] = json!(e.u32(0x38));
                 entry["h2_device"]["machine_flags"] = json!(e.u32(0x3C));
+            }
+            // What a press does (ctrl: type 0x11C, 0 toggles the group, 1
+            // only turns it on, 2 only off, 3 sets it to the call value
+            // 0x120; halo2.dll 0x949ea0), and what counts as one (0x11E, 0 a
+            // player's touch: every control placed in MCC). Zanzibar's
+            // keypad is a toggle; Containment's two gate switches and
+            // Relic's one only turn on.
+            if group == "ctrl" {
+                let r = object.root;
+                entry["h2_device"]["control"] =
+                    json!({"type": r.u16(0x11C), "trigger": r.u16(0x11E), "call_value": r.f32(0x120)});
             }
             // A control's press sound (its device "open" sound, 0xDC: the
             // keypad's button_push).
@@ -768,9 +800,13 @@ fn placements<'c>(
                         // The machine's own behaviour (mach: type 0x11C,
                         // flags 0x11E, door open time 0x120; device:
                         // automatic activation radius 0x118), for its
-                        // machines' tags.
+                        // machines' tags. Each part moves from the rest
+                        // pose its mesh is drawn in (`anchor`), not from
+                        // frame 0: Gemini's gravity column starts its turn
+                        // a quarter away from it.
                         let r = object.root;
                         entry["h2_door"] = json!({
+                            "anchor": "rest",
                             "frames": o.frames, "seconds": o.seconds, "nodes": nodes, "poses": poses,
                             "machine": {
                                 "type": r.u16(0x11C), "flags": r.u16(0x11E), "door_open_time": r.f32(0x120),
@@ -2386,6 +2422,22 @@ mod tests {
         assert_eq!(norm_dir([0.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
     }
 
+    /// Zanzibar's one group and Gemini's, as their scenarios have them.
+    #[test]
+    fn placed_devices_carry_their_groups_start_and_flags() {
+        let zanzibar = [json!({"name": "gate", "initial_value": 0.0, "flags": 1})];
+        assert_eq!(
+            placed_device_groups(&zanzibar, -1, 0),
+            Some(json!({"position": {"name": "gate", "initial": 0.0, "initial_value": 0.0, "flags": 1}}))
+        );
+        // Gemini's high lift takes its power and its position from one group.
+        let gemini = [json!({"name": "lift_power", "initial_value": 1.0, "flags": 0})];
+        let g = placed_device_groups(&gemini, 0, 0).unwrap();
+        assert_eq!((&g["power"]["initial"], &g["position"]["initial"]), (&json!(1.0), &json!(1.0)));
+        // A machine of no group (Zanzibar's wheel) gets none.
+        assert_eq!(placed_device_groups(&zanzibar, -1, -1), None);
+    }
+
     #[test]
     fn optional_live_h2_zanzibar_lockout_containment_headlong_parity() {
         let dir = Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo2\h2_maps_win64_dx11");
@@ -2410,6 +2462,18 @@ mod tests {
         assert!(zan_p["trigger_volumes"].as_array().unwrap().iter().any(|v| v["name"].as_str() == Some("kill_sharks")));
         let bipeds = zan_p["entries"].as_array().unwrap().iter().filter(|e| e["kind"].as_str() == Some("biped")).count();
         assert_eq!(bipeds, 0);
+        // The house gate and its keypad share a group that changes only once.
+        for class in ["mach", "ctrl"] {
+            let e = zan_p["entries"].as_array().unwrap().iter().find(|e| e["tag_class"] == class && e["h2_device"]["position_group"] == 0);
+            assert_eq!(e.unwrap()["device_groups"]["position"]["flags"], 1, "{class}");
+        }
+        // Each of the gate's parts moves from the rest pose its mesh is drawn in.
+        assert!(zan_p["entries"].as_array().unwrap().iter().filter_map(|e| e.get("h2_door")).all(|d| d["anchor"] == "rest"));
+        // The keypad is a toggle; Containment's two switches (below) only turn on.
+        let presses = |p: &Value| -> Vec<u64> {
+            p["entries"].as_array().unwrap().iter().filter_map(|e| e["h2_device"]["control"]["type"].as_u64()).collect()
+        };
+        assert_eq!(presses(&zan_p), [0]);
         let _ = std::fs::remove_dir_all(&t1);
 
         // 2. Containment: starting_profiles with primary/secondary weapon + object_name/device_group links.
@@ -2420,6 +2484,7 @@ mod tests {
             assert!(profs[0]["primary_weapon"].as_str().is_some());
             assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["object_name"].as_str().is_some()));
             assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["h2_device"]["position_group_name"].as_str().is_some()));
+            assert_eq!(presses(&cnt_p), [1, 1]);
             let _ = std::fs::remove_dir_all(&t2);
         }
 

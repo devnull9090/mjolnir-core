@@ -635,7 +635,15 @@ units and axes, so every later step reads them unchanged:
   node: keyframe codec 6, four turning and ten sliding nodes named by the
   three node bit fields that end the frame data, their frame info in node
   order (read last node first the gate's doors stayed shut while its bars
-  slid across), sliding keys offsets added to the default translation.
+  slid across), sliding keys offsets added to the default translation and
+  rotation keys turns added to the default rotation (default * key; every
+  machine animation in MCC is an overlay, type 1 at +0x10). A node with no
+  rotation key keeps its default. The key was read as the whole rotation
+  until 2026-12: right for Zanzibar's gate, whose turning nodes rest
+  unturned, but Gemini's door leaves came out 120 degrees off, Triplicate's
+  eastbound train 180, Backwash's monitor 99 and Dune's collapsing
+  teleporters 60 to 180. Each part moves from its rest pose (`anchor`), the
+  pose its mesh and its collision are modelled in.
   A vertex's node is its rigid-boned vertex's index byte through the
   section's node map (resource locator 0x68), staged as `_NODE`.
   h2_physics_props.py splits the door into a mesh a node (doors.json). The
@@ -747,11 +755,26 @@ units and axes, so every later step reads them unchanged:
   parts kept from the first came back as bare grid (fixed 2026-11-15).
 
   The keypad gets B40's switch panel; machines and switch share one device
-  group (`zan_group0`, Halo 2's position group 0, baked into the
-  scenario), so a player pressing the keypad opens the gate, collision and
-  all, for everyone in the match. The install stage installs every
+  group (`gate`, Halo 2's position group 0 under its own name, baked into
+  the scenario), so a player pressing the keypad opens the gate, collision
+  and all, for everyone in the match. The install stage installs every
   machine's containers (machine_containers.py).
-  `device_group_set none zan_group0 1` opens it from the console.
+  `device_group_set none gate 1` opens it from the console. The group
+  starts at Halo 2's value and keeps its flags, staged on each machine and
+  control as `device_groups`: Zanzibar's `gate` and Relic's `shrouds` may
+  change only once (bit 0), so the gate, once open, stays open and the
+  keypad takes no second press; Gemini's `lift_power` starts at 1. A level
+  built before this named the group `zan_group0`, with neither, beside an
+  unused `gate` that had both.
+
+  What a press does is the Halo 2 control tag's own (type 0x11C, trigger
+  0x11E, call value 0x120, staged as `h2_device.control`): Zanzibar's
+  keypad is a toggle, Containment's two gate switches and Relic's one only
+  turn on. A press with Containment's gate open does nothing, and the gate
+  shuts by itself after its 75 s. A map has one switch tag for each kind it
+  places (`control`, then `control1`); no Halo 2 map places two kinds.
+  Every control was built as a toggle before this, and Containment's
+  published pack still has that tag.
 
   **Every machine that moves in parts is staged the same way**, whatever
   its type. Staging tries a one-node gear first (`gear_turn`); any other
@@ -782,9 +805,12 @@ units and axes, so every later step reads them unchanged:
     once, nearest first;
   - a machine tag is built once and placed per placement (Triplicate's
     three garage gates);
-  - Halo 2's position group number is the device group
-    (`<code>_group<n>`), shared by every machine and control of that number
-    (Containment's gate and its switch), each control placed once.
+  - Halo 2's position group is the device group, under Halo 2's name for
+    it (`<code>_group<n>` for a group with none), shared by every machine
+    and control of that number (Containment's gate and its switch), each
+    control placed once. A power group (device +0x34) goes along the same
+    way: only Gemini's high lift has one, `lift_power`, which is its
+    position group too.
 
   A fresh conversion (`convert_ce_map.sh`) does the same as the upgrade
   pipeline: after `level collision`, `h2_door_machines.py <staging> <CODE>

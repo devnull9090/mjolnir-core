@@ -536,13 +536,14 @@ runs both for `halo3_mcc`. The tag layouts are in
   mesh's own), so `merge_ce_scene.py --doors` cuts it into parts.
 - **Overlays.** Device animations are overlays (animation type 1): the key's
   translation is added to the node's default, its rotation turns the default
-  (default * key). They are staged as Halo 2's keys are read: rotations
+  (default * key). They are staged as Halo 2's are: rotations
   whole, translations as offsets. An overlay's frame 0 need not be the rest
   pose (bunkerworld's tunnel doors are modelled open and close at position
   0), so `h2_door` says `"anchor": "rest"`, and `h2_door_machines.py` moves
-  each part from the rest pose its mesh is drawn in. Halo 2's doors keep
-  moving from frame 0 (Triplicate's train cars rest turned half round from
-  their first frame).
+  each part from the rest pose its mesh is drawn in. Halo 2's doors are
+  overlays too and are staged the same way (the half turn once seen between
+  Triplicate's train cars at rest and at their first frame was their
+  rotation key read without the rest pose it turns).
 - **Sounds.** A door's device sounds (open, close, opened, closed) are
   staged as one-shots into `h2_door.sounds`, and a control's press sound
   (its device open sound, or failing that its on sound) into
