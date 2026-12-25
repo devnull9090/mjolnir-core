@@ -36,7 +36,7 @@
 #      map variant palette, the zone set trimmed to the map's own BSP, the
 #      terrain decor, and "multiplayer": true.
 #   5. mjolnir level bake --standalone CODE --bsp 8=... bakes the scenario and
-#      its registration.
+#      its registration record (with --install, the registration container too).
 #   6. tools/level/build_spawn_point.sh builds the spawn-point and
 #      teleporter scenery the level places (shared by every converted map).
 #
@@ -736,7 +736,11 @@ echo "== 5/6 bake"
 bake=("$mjolnir" level bake "$out/$name.level.json" --standalone "$code" --bsp "8=$out/$name.sbsp" --out-dir "$out")
 world="${WORLD:-$repo/defs/level/empty_world.umap}"
 [ "$world" != "none" ] && bake+=(--world "$world")
-[ "$stage1_install" = "--install" ] && bake+=(--install-test)
+# Without an install the output is for a map pack, whose map the launcher
+# registers itself, so the registration container is left out. It also cannot
+# be built from a CU5 game: CU5 changed the scenario table, and our class
+# layouts are older (the bake stops at "ScenarioList is None").
+if [ "$stage1_install" = "--install" ]; then bake+=(--install-test); else bake+=(--pack-only); fi
 "${bake[@]}"
 
 echo "== 6/6 spawn points and teleporters"
