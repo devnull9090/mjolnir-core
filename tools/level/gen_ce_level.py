@@ -160,6 +160,20 @@ def pickup_flags(levitate):
     return {} if levitate else dict(NOT_AT_REST)
 
 
+def tilt(rot):
+    """The override that gives a placement its whole staged rotation (yaw,
+    pitch and roll, the radians and order the scenario's own field takes); {}
+    when it has no pitch or roll. `yaw` alone stands every object upright.
+    Halo 2 tilts all 65 of its floating pickups (Containment's battle rifles
+    float muzzle up, pitch -42 and roll -86 degrees) and some vehicles
+    (Containment's Banshees 32 degrees from upright, Relic's Warthog 28 on
+    its dune). The bake writes `set` after the rotation it makes from `yaw`,
+    and the match builds the object's forward and up from this field."""
+    if not any(round(angle, 6) for angle in rot[1:]):
+        return {}
+    return {"object data.rotation": "({:.6f}, {:.6f}, {:.6f})".format(*rot)}
+
+
 def _norm_key(path):
     return str(path or "").replace("\\", "/").strip().lower()
 
@@ -5103,6 +5117,8 @@ def main():
                     v["tag"] = custom_tag
                 if lift:
                     v["set"].update(NOT_AT_REST)
+                if source == "halo2_mcc":
+                    v["set"].update(tilt(e["rot"]))
                 if asset in VEHICLE_VARIANTS:
                     v["set"]["permutation data.variant name"] = VEHICLE_VARIANTS[asset]
                 vehicles.append(v)
@@ -5200,6 +5216,11 @@ def main():
                 item["tag"] = custom_tag
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
             item["set"].update(pickup_flags(e.get("levitate")))
+            # A floating pickup stays the way it was put. One that falls
+            # turns as it lands, and its lift is worked out for an upright
+            # item, so it keeps the yaw alone.
+            if source == "halo2_mcc" and e.get("levitate"):
+                item["set"].update(tilt(e["rot"]))
             if families != all_families(halo2):
                 # Placed hidden under its set's label, as the spawn points
                 # only some game types use are: the loader adds the label's

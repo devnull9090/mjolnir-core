@@ -243,6 +243,8 @@ def moved_level(path, moves, extra=None, groups=None, bots=None, gone=None):
             v["pos"] = [float(c) for c in (move["pos"] if isinstance(move, dict) else move)]
             if isinstance(move, dict) and "yaw" in move:
                 v["yaw"] = float(move["yaw"])
+                # The staged tilt carries the old yaw, and would win over it.
+                v["set"].pop("object data.rotation", None)
             found.add(label)
     missing = set(moves) - found
     if missing:

@@ -283,6 +283,16 @@ units and axes, so every later step reads them unchanged:
   staged beside them (`starting_equipment`). What the level generator does
   with both is in [ce_map_conversion.md](ce_map_conversion.md), "Pickups by
   game type" and "Starting equipment".
+  Halo 2 tilts every pickup that floats (65 on 20 maps, most of them muzzle
+  up) and some vehicles (Containment's Banshees 32 degrees from upright,
+  Relic's Warthog 28, a Burial Mounds turret 10, District's Warthog 9), so
+  both carry the staged yaw, pitch and roll into the baked placement's own
+  rotation field (`tilt` in gen_ce_level.py), which the match builds the
+  object's forward and up from. A pickup that falls keeps its yaw alone: 206
+  of the 1,132 lean more than 5 degrees in Halo 2, but they turn as they
+  land, and the height they start at (`ITEM_LIFT`, `ground_rise`) is worked
+  out for an upright item. The other games' vehicles still keep their yaw
+  alone.
   Netgame flags take CE's names where CE has the thing (`CtfFlag`,
   `OddballSpawn`, `HillFlag` with its hill index, `TeleportFrom`/`TeleportTo`
   paired by identifier); assault, territories and headhunter keep names the

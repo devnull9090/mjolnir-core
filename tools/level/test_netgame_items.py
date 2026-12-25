@@ -441,5 +441,94 @@ class Gen4AndReachPlacements(unittest.TestCase):
                              ["frag_grenade"])
 
 
+class Tilt(unittest.TestCase):
+    """The whole staged rotation of Halo 2's floating pickups and vehicles:
+    `yaw` alone stands every one of them upright."""
+
+    BATTLE_RIFLE = [-2.070239782333374, -0.7393441796302795, -1.5029536485671997]
+    BANSHEE = [-2.5528297424316406, -0.4811234176158905, -0.28791406750679016]
+    ROTATION = "object data.rotation"
+
+    def level(self, source, weapon, banshee):
+        """Containment's floating battle rifle, its Banshee and its brute
+        shot (which falls), and a level pickup, from a staging of `source`."""
+        import contextlib
+        import io
+        import json
+        import sys
+
+        def pickup(pos, rot, levitate):
+            return {"kind": "netgame_equipment", "asset": weapon, "tag_class": "weap", "pos": pos, "rot": rot,
+                    "game_types": ["AllGames"], "spawn_time": 60, "levitate": levitate}
+
+        entries = [
+            pickup([-2.280519962310791, 53.62220001220703, 0.9308189749717712], self.BATTLE_RIFLE, True),
+            pickup([-76.6539535522461, -15.45378303527832, 1.2625036239624023],
+                   [-1.6130691766738892, -0.9770165681838989, -2.295806646347046], False),
+            pickup([0.0, 0.0, 1.0], [1.5707963705062866, 0.0, 0.0], True),
+            {"kind": "vehicle", "asset": banshee, "tag_class": "vehi", "spawn_flags": 3855, "team": 0,
+             "game_types": ["AllGames"], "spawn_time": 50, "respawn_on_empty_time": 75,
+             "pos": [2.775602340698242, 61.30679702758789, -0.4374980032444], "rot": self.BANSHEE},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            staging, transform, out = (os.path.join(d, n) for n in ("staging", "t.json", "test.level.json"))
+            os.makedirs(staging)
+            for path, data in (
+                    (os.path.join(staging, "manifest.json"), {"source": source}),
+                    (os.path.join(staging, "placement.json"),
+                     {"world_unit_meters": 3.048, "netgame_flags": [], "entries": entries,
+                      "player_starts": [{"pos": [0.0, 0.0, 1.0], "facing": 0.0, "team": 0,
+                                         "game_types": ["AllGames"]}]}),
+                    (transform, {"canvas": "B40", "delta": [0.0, 0.0, 0.0], "bsp_index": 8, "scenario_bsp_index": 0,
+                                 "own_bsp": True, "world_bounds": {"min": [-99.0] * 3, "max": [99.0] * 3}})):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+            old_argv = sys.argv
+            try:
+                sys.argv = ["gen_ce_level.py", staging, transform, out]
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    g.main()
+            finally:
+                sys.argv = old_argv
+            with open(out, encoding="utf-8") as f:
+                return json.load(f)["blam"]
+
+    def same_pose(self, placement, rot):
+        text = placement["set"][self.ROTATION]
+        got, want = g.ce_rotation(*(float(v) for v in text.strip("()").split(","))), g.ce_rotation(*rot)
+        for i in range(3):
+            for j in range(3):
+                self.assertAlmostEqual(got[i][j], want[i][j], places=5)
+
+    def test_halo_2s_floating_pickups_and_vehicles_keep_pitch_and_roll(self):
+        blam = self.level("halo2_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle",
+                          "objects\\vehicles\\banshee\\banshee")
+        rifle, falling, level = blam["weapons"]
+        banshee, = blam["vehicles"]
+        self.same_pose(rifle, self.BATTLE_RIFLE)
+        self.same_pose(banshee, self.BANSHEE)
+        # The rifle points up, 64 degrees from level; the Banshee stands 32
+        # degrees from upright.
+        self.assertAlmostEqual(g.ce_rotation(*self.BATTLE_RIFLE)[2][0], 0.898, places=3)
+        self.assertAlmostEqual(g.ce_rotation(*self.BANSHEE)[2][2], 0.850, places=3)
+        # What falls turns as it lands, and what is upright needs no override.
+        self.assertNotIn(self.ROTATION, falling["set"])
+        self.assertNotIn(self.ROTATION, level["set"])
+        self.assertEqual([p["yaw"] for p in (rifle, falling, level, banshee)], [118.6, 92.4, -90.0, 146.3])
+
+    def test_other_games_keep_the_yaw_alone(self):
+        for source, weapon, banshee in (
+                ("halo1_classic", "weapons\\sniper rifle\\sniper rifle", "vehicles\\banshee\\banshee_mp"),
+                ("halo_ce", "weapons\\sniper rifle\\sniper rifle", "vehicles\\banshee\\banshee_mp"),
+                ("halo3_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle", "objects\\vehicles\\banshee\\banshee"),
+                ("haloreach_mcc", "objects\\weapons\\rifle\\dmr\\dmr", "objects\\vehicles\\banshee\\banshee"),
+                ("halo4_mcc", "objects\\weapons\\rifle\\battle_rifle\\battle_rifle", "objects\\vehicles\\banshee\\banshee")):
+            with self.subTest(source):
+                blam = self.level(source, weapon, banshee)
+                placed = blam["weapons"] + blam["vehicles"]
+                self.assertEqual(len(placed), 4)
+                self.assertFalse([p for p in placed if self.ROTATION in p["set"]])
+
+
 if __name__ == "__main__":
     unittest.main()
