@@ -7,6 +7,7 @@
  */
 import { z } from "@hono/zod-openapi";
 
+import { PLATFORM_IDS } from "../../kit/profile";
 import { DeclaredChangesSchema } from "./changes";
 import { parseRequires } from "./clients";
 
@@ -104,8 +105,25 @@ export const UserStatsSchema = z
   })
   .openapi("UserStats");
 
+export const ProfileLinkSchema = z
+  .object({
+    platform: z.enum(PLATFORM_IDS),
+    handle: z.string().openapi({ example: "mjolnir", description: "Without the @." }),
+    url: z.string().openapi({ example: "https://www.youtube.com/@mjolnir" }),
+  })
+  .openapi("ProfileLink");
+
+/** What someone wrote on their own profile. */
+export const ProfileAboutSchema = z
+  .object({
+    bio: z.string().nullable().openapi({ description: "Plain text; may hold line breaks." }),
+    links: z.array(ProfileLinkSchema),
+  })
+  .openapi("ProfileAbout");
+
 export const ProfileUserSchema = UserSchema.extend({
   trust_level: z.number().int(),
+  ...ProfileAboutSchema.shape,
 }).openapi("ProfileUser");
 
 // ── Mods ──────────────────────────────────────────────────────────────

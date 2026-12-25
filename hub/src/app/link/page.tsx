@@ -38,6 +38,7 @@ const SCOPE_LABELS: Record<string, string> = {
   "comments:write": "Post comments as you",
   "lobbies:write": "List the games you host, and report your matches",
   "looks:write": "Save, share and like armor looks as you",
+  "profile:write": "Edit your profile's bio and links",
 };
 
 /** A scope with no reading is still shown — unnamed, but never hidden. */

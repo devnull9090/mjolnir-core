@@ -10,6 +10,7 @@
 export * from "./types";
 export * from "./client";
 export * from "./changelog";
+export * from "./profile";
 export * from "./ui/context";
 export * from "./ui/format";
 export * from "./ui/icons";
@@ -18,6 +19,8 @@ export * from "./ui/Select";
 export * from "./ui/Avatar";
 export * from "./ui/UserLink";
 export * from "./ui/ProfileSummary";
+export * from "./ui/ProfileEditor";
+export * from "./ui/EditableProfile";
 export * from "./ui/ModCard";
 export * from "./ui/RatingPanel";
 export * from "./ui/CommentThread";

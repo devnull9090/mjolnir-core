@@ -16,7 +16,7 @@ import DevLogsDialog from "./DevLogsDialog";
  * the sign-in.
  */
 export default function AccountChip() {
-  const { user, ready, signIn, signOut, openUrl, refreshUser } = useHub();
+  const { user, ready, signIn, signOut, openUrl, openProfile, refreshUser } = useHub();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [sendingLogs, setSendingLogs] = useState(false);
@@ -119,6 +119,17 @@ export default function AccountChip() {
             <p className="text-sm text-text-primary truncate">{name}</p>
             <p className="text-xs text-text-secondary truncate">Signed in to the Hub as @{user.username}</p>
           </div>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              openProfile?.(user.id);
+            }}
+            title="See your public profile, and edit your bio and links"
+            className="w-full text-left px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer"
+          >
+            Your profile
+          </button>
           <button
             role="menuitem"
             onClick={() => {

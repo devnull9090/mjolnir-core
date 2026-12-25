@@ -53,6 +53,8 @@ import type {
   QueuedMedia,
   QueuedRelease,
   RatingSummary,
+  ProfileAbout,
+  ProfileAboutPatch,
   Release,
   ReleaseChanges,
   ReleaseForgePack,
@@ -762,6 +764,16 @@ export class HubClient {
    */
   getUserProfile(id: string): Promise<UserProfile> {
     return this.call({ method: "GET", path: `/users/${encodeURIComponent(id)}` });
+  }
+
+  /** Edits the caller's own bio and links; answers with both as saved. */
+  updateMyProfile(patch: ProfileAboutPatch): Promise<ProfileAbout> {
+    return this.call({ method: "PATCH", path: "/account/profile", body: patch });
+  }
+
+  /** Empties someone's bio and links. Moderators only. */
+  clearProfile(userId: string): Promise<{ ok: boolean }> {
+    return this.call({ method: "DELETE", path: `/moderation/users/${encodeURIComponent(userId)}/profile` });
   }
 
   /** The signed-in user, or null when the caller is anonymous. */
