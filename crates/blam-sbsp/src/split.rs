@@ -804,12 +804,13 @@ fn pick_cut(c: &Collision) -> (usize, bool, Vec<usize>) {
 /// A piece's surfaces are two-sided: nothing behind them is solid any more,
 /// so a player meets them as a shell through the MOPP and a bullet through
 /// the tree. A surface another leaf still reaches stays in the BSP as well.
+/// Glass goes first, whole ([`crate::glass::take`]).
 pub fn shed(
     c: &mut Collision,
     max: usize,
     fits: impl Fn(&Collision) -> bool,
 ) -> Result<Vec<Collision>, Error> {
-    let mut pieces = Vec::new();
+    let mut pieces = if fits(c) { Vec::new() } else { crate::glass::take(c)? };
     while !fits(c) {
         if c.bsp3d_nodes.is_empty() {
             return Err(Error::Staging("cannot shed from an empty bsp3d tree".into()));
@@ -1013,6 +1014,22 @@ fn pieces_of(
 mod tests {
     use super::*;
     use crate::ce::Plane;
+
+    /// A BSP over the limit gives up its glass before anything is cut, both
+    /// faces of a pane in one piece; one that fits keeps it.
+    #[test]
+    fn glass_leaves_a_bsp_that_is_too_big_whole() {
+        use crate::glass::{breaks, tests::glazed};
+        let whole = glazed();
+        let mut c = whole.clone();
+        assert!(shed(&mut c, 8192, |c| c.surfaces.len() <= whole.surfaces.len()).unwrap().is_empty());
+        assert!(c.surfaces.iter().any(breaks));
+
+        let pieces = shed(&mut c, 8192, |c| c.surfaces.len() < whole.surfaces.len()).unwrap();
+        assert_eq!((pieces.len(), pieces[0].surfaces.len(), c.surfaces.len()), (1, 4, whole.surfaces.len() - 4));
+        assert!(!c.surfaces.iter().any(breaks));
+        assert_eq!(crate::pack16::pack_breakable(&pieces[0], &|m| m).unwrap().breakable_sets, 2);
+    }
 
     /// Five-cornered surfaces, which go into the packed tables as three
     /// triangles each.

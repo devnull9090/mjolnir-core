@@ -1194,7 +1194,8 @@ hard, then breaks and lets players through, as in Halo 2.
   instance in Halo 2 (Turf, Terminal) stays in its scenery piece, which is
   neither and is kept to 8,192 surfaces. Any other map with a breakable
   surface is laid out the same way (Halo 1's Prisoner, Coldsnap): those two
-  have not been rebuilt and tried in game yet.
+  have not been rebuilt and tried in game yet. A BSP too big for the 16-bit
+  tables gives up its glass whole before it is cut up (`split::shed`).
 - **Drawing.** The sheets go beside the BSP (`<map>.sbsp.breakables.json`,
   world units); `tools/level/split_breakable_glass.py` moves each sheet's
   transparent triangles into mesh slots of their own, and the level entry

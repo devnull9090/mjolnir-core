@@ -70,14 +70,33 @@ pub fn part(c: &Collision) -> Result<Option<Parted>, Error> {
     if !c.surfaces.iter().any(breaks) {
         return Ok(None);
     }
-    let mut cut = c.clone();
-    pack16::align_breakable(&mut cut);
-    split::fan_split_fit(&mut cut, 4);
+    let cut = cut(c);
     let glass = glass_of(&cut)?;
     let ground = without_glass(&cut);
     let mut shell = cut;
     list_only(&mut shell, |s| !breaks(s));
     Ok(Some(Parted { shell, ground, glass }))
+}
+
+/// Take the glass out of `c` for good, for a BSP that is about to be cut up
+/// ([`split::shed`]): a cut can part a pane's two faces, or leave one of them
+/// in a piece with nothing to close its edges. Returns the glass as [`part`]
+/// does.
+pub(crate) fn take(c: &mut Collision) -> Result<Vec<Collision>, Error> {
+    if !c.surfaces.iter().any(breaks) {
+        return Ok(Vec::new());
+    }
+    let glass = glass_of(&cut(c))?;
+    *c = without_glass(c);
+    Ok(glass)
+}
+
+/// `c` with its polygons cut as the transplant cuts them.
+fn cut(c: &Collision) -> Collision {
+    let mut cut = c.clone();
+    pack16::align_breakable(&mut cut);
+    split::fan_split_fit(&mut cut, 4);
+    cut
 }
 
 /// Cut every 2D reference and 2D node back to the surfaces `keep` wants, so a
