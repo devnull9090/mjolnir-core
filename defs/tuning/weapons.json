@@ -1,0 +1,26 @@
+{
+  "about": "Weapon tuning the CE runtime pack ships as overrides of the game's own tags (tools/level/build_weapon_tuning.py). `shipped` is what the game's tag must read, so a game update that changes it stops the build; `tuned` is what the override holds.",
+  "tags": [
+    {
+      "name": "needle-rifle",
+      "why": "Two needles killed a full-health Spartan through the head. Halo: Reach's numbers: 6 damage, and none of a needle that hits a shield passes on to the body, so six break the shield and the seventh kills (#649).",
+      "group": "damage_effect",
+      "tag": "objects/weapons/rifle/needle_rifle/projectiles/damage_effects/needle_rifle_shard_impact",
+      "fields": {
+        "flags": { "shipped": "0x2002", "tuned": "0x1002002" },
+        "damage lower bound": { "shipped": "18", "tuned": "6" },
+        "damage upper bound": { "shipped": "(18, 18)", "tuned": "(6, 6)" }
+      }
+    },
+    {
+      "name": "battle-rifle",
+      "why": "Three bursts killed a full-health Spartan. Halo 3's damage, 6 a bullet: with every bullet on the head, the fourth burst kills (#648). Shields and health already equal Halo 3's.",
+      "group": "damage_effect",
+      "tag": "objects/weapons/rifle/battle_rifle/projectiles/battle_rifle_bullet",
+      "fields": {
+        "damage lower bound": { "shipped": "11", "tuned": "6" },
+        "damage upper bound": { "shipped": "(11, 11)", "tuned": "(6, 6)" }
+      }
+    }
+  ]
+}
