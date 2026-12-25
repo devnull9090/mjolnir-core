@@ -417,6 +417,24 @@ mod tests {
         parse_effect(&cache, &tag).unwrap()
     }
 
+    /// The sizes at birth and at death. A plain line (type 0) runs between its
+    /// two numbers with the particle's age; driven by anything else than the
+    /// age, or held (type 1), a size stays as it is.
+    #[test]
+    fn a_particles_size_over_its_life() {
+        let size = |input, hex| {
+            let mut m = TestMap::new();
+            let (effe, root) = m.tag(b"effe", r"effects\generic\size", 0x60);
+            property(&mut m, root, (input, hex));
+            let cache = m.open();
+            size_over_life(cache.tag(&cache.map, effe).unwrap().root, 0)
+        };
+        let line = "000000000000003f000000400000000000000000";
+        assert_eq!(size(0, line), [0.5, 2.0]);
+        assert_eq!(size(2, line), [2.0; 2]);
+        assert_eq!(size(0, "010000000000803f0000803f00000000000000000000803f0000803f"), [1.0; 2]);
+    }
+
     /// Real emitters of the maps, by what they throw out. The first three are
     /// near one of our systems; the rest are not, whatever their paths say.
     #[test]
