@@ -40,6 +40,10 @@ local function fitNative(pc, vertical)
     return size.X / size.Y * (vertical and 0.5 or 2)
 end
 
+--- The height of our canvas in a view of this aspect ratio: 2560 x 1440, with
+--- the longer axis extended to fill the view.
+function Split.height(aspect) return math.max(1440, 2560 / aspect) end
+
 -- Called on the existing roster refresh, including when the window is
 -- resized or the engine replaces a HUD after respawning.
 function Split.fit(view, pc, first)
@@ -50,7 +54,7 @@ function Split.fit(view, pc, first)
     for _, widget in ipairs({ first, view.widget }) do
         if widget:IsValid() and widget.Design and widget.Design:IsValid() then
             widget.Design:SetWidthOverride(math.max(2560, 1440 * aspect))
-            widget.Design:SetHeightOverride(math.max(1440, 2560 / aspect))
+            widget.Design:SetHeightOverride(Split.height(aspect))
         end
     end
     if first and view.widget then view.aspect = aspect end

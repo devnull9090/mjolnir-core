@@ -2,13 +2,16 @@
 -- for Lua tests that run without the DLL. The catalogue is read from
 -- native/lobby/medals_core.h itself, so titles and glyphs are the real ones;
 -- the settling is the C core's in short (test_medals.c tests the real one):
--- hiding within one take for the same player, then best first.
+-- hiding within WINDOW for the same player, by what has settled too, then
+-- best first.
 --
 --   local Fake = dofile("tools/tests/fake_medals.lua")
 --   local exports = Fake.new()          -- exports[name] = function
 --   package.loadlib = function(_, name) return exports[name] end
 
 local Fake = {}
+
+local WINDOW, HISTORY = 0.5, 32 -- MEDALS_WINDOW, MEDALS_HISTORY
 
 local CLASSES = { MEDAL_MULTIKILL = 0, MEDAL_SPREE = 1, MEDAL_OBJECTIVE = 2, MEDAL_SPECIAL = 3,
     MEDAL_ROLE_SPREE = 4, MEDAL_FINESSE = 5, MEDAL_CIRCUMSTANCE = 6 }
@@ -40,20 +43,26 @@ end
 
 function Fake.new(path)
     local defs = Fake.catalogue(path)
-    local pending, seq = {}, 0
+    local pending, settled, seq = {}, {}, 0
     local exports = {}
+
+    local function hides(by, e)
+        if by == e or by.cause ~= e.cause or math.abs(by.at - e.at) > WINDOW then return false end
+        for _, h in ipairs(by.def.hides) do if h == e.def.name then return true end end
+        return false
+    end
 
     exports.mjolnir_medal_info = function(name)
         local d = defs[name]
         if not d then return nil end
-        return d.title, d.glyph, d.colour, d.show, d.class, d.rank
+        return d.title, d.glyph, d.colour, d.show, d.class, d.rank, d.noVictim == true
     end
 
     exports.mjolnir_medal_incident = function(name, cause, effect, at)
         if not defs[name] then return false end
         if (effect or -1) < 0 and not defs[name].noVictim then return false end
         seq = seq + 1
-        pending[#pending + 1] = { def = defs[name], cause = cause, effect = effect, at = at, seq = seq }
+        pending[#pending + 1] = { def = defs[name], cause = cause, effect = effect, at = at or 0, seq = seq }
         return true
     end
 
@@ -66,14 +75,16 @@ function Fake.new(path)
             end
             first[e.cause] = math.min(first[e.cause] or math.huge, e.seq)
             local hidden = false
-            for _, by in ipairs(pending) do
-                if by ~= e and by.cause == e.cause then
-                    for _, h in ipairs(by.def.hides) do hidden = hidden or h == e.def.name end
-                end
-            end
+            for _, by in ipairs(pending) do hidden = hidden or hides(by, e) end
+            for _, by in ipairs(settled) do hidden = hidden or hides(by, e) end
             if not hidden then ready[#ready + 1] = e end
             ::continue::
         end
+        -- What settled hides what comes later.
+        for _, e in ipairs(pending) do
+            if not (now and hold and now - e.at < hold) then settled[#settled + 1] = e end
+        end
+        while #settled > HISTORY do table.remove(settled, 1) end
         pending = waiting
         table.sort(ready, function(a, b)
             if first[a.cause] ~= first[b.cause] then return first[a.cause] < first[b.cause] end
@@ -91,7 +102,7 @@ function Fake.new(path)
     end
 
     exports.mjolnir_medals_reset = function()
-        pending = {}
+        pending, settled = {}, {}
     end
 
     return exports

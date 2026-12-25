@@ -175,6 +175,7 @@ end
 
 --- Who won: "RED TEAM WINS", "<name> WINS", "DRAW" when the lead is shared
 --- (or nobody scored), or the match's own `winnerTitle` when it has one.
+--- When it is a player, their record comes second.
 function Board.winner(match)
     -- A result the scores cannot show (Pelican Warfare's Covenant win).
     if match.winnerTitle then return match.winnerTitle end
@@ -187,7 +188,7 @@ function Board.winner(match)
     local first, second = rows[1] and rows[1].player, rows[2] and rows[2].player
     if not first or Board.score(first, match.mode) == 0 then return "DRAW" end
     if second and Board.score(second, match.mode) == Board.score(first, match.mode) then return "DRAW" end
-    return string.upper(first.display or first.name or ("Player " .. tostring(first.index + 1))) .. " WINS"
+    return string.upper(first.display or first.name or ("Player " .. tostring(first.index + 1))) .. " WINS", first
 end
 
 local function field(value)

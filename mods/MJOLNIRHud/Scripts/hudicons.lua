@@ -196,125 +196,135 @@ function Icons.bound(image, path)
     return false
 end
 
--- Incident -> texture asset. The comment is the DT_Medals row key from
+-- Incident -> texture asset and DT_Medals row, the row the medal has in
 -- game_incident / survival_game_incident (plus the four older laser
 -- awards in docs/re/medals.md). Never construct a path from event text.
--- VIP has no row. The two Infection survival awards use Undefined.
+-- The VIP incident names a row the table does not have; its art and name
+-- are in vip_player_kill_vip. The two Infection survival awards have rows
+-- with no art (Undefined), so they are not here.
 local MEDALS = {
-    ["10_in_a_row"] = "T_Medals_Spree_KillingFrenzy", -- medal_kill_spree_10
-    ["15_in_a_row"] = "T_Medals_Spree_RunningRiot", -- medal_kill_spree_15
-    ["20_in_a_row"] = "T_Medals_Spree_Rampage", -- medal_kill_spree_20
-    ["25_in_a_row"] = "T_Medals_Spree_Untouchable", -- medal_kill_spree_25
-    ["30_in_a_row"] = "T_Medals_Spree_Invincible", -- medal_kill_spree_30
-    ["35_in_a_row"] = "T_Medals_Spree_Inconceivable", -- medal_kill_spree_35
-    ["40_in_a_row"] = "T_Medals_Legendary_Unfrigginbelievable", -- medal_kill_spree_40
-    ["5_in_a_row"] = "T_Medals_Spree_KillingSpree", -- medal_kill_spree_5
-    ["assassination_kill"] = "T_Medals_Style_BeatDown", -- medal_bashbehind_kill
-    ["assist"] = "T_Medals_Style_Assist", -- assist
-    ["assist_10x"] = "T_Medals_Spree_Sidekick", -- assist_10
-    ["assist_15x"] = "T_Medals_Spree_SecondGunman", -- assist_15
-    ["assist_5x"] = "T_Medals_Spree_AssistSpree", -- assist_5
-    ["avenger"] = "T_Medals_Style_Avenger", -- avenger
-    ["ball_carrier_kill"] = "T_Medals_Objective_OddballKill", -- medal_oddball_player_kill_oddball
-    ["beamrifle_5x"] = "T_Medals_Style_BeamRifle", -- medal_beamrifle_5
-    ["bomb_carrier_kill"] = "T_Medals_Objective_KilledBombCarrier", -- medal_assault_player_kill_carrier
-    ["bomb_planted"] = "T_Medals_Objective_BombPlanted", -- medal_assault_bomb_planted
-    ["close_call"] = "T_Medals_Style_CloseCall", -- berserker
-    ["driver_assist_gunner"] = "T_Medals_Style_Wheelman", -- medal_driver_assist_gunner
-    ["emp_assist"] = "T_Medals_Style_EMPBlast", -- emp_assist
-    ["extermination"] = "T_Medals_Legendary_Extermination", -- medal_extermination
-    ["finishing_move_kill"] = "T_Medals_Style_Assassin", -- assassination
-    ["firebird"] = "T_Medals_Style_Firebird", -- firebird
-    ["first_blood"] = "T_Medals_Style_FirstStrike", -- first_blood
-    ["flag_scored"] = "T_Medals_Objective_FlagScore", -- medal_ctf_flag_captured
-    ["flagcarrier_kill"] = "T_Medals_Objective_KilledFlagCarrier", -- medal_ctf_flag_player_kill_carrier
-    ["fuelrod_5x"] = "T_Medals_Style_FuelRod", -- medal_fuelrod_5
-    ["gravity_hammer_10x"] = "T_Medals_Spree_DreamCrusher", -- hammer_kill_10x
-    ["gravity_hammer_15x"] = "T_Medals_Spree_WreckingCrew", -- medal_hammerkill_15
-    ["gravity_hammer_5x"] = "T_Medals_Spree_HammerSpree", -- hammer_kill_5x
-    ["headshot_kill"] = "T_Medals_Style_Headshot", -- headshot_kill
-    ["hero"] = "T_Medals_Style_Hero", -- survival_hero
-    ["highjack"] = "T_Medals_Style_Highjack", -- medal_vehicle_hijack
-    ["infection_10x"] = "T_Medals_Objective_HellsJanitor", -- medal_zombie_10
-    ["infection_15x"] = "T_Medals_Objective_HellJumper", -- medal_zombie_15
-    ["infection_5x"] = "T_Medals_Objective_ZombieKillingSpree", -- medal_zombie_5
-    ["juggernaut_10x"] = "T_Medals_Objective_Unstoppable", -- medal_juggernaut_10
-    ["juggernaut_15x"] = "T_Medals_Objective_NeverDie", -- medal_juggernaut_15
-    ["juggernaut_5x"] = "T_Medals_Objective_JuggernautSpree", -- medal_juggernaut_5
-    ["juggernaut_kill"] = "T_Medals_Objective_KilledJuggernaut", -- medal_juggernaut_player_kill_juggernaut
-    ["kill_from_the_grave"] = "T_Medals_Style_KillFromTheGrave", -- medal_deadplayer_kill_player
-    ["kill_with_flag"] = "T_Medals_Objective_FlagKill", -- medal_ctf_flag_carrier_kill_player
-    ["kill_with_oddball"] = "T_Medals_Objective_OddballKill", -- medal_oddball_carrier_kill_player
-    ["killjoy"] = "T_Medals_Style_Killjoy", -- medal_player_kill_spreeplayer
-    ["koth_spree"] = "T_Medals_Objective_HailToTheKing", -- medal_koth_5
-    ["laser_10x"] = "T_Medals_Spree_RedMenace", -- laser_10
-    ["laser_15x"] = "T_Medals_Spree_Sunburst", -- laser_15
-    ["laser_5x"] = "T_Medals_Spree_LaserSpree", -- laser_5
-    ["laser_kill"] = "T_Medals_Style_LaserKill", -- medal_spartanlaser_kill
-    ["lifesaver"] = "T_Medals_Style_Protector", -- lifesaver
-    ["melee_kill"] = "T_Medals_Style_Pummel", -- medal_bash_kill
-    ["multikill_x10"] = "T_Medals_Legendary_Killionaire", -- medal_multikill_10
-    ["multikill_x2"] = "T_Medals_Kills_DoubleKill", -- medal_multikill_2
-    ["multikill_x3"] = "T_Medals_Kills_TripleKill", -- medal_multikill_3
-    ["multikill_x4"] = "T_Medals_Kills_Overkill", -- medal_multikill_4
-    ["multikill_x5"] = "T_Medals_Kills_Killtacular", -- medal_multikill_5
-    ["multikill_x6"] = "T_Medals_Kills_Killtrocity", -- medal_multikill_6
-    ["multikill_x7"] = "T_Medals_Kills_Killmanjaro", -- medal_multikill_7
-    ["multikill_x8"] = "T_Medals_Kills_Killtastrophe", -- medal_multikill_8
-    ["multikill_x9"] = "T_Medals_Kills_Killpocalypse", -- medal_multikill_9
-    ["opportunist_kill"] = "T_Medals_Style_ReloadThis", -- opportunist
-    ["perfection"] = "T_Medals_Legendary_Perfection", -- medal_perfection
-    ["pull_kill"] = "T_Medals_Style_Pull", -- pull_kill
-    ["revenge_kill"] = "T_Medals_Style_Revenge", -- revenge
-    ["rocket_5x"] = "T_Medals_Style_Rocket", -- medal_rocket_5
-    ["second_wind"] = "T_Medals_Style_Rejection", -- second_wind
-    ["shotgun_10x"] = "T_Medals_Spree_OpenSeason", -- medal_shotgun_10
-    ["shotgun_15x"] = "T_Medals_Spree_BuckWild", -- medal_shotgun_15
-    ["shotgun_5x"] = "T_Medals_Spree_ShotgunSpree", -- medal_shotgun_5
-    ["shotgun_kill_sword"] = "T_Medals_Style_Bulltrue", -- medal_shotgun_kill_sword
-    ["showstopper"] = "T_Medals_Style_Showstopper", -- showstopper
-    ["skullamanjaro"] = "T_Medals_Legendary_Skullamanjaro", -- skullamanjaro
-    ["skyjack"] = "T_Medals_Style_Skyjack", -- medal_aircraft_hijack
-    ["sniper_10x"] = "T_Medals_Spree_SharpShooter", -- medal_sniper_10
-    ["sniper_15x"] = "T_Medals_Spree_BeTheBullet", -- medal_sniper_15
-    ["sniper_5x"] = "T_Medals_Spree_SniperSpree", -- medal_sniper_5
-    ["sniper_headshot_kill"] = "T_Medals_Style_SniperKill", -- medal_sniper_kill
-    ["splatter_10x"] = "T_Medals_Spree_VehicularManslaughter", -- medal_splatter_10
-    ["splatter_15x"] = "T_Medals_Spree_SundayDriver", -- medal_splatter_15
-    ["splatter_5x"] = "T_Medals_Spree_SplatterSpree", -- medal_splatter_5
-    ["splatter_kill"] = "T_Medals_Style_Splatter", -- medal_vehicle_impact_kill
-    ["sprinting_kill"] = "T_Medals_Style_Headcase", -- sprinting_kill
-    ["sticky_grenade_10x"] = "T_Medals_Spree_StickyFingers", -- sticky_grenade_10x
-    ["sticky_grenade_15x"] = "T_Medals_Spree_Corrected", -- medal_sticky_15
-    ["sticky_grenade_5x"] = "T_Medals_Spree_StickSpree", -- sticky_grenade_5x
-    ["sticky_grenade_kill"] = "T_Medals_Style_GrenadeStick", -- medal_stickygrenade_kill
-    ["supercombine_kill"] = "T_Medals_Style_NeedleKill", -- supercombine_kill
-    ["survival_1000_in_a_row"] = "T_Medals_Legendary_Unfrigginbelievable", -- ff_medal_kill_spree_1000
-    ["survival_100_in_a_row"] = "T_Medals_Spree_Invincible", -- ff_medal_kill_spree_100
-    ["survival_10_in_a_row"] = "T_Medals_Spree_KillingSpree", -- ff_medal_kill_spree_10
-    ["survival_20_in_a_row"] = "T_Medals_Spree_KillingFrenzy", -- ff_medal_kill_spree_20
-    ["survival_30_in_a_row"] = "T_Medals_Spree_RunningRiot", -- ff_medal_kill_spree_30
-    ["survival_40_in_a_row"] = "T_Medals_Spree_Rampage", -- ff_medal_kill_spree_40
-    ["survival_500_in_a_row"] = "T_Medals_Spree_Inconceivable", -- ff_medal_kill_spree_500
-    ["survival_50_in_a_row"] = "T_Medals_Spree_Untouchable", -- ff_medal_kill_spree_50
-    ["sword_10x"] = "T_Medals_Spree_SliceNDice", -- medal_sword_10
-    ["sword_15x"] = "T_Medals_Spree_CuttingCrew", -- medal_sword_15
-    ["sword_5x"] = "T_Medals_Spree_SwordSpree", -- medal_sword_5
-    ["wheelman_10x"] = "T_Medals_Spree_RoadHog", -- wheelman_10
-    ["wheelman_15x"] = "T_Medals_Spree_RoadRage", -- wheelman_15
-    ["wheelman_5x"] = "T_Medals_Spree_WheelmanSpree", -- wheelman_5
-    ["wingman_10x"] = "T_Medals_Spree_Wingman", -- wingman_10x
-    ["wingman_15x"] = "T_Medals_Spree_Broseidon", -- wingman_15x
-    ["wingman_5x"] = "T_Medals_Spree_SpawnSpree", -- wingman_5x
-    ["yoink"] = "T_Medals_Style_Yoink", -- yoink
-    ["zombie_kill_10x"] = "T_Medals_Objective_Undying", -- medal_survivor_10
-    ["zombie_kill_15x"] = "T_Medals_Objective_Ironman", -- medal_survivor_15
-    ["zombie_kill_5x"] = "T_Medals_Objective_Survivor", -- medal_survivor_5
+    ["10_in_a_row"] = { "T_Medals_Spree_KillingFrenzy", "medal_kill_spree_10" },
+    ["15_in_a_row"] = { "T_Medals_Spree_RunningRiot", "medal_kill_spree_15" },
+    ["20_in_a_row"] = { "T_Medals_Spree_Rampage", "medal_kill_spree_20" },
+    ["25_in_a_row"] = { "T_Medals_Spree_Untouchable", "medal_kill_spree_25" },
+    ["30_in_a_row"] = { "T_Medals_Spree_Invincible", "medal_kill_spree_30" },
+    ["35_in_a_row"] = { "T_Medals_Spree_Inconceivable", "medal_kill_spree_35" },
+    ["40_in_a_row"] = { "T_Medals_Legendary_Unfrigginbelievable", "medal_kill_spree_40" },
+    ["5_in_a_row"] = { "T_Medals_Spree_KillingSpree", "medal_kill_spree_5" },
+    ["assassination_kill"] = { "T_Medals_Style_BeatDown", "medal_bashbehind_kill" },
+    ["assist"] = { "T_Medals_Style_Assist", "assist" },
+    ["assist_10x"] = { "T_Medals_Spree_Sidekick", "assist_10" },
+    ["assist_15x"] = { "T_Medals_Spree_SecondGunman", "assist_15" },
+    ["assist_5x"] = { "T_Medals_Spree_AssistSpree", "assist_5" },
+    ["avenger"] = { "T_Medals_Style_Avenger", "avenger" },
+    ["ball_carrier_kill"] = { "T_Medals_Objective_OddballKill", "medal_oddball_player_kill_oddball" },
+    ["beamrifle_5x"] = { "T_Medals_Style_BeamRifle", "medal_beamrifle_5" },
+    ["bomb_carrier_kill"] = { "T_Medals_Objective_KilledBombCarrier", "medal_assault_player_kill_carrier" },
+    ["bomb_planted"] = { "T_Medals_Objective_BombPlanted", "medal_assault_bomb_planted" },
+    ["close_call"] = { "T_Medals_Style_CloseCall", "berserker" },
+    ["driver_assist_gunner"] = { "T_Medals_Style_Wheelman", "medal_driver_assist_gunner" },
+    ["emp_assist"] = { "T_Medals_Style_EMPBlast", "emp_assist" },
+    ["extermination"] = { "T_Medals_Legendary_Extermination", "medal_extermination" },
+    ["finishing_move_kill"] = { "T_Medals_Style_Assassin", "assassination" },
+    ["firebird"] = { "T_Medals_Style_Firebird", "firebird" },
+    ["first_blood"] = { "T_Medals_Style_FirstStrike", "first_blood" },
+    ["flag_scored"] = { "T_Medals_Objective_FlagScore", "medal_ctf_flag_captured" },
+    ["flagcarrier_kill"] = { "T_Medals_Objective_KilledFlagCarrier", "medal_ctf_flag_player_kill_carrier" },
+    ["fuelrod_5x"] = { "T_Medals_Style_FuelRod", "medal_fuelrod_5" },
+    ["gravity_hammer_10x"] = { "T_Medals_Spree_DreamCrusher", "hammer_kill_10x" },
+    ["gravity_hammer_15x"] = { "T_Medals_Spree_WreckingCrew", "medal_hammerkill_15" },
+    ["gravity_hammer_5x"] = { "T_Medals_Spree_HammerSpree", "hammer_kill_5x" },
+    ["headshot_kill"] = { "T_Medals_Style_Headshot", "headshot_kill" },
+    ["hero"] = { "T_Medals_Style_Hero", "survival_hero" },
+    ["highjack"] = { "T_Medals_Style_Highjack", "medal_vehicle_hijack" },
+    ["infection_10x"] = { "T_Medals_Objective_HellsJanitor", "medal_zombie_10" },
+    ["infection_15x"] = { "T_Medals_Objective_HellJumper", "medal_zombie_15" },
+    ["infection_5x"] = { "T_Medals_Objective_ZombieKillingSpree", "medal_zombie_5" },
+    ["juggernaut_10x"] = { "T_Medals_Objective_Unstoppable", "medal_juggernaut_10" },
+    ["juggernaut_15x"] = { "T_Medals_Objective_NeverDie", "medal_juggernaut_15" },
+    ["juggernaut_5x"] = { "T_Medals_Objective_JuggernautSpree", "medal_juggernaut_5" },
+    ["juggernaut_kill"] = { "T_Medals_Objective_KilledJuggernaut", "medal_juggernaut_player_kill_juggernaut" },
+    ["kill_from_the_grave"] = { "T_Medals_Style_KillFromTheGrave", "medal_deadplayer_kill_player" },
+    ["kill_with_flag"] = { "T_Medals_Objective_FlagKill", "medal_ctf_flag_carrier_kill_player" },
+    ["kill_with_oddball"] = { "T_Medals_Objective_OddballKill", "medal_oddball_carrier_kill_player" },
+    ["killjoy"] = { "T_Medals_Style_Killjoy", "medal_player_kill_spreeplayer" },
+    ["koth_spree"] = { "T_Medals_Objective_HailToTheKing", "medal_koth_5" },
+    ["laser_10x"] = { "T_Medals_Spree_RedMenace", "laser_10" },
+    ["laser_15x"] = { "T_Medals_Spree_Sunburst", "laser_15" },
+    ["laser_5x"] = { "T_Medals_Spree_LaserSpree", "laser_5" },
+    ["laser_kill"] = { "T_Medals_Style_LaserKill", "medal_spartanlaser_kill" },
+    ["lifesaver"] = { "T_Medals_Style_Protector", "lifesaver" },
+    ["melee_kill"] = { "T_Medals_Style_Pummel", "medal_bash_kill" },
+    ["multikill_x10"] = { "T_Medals_Legendary_Killionaire", "medal_multikill_10" },
+    ["multikill_x2"] = { "T_Medals_Kills_DoubleKill", "medal_multikill_2" },
+    ["multikill_x3"] = { "T_Medals_Kills_TripleKill", "medal_multikill_3" },
+    ["multikill_x4"] = { "T_Medals_Kills_Overkill", "medal_multikill_4" },
+    ["multikill_x5"] = { "T_Medals_Kills_Killtacular", "medal_multikill_5" },
+    ["multikill_x6"] = { "T_Medals_Kills_Killtrocity", "medal_multikill_6" },
+    ["multikill_x7"] = { "T_Medals_Kills_Killmanjaro", "medal_multikill_7" },
+    ["multikill_x8"] = { "T_Medals_Kills_Killtastrophe", "medal_multikill_8" },
+    ["multikill_x9"] = { "T_Medals_Kills_Killpocalypse", "medal_multikill_9" },
+    ["opportunist_kill"] = { "T_Medals_Style_ReloadThis", "opportunist" },
+    ["perfection"] = { "T_Medals_Legendary_Perfection", "medal_perfection" },
+    ["pull_kill"] = { "T_Medals_Style_Pull", "pull_kill" },
+    ["revenge_kill"] = { "T_Medals_Style_Revenge", "revenge" },
+    ["rocket_5x"] = { "T_Medals_Style_Rocket", "medal_rocket_5" },
+    ["second_wind"] = { "T_Medals_Style_Rejection", "second_wind" },
+    ["shotgun_10x"] = { "T_Medals_Spree_OpenSeason", "medal_shotgun_10" },
+    ["shotgun_15x"] = { "T_Medals_Spree_BuckWild", "medal_shotgun_15" },
+    ["shotgun_5x"] = { "T_Medals_Spree_ShotgunSpree", "medal_shotgun_5" },
+    ["shotgun_kill_sword"] = { "T_Medals_Style_Bulltrue", "medal_shotgun_kill_sword" },
+    ["showstopper"] = { "T_Medals_Style_Showstopper", "showstopper" },
+    ["skullamanjaro"] = { "T_Medals_Legendary_Skullamanjaro", "skullamanjaro" },
+    ["skyjack"] = { "T_Medals_Style_Skyjack", "medal_aircraft_hijack" },
+    ["sniper_10x"] = { "T_Medals_Spree_SharpShooter", "medal_sniper_10" },
+    ["sniper_15x"] = { "T_Medals_Spree_BeTheBullet", "medal_sniper_15" },
+    ["sniper_5x"] = { "T_Medals_Spree_SniperSpree", "medal_sniper_5" },
+    ["sniper_headshot_kill"] = { "T_Medals_Style_SniperKill", "medal_sniper_kill" },
+    ["splatter_10x"] = { "T_Medals_Spree_VehicularManslaughter", "medal_splatter_10" },
+    ["splatter_15x"] = { "T_Medals_Spree_SundayDriver", "medal_splatter_15" },
+    ["splatter_5x"] = { "T_Medals_Spree_SplatterSpree", "medal_splatter_5" },
+    ["splatter_kill"] = { "T_Medals_Style_Splatter", "medal_vehicle_impact_kill" },
+    ["sprinting_kill"] = { "T_Medals_Style_Headcase", "sprinting_kill" },
+    ["sticky_grenade_10x"] = { "T_Medals_Spree_StickyFingers", "sticky_grenade_10x" },
+    ["sticky_grenade_15x"] = { "T_Medals_Spree_Corrected", "medal_sticky_15" },
+    ["sticky_grenade_5x"] = { "T_Medals_Spree_StickSpree", "sticky_grenade_5x" },
+    ["sticky_grenade_kill"] = { "T_Medals_Style_GrenadeStick", "medal_stickygrenade_kill" },
+    ["supercombine_kill"] = { "T_Medals_Style_NeedleKill", "supercombine_kill" },
+    ["survival_1000_in_a_row"] = { "T_Medals_Legendary_Unfrigginbelievable", "ff_medal_kill_spree_1000" },
+    ["survival_100_in_a_row"] = { "T_Medals_Spree_Invincible", "ff_medal_kill_spree_100" },
+    ["survival_10_in_a_row"] = { "T_Medals_Spree_KillingSpree", "ff_medal_kill_spree_10" },
+    ["survival_20_in_a_row"] = { "T_Medals_Spree_KillingFrenzy", "ff_medal_kill_spree_20" },
+    ["survival_30_in_a_row"] = { "T_Medals_Spree_RunningRiot", "ff_medal_kill_spree_30" },
+    ["survival_40_in_a_row"] = { "T_Medals_Spree_Rampage", "ff_medal_kill_spree_40" },
+    ["survival_500_in_a_row"] = { "T_Medals_Spree_Inconceivable", "ff_medal_kill_spree_500" },
+    ["survival_50_in_a_row"] = { "T_Medals_Spree_Untouchable", "ff_medal_kill_spree_50" },
+    ["sword_10x"] = { "T_Medals_Spree_SliceNDice", "medal_sword_10" },
+    ["sword_15x"] = { "T_Medals_Spree_CuttingCrew", "medal_sword_15" },
+    ["sword_5x"] = { "T_Medals_Spree_SwordSpree", "medal_sword_5" },
+    ["vip_kill"] = { "T_Medals_Objective_KilledVIP", "vip_player_kill_vip" },
+    ["wheelman_10x"] = { "T_Medals_Spree_RoadHog", "wheelman_10" },
+    ["wheelman_15x"] = { "T_Medals_Spree_RoadRage", "wheelman_15" },
+    ["wheelman_5x"] = { "T_Medals_Spree_WheelmanSpree", "wheelman_5" },
+    ["wingman_10x"] = { "T_Medals_Spree_Wingman", "wingman_10x" },
+    ["wingman_15x"] = { "T_Medals_Spree_Broseidon", "wingman_15x" },
+    ["wingman_5x"] = { "T_Medals_Spree_SpawnSpree", "wingman_5x" },
+    ["yoink"] = { "T_Medals_Style_Yoink", "yoink" },
+    ["zombie_kill_10x"] = { "T_Medals_Objective_Undying", "medal_survivor_10" },
+    ["zombie_kill_15x"] = { "T_Medals_Objective_Ironman", "medal_survivor_15" },
+    ["zombie_kill_5x"] = { "T_Medals_Objective_Survivor", "medal_survivor_5" },
 }
 
 function Icons.medalPath(name)
-    local asset = MEDALS[name]
-    return asset and MEDAL_DIR .. asset
+    local medal = MEDALS[name]
+    return medal and MEDAL_DIR .. medal[1]
+end
+
+--- The DT_Medals row of medal incident `name`: what the game's own medal
+--- display takes (Scripts/native_medals.lua). Nil for anything without one.
+function Icons.medalRow(name)
+    local medal = MEDALS[name]
+    return medal and medal[2]
 end
 
 function Icons.glyph(name)
