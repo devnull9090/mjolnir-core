@@ -314,7 +314,10 @@ device part: position transition at +0xC8 stored as a rate (1 / seconds;
 a time of 0 is stored as 900), machine type u16 +0x11C (0 door, 1
 platform, 2 gear). A gear's position runs 0 to 1 over its transition time
 and starts again, from the map's load (Ascension's scenario has no
-scripts or device groups). The model's animation graph (`jmad`, hlmt
+scripts or device groups). A `ctrl` tag (controls scnr +0xB8, 0x44 bytes,
+palette +0xC0) has its type at u16 +0x11C (0 toggle, 1 on, 2 off, 3 set to
+the call value f32 +0x120; halo2.dll 0x949ea0) and its trigger at u16 +0x11E
+(0 on every control placed). The model's animation graph (`jmad`, hlmt
 +0x10): nodes 0x0C (0x20), sound refs 0x14 (0xC), animations 0x2C (0x60:
 name 0x00, type u8 0x10, node count u8 0x13, frame count i16 0x14, frame
 data dataref 0x28, static data size i16 0x36, sound events 0x48 (8 bytes:

@@ -130,5 +130,61 @@ class DeviceGroupTests(unittest.TestCase):
         self.assertEqual(door["blam"]["device_groups"], [{"name": "bnk_group1", "initial_value": 0.0, "flags": 1}])
 
 
+def switch(group, x, kind=None):
+    """A machine and its control of position group `group`, the control of
+    `kind` ({type, trigger, call_value}, as staged)."""
+    device = {"power_group": -1, "position_group": group}
+    control = {"asset": "switch", "pos": [x, 0, 0], "h2_device": dict(device, **({"control": kind} if kind else {}))}
+    return {"asset": f"gate{group}", "pos": [x, 1, 0], "h2_device": device}, control
+
+
+class ControlTypeTests(unittest.TestCase):
+    TOGGLE = {"type": 0, "trigger": 0, "call_value": 0.0}   # Zanzibar's keypad
+    ON = {"type": 1, "trigger": 0, "call_value": 0.0}       # Containment's two gate switches, Relic's one
+
+    def built(self, kinds):
+        gates, controls = zip(*(switch(n, n, k) for n, k in enumerate(kinds)))
+        doors, calls = build(gates, controls, code="CNT")
+        made = [c for c in calls if "device_control" in c]
+        placed = [o["tag"] for d in doors for o in d["blam"]["objects"] if o["group"] == "controls"]
+        return doors, made, placed
+
+    def test_a_switch_that_only_turns_on_is_no_toggle(self):
+        doors, made, placed = self.built([self.ON, self.ON])
+        self.assertEqual(len(made), 1)
+        for field in ("type=1", "triggers when=0", "call value=0"):
+            self.assertIn(field, made[0])
+        # One kind on the map: the tag and container every build has had.
+        self.assertEqual(placed, ["objects\\mjolnir\\cnt\\control"] * 2)
+        self.assertEqual([d["control"]["containers"] for d in doors], [["pakchunk986-MJOLNIRMACH-CNT-GK"]] * 2)
+
+    def test_each_kind_on_a_map_is_a_tag_of_its_own(self):
+        # No Halo 2 map places two kinds.
+        doors, made, placed = self.built([self.TOGGLE, self.ON, self.TOGGLE])
+        self.assertEqual([c[c.index("--to") + 1] for c in made],
+                         ["objects\\mjolnir\\cnt\\control", "objects\\mjolnir\\cnt\\control1"])
+        self.assertIn("type=0", made[0])
+        self.assertIn("type=1", made[1])
+        self.assertEqual([p.rsplit("\\", 1)[1] for p in placed], ["control", "control1", "control"])
+        self.assertEqual([d["control"]["containers"] for d in doors],
+                         [["pakchunk986-MJOLNIRMACH-CNT-GK"], ["pakchunk986-MJOLNIRMACH-CNT-GK1"],
+                          ["pakchunk986-MJOLNIRMACH-CNT-GK"]])
+
+    def test_a_door_with_two_kinds_names_both_containers(self):
+        gate, on = switch(0, 0, self.ON)
+        _, off = switch(0, 2, {"type": 2, "trigger": 0, "call_value": 0.0})
+        (door,), _ = build([gate], [on, off], code="CNT")
+        self.assertEqual(door["control"]["containers"],
+                         ["pakchunk986-MJOLNIRMACH-CNT-GK", "pakchunk986-MJOLNIRMACH-CNT-GK1"])
+
+    def test_a_staging_without_a_type_builds_the_donors_switch(self):
+        # Halo 3's: the same call as ever.
+        _, made, _ = self.built([None])
+        self.assertEqual(made, [["mjolnir", "new-tag", "--group", "device_control", "--from",
+                                 h2_door_machines.CONTROL_DONOR, "--to", "objects\\mjolnir\\cnt\\control",
+                                 "--set", "action string=activate_device", "--out-dir", "", "--name",
+                                 "pakchunk986-MJOLNIRMACH-CNT-GK"]])
+
+
 if __name__ == "__main__":
     unittest.main()

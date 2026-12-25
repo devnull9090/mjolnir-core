@@ -743,6 +743,17 @@ fn placements<'c>(
                 entry["h2_device"]["device_flags"] = json!(e.u32(0x38));
                 entry["h2_device"]["machine_flags"] = json!(e.u32(0x3C));
             }
+            // What a press does (ctrl: type 0x11C, 0 toggles the group, 1
+            // only turns it on, 2 only off, 3 sets it to the call value
+            // 0x120; halo2.dll 0x949ea0), and what counts as one (0x11E, 0 a
+            // player's touch: every control placed in MCC). Zanzibar's
+            // keypad is a toggle; Containment's two gate switches and
+            // Relic's one only turn on.
+            if group == "ctrl" {
+                let r = object.root;
+                entry["h2_device"]["control"] =
+                    json!({"type": r.u16(0x11C), "trigger": r.u16(0x11E), "call_value": r.f32(0x120)});
+            }
             // A control's press sound (its device "open" sound, 0xDC: the
             // keypad's button_push).
             if group == "ctrl" {
@@ -2272,6 +2283,11 @@ mod tests {
             let e = zan_p["entries"].as_array().unwrap().iter().find(|e| e["tag_class"] == class && e["h2_device"]["position_group"] == 0);
             assert_eq!(e.unwrap()["device_groups"]["position"]["flags"], 1, "{class}");
         }
+        // The keypad is a toggle; Containment's two switches (below) only turn on.
+        let presses = |p: &Value| -> Vec<u64> {
+            p["entries"].as_array().unwrap().iter().filter_map(|e| e["h2_device"]["control"]["type"].as_u64()).collect()
+        };
+        assert_eq!(presses(&zan_p), [0]);
         let _ = std::fs::remove_dir_all(&t1);
 
         // 2. Containment: starting_profiles with primary/secondary weapon + object_name/device_group links.
@@ -2282,6 +2298,7 @@ mod tests {
             assert!(profs[0]["primary_weapon"].as_str().is_some());
             assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["object_name"].as_str().is_some()));
             assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["h2_device"]["position_group_name"].as_str().is_some()));
+            assert_eq!(presses(&cnt_p), [1, 1]);
             let _ = std::fs::remove_dir_all(&t2);
         }
 

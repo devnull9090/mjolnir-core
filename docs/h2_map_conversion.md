@@ -717,6 +717,15 @@ units and axes, so every later step reads them unchanged:
   built before this named the group `zan_group0`, with neither, beside an
   unused `gate` that had both.
 
+  What a press does is the Halo 2 control tag's own (type 0x11C, trigger
+  0x11E, call value 0x120, staged as `h2_device.control`): Zanzibar's
+  keypad is a toggle, Containment's two gate switches and Relic's one only
+  turn on. A press with Containment's gate open does nothing, and the gate
+  shuts by itself after its 75 s. A map has one switch tag for each kind it
+  places (`control`, then `control1`); no Halo 2 map places two kinds.
+  Every control was built as a toggle before this, and Containment's
+  published pack still has that tag.
+
   **Every machine that moves in parts is staged the same way**, whatever
   its type. Staging tries a one-node gear first (`gear_turn`); any other
   machine whose `device:position` decodes (keyframe codecs 4-7, and codec

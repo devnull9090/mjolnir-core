@@ -130,6 +130,20 @@ def placement_flags(entry):
     return out
 
 
+def control_sets(control):
+    """--set arguments that make a control tag do what Halo 2's does (the
+    staged `h2_device.control`): type 0 toggles its group, 1 only turns it
+    on, 2 only off, 3 sets it to the call value; the simulation's `type` has
+    the same four in the same order. Containment's gate switches are type 1:
+    a press with the gate open does nothing, and the gate shuts by itself.
+    None for a staging without it (Halo 3's): the donor's, a toggle."""
+    kind = (control.get("h2_device") or {}).get("control")
+    if not kind:
+        return []
+    return ["--set", f"type={int(kind['type'])}", "--set", f"triggers when={int(kind['trigger'])}",
+            "--set", f"call value={float(kind['call_value']):g}"]
+
+
 def group_name(device, key, code, cache):
     """The simulation's device group for a device's `key` group (position or
     power), by its number in the scenario: Halo 2's own name where the staging gives
@@ -389,22 +403,28 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
         obj["set"] = placement_flags(entry)
         objects.append(obj)
     # Its controls: each control of the same position group becomes B40's
-    # switch panel (one tag a map), placed once however many machines share
-    # the group. `control` is the first, for the loader (its press sound,
-    # its panel hidden).
+    # switch panel, placed once however many machines share the group: one
+    # tag for each kind of press on the map (`control_sets`), the first
+    # `control`, then `control1`. `control` is the first control, for the
+    # loader (its press sound, its panel hidden), with every container its
+    # group's controls need, for the packs.
     control = None
-    ck = f"pakchunk986-MJOLNIRMACH-{code}-GK"
-    tag = f"objects\\mjolnir\\{code.lower()}\\control"
     for ctl in (c for c in controls if grp >= 0 and (c.get("h2_device") or {}).get("position_group") == grp):
         if not machines:
             break
-        if "control" not in cache:
+        sets, made = control_sets(ctl), cache.setdefault("control_tags", {})
+        if tuple(sets) not in made:
+            n = len(made) or ""
+            tag, ck = f"objects\\mjolnir\\{code.lower()}\\control{n}", f"pakchunk986-MJOLNIRMACH-{code}-GK{n}"
             subprocess.run([mjolnir, "new-tag", "--group", "device_control", "--from", CONTROL_DONOR, "--to", tag,
-                            "--set", "action string=activate_device", "--out-dir", out, "--name", ck],
+                            "--set", "action string=activate_device", *sets, "--out-dir", out, "--name", ck],
                            check=True, capture_output=True, text=True)
-            cache["control"] = True
+            made[tuple(sets)] = (tag, ck)
+        tag, ck = made[tuple(sets)]
         at = [round(c, 1) for c in ue(np.array(ctl["pos"], dtype=float) + np.array(delta, dtype=float))]
-        control = control or {"tag": tag, "containers": [ck], "at_cm": at}
+        control = control or {"tag": tag, "containers": [], "at_cm": at}
+        if ck not in control["containers"]:
+            control["containers"].append(ck)
         if tuple(at) not in cache.setdefault("placed_controls", set()):
             cache["placed_controls"].add(tuple(at))
             obj = {"tag": tag, "group": "controls", "pos": at,
