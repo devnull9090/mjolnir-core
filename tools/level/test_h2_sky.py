@@ -1,4 +1,4 @@
-"""Halo 2's sky: the tag's rotation on its model and its sun."""
+"""Halo 2's sky: the tag's rotation on its model and its sun, and its own fog."""
 import json
 import math
 import os
@@ -92,6 +92,63 @@ class SkyRotationTests(unittest.TestCase):
         # The light's yaw is staged in the world: `rot` must not turn it again.
         for tag, rotation in ((HEADLONG, (-60.0, -125.0)), (DISTRICT, (-65.0, 105.0))):
             self.assertEqual(gen_ce_level.sky_sun({"entries": [sky(*tag)]})["rotation"], rotation)
+
+
+def level_sky_fog(source, entry):
+    """The level's `sky_fog` from a staging of `source` with the sky `entry`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+            json.dump({"source": source}, f)
+        with open(os.path.join(tmp, "fog.json"), "w", encoding="utf-8") as f:
+            json.dump({"sky_clusters": 12}, f)
+        return gen_ce_level.sky_and_weather({"entries": [{"kind": "sky", **entry}]}, tmp).get("sky_fog")
+
+
+def fog(color, density, start, opaque, **more):
+    return {"color": color, "max_density": density, "start_distance": start, "opaque_distance": opaque, **more}
+
+
+class SkyFogTests(unittest.TestCase):
+    MODEL = {"model": "models/sky.gltf"}
+
+    def test_a_distance_fog_leaves_the_sky_clear(self):
+        # Headlong: density 1, opaque at 130 world units, no fog of the sky's.
+        brown = fog([0.396078, 0.262745, 0.180392], 1.0, 40.0, 130.0)
+        self.assertIsNone(level_sky_fog("halo2_mcc", {**self.MODEL, "outdoor_fog": brown}))
+
+    def test_a_whole_sky_fog_starts_where_the_distance_fog_is_opaque(self):
+        # Backwash: what the level had when the distance fog gave it.
+        green = [0.21176500618457794, 0.21176500618457794, 0.10588199645280838]
+        got = level_sky_fog("halo2_mcc", {**self.MODEL, "outdoor_fog": fog(green, 1.0, 5.0, 20.0),
+                                          "sky_fog": {"color": green, "density": 1.0}})
+        self.assertEqual(got, {"color": [0.03689, 0.03689, 0.01096], "start": 6096.0})
+
+    def test_a_thin_sky_fog_covers_the_sky_alone(self):
+        # Tombstone: 0.15, over the sky only, whose nearest layer is 3 km
+        # out; its walls past 50 world units have the distance fog's 0.15.
+        tan = [0.9686279892921448, 0.8549020290374756, 0.6156859993934631]
+        got = level_sky_fog("halo2_mcc", {**self.MODEL, "outdoor_fog": fog(tan, 0.15000000596046448, 25.0, 50.0),
+                                          "sky_fog": {"color": tan, "density": 0.15000000596046448}})
+        self.assertEqual(got["max_opacity"], 0.15)
+        self.assertEqual(got["color"], [0.930112, 0.701102, 0.337163])
+        self.assertTrue(100000.0 < got["start"] < 300000.0, got["start"])
+
+    def test_other_games_take_it_from_the_distance_fog(self):
+        # Coldsnap (Halo 1): a sky with no model is its fog's colour.
+        night = fog([0.0157, 0.0784, 0.1176], 1.0, 0.0, 1023.0)
+        self.assertEqual(level_sky_fog("halo_ce", {"model": None, "outdoor_fog": night})["start"], 311810.4)
+        self.assertIsNone(level_sky_fog("halo_ce", {**self.MODEL, "outdoor_fog": night}))
+        # Riverworld (Halo 3): the atmosphere fogs the sky object, unless its
+        # dome was coloured from the sky's own light.
+        haze = fog([0.7577, 0.7761, 0.9551], 0.95, 15.0, 1742.1173095703125, fogs_sky=True)
+        self.assertEqual(level_sky_fog("halo3_mcc", {**self.MODEL, "outdoor_fog": haze})["start"], 530997.4)
+        self.assertIsNone(level_sky_fog("halo3_mcc", {**self.MODEL, "outdoor_fog": haze, "sky_dome": True}))
+        # At full density every other cache staged game's distance fog
+        # covers the sky.
+        for source in ("halo3_mcc", "haloreach_mcc", "halo4_mcc", "halo2a_mcc"):
+            got = level_sky_fog(source, {**self.MODEL, "outdoor_fog": {**haze, "max_density": 1.0}, "sky_dome": True})
+            self.assertEqual(got["start"], 530997.4)
+            self.assertNotIn("max_opacity", got)
 
 
 if __name__ == "__main__":

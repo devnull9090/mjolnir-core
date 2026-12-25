@@ -261,16 +261,22 @@ units and axes, so every later step reads them unchanged:
   at CE's usual power, 0.2 (at 1, Ascension's lit the player and weapons
   3.8 times too bright). Lockout's light lit nothing (its radiosity flags are
   clear; the sky model lit the lightmaps), so its sun comes from the
-  lightmaps' incident directions, as for a CE map without one. An
-  atmospheric fog at full density (Backwash's swamp, opaque at 20 world
-  units) also gives the level `sky_fog`, so everything past the opaque
-  distance, the black sky dome included, is the fog's colour
-  (gen_ce_level.py `sky_and_weather`; Backwash's sky drew black above the
-  fog). That rule is wrong in general: Halo 2's distance fog does not cover
-  the sky. A separate colour and density in the sky tag (0x58) does, and
-  only Backwash (density 1, its fog's own colour) and Tombstone (0.15) have
-  one. Headlong has none, so its painted sky is hidden behind a flat brown
-  in our conversion. The sky tag also has a rotation (0x80, radians,
+  lightmaps' incident directions, as for a CE map without one. The
+  atmospheric fog does not cover the sky, however dense it is. A separate
+  colour and density in the sky tag (0x58) does, staged as the sky entry's
+  `sky_fog`, and only Backwash (density 1) and Tombstone (0.15) have one,
+  both in their atmospheric fog's own colour. `gen_ce_level.py`
+  (`sky_and_weather`) writes the level's `sky_fog` from that alone.
+  Backwash's starts at its fog's opaque distance, 20 world units, so
+  everything past it, the black sky dome included, is the fog's colour.
+  Tombstone's covers the sky at an opacity of 0.15 (`max_opacity`) and
+  starts 1.5 km out, past every wall, since the masters fog the walls
+  already. Headlong has none: its painted clouds and sun shafts show over a
+  fog of density 1 from 130 world units (until 2026-12-24 any fog that dense
+  gave the level a `sky_fog`, and its whole sky was a flat brown). The one
+  height fog Headlong keeps is the fill under its harbour's plane (see
+  Planar fog), which reaches no more than a degree over the horizon. The
+  sky tag also has a rotation (0x80, radians,
   counter-clockwise from above) that turns the sky model and its lights
   together: 190 degrees on Headlong, 90 on District, 0 elsewhere. The stage
   writes each light's yaw already turned, so the sun, the sun mask and the

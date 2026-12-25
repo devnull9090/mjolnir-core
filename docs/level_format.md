@@ -191,13 +191,15 @@ yellow; 0.2 brings back neutral concrete and keeps the stairwells' shade.
 
 Two more keys come from a CE map's sky and BSP:
 
-- `sky_fog: { color, start, density, height }`. A CE sky with no model,
+- `sky_fog: { color, start, density, height, max_opacity }`. A CE sky with no model,
   such as Coldsnap's, draws as its outdoor fog colour. The loader spawns an
   `ExponentialHeightFog` that starts at `start` (cm, CE's opaque distance),
   so everything farther away turns `color`, the empty sky included. `color`
   is linear and is raised by the light scale like a light. `density`
   defaults to 0.5. `height` (default 400,000 cm) is how far above the canvas
-  origin the fog sits.
+  origin the fog sits. `max_opacity` (default 1) lets the sky show through:
+  a Halo 2 sky tag gives its own fog a density, 0.15 on Tombstone
+  (MJOLNIRLevelLoader 0.30.1 and later; an older one draws it at 1).
 - `weather: { system, copies, params, follow }`. A Niagara system the game
   ships, `copies` of it (1 to 16), each given `params` (user parameters by
   name, floats). The PNW snow fills a box around its component, not around

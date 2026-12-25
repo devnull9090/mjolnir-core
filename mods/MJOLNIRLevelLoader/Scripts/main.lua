@@ -2057,7 +2057,9 @@ local function spawnEnvironment(world)
     -- everything farther, the empty sky included, that colour. Its colour is
     -- linear and exposed like a light, so it is raised by the light scale the
     -- post-process takes back out. The fog sits far above the map: below its
-    -- height it only thickens, so every ray past the start is opaque.
+    -- height it only thickens, so every ray past the start is opaque, or as
+    -- opaque as `max_opacity` lets it be: a Halo 2 sky names the density of
+    -- its own fog (Tombstone's 0.15).
     local skyFog = env.sky_fog
     if type(skyFog) == "table" and type(skyFog.color) == "table" then
         place("__sky_fog", "/Script/Engine.ExponentialHeightFog", nil, function(actor)
@@ -2070,7 +2072,7 @@ local function spawnEnvironment(world)
             c:SetFogDensity(skyFog.density or 0.5)
             c:SetFogHeightFalloff(0.001)
             c:SetStartDistance(skyFog.start or 0.0)
-            c:SetFogMaxOpacity(1.0)
+            c:SetFogMaxOpacity(skyFog.max_opacity or 1.0)
             c:SetFogInscatteringColor({ R = skyFog.color[1] * k, G = skyFog.color[2] * k, B = skyFog.color[3] * k, A = 1.0 })
             pcall(function() c:SetDirectionalInscatteringColor({ R = 0, G = 0, B = 0, A = 1.0 }) end)
         end)
