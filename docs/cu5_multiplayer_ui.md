@@ -117,11 +117,14 @@ and Running Riot to fifteen in a row.
 
 On a host end, Game Over also overlapped. Even with the CE copy muted,
 travel after 650 ms cut off the 1.25 s stock line on both PCs. The host
-now waits 2 s on `game_over` and normally holds the standings for 7 s
-on `round_over`. In a race to ten on Blood Gulch, the guest's last rocket
-queued Killing Frenzy behind Double Kill, Triple Kill and Overkill. The
-last line started 6.6 s after the shot. Travel now waits until 10 s
-after a human Overkill or higher, overlapping the normal hold.
+now waits for [the podium](multiplayer_postgame.md#when-it-leaves), 6.65 s
+after either end. A host alone without one waits 2 s on `game_over` and
+normally holds the standings for 7 s on `round_over`. In a race to ten on
+Blood Gulch, the guest's last rocket queued Killing Frenzy behind Double Kill,
+Triple Kill and Overkill. The last line started 6.6 s after the shot. Travel
+now waits until 10 s after a human Overkill or higher, overlapping the normal
+hold. It never waits longer than 7.5 s after a `game_over`, and with a podium
+it leaves when everyone has asked to go on.
 
 The loader checks the engine's content update suffix when reading
 `events.json`. On CU5 and later it removes these six keys in memory
@@ -546,7 +549,7 @@ lua tools/tests/test_lobby_postgame.lua
 3. End two matches in a row, including one with a slow guest. Step through
    the return frame by frame. Expect only MJOLNIR's postgame, a shared
    vote, working report controls and travel together. Check Back, host
-   Quit during final standings and a quick restart with old standings.
+   Quit during the podium and a quick restart with old standings.
 4. Play stock Firefight and Campaign after a custom game. Confirm their
    normal end flow and manual previous-report access wherever offered.
    Repeat with the custom postgame widget unavailable. The guard should

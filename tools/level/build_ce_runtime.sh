@@ -19,7 +19,10 @@
 #                                    Halo CE maps: MJ_MCC_HALO1_MAPS)
 #   pakchunk984-MJOLNIRUI-Windows    the multiplayer screens and HUD widgets
 #                                    (Scripts/build_mjolnir_ui.py, same cook,
-#                                    chunk 984; docs/custom_ui.md)
+#                                    chunk 984; docs/custom_ui.md) and the
+#                                    victory podium's set
+#                                    (Scripts/build_podium_stage.py). MJOLNIRHud
+#                                    shows the final standings without it
 #   pakchunk966-MJOLNIRKOTH-Windows  King's hill: its field and beacon materials
 #                                    and their shader library
 #                                    (Scripts/build_koth_materials.py, same
@@ -96,7 +99,7 @@ python "$here/ce_flag_cloth.py" "$mcc_h1" "$out/cloth_textures"
 echo "== 2/5 the event sounds"
 python "$here/ce_sounds.py" --events "$maps/sounds.map" "$out/events"
 
-echo "== 3/5 masters, flag textures and event sounds (chunk 988) and the UI (chunk 984)"
+echo "== 3/5 masters, flag textures and event sounds (chunk 988), the UI and the podium (chunk 984)"
 run() { powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script "$1" | grep -E "editor exit|MJOLNIR"; }
 # M_CE_Plasma's noise: MCC's plasma shield noise volume as an atlas.
 python "$here/mcc_tags.py" --plasma-noise "$out/T_CE_PlasmaNoise.png"
@@ -107,6 +110,8 @@ MSYS2_ENV_CONV_EXCL="MJ_CE_TEXTURE_ROOT" MJ_CE_TEXTURES="$(cygpath -w "$out/clot
   MJ_CE_TEXTURE_ROOT="/Game/MJOLNIR/H2" run Scripts/build_ce_textures.py
 MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/events")" \
   MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Sounds/Events" run Scripts/build_ce_sounds.py
+# The podium first: the UI's label takes in what it finds under its folder.
+run Scripts/build_podium_stage.py
 run Scripts/build_mjolnir_ui.py
 run Scripts/build_h2_materials.py
 run Scripts/build_koth_materials.py

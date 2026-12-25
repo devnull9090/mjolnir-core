@@ -253,7 +253,7 @@ local allowed = { IsDLCPurchased = true, IsPurchasableEntitlement = true, GetCha
     RequestWaypointEntitlements = true, ShowChallengeMasteryForEntitlement = true, ShowStore = true,
     GetEquippedObjectSkin = true, SetEquippedObjectSkin = true, SaveEquippedSkinSelections = true }
 local setters = 0
-for _, name in ipairs({ "main", "engine", "catalog", "ownership", "looks", "stage", "screen", "pages", "hub", "armory_api" }) do
+for _, name in ipairs({ "main", "engine", "catalog", "ownership", "looks", "stage", "wardrobe", "screen", "pages", "hub", "armory_api" }) do
     local f = assert(io.open(F.SCRIPTS .. name .. ".lua", "rb"))
     local source = f:read("*a")
     f:close()

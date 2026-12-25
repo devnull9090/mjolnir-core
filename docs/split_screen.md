@@ -123,6 +123,8 @@ If a guest came from another mod, remove them using that mod or restart.
   a join link or joining another host. Your saved maximum player count stays
   intact. [Fireteam tests](fireteam_join_and_cap.md) document the problems
   with third players and network joins.
+- [The podium](multiplayer_postgame.md#the-podium) at the end of a match is one
+  picture over the whole screen. Either player can ask to go on.
 - Each classic match view has its own [HUD](multiplayer_hud.md#two-local-players). Hold
   **Tab** or **View** for the shared scoreboard. The [post-game screen](multiplayer_postgame.md)
   identifies each seat as P1 or P2. The guest has no separate hub profile.

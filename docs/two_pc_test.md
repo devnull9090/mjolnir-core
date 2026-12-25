@@ -192,9 +192,11 @@ the game never ends on its own.
    should show our lobby (the host's map and game type, no START GAME)
    instead of CLIENT LOBBY.
 2. **PC 1:** start Blood Gulch, Slayer.
-3. **Play to 3 kills.** **Expect on both:** the final standings with the
-   winner, "RETURNING TO THE LOBBY", and about 7 s later both on the
-   POST-GAME screen with the same four options.
+3. **Play to 3 kills.** **Expect on both:**
+   [the podium](multiplayer_postgame.md#the-podium) with the winner, the same
+   players and the same countdown, and about 7 s after the end both on the
+   POST-GAME screen with the same four options. Press Enter on one PC: both
+   read "1 / 2". Press it on the other: both leave at once.
 4. **PC 2:** vote for an option. **Expect:** its count goes up on both
    screens, and the footer reads "1 OF 2 VOTED".
 5. **PC 1:** vote, or press START NOW. **Expect:** both screens show
@@ -204,7 +206,7 @@ the game never ends on its own.
    is back in our lobby view.
 
 **Record:** where it stops, and both UE4SS.logs. The lines to look for are
-`[MJOLNIR Hud] round over`, `final standings shown`,
+`[MJOLNIR Hud] round over`, `podium: shown`, `the match is over`,
 `[MJOLNIR Lobby] post-game: ...` and `fireteam: ...`.
 
 ## Phase 5: public games and joining a match in progress

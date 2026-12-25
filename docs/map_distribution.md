@@ -199,7 +199,7 @@ as of mods 0.46.1). It holds everything converted maps share. `tools/level/build
 | `pakchunk980-MJOLNIRFORGEUI-Windows` | the Forge HUD and its glyphs; MJOLNIRForge shows its text panel without it |
 | `pakchunk990-MJOLNIRFORGEMON_P` | Forge's monitor, the editor model the simulation creates; MJOLNIRLobby offers FORGE only with it installed |
 | `pakchunk995-MJOLNIRBOT-<kind>-<level>_P` (15) | the bots' characters, which every map with bots requires (from 1.16.0; [bots.md](bots.md)) |
-| `pakchunk984-MJOLNIRUI-Windows` | the multiplayer screens and HUD widgets ([custom_ui.md](custom_ui.md)) |
+| `pakchunk984-MJOLNIRUI-Windows` | the multiplayer screens and HUD widgets, and the podium's set with its shader library ([custom_ui.md](custom_ui.md)) |
 | `pakchunk981-MJOLNIRH2-Windows` | the Halo 2 masters (`/Game/MJOLNIR/H2`, `Scripts/build_h2_materials.py`): `M_H2_PlasmaAlpha`, which converted Halo 2 maps' plasma draws with ([h2_map_conversion.md](h2_map_conversion.md)) |
 | `pakchunk966-MJOLNIRKOTH-Windows` | King's hill materials ([koth_visuals.md](koth_visuals.md)) and the CTF flag's cloth master (`/Game/MJOLNIR/Cloth/M_CE_FlagCloth`, `Scripts/build_flag_cloth.py`), with their shader library: the GPU waves the cloth from the material's Time, so the loader moves nothing per frame. Without it, the loader moves the cloth's strips from Lua |
 | `pakchunk985-MJOLNIRMENU_P` | the main menu with its own MULTIPLAYER button ([multiplayer_menu.md](multiplayer_menu.md)). It replaces the shipped menu, so it is rebuilt for every game update |

@@ -77,7 +77,7 @@ local GameMedals = dofile("tools/tests/fake_game_medals.lua")
 local function runHUD(variant, client, variantFile, listing, identities, ui)
     ui = ui or {}
     local time, scheduled, held = 5, nil, true
-    local written, commands, shared, printed = {}, {}, {}, {}
+    local written, commands, shared, printed = {}, {}, {}, ui.printed or {}
     -- Hooks by function path; the match log's files in memory, by path; what
     -- this machine asked its host over ServerExecRPC.
     local hooks, files, asked = {}, {}, {}
@@ -100,14 +100,18 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
     local classPins = {}
     local transient = { IsValid = function() return true end,
         GetFullName = function() return "Package /Engine/Transient" end }
-    -- A remote player's controller on the host: what it is sent.
-    local remote = { sent = {}, IsValid = function() return true end, GetAddress = function() return 4242 end,
+    -- A remote player's controller on the host: what it is sent, with the
+    -- podium's clock by itself.
+    local remote = { sent = {}, clock = {}, IsValid = function() return true end, GetAddress = function() return 4242 end,
         IsLocalController = function() return false end,
         Player = { IsValid = function() return true end }, PlayerState = { IsValid = function() return true end,
             GetPlayerName = function() return { ToString = function() return "Charlie" end } end } }
     remote.PlayerState.GetPlayerId = function() return 263 end
     remote.PlayerState.BlamPlayerStateComponent = setmetatable({}, { __index = function() return ui.indices and ui.indices[3] or 2 end })
-    remote.ClientMessage = function(_, msg, kind) remote.sent[#remote.sent + 1] = kind .. " " .. msg end
+    remote.ClientMessage = function(_, msg, kind)
+        local list = msg:find("^MJOLNIR|podium|") and remote.clock or remote.sent
+        list[#list + 1] = kind .. " " .. msg
+    end
     local function block()
         return setmetatable({ IsValid = function() return true end,
             SetText = function(self, v) self.text = v end,
@@ -148,7 +152,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             SetFocus = function(self) focused = self end,
             SetPadding = function(self, v) self.padding = v end,
             SetHorizontalAlignment = function(self, v) self.across = v end,
-            AddToViewport = function() end },
+            AddToViewport = function(self, z) self.z = z end },
             { __index = function(t, k) local child = block(); rawset(t, k, child); return child end })
     end
     local function biped(index)
@@ -176,7 +180,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 fn(i, { get = function() return ps end })
             end
         end } } }
-    local pc = { IsValid = function() return true end, GetWorld = function() return world end,
+    local pc = { IsValid = function() return not ui.nobody end, GetWorld = function() return world end,
         IsInputKeyDown = function() return held end,
         ServerExecRPC = function(_, msg)
             local list = msg:find("MJOLNIR|standings?|", 1, true) and standingsAsked or asked
@@ -223,13 +227,15 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         Key = setmetatable({}, { __index = function(_, k) return k end }),
         -- MJOLNIRBlamConsole's native half: each pump counted. MJOLNIRLobby's
         -- medal exports are a stand-in over the real catalogue.
-        package = { loadlib = function(_, name)
+        package = { loadlib = function(dll, name)
             if medalExports[name] then return medalExports[name] end
+            if name == "mjolnir_helmet_get" and ui.armor then return dll:find("MJOLNIRLevelLoader", 1, true) and ui.armor or nil end
             return function() pumps[1] = pumps[1] + 1 end
         end },
         RegisterKeyBind = function(key, _, fn) binds[key] = fn end,
         -- The HUD's own modules run in this environment too, as in the game.
         dofile = function(path)
+            assert(not (ui.lacks and path:find(ui.lacks, 1, true)), "cannot open " .. path)
             local module = assert(loadfile((path:gsub("\\", "/")), "t", env))()
             if (ui.split or ui.roster) and path:match("roster%.lua$") then
                 module.new = function()
@@ -245,6 +251,22 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 end
             end
             if path:match("variant%.lua$") and ui.minutes then module.timeLimit = function() return ui.minutes end end
+            if path:match("podium_stage%.lua$") and ui.podium then return ui.podium end
+            if ui.podium and (path:match("hud_controls%.lua$") or path:match("Scripts\\markers%.lua$")) then
+                local new, did = module.new, ui.podium.did
+                module.new = function(...)
+                    local made = new(...)
+                    if made.follow then
+                        local follow = made.follow
+                        made.follow = function(...)
+                            did.followed = (did.followed or 0) + 1
+                            did.hidden, did.guest = select(4, ...), select(7, ...)
+                            return follow(...)
+                        end
+                    else did.controls = made end
+                    return made
+                end
+            end
             return module
         end,
         print = function(line) printed[#printed + 1] = tostring(line) end, os = { clock = function() return time end, time = function() return 1000 end,
@@ -296,7 +318,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         end },
         FindAllOf = function(class)
             if class == "WBP_NavpointWidgetPlayer_C" then return ui.tags or {} end
-            return class == "PlayerController" and { remote } or {}
+            return class == "PlayerController" and not ui.alone and { remote } or {}
         end,
         FindFirstOf = function(class)
             if class ~= "GameEngine" then return nil end
@@ -309,12 +331,16 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             hooks[path] = fn
         end,
         RegisterConsoleCommandHandler = function(name, fn) hooks[name] = fn end,
-        NotifyOnNewObject = function(path, fn) hooks["new " .. path] = fn end,
+        NotifyOnNewObject = function(path, fn)
+            hooks["new " .. path] = fn
+            if path:find("WBP_HUD_Main", 1, true) then ui.newHud = fn end
+        end,
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
             local native = game and game.object(path)
             if native then return native end
+            if ui.podium and path:find("ReceiveTick", 1, true) then return { IsValid = function() return true end } end
             if ui.split and path:find("Default__GameMapsSettings", 1, true) then
                 return { IsValid = function() return true end, bUseSplitscreen = true, TwoPlayerSplitscreenLayout = ui.layout }
             end
@@ -1297,6 +1323,7 @@ do
         assert(machine.written():find("medals\tmultikill_x2=1", 1, true), machine.written())
     end
     eq(#guest.commands, 0, "only the host travels after a bot win")
+    eq(host.remote.clock[#host.remote.clock], "MJOLNIR MJOLNIR|podium|7.00|0|0", "it has no podium, and times theirs")
     host.poll(6.9)
     eq(#host.commands, 0)
     host.poll(0.2)
@@ -2744,8 +2771,10 @@ do
     eq(#host.commands, 0, "give the guest a poll before travelling")
     host.poll()
     eq(#host.commands, 0, "do not cut off CU5's 1.25 second Game Over line")
-    host.poll()
-    eq(#host.commands, 1, "still travel before the game's own return")
+    for _ = 1, 5 do host.poll(1) end
+    eq(#host.commands, 0, "nor the guest's podium")
+    host.poll(0.4)
+    eq(#host.commands, 1, "still travel before the game's own return, 8 s after its end and not after our poll")
     local guest = runHUD("slayer", true)
     hear(guest, last:gsub("^MJOLNIR ", ""))
     assert(guest.written():find("CHARLIE WINS", 1, true))
@@ -3795,7 +3824,7 @@ do
     local loaded = {}
     for i = before + 1, #menu.loads do loaded[#loaded + 1] = menu.loads[i]:match("([%w_]+)_C$") end
     eq(table.concat(loaded, " "), "WBP_MJOLNIRKillFeed WBP_MJOLNIRScoreboard WBP_MJOLNIRChat WBP_MJOLNIRWarfareZones "
-        .. "WBP_MJOLNIRTacticalMap", "each class once, in order")
+        .. "WBP_MJOLNIRTacticalMap WBP_MJOLNIRPodium", "each class once, in order")
     menu.setWorld("World /Game/Levels/Halo1/Solo/DCN/DCN.DCN")
     menu.poll()
     menu.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
@@ -3803,4 +3832,285 @@ do
     for _ = 1, 12 do menu.poll() end
     eq(#menu.loads, after, "once a session")
 end
+-- The podium's stage follows them, and the log says how that went.
+for said, stage in pairs({
+    ["podium: stage loaded in the menu, 0 ms"] = { available = function() return true end, preload = function() return false end },
+    ["podium: no stage in this runtime pack, 0 ms"] = { available = function() return false end,
+        preload = function() return false, "no Deck" end },
+    ["podium: the stage did not load in the menu: boom, 0 ms"] = { available = function() return true end,
+        preload = function() return false, "boom" end },
+}) do
+    stage.new, stage.did = function() return { forget = function() end } end, {}
+    local printed = {}
+    local menu = runHUD("slayer", false, nil, nil, nil, { podium = stage, printed = printed })
+    menu.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
+    for _ = 1, 14 do menu.poll() end
+    local lines = {}
+    for _, line in ipairs(printed) do lines[#lines + 1] = line:match("podium: .*ms") end
+    eq(table.concat(lines, "; "), said)
+    -- And the command says the same in a match, where there is no podium yet.
+    menu.setWorld("World /Game/Levels/Halo1/Solo/DCN/DCN.DCN")
+    for _ = 1, 4 do menu.poll() end
+    menu.hooks.mjolnir_podium(nil, {}, { Log = function() end })
+    local line = printed[#printed]
+    assert(line:find("no podium now", 1, true) and line:find(said:match("^podium: (.*), 0 ms$"), 1, true), line)
+end
 print("Multiplayer UI: the widget classes load in the main menu")
+
+-- The podium at the end of a match, over a stand-in for its stage
+-- (podium_stage.lua): the final standings wait for it and are on Tab, the
+-- chat stays, and everyone who wants to go on may. test_podium.lua has the
+-- rest of podium.lua; without a stage the end is as in the tests above.
+do
+    local function stage()
+        local did = {}
+        local self = { did = did }
+        local function hud(shown) did.pc.MyHUD = { bShowHUD = shown } end
+        self.new = function()
+            return { build = function(pc, looks, tint) did.pc, did.looks, did.tint = pc, looks, tint did[#did + 1] = "build" end,
+                step = function() return "ready" end, standing = function() return true end, hold = function() end,
+                frame = function(pc, dark) did.viewed, did.dark = pc, dark if did[2] ~= 'cut' then did.before = dark end end,
+                wide = function() return false end,
+                cut = function() did[#did + 1] = "cut" hud(false) return true end,
+                returnHud = function() did[#did + 1] = "hud" hud(true) end,
+                restore = function() did[#did + 1] = "restore" hud(true) end,
+                forget = function(pc) if did.pc then did[#did + 1], did.forgot = "forget", pc end end }
+        end
+        self.available = function() return true end
+        self.preload = function() did.loads = (did.loads or 0) + 1 return did.loads < 3 end
+        return self
+    end
+    local TICK = "/Game/Blueprints/BP_MeteoritePlayerController.BP_MeteoritePlayerController_C:ReceiveTick"
+    local function overlay(h)
+        for _, w in ipairs(h.widgets) do
+            if tostring(rawget(w, "classPath")):find("WBP_MJOLNIRPodium", 1, true) then return w end
+        end
+    end
+    --- A client's word reaches the host's machine.
+    local function word(h, text)
+        h.hooks["/Script/Engine.PlayerController:ServerExecRPC"]({ get = function() return h.remote end },
+            { get = function() return { ToString = function() return text end } end })
+    end
+    local function ended(client)
+        local set = stage()
+        local h = runHUD("team_slayer", client, nil, nil, "Bravo\t0000-b\t𝐁ravo Hub\t0\n", { podium = set })
+        h.hold(false)
+        h.teams[0], h.teams[1], h.teams[2] = "Red", "Blue", "Blue"
+        for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
+        for _ = 1, 4 do h.poll() end
+        h.incident("Kill", 1, 0, 0)
+        h.incident("round_over", -1, -1, 0)
+        if client then hear(h, "MJOLNIR|podium|6.65|0|2") else word(h, "MJOLNIR|podium|here") end
+        eq(table.concat(set.did, " "), "build"); eq(#set.did.looks, 3); eq(set.did.tint.B, 1, "the winners' color")
+        eq(h.board.visibility, 1, "no standings yet")
+        for _ = 1, 16 do h.poll(0.1) end
+        eq(table.concat(set.did, " "), "build cut")
+        local podium
+        for _, w in ipairs(h.widgets) do
+            if tostring(rawget(w, "classPath")):find("WBP_MJOLNIRPodium", 1, true) then podium = w end
+        end
+        eq(podium.Title.text, "BLUE TEAM VICTORY"); eq(podium.Name1.text, "Bravo Hub", "the hub name, in letters the font has"); eq(podium.Tag1.text, "1 KILL   0 DEATHS")
+        assert(podium.Avatar1.brush.file:find("av_0000%-b%.png$"), "and the picture"); eq(podium.ChipText.text, "1 - 0")
+        assert(podium.Title.font.FontObject.path:find("Font_NormativePro", 1, true))
+        assert(podium.z < h.board.z, "under the scoreboard"); eq(set.did.followed, 1, "the markers go at the cut"); eq(set.did.hidden, true)
+        eq(h.feed.visibility, 1, "the feed goes with the game's HUD"); eq(h.board.visibility, 1)
+        for _ = 1, 8 do h.poll(0.1) end
+        h.hold(true) h.poll(0.1)
+        eq(h.board.visibility, 3, "the scoreboard is on Tab, HUD or not")
+        return h, set.did, podium
+    end
+    local host, did, podium = ended(false)
+    local function sent() return host.remote.clock[#host.remote.clock] end
+    assert(sent():find("^MJOLNIR MJOLNIR|podium|[%d.]+|1|2$"), sent())
+    eq(podium.Votes.text, "1 / 2"); eq(#host.commands, 0)
+    word(host, "MJOLNIR|podium|skip")
+    host.poll(0.1)
+    assert(sent():find("|2|2$"), sent())
+    eq(#host.commands, 0, "it goes black first")
+    host.poll(0.4)
+    eq(#host.commands, 1); assert(host.commands[1]:find("servertravel", 1, true)); eq(did[#did], "hud")
+    host.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend") host.poll()
+    eq(did[#did], "forget", "nothing of the last map is touched"); eq(did.forgot, did.pc)
+    for _ = 1, 20 do host.poll() end
+    eq(did.loads, 3, "the stage loads in the menu, a piece a poll")
+    -- The map goes and there is no player at first: once more when there is,
+    -- for what the stage can only put back with one.
+    local empty = { podium = stage() }
+    host, did = runHUD("team_slayer", false, nil, nil, nil, empty), empty.podium.did
+    host.hold(false) host.incident("round_over", -1, -1, 0)
+    for _ = 1, 20 do host.poll(0.1) end
+    eq(did[#did], "cut")
+    empty.nobody = true host.poll()
+    eq(did[#did], "forget"); eq(did.forgot, nil)
+    empty.nobody = false host.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend") host.poll()
+    eq(did.forgot, did.pc)
+    host = runHUD("team_slayer", false, nil, nil, nil, { podium = stage() })
+    host.hold(false) host.incident("round_over", -1, -1, 0)
+    for _ = 1, 40 do host.poll(0.1) end
+    assert(sent():find("|0|1$"), "nobody waits for a client that has not said it has one: " .. sent())
+
+    local guest, theirs = ended(true)
+    eq(guest.asked[#guest.asked - 1], "MJOLNIR|podium|here"); eq(guest.asked[#guest.asked], "MJOLNIR|podium|skip")
+    hear(guest, "MJOLNIR|podium|0.35|2|2")
+    eq(theirs[#theirs], "hud"); eq(#guest.commands, 0, "the host does the travelling")
+
+    -- Everyone in the armor they chose, team game or not. A seat has the last
+    -- player's until its new one has been on the map: the default until then.
+    local worn = stage()
+    local late = runHUD("team_slayer", false, nil, nil, nil, { podium = worn, armor = function(seat) return 9 + seat, nil, false end })
+    late.hold(false)
+    late.teams[0], late.teams[1], late.teams[2] = "Red", "Blue", "Blue"
+    for i = 0, 1 do late.incident("player_spawn", i, -1, 0) end
+    for _ = 1, 4 do late.poll() end
+    late.incident("Kill", 1, 0, 0)
+    late.incident("round_over", -1, -1, 0)
+    local looks = worn.did.looks
+    eq(looks[1].body, "purple_001", "Bravo's"); eq(looks[2].body, "orange_001", "Alpha's")
+    eq(looks[3].body, "default", "Charlie has not been on the map")
+
+    -- A client that came in late has the host's tallies, but has not seen a
+    -- player who has been dead since; one who only fell has been there.
+    for _, back in ipairs({ false, true }) do
+        worn = stage()
+        late = runHUD("slayer", true, nil, nil, nil, { podium = worn, armor = function(seat) return 9 + seat, nil, false end })
+        late.hold(false)
+        for _, line in ipairs({ "begin|600.0|0|0|1|0.0", "p|0|5,5,0,4,0,0,-|0|", "p|1|-2,0,0,2,2,0,-|0|", "p|2|9,9,0,3,0,0,-|2|", "end|3" }) do
+            hear(late, "MJOLNIR|standings|" .. line)
+        end
+        if back then hear(late, "MJOLNIR|feed|player_spawn,2,-1,0,0,") end
+        late.incident("round_over", -1, -1, 0)
+        looks = worn.did.looks
+        eq(looks[1].body, back and "blue_001" or "default", "Charlie, dead as this one joined")
+        eq(looks[2].body, "orange_001", "Alpha"); eq(looks[3].body, "purple_001", "Bravo, who only fell")
+    end
+
+    -- Nobody knows their armor: the team's, in the team's color.
+    local Paint = dofile("mods/MJOLNIRLevelLoader/Scripts/armor_paint.lua")
+    local bare = stage()
+    local h = runHUD("team_slayer", false, nil, nil, nil, { podium = bare, armor = function() end })
+    h.hold(false)
+    h.teams[0], h.teams[1], h.teams[2] = "Red", "Blue", "Blue"
+    for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
+    h.incident("Kill", 1, 0, 0) h.incident("round_over", -1, -1, 0)
+    looks = bare.did.looks
+    eq(looks[1].body, "og_001"); eq(looks[3].body, "og_001")
+    local blue, red = Paint.tint(looks[1].paint), Paint.tint(looks[2].paint)
+    assert(blue.B > 4 * blue.R and red.R > 4 * red.B, "each in their own team's")
+    -- Without teams, or without the loader's colors, the model's own.
+    for _, how in ipairs({ { "slayer" }, { "team_slayer", "armor_paint.lua" } }) do
+        bare = stage()
+        h = runHUD(how[1], false, nil, nil, nil, { podium = bare, armor = function() end, lacks = how[2] })
+        h.hold(false)
+        h.teams[0], h.teams[1], h.teams[2] = "Red", "Blue", "Blue"
+        for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
+        h.incident("Kill", 1, 0, 0) h.incident("round_over", -1, -1, 0)
+        for i = 1, 3 do eq(bare.did.looks[i].body, "default", how[1]) end
+    end
+
+    -- Every frame: the view, the fades and the keys. The hint is for the
+    -- device in hand, and the chat stays and keeps its keys to itself.
+    local set = stage()
+    h = runHUD("team_slayer", false, nil, nil, nil, { podium = set })
+    h.hold(false)
+    for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
+    h.raise("round_over", -1, -1, 0)
+    local frame = assert(h.hooks[TICK], "the frame hook")
+    local function drawn() h.wait(0.01) frame({ get = function() return set.did.pc end }) end
+    for _ = 1, 30 do if #set.did < 2 then h.poll(0.1) drawn() end end
+    eq(table.concat(set.did, " "), "build cut"); eq(set.did.before, 1, "the camera is dark at the cut")
+    word(h, "MJOLNIR|podium|here")
+    drawn()
+    local podium, dark = overlay(h), set.did.dark
+    h.wait(0.05) drawn() drawn()
+    eq(set.did.viewed, set.did.pc, "the stage sees the player's controller"); assert(set.did.dark < dark, "it fades with the frames")
+    set.did.controls.pad = true h.poll(0.1)
+    eq(podium.SkipKey.text, "A")
+    set.did.controls.pad = false h.poll(0.7)
+    h.binds.T() h.poll(0.1)
+    eq(h.modes[#h.modes], "ui", "the chat opens")
+    h.hold(true) h.poll(0.1)
+    eq(podium.Votes.text, "0 / 2", "a key typed into the chat")
+    local paused = assert(h.hooks["/Script/BlamEngine.BlamInputProcessorLocalPlayerSubsystem:SetUIActive"])
+    for _, on in ipairs({ true, false }) do
+        paused(nil, { get = function() return on end }) drawn()
+        eq(podium.Root.opacity == 0, on, "nothing of ours lies over the pause menu")
+    end
+
+    -- A match that the game itself ended: gone before the game takes everyone
+    -- to their own menus (8 s), whatever the announcer still has to say, with
+    -- a podium or without.
+    for _, mode in ipairs({ "team_slayer", "warfare" }) do
+        for _, way in ipairs({ "shown", "none", "alone", "alone, none" }) do
+            local set = stage()
+            if way:find("none") then set.available = function() return false end end
+            local fast = runHUD(mode, false, nil, nil, nil, { podium = set, alone = way:find("alone") ~= nil })
+            fast.hold(false)
+            for i = 0, 2 do fast.incident("player_spawn", i, -1, 0) end
+            fast.raise("multikill_x4", 1, 0, 0)
+            fast.raise("game_over", -1, -1, 0)
+            local waited = 0
+            while #fast.commands == 0 and waited < 12 do fast.poll(0.1) waited = waited + 0.1 end
+            assert(waited > 7 and waited < 7.7, mode .. ", " .. way .. ": travels " .. waited .. " s after the game's own end")
+        end
+    end
+
+    -- The game's HUD says VICTORY or DEFEAT at such an end, in its own way.
+    -- That stays off in our matches, on every HUD the game makes, and only
+    -- there.
+    local ui, outro = { podium = stage() }, nil
+    local function newHud()
+        local function yes() return true end
+        outro = 1
+        ui.newHud({ IsValid = yes, IsInViewport = yes, WBP_MatchOutro = { SetRenderOpacity = function(_, o) outro = o end } })
+    end
+    local played = runHUD("team_slayer", false, nil, nil, nil, ui)
+    for _ = 1, 2 do newHud() played.poll() eq(outro, 0) end
+    played.setWorld("World /Game/Levels/Halo1/Solo/A30/A30.A30") played.poll()
+    newHud() for _ = 1, 3 do played.poll() end
+    eq(outro, 1, "a mission keeps it")
+
+    -- Whoever has the HUD off gets no podium.
+    local off, printed = stage(), {}
+    h = runHUD("team_slayer", false, nil, nil, nil, { podium = off, printed = printed })
+    h.hold(false)
+    for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
+    h.hooks.mjolnir_podium(nil, {}, { Log = function() end })
+    for _ = 1, 80 do h.poll(0.1) end
+    off.did.pc.MyHUD = { bShowHUD = false } h.poll(0.1) h.poll(0.1)
+    h.hooks.mjolnir_podium(nil, {}, { Log = function() end })
+    assert(printed[#printed]:find("no podium now .*: the menu had no time to load the stage"), "the log says why: " .. printed[#printed])
+    h.incident("round_over", -1, -1, 0) h.poll(0.1)
+    eq(table.concat(off.did, " "), "build cut restore", "only the demo's")
+    h.hooks.mjolnir_podium(nil, {}, { Log = function() end })
+    off.did.pc.MyHUD = { bShowHUD = true } h.poll(0.1) h.poll(0.1)
+    h.hooks.mjolnir_podium(nil, {}, { Log = function() end })
+    eq(table.concat(off.did, " "), "build cut restore", "no demo once the match is over")
+
+    -- Tab held through the cut; the second player on this screen.
+    local pair = { podium = stage(), split = true, layout = 0, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0,
+        roster = { seats = { [0] = { here = true, user = 0 }, [5] = { here = true, user = 1 } } } }
+    h = runHUD("slayer", false, nil, nil, nil, pair)
+    h.poll() h.hold(false)
+    h.incident("round_over", -1, -1, 0) word(h, "MJOLNIR|podium|here")
+    h.hold(true)
+    for _ = 1, 16 do h.poll(0.1) end
+    eq(h.board.visibility, 3, "Tab is still down"); assert(pair.podium.did.guest, "the second player's markers go too")
+    h.hold(false)
+    for _ = 1, 8 do h.poll(0.1) end
+    eq(overlay(h).Votes.text, "0 / 2")
+    pair.guestHeld = true h.poll(0.1) h.poll(0.1)
+    eq(overlay(h).Votes.text, "1 / 2", "the second player asks for this screen")
+
+    -- The demo goes back to the match, and changes nothing in it.
+    for _, client in ipairs({ false, true }) do
+        local set = stage()
+        local demo = runHUD("team_slayer", client, nil, nil, nil, { podium = set })
+        demo.hold(false)
+        for _ = 1, 4 do demo.poll() end
+        demo.hooks.mjolnir_podium(nil, {}, { Log = function() end })
+        for _ = 1, 80 do demo.poll(0.1) end
+        eq(table.concat(set.did, " "), "build cut restore"); eq(#demo.commands, 0); eq(demo.written(), "")
+        eq(demo.feed.visibility, 3, "the HUD is back")
+    end
+end
+print("Multiplayer UI: the podium at the end of a match, on the host and a client")

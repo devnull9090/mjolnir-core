@@ -243,7 +243,7 @@ end
 
 -- The rules of the house, over the source: no per-frame hook or loop, no
 -- pack or map named as a condition, and room under Lua's 200 locals.
-for _, name in ipairs({ "main", "engine", "catalog", "ownership", "looks", "stage", "screen", "pages", "hub", "armory_api" }) do
+for _, name in ipairs({ "main", "engine", "catalog", "ownership", "looks", "stage", "wardrobe", "screen", "pages", "hub", "armory_api" }) do
     local f = assert(io.open(F.SCRIPTS .. name .. ".lua", "rb"))
     local source = f:read("*a") f:close()
     eq(source:find("LoopAsync", 1, true), nil, name) eq(source:gsub("SetTickableWhenPaused", ""):gsub("SetComponentTickInterval", ""):find("Tick", 1, true), nil, name)

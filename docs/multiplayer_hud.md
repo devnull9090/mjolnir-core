@@ -48,6 +48,8 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 
 - **`WBP_MJOLNIRChat`**: match chat, above the kill feed (see
   [Chat](#chat) below).
+- **`WBP_MJOLNIRPodium`**: what is written on
+  [the podium](multiplayer_postgame.md#the-podium) at the end of a match.
 
 The console opens on `~` only. `MJOLNIRConsoleEnabler` takes Tab out of
 `InputSettings.ConsoleKeys`, as Halo CE on PC had it.
@@ -348,6 +350,10 @@ headshot, a melee, a splatter, a stuck grenade, joins, a kick, medals in
 the game's row, the score bars moving, and a respawn countdown. Nothing it
 shows is counted, and the real scores come back after 14 seconds
 (`Scripts/demo.lua`).
+
+`mjolnir_podium` shows the [podium](multiplayer_postgame.md#the-podium) that
+ends a match, with the players and scores of the moment, and goes back to the
+match. Nobody else sees it.
 
 For one award, run **`mjolnir_medal_demo`** in the game console during
 a MJOLNIR match. The default is Overkill. Add an incident name such as
@@ -704,8 +710,8 @@ whose simulation seat differs from their controller ID.
 ## The end of a match
 
 The first `round_over` ends the match (MJOLNIR's variants have 31 rounds).
-The scoreboard comes up as the final standings, the results go to
-`last_match.txt`, and the host takes the fireteam back to the lobby
-([multiplayer_postgame.md](multiplayer_postgame.md)). When a player wins,
-their Discord picture stands left of their name in the title, if they have
-one. A team, a bot and a draw have none.
+[The podium](multiplayer_postgame.md#the-podium) shows the best three, the
+results go to `last_match.txt`, and the host takes the fireteam back to the
+lobby. Where there is no podium, the scoreboard comes up as the final
+standings. When a player wins, their Discord picture stands left of their name
+in the title, if they have one. A team, a bot and a draw have none.
