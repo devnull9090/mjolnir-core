@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::Serialize;
 
 use crate::h2::props::references;
-use crate::h2::{Cache, Group, Tag};
+use crate::h2::{Cache, Group, Struct, Tag};
 use crate::ir::VfxEmitterHintIr;
 
 const MAX_EFFECT_EVENTS: usize = 64;
@@ -34,8 +34,147 @@ pub struct H2VfxDescriptor {
     pub part_count: usize,
     pub parts: Vec<H2EffectPart>,
     pub bitmaps: Vec<String>,
-    pub suggested_niagara: String,
+    /// The Unreal particle system that comes near its sprites
+    /// ([`choose_system`]); null when none does, and it is then not drawn.
+    pub suggested_niagara: Option<&'static str>,
+    /// The chosen system's sprite colour, linear.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<[f32; 3]>,
     pub scale_hint: f32,
+}
+
+/// What one emitter of an effect throws out: the fields that tell water from
+/// steam from sparks.
+#[derive(Debug, Clone, PartialEq)]
+struct Sprites {
+    /// The last name of the particle's shader template, which is how it
+    /// blends.
+    template: String,
+    /// The fastest one leaves the emitter, world units a second.
+    speed: f32,
+    /// The least and the most gravity it takes, 1 being the world's; below
+    /// 0 it rises.
+    gravity: [f32; 2],
+    /// Its size as it appears and as it goes, world units.
+    size: [f32; 2],
+    /// The colour its texture is multiplied by, as stored (gamma).
+    tint: [f32; 3],
+}
+
+/// The function data (bytes) of the 0x10-byte particle property at `at`: its
+/// type at +0, and the two ends of its value at +4 and +8.
+fn function<'a>(e: Struct<'a>, at: usize) -> &'a [u8] {
+    let data = e.block(at + 8, 1);
+    data.get(0).filter(|_| data.get(data.count - 1).is_some()).map(|d| d.bytes(0, data.count)).unwrap_or_default()
+}
+
+fn float(data: &[u8], at: usize) -> Option<f32> {
+    Some(f32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// A property's least and most value; 0 when it has no function.
+fn ends(data: &[u8]) -> [f32; 2] {
+    let (a, b) = (float(data, 4).unwrap_or(0.0), float(data, 8).unwrap_or(0.0));
+    [a.min(b), a.max(b)]
+}
+
+/// A size over the particle's life. Property input 0 (+0x00) is the
+/// particle's age, and a line (type 4) or a curve (5, 7) says how far between
+/// the two ends it is by points (x, y) from +0x14, the last at age 1. Any
+/// other input or type holds one size a particle; the most is taken.
+fn size_over_life(e: Struct<'_>, at: usize) -> [f32; 2] {
+    let data = function(e, at);
+    let last = match data.first() {
+        Some(4) if e.i16(at) == 0 => 0x20,
+        Some(5 | 7) if e.i16(at) == 0 => 0x30,
+        _ => return [ends(data)[1]; 2],
+    };
+    let (Some(a), Some(b), Some(y0), Some(y1)) = (float(data, 4), float(data, 8), float(data, 0x18), float(data, last)) else {
+        return [ends(data)[1]; 2];
+    };
+    [a + (b - a) * y0, a + (b - a) * y1]
+}
+
+/// A tint's colour, blue first in the bytes: the one at +4, or with flag
+/// 0x20 the middle of that and the one at +0x10.
+fn tint(data: &[u8]) -> [f32; 3] {
+    let at = |o: usize| data.get(o..o + 3).map(|c| [c[2], c[1], c[0]].map(|v| v as f32 / 255.0));
+    let first = at(4).unwrap_or([1.0; 3]);
+    match at(0x10) {
+        Some(second) if data[1] & 0x20 != 0 => [0, 1, 2].map(|i| (first[i] + second[i]) / 2.0),
+        _ => first,
+    }
+}
+
+/// Every emitter of an effect's particle systems (event +0x30, 0x38: the
+/// particle at +0x00, emitters at +0x30, 0xB8). A particle that is a model
+/// (`PRTM`, Turf's bins) is left out: no sprite can stand for it.
+fn sprites(cache: &Cache, effect: Struct<'_>) -> Vec<Sprites> {
+    let mut out = Vec::new();
+    for event in effect.block(0x14, 0x38).iter().take(MAX_EFFECT_EVENTS) {
+        for system in event.block(0x30, 0x38).iter() {
+            let particle = system.tagref(0x00).filter(|r| r.group == Group::new(b"prt3")).and_then(|r| cache.follow(r));
+            let template = particle.and_then(|p| p.root.tagref(0x0C)).and_then(|r| cache.follow(r));
+            let Some(template) = template.map(|t| t.name().rsplit('\\').next().unwrap_or_default().to_string()) else {
+                continue;
+            };
+            for e in system.block(0x30, 0xB8).iter() {
+                // Its movement (`pmov`, movements +0x0C, 0x14): type 0 is
+                // physics, whose parameter 0 (+0x04, 0x14: id, property) is
+                // the gravity. Without one it takes none.
+                let movement = e.tagref(0x00).and_then(|r| cache.follow(r));
+                let gravity = movement
+                    .and_then(|m| m.root.block(0x0C, 0x14).iter().find(|b| b.u16(0) == 0))
+                    .and_then(|b| b.block(0x04, 0x14).iter().find(|p| p.u32(0) == 0))
+                    .map_or([0.0; 2], |p| ends(function(p, 0x04)));
+                out.push(Sprites {
+                    template: template.clone(),
+                    speed: ends(function(e, 0x28))[1],
+                    gravity,
+                    size: size_over_life(e, 0x48),
+                    tint: tint(function(e, 0x58)),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The Unreal particle system for an effect that stands in the world, from
+/// what its emitters throw out, and that emitter's colour. There are three,
+/// each a finished effect of the game's own, so an effect that is near none
+/// of them gets none: a wrong one is worse than a gap. The two-way
+/// teleporters' motes (`plasma_drift`) hang in the air, a drip falls one drop
+/// a second and Warlock's falling streams start from rest; none is a splash,
+/// though a word in each one's path says water.
+///
+/// - A splash (Sanctuary's `waterfall_hit`, Ivory Tower's fountains): pale
+///   blended sprites thrown out, growing as they age and falling back.
+/// - Steam (`hvac_steam`, `air_jet`): the same, but gravity does not pull
+///   them down. A dark one is smoke (Relic's `smoke_thin_large`), which the
+///   steam system cannot be tinted to.
+/// - Sparks (`spark_iceblue_large`): small sprites that add their light,
+///   thrown fast and falling.
+fn choose_system(sprites: &[Sprites]) -> Option<(&'static str, [f32; 3])> {
+    let pale = |s: &Sprites| {
+        let (least, most) = (s.tint[0].min(s.tint[1]).min(s.tint[2]), s.tint[0].max(s.tint[1]).max(s.tint[2]));
+        most >= 0.3 && most - least <= 0.2 * most
+    };
+    let falls = |s: &Sprites| s.gravity[0] > 0.5;
+    let vapour = |s: &Sprites| s.template == "particle_alpha_blend" && s.speed > 0.1 && s.size[1] > s.size[0] && pale(s);
+    let splash = |s: &&Sprites| vapour(s) && falls(s);
+    let steam = |s: &&Sprites| vapour(s) && s.gravity[1] <= 0.0;
+    let sparks = |s: &&Sprites| {
+        s.template.starts_with("particle_additive") && s.speed >= 1.0 && falls(s) && s.size[0].max(s.size[1]) <= 0.1
+    };
+    let find = |system: &'static str, s: Option<&Sprites>| s.map(|s| (system, s.tint));
+    find("NS_CE_Waterfall", sprites.iter().find(splash))
+        .or_else(|| find("NS_CE_Steam", sprites.iter().find(steam)))
+        .or_else(|| find("NS_CE_Sparks", sprites.iter().find(sparks)))
+}
+
+fn linear(srgb: f32) -> f32 {
+    if srgb <= 0.04045 { srgb / 12.92 } else { ((srgb + 0.055) / 1.055).powf(2.4) }
 }
 
 fn collect_refs(
@@ -95,7 +234,7 @@ pub fn parse_effect(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
     collect_refs(cache, tag, &mut parts, &mut seen_datums, &mut bitmaps, &mut seen_bitm);
 
     let tag_path = tag.name().to_string();
-    let suggested = crate::reach::effect::suggest_niagara_template("effe", &tag_path).to_string();
+    let chosen = choose_system(&sprites(cache, tag.root));
     Some(H2VfxDescriptor {
         datum: tag.entry.datum,
         group: "effe".into(),
@@ -105,12 +244,15 @@ pub fn parse_effect(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
         part_count: parts.len(),
         parts,
         bitmaps,
-        suggested_niagara: suggested,
+        suggested_niagara: chosen.map(|(system, _)| system),
+        color: chosen.map(|(_, tint)| tint.map(linear)),
         scale_hint: 1.0,
     })
 }
 
-/// Parse one Halo 2 standalone `prt3`, `pctl`, `cont`, `tdtl`, or `MGS2` tag descriptor.
+/// Parse one Halo 2 standalone `prt3`, `pctl`, `cont`, `tdtl`, or `MGS2` tag
+/// descriptor. None gets an Unreal system: an object wears only light volumes
+/// (Terminal's headlights), and there is no system that is a beam of light.
 pub fn parse_emitter(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
     let gs = tag.entry.group.name();
     if !matches!(gs.as_str(), "prt3" | "pctl" | "cont" | "tdtl" | "MGS2") {
@@ -125,7 +267,6 @@ pub fn parse_emitter(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
         }
     }
     let tag_path = tag.name().to_string();
-    let suggested = crate::reach::effect::suggest_niagara_template(&gs, &tag_path).to_string();
     Some(H2VfxDescriptor {
         datum: tag.entry.datum,
         group: gs,
@@ -135,7 +276,8 @@ pub fn parse_emitter(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
         part_count: 1,
         parts: Vec::new(),
         bitmaps,
-        suggested_niagara: suggested,
+        suggested_niagara: None,
+        color: None,
         scale_hint: 1.0,
     })
 }
@@ -166,7 +308,7 @@ pub fn collect_vfx_descriptors(cache: &Cache) -> Vec<H2VfxDescriptor> {
 
 /// Build [`VfxEmitterHintIr`] summaries from Halo 2 VFX tags.
 pub fn collect_vfx_hints(cache: &Cache) -> Vec<VfxEmitterHintIr> {
-    let mut counts: BTreeMap<(String, String), (usize, String)> = BTreeMap::new();
+    let mut counts: BTreeMap<(String, String), (usize, Option<&'static str>)> = BTreeMap::new();
     for desc in collect_vfx_descriptors(cache) {
         let key = (desc.group, desc.tag_path);
         let entry = counts.entry(key).or_insert((0, desc.suggested_niagara));
@@ -178,7 +320,7 @@ pub fn collect_vfx_hints(cache: &Cache) -> Vec<VfxEmitterHintIr> {
             source_name,
             tag_class,
             instance_count,
-            suggested_niagara: Some(suggested),
+            suggested_niagara: suggested.map(str::to_string),
         })
         .collect()
 }
@@ -236,6 +378,120 @@ mod tests {
         assert_eq!((group.as_str(), *marker), ("MGS2", "headlight"));
         assert_eq!(parse_emitter(&cache, tag).unwrap().group, "MGS2");
         assert_eq!(collect_vfx_descriptors(&cache).len(), 1);
+    }
+
+    /// A particle property: its input, and the head of its function data.
+    fn property(m: &mut TestMap, at: usize, (input, hex): (u16, &str)) {
+        let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        m.put(at, &input.to_le_bytes());
+        let to = m.block(at + 8, data.len(), 1);
+        m.put(to, &data);
+    }
+
+    /// An effect of one emitter: its particle's shader template, and its
+    /// speed, size, tint and gravity as a map has them.
+    fn effect(name: &str, template: &str, properties: [(u16, &str); 4]) -> H2VfxDescriptor {
+        let mut m = TestMap::new();
+        let (stem, _) = m.tag(b"stem", &format!(r"shaders\shader_templates\transparent\{template}"), 0x10);
+        let (prt3, particle) = m.tag(b"prt3", r"effects\generic\particle", 0x40);
+        m.tagref(particle + 0x0C, b"stem", stem);
+        let (pmov, movement) = m.tag(b"pmov", r"effects\generic\movement", 0x20);
+        let physics = m.block(movement + 0x0C, 1, 0x14);
+        let gravity = m.block(physics + 0x04, 1, 0x14);
+        property(&mut m, gravity + 0x04, properties[3]);
+        let (effe, root) = m.tag(b"effe", name, 0x30);
+        let event = m.block(root + 0x14, 1, 0x38);
+        let system = m.block(event + 0x30, 1, 0x38);
+        m.tagref(system, b"prt3", prt3);
+        let emitter = m.block(system + 0x30, 1, 0xB8);
+        m.tagref(emitter, b"pmov", pmov);
+        for (at, p) in [0x28, 0x48, 0x58].into_iter().zip(properties) {
+            property(&mut m, emitter + at, p);
+        }
+        let cache = m.open();
+        let tag = cache.tag(&cache.map, effe).unwrap();
+        parse_effect(&cache, &tag).unwrap()
+    }
+
+    /// Real emitters of the maps, by what they throw out. The first three are
+    /// near one of our systems; the rest are not, whatever their paths say.
+    #[test]
+    fn an_effects_emitters_choose_its_system() {
+        // Sanctuary's waterfall foot.
+        let splash = effect(
+            r"effects\scenarios\multi\deltatap\waterfall_hit",
+            "particle_alpha_blend",
+            [
+                (2, "000000000000003f0000803f0000000000000000"),
+                (0, "04010404000000003333b33e000000000000000000000000eb388e3e0000803f0000803f8ae3383feb388e3e"),
+                (14, "00200404e8e6e3000000800000000000cecbc600"),
+                (0, "010000009a99993f9a99993f00000000000000000000803f0000803f"),
+            ],
+        );
+        assert_eq!(splash.suggested_niagara, Some("NS_CE_Waterfall"));
+        // Backwash's air vents.
+        let steam = effect(
+            r"effects\scenarios\multi\cyclotron\hvac_steam",
+            "particle_alpha_blend",
+            [
+                (2, "00000000000000410000c0400000000000000000"),
+                (0, "070104049a99193ecdcc4c3f000000000000000000000000bcbbbb3e295ccf3e721cc73eec51683ff5495f3f0000803f0000803f"),
+                (2, "00200000bbaaab000000803f00000000d9d5d500"),
+                (0, "070004049a9999be666626c000000000000000000000000000000000abaaaa3e00000000abaa2a3f000000000000803f0000803f"),
+            ],
+        );
+        assert_eq!(steam.suggested_niagara, Some("NS_CE_Steam"));
+        // Elongation's sparks, blue.
+        let sparks = effect(
+            r"effects\scenery\sparks\spark_iceblue_large",
+            "particle_additive_tint",
+            [
+                (3, "00000000000020400000003f0000000000000000"),
+                (0, "05000000cdcccc3c9a99993d0000000000000000000000000000803fabaaaa3e0000803fae47313f0000803f0000803f00000000"),
+                (0, "01100000f27931000000803f00000000ffffffff0000803f0000803f"),
+                (0, "01000000f4c37f3ff4c37f3f00000000000000000000803f0000803f"),
+            ],
+        );
+        assert_eq!(sparks.suggested_niagara, Some("NS_CE_Sparks"));
+        let [r, g, b] = sparks.color.unwrap();
+        assert!((r - 0.031).abs() < 1e-3 && (g - 0.191).abs() < 1e-3 && (b - 0.888).abs() < 1e-3, "{:?}", sparks.color);
+        // The two-way teleporter's motes, in a folder named waterworks.
+        let motes = effect(
+            r"effects\scenarios\objects\multi\waterworks\2way_teleporter\plasma_drift",
+            "particle_additive_tint",
+            [
+                (5, "00000000cdcc4c3dcdcc4c3e0000000000000000"),
+                (0, "070104040ad7233ccdcc4c3d0000000000000000000000000000000048e17a3e0000803fb81e553f0000803f0000803f00000000"),
+                (9, "0531000036281f0046ff090000000000abec3e00"),
+                (0, "01000000000000000000000000000000000000000000803f0000803f"),
+            ],
+        );
+        // Desolation's drips: one drop at a time, let go from rest.
+        let drips = effect(
+            r"effects\scenarios\multi\derelict\der_water_drips",
+            "particle_alpha_blend",
+            [
+                (2, "01000000000000000000000000000000000000000000803f0000803f"),
+                (0, "010000008fc2753c8fc2753c00000000000000000000803f0000803f"),
+                (3, "002000007c7976000000803f00000000a39f9a00"),
+                (0, "0100000024107f3f24107f3f00000000000000000000803f0000803f"),
+            ],
+        );
+        // Relic's smoke: it moves and rises as steam does, but dark.
+        let smoke = effect(
+            r"effects\scenery\smoke\smoke_thin_large",
+            "particle_alpha_blend",
+            [
+                (3, "000004040000003f0000803e0000000000000000"),
+                (0, "070104040000803e0000a03f000000000000000000000000000000005c8f423e9a99193fa4703d3fe9937e3f0000803fe9937e3f"),
+                (0, "07210404292d32000000803f0000000016181d00"),
+                (2, "000000009a9999becdcc4cbe0000000000000000"),
+            ],
+        );
+        for d in [&motes, &drips, &smoke] {
+            assert_eq!((d.suggested_niagara, d.color), (None, None), "{}", d.tag_path);
+            assert!(serde_json::to_value(d).unwrap()["suggested_niagara"].is_null());
+        }
     }
 
     #[test]

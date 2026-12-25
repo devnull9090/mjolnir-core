@@ -594,6 +594,8 @@ fn placements<'c>(
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
     let mut placed_vfx: Vec<Value> = Vec::new();
+    // The placed effects no Unreal system comes near, for the notes.
+    let mut undrawn_vfx: BTreeMap<String, usize> = BTreeMap::new();
     let mut jmad_summaries: BTreeMap<String, (crate::anim::DecodedGraphSummary, bool)> = BTreeMap::new();
     // Scenery (0x5C), crates (0x4C) and machines (0x48): props, each placed
     // by its palette's object, with the object's collision model staged in
@@ -866,14 +868,15 @@ fn placements<'c>(
                 } else {
                     crate::h2::effect::parse_emitter(cache, &fx_tag)
                 };
-                let suggested = parsed_fx
-                    .as_ref()
-                    .map(|d| d.suggested_niagara.clone())
-                    .unwrap_or_else(|| crate::reach::effect::suggest_niagara_template(&gname, fx_tag.name()).to_string());
+                let suggested = parsed_fx.as_ref().and_then(|d| d.suggested_niagara);
+                let color = parsed_fx.as_ref().and_then(|d| d.color);
                 let bitmaps = parsed_fx.map(|d| d.bitmaps).unwrap_or_default();
+                if suggested.is_none() {
+                    *undrawn_vfx.entry(fx_tag.name().to_string()).or_default() += xfs.len();
+                }
                 for (offset, _) in xfs {
                     let wpos = crate::h1::cinematic::halo_offset_to_world(obj_pos, obj_rot, offset);
-                    placed_vfx.push(json!({
+                    let mut fx = json!({
                         "id": format!("placed_{}_{}_{}", group, placed_vfx.len(), sanitize(fx_tag.name())),
                         "tag_class": gname,
                         "tag_path": fx_tag.name(),
@@ -885,7 +888,11 @@ fn placements<'c>(
                         "scale_hint": scale.clamp(0.25, 4.0),
                         "bitmaps": bitmaps,
                         "world_placed": true,
-                    }));
+                    });
+                    if let Some(color) = color {
+                        fx["color"] = json!(color);
+                    }
+                    placed_vfx.push(fx);
                 }
             }
             sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
@@ -896,6 +903,15 @@ fn placements<'c>(
 
     for (what, n) in skipped {
         notes.push(format!("{n} x {what} not placed"));
+    }
+    if !undrawn_vfx.is_empty() {
+        let list: Vec<String> = undrawn_vfx.iter().map(|(name, n)| format!("{n} x {name}")).collect();
+        notes.push(format!(
+            "{} of {} placed effect(s) not drawn, no particle system being near them: {}",
+            undrawn_vfx.values().sum::<usize>(),
+            placed_vfx.len(),
+            list.join(", "),
+        ));
     }
 
     // Placed scenario lights (`scnr +0xE8`, stride `0x6C`, palette `scnr +0xF0` stride `0x28`).

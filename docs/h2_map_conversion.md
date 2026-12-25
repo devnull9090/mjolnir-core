@@ -1016,6 +1016,38 @@ slower state (the game thread on its V-Cache cores, by the 9 ms baseline;
 docs/performance.md, "Reading the numbers"); a control in the faster state
 read 7.80 ms.
 
+## Effects
+
+112 effects stand on the objects of the 25 maps (the object's attachments,
++0x94): lift steam, waterfall spray, drips, the teleporters' motes, fire,
+sparks and light volumes. Staging writes each one's place to
+`placement.json` (`vfx_descriptors`, `world_placed`), and
+tools/level/vfx_niagara_map.py puts one of the game's own Niagara systems
+there. No published level has any yet.
+
+An effect (`effe`) holds its locations at +0x0C, its events at +0x14 (0x38),
+an event's particle systems at +0x30 (0x38: the particle, emitters +0x30)
+and an emitter's numbers as functions (0xB8: movement +0x00, speed +0x28,
+size +0x48, tint +0x58). `crates/blam-cache/src/h2/effect.rs` chooses the
+system from those and from how the particle's shader template blends, never
+from the path: the two-way teleporters' effect sits in a folder named
+`waterworks`, and words made it a waterfall. A light volume's group is
+spelled `MGS2`, in capitals.
+
+| System | Chosen when | Effects |
+|---|---|---|
+| `NS_CE_Waterfall` | pale blended sprites thrown out, growing, falling back | 10: Sanctuary's falls 6, Ivory Tower's fountains 2, the feet of Warlock's streams 2 |
+| `NS_CE_Steam` | the same, not falling | 18: `hvac_steam` 12, Warlock's `air_jet` 4, `steam_slow_small` 2 |
+| `NS_CE_Sparks` | small additive sprites, thrown fast, falling | 2: Relic's and Elongation's `spark_iceblue`, in their blue |
+
+The rest get a null and are not drawn, since none of the systems is near
+them: 28 teleporters' motes, 11 drips, Warlock's 2 streams, 11 lifts and
+antigravity effects, Containment's 6 cores, Turf's 4 bins, 2 glow bugs,
+Relic's smoke, Elongation's fire, Burial Mounds' meteors, Midship's debris,
+Zanzibar's sword and the 5 light volume beams (Relic's watchtower, Terminal's
+headlights). Terminal's other 8 are the trains' kill effects, which hold
+damage and no particles. Staging notes each map's.
+
 ## Breakable glass
 
 Halo 2's glass (Turf's stairwell doors) is solid until shot, meleed or hit
@@ -1090,6 +1122,12 @@ hard, then breaks and lets players through, as in Halo 2.
   and the map's 985/986 containers): `--install` also copies this project's
   material cook over chunk 988, which on a box with the hub's runtime
   replaces the runtime's masters.
+- 82 of the 112 effects on objects draw nothing (see Effects), 8 of them
+  because they hold no particles. Most of the rest need one sprite system
+  fed with the tag's own bitmap, rate, life, speed, size, tint and alpha;
+  the light volumes and the effects whose particles are models (`PRTM`:
+  Midship's debris, Turf's bins) need more than that. The three systems used
+  are also the game's own, at their own sizes, not the tag's.
 - All 24 multiplayer maps stage; Lockout, Ascension and Zanzibar have been
   converted end to end and started.
 
