@@ -7,6 +7,8 @@
  * the API handlers and these types meet in the shared UI components.
  */
 
+import type { ProfileLink, ProfileLinksPatch } from "./profile";
+
 export type ModType = "content" | "script" | "native";
 export type ModSort = "newest" | "downloads" | "rating";
 export type ReleaseChannel = "stable" | "beta";
@@ -276,8 +278,20 @@ export interface UserStats {
   player_reports: number;
 }
 
+/** What someone wrote on their own profile (profile.ts has the rules). */
+export interface ProfileAbout {
+  bio: string | null;
+  links: ProfileLink[];
+}
+
+/** An edit to it. Anything left out stays as it is. */
+export interface ProfileAboutPatch {
+  bio?: string | null;
+  links?: ProfileLinksPatch;
+}
+
 export interface UserProfile {
-  user: User & { trust_level: number };
+  user: User & { trust_level: number } & ProfileAbout;
   stats: UserStats;
   /** Their published mods, newest first. */
   mods: Mod[];

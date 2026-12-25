@@ -4,8 +4,9 @@
  * The same reasoning as ModDetail: the launcher renders the hub's community
  * surfaces rather than sending people to a browser for them, and an author's
  * name is one of the places browsing naturally goes. The head and the
- * figures are the shared <ProfileSummary> the website renders, so the two
- * cannot come to disagree about what an account's numbers are.
+ * figures are the shared <EditableProfile> the website renders, so the two
+ * cannot come to disagree about what an account's numbers are, and your own
+ * bio and links are edited here with the same form.
  *
  * The mods grid is local because a card means something different here: it
  * opens the launcher's own detail pane, with an Install button, rather than
@@ -14,9 +15,9 @@
 import { useEffect, useState } from "react";
 import {
   ActionButton,
+  EditableProfile,
   ErrorNote,
   ModCard,
-  ProfileSummary,
   Spinner,
   useHub,
   type UserProfile as UserProfileType,
@@ -74,7 +75,7 @@ export function UserProfile({
         )
       ) : (
         <>
-          <ProfileSummary profile={profile} />
+          <EditableProfile profile={profile} />
 
           <section>
             <h3 className="text-sm font-bold uppercase text-text-secondary mb-3">

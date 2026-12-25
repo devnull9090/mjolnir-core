@@ -9,8 +9,9 @@
  * client components for the app router; server pages import them from here.
  */
 import { Download } from "lucide-react";
-import { createHubClient, formatBytes, HubProvider, ReleaseList } from "@mjolnir/hub-kit";
-import type { Release } from "@mjolnir/hub-kit";
+import { createHubClient, EditableProfile, formatBytes, HubProvider, ReleaseList } from "@mjolnir/hub-kit";
+import type { Release, UserProfile } from "@mjolnir/hub-kit";
+import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
 export {
@@ -48,6 +49,12 @@ export function HubKitProvider({ children }: { children: ReactNode }) {
       {children}
     </HubProvider>
   );
+}
+
+/** A profile's head. A save refreshes the page, or Back would show the old one from the router's cache. */
+export function ProfileHead({ profile }: { profile: UserProfile }) {
+  const router = useRouter();
+  return <EditableProfile key={profile.user.id} profile={profile} onSaved={() => router.refresh()} />;
 }
 
 /**

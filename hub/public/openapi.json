@@ -3,7 +3,7 @@
   "info": {
     "title": "MJOLNIR Hub API",
     "version": "1.0.0",
-    "description": "Open API for the MJOLNIR mod platform for Halo Campaign Evolved. Reads are public and unauthenticated. Browser sessions use Discord OAuth with an HttpOnly cookie; third-party tools authenticate with `Authorization: Bearer mjc_…` API keys carrying scopes (mods:read, mods:write, ratings:write, comments:write, lobbies:write, looks:write), minted at /account/api-keys. Desktop clients with no browser session pair instead: /auth/device/start, show the user the code, and poll /auth/device/token for a scoped key. Any authenticated write may additionally answer 401 (no identity), 403 (missing scope), or 429 (per-subject hourly write budget) with the standard Error shape."
+    "description": "Open API for the MJOLNIR mod platform for Halo Campaign Evolved. Reads are public and unauthenticated. Browser sessions use Discord OAuth with an HttpOnly cookie; third-party tools authenticate with `Authorization: Bearer mjc_…` API keys carrying scopes (mods:read, mods:write, ratings:write, comments:write, lobbies:write, looks:write, profile:write), minted at /account/api-keys. Desktop clients with no browser session pair instead: /auth/device/start, show the user the code, and poll /auth/device/token for a scoped key. Any authenticated write may additionally answer 401 (no identity), 403 (missing scope), or 429 (per-subject hourly write budget) with the standard Error shape."
   },
   "servers": [
     {
@@ -136,7 +136,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             },
             "description": "What approval will grant — echoed back so a client can show it too."
@@ -180,7 +181,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             },
             "description": "What the key carries. Sent with the key so a client can check it got what it asked for instead of failing later at the write."
@@ -1828,7 +1830,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             }
           },
@@ -1897,7 +1900,8 @@
                 "ratings:write",
                 "comments:write",
                 "lobbies:write",
-                "looks:write"
+                "looks:write",
+                "profile:write"
               ]
             },
             "minItems": 1,
@@ -2394,12 +2398,58 @@
             "properties": {
               "trust_level": {
                 "type": "integer"
+              },
+              "bio": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Plain text; may hold line breaks."
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProfileLink"
+                }
               }
             },
             "required": [
-              "trust_level"
+              "trust_level",
+              "bio",
+              "links"
             ]
           }
+        ]
+      },
+      "ProfileLink": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "twitch",
+              "x",
+              "tiktok",
+              "instagram",
+              "bluesky",
+              "github"
+            ]
+          },
+          "handle": {
+            "type": "string",
+            "example": "mjolnir",
+            "description": "Without the @."
+          },
+          "url": {
+            "type": "string",
+            "example": "https://www.youtube.com/@mjolnir"
+          }
+        },
+        "required": [
+          "platform",
+          "handle",
+          "url"
         ]
       },
       "UserStats": {
@@ -2456,6 +2506,102 @@
           "media_contributed",
           "player_reports"
         ]
+      },
+      "ProfileAbout": {
+        "type": "object",
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text; may hold line breaks."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileLink"
+            }
+          }
+        },
+        "required": [
+          "bio",
+          "links"
+        ]
+      },
+      "ProfilePatch": {
+        "type": "object",
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1200,
+            "description": "Plain text, up to 300 characters. Null or empty removes it."
+          },
+          "links": {
+            "type": "object",
+            "properties": {
+              "youtube": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "twitch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "x": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "tiktok": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "instagram": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "bluesky": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "github": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              }
+            },
+            "additionalProperties": false,
+            "description": "Platform to handle, @handle or profile address. Null or empty removes one; a platform left out stays as it is.",
+            "example": {
+              "youtube": "@mjolnir",
+              "x": null
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "CodeSyncResult": {
         "type": "object",
@@ -7249,7 +7395,8 @@
                         "ratings:write",
                         "comments:write",
                         "lobbies:write",
-                        "looks:write"
+                        "looks:write",
+                        "profile:write"
                       ]
                     },
                     "minItems": 1,
@@ -7405,7 +7552,8 @@
                           "ratings:write",
                           "comments:write",
                           "lobbies:write",
-                          "looks:write"
+                          "looks:write",
+                          "profile:write"
                         ]
                       }
                     }
@@ -7510,7 +7658,8 @@
                           "ratings:write",
                           "comments:write",
                           "lobbies:write",
-                          "looks:write"
+                          "looks:write",
+                          "profile:write"
                         ]
                       }
                     },
@@ -10898,6 +11047,146 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/profile": {
+      "patch": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Edit your own bio and links",
+        "description": "Changes what the caller's public profile says about them. Links are stored as handles, so one can only lead to its own platform. Needs `profile:write`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfilePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Both, as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileAbout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A handle that does not fit its platform, or a bio too long or with private details in it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing profile:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/moderation/users/{id}/profile": {
+      "delete": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Empty someone's bio and links (moderators)",
+        "description": "What it said is kept in the audit log. Emptying an empty profile changes nothing.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Emptied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Moderators only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

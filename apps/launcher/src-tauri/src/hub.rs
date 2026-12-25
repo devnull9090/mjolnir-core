@@ -2649,7 +2649,7 @@ pub fn check_conflicts() -> Result<serde_json::Value, String> {
 // The key is stored in the launcher's config directory and only ever leaves
 // this process as an Authorization header — see `api` above. It carries
 // mods:read, ratings:write, comments:write and lobbies:write, and
-// looks:write where the hub has shared looks; it cannot publish a mod.
+// looks:write and profile:write where the hub has them; it cannot publish a mod.
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct HubUser {

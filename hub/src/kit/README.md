@@ -77,6 +77,21 @@ takes only the dropzone. Progress comes from the client's optional
 `fetch` still cannot report bytes sent — a transport that cannot measure it
 just never calls back, and the bar stays indeterminate.
 
+## Profiles
+
+`profile.ts` holds the rules for the bio and links people write on their own
+profile: which platforms, what a handle looks like on each, how a pasted
+address becomes one. The API route and the form both run it, so the two accept
+the same things. To add a platform, add it there and give it a mark in
+`ui/ProfileLinkList.tsx`.
+
+A link is stored as a handle, never an address. The address is built from the
+platform's entry, so a saved link cannot lead anywhere else.
+
+Both apps mount `<EditableProfile>`: `<ProfileSummary>` plus an Edit button on
+your own profile, which opens `<ProfileEditor>` in place, and a report button
+on everyone else's.
+
 ## The client
 
 `createHubClient({ baseUrl, token, transport })` returns a typed client for the

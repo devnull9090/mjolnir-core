@@ -5,15 +5,17 @@
  * point — the two disagreeing about what an account's numbers are would be
  * worse than either of them being slightly wrong.
  *
- * Deliberately hook-free, like ChangeList: the website renders it in a
- * Server Component straight from D1, while the launcher hands it the payload
- * of one API call. The mods themselves are not here, because the two hosts
+ * Hook-free, and it decides nothing about who is looking: <EditableProfile>,
+ * which both apps mount, adds the edit and report buttons. The mods themselves are not here, because the two hosts
  * do genuinely different things with a card — the website links it, the
  * launcher opens a detail pane with an Install button beside it.
  */
+import type { ReactNode } from "react";
+
 import type { UserProfile } from "../types";
 import { Avatar } from "./Avatar";
 import { formatCount } from "./format";
+import { ProfileLinkList } from "./ProfileLinkList";
 
 /** SQLite writes "YYYY-MM-DD HH:MM:SS" and means UTC; `new Date` does not. */
 function joinedOn(sqlite: string): string {
@@ -52,7 +54,20 @@ function Band({ title, children }: { title: string; children: React.ReactNode })
  * Collapsing them into one grid of eight numbers loses that distinction, and
  * the distinction is most of the meaning.
  */
-export function ProfileSummary({ profile }: { profile: UserProfile }) {
+export function ProfileSummary({
+  profile,
+  onOpenUrl,
+  actions,
+  editor,
+}: {
+  profile: UserProfile;
+  /** How the launcher opens a link; without it links are ordinary anchors. */
+  onOpenUrl?: (url: string) => void;
+  /** Beside the name: edit your own, report someone else's. */
+  actions?: ReactNode;
+  /** Stands in for the bio and links while they are being edited. */
+  editor?: ReactNode;
+}) {
   const { user, stats } = profile;
   const name = user.display_name ?? user.username;
   const role = user.role === "user" ? null : user.role;
@@ -61,7 +76,7 @@ export function ProfileSummary({ profile }: { profile: UserProfile }) {
     <div className="space-y-8">
       <header className="flex flex-wrap items-center gap-5">
         <Avatar url={user.avatar_url} size="lg" className="border border-[var(--mj-border)]" />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-[1_1_14rem]">
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-3xl md:text-4xl font-black text-[var(--mj-text)] break-words">
               {name}
@@ -79,6 +94,16 @@ export function ProfileSummary({ profile }: { profile: UserProfile }) {
             Member since {joinedOn(user.created_at)}
           </p>
         </div>
+        {actions}
+        {editor ??
+          ((user.bio || user.links?.length > 0) && (
+            <div className="basis-full space-y-3">
+              {user.bio && (
+                <p className="max-w-2xl whitespace-pre-line break-words text-[var(--mj-text)]">{user.bio}</p>
+              )}
+              <ProfileLinkList links={user.links} onOpenUrl={onOpenUrl} />
+            </div>
+          ))}
       </header>
 
       <Band title="Published work">
