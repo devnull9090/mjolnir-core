@@ -1001,6 +1001,7 @@ def stage_swap(code, m, p):
                os.path.join(data, f"{source}_scenery_bounds.json"), os.path.join(p["work"], "swap.json"),
                "--rocks", m.get("rocks", "beach"), "--foliage", os.path.join(p["foliage"], "foliage.json"),
                "--staging", swap_staging]
+              + (["--landscape", os.path.join(p["land"], "landscape.json")] if m.get("instance_swap") else [])
               + (["--biome", m["biome"]] if m.get("biome") else [])
               + (["--tree-variant", m["tree_variant"]] if m.get("tree_variant") else [])
               + [arg for tag in m.get("remove_scenery", []) for arg in ("--remove", tag)]

@@ -551,6 +551,14 @@ class LocalInstallTest(unittest.TestCase):
             cmd = run.call_args.args[0]
             self.assertEqual(cmd[cmd.index("--tree-variant") + 1], "Lrg_A")
 
+    def test_instance_swap_uses_the_built_landscape(self):
+        self.write(self.paths["level"], {})
+        config = dict(self.map, instance_swap={"cedar": "tree_pine"})
+        with patch.object(upgrade, "run", return_value="swapped") as run:
+            upgrade.stage_swap("TST", config, self.paths)
+            cmd = next(c.args[0] for c in run.call_args_list if c.args[0][1].endswith("scenery_swap.py"))
+            self.assertEqual(Path(cmd[cmd.index("--landscape") + 1]), Path(self.paths["land"]) / "landscape.json")
+
     def test_measured_tree_recipes_reach_both_pcg_and_scenery(self):
         self.write(self.paths["level"], {})
         recipes = Path(self.paths["work"]) / "measured-recipes.json"
