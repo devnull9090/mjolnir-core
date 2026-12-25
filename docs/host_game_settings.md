@@ -276,10 +276,14 @@ game update has changed a tag it tunes. To tune another weapon, add an entry.
 
 | Weapon | Shipped | Tuned | Full-health kill |
 |---|---|---|---|
+| Battle rifle | 11 damage a bullet | 6 damage a bullet, Halo 3's | 3 head-shot bursts shipped, 4 tuned |
 | Needle rifle | 18 damage, spills from shield to body | 6 damage, no spill | 2 head shots shipped, 7 tuned |
 
 Checked on Steam CU5 with two copies of the game in one match (2026-12-24):
 six needles take the shield to zero with health untouched, the seventh kills.
+The battle rifle the same way on 2026-12-25: eleven of its bullets leave 6% of
+the shield, and the twelfth, the last of the fourth burst, kills. That takes
+every bullet on the head; one miss makes it five bursts.
 
 ### Films and settings
 
