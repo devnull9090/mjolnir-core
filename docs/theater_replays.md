@@ -33,7 +33,10 @@ runtime pack, which holds the weapon tuning. MJOLNIRTheater 0.5.0 and
 MJOLNIRLevelLoader 0.31.0 save them with each multiplayer film, except Forge:
 
 1. As a match starts, on the host and every client, the loader notes the map,
-   the game type and the settings line it staged (`match_stamp.txt`).
+   the game type and the settings line it staged (`match_stamp.txt`). A client
+   that came in during the countdown or the match may have staged an earlier
+   line, so the host tells each client what the match runs
+   (`match_stamp_host.txt`), and that is what the client's film carries.
 2. `mjolnir_theater.dll` takes the note as recording starts. After the match
    it adds the CE runtime version the launcher installed and writes
    `<film>.match.json` beside the film, once the film is on disk. CU5
