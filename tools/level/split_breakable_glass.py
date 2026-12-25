@@ -11,9 +11,12 @@ sheet's: within a few centimetres of the box's thin axis) moves into a
 primitive of its own whose material is a copy of the triangle's, named
 `<material>__brk<k>` (before a `__reflection` suffix, which stays last), and
 whose extras carry the sheet: `halo.breakable = {sheet, min, max}`, the box in
-Unreal centimetres. tools/level/build_terrain_meshes.py lists those slots on
-the mesh's level entry (`breakables`), and the level loader hides a sheet's
-slots when the game breaks it (its break effect names the point).
+Unreal centimetres. A sheet Halo 2 gave a number (a shard of a window, which
+interlocks with its neighbours, so their boxes overlap) also lists its
+polygons, `panes`: it takes the triangles that lie on them and no others, and
+its extras carry them too. tools/level/build_terrain_meshes.py lists those
+slots on the mesh's level entry (`breakables`), and the level loader hides a
+sheet's slots when the game breaks it (its break effect names the point).
 
 The glTF is rewritten in place; the vertices are shared, only index lists
 are added. A scene with no sheet in reach is left as it is.
@@ -27,6 +30,10 @@ import numpy as np
 WU_M = 3.048          # world unit, metres (the staged glTF is in metres, +Y up)
 WU_CM = 304.8         # world unit, Unreal centimetres
 PAD = 0.05            # world units around a sheet's box
+# World units off a numbered shard's own polygons. A shard's glass is drawn on
+# its collision (within 0.0001 on all six maps that have shards); the glass
+# Halo 2 never breaks is drawn beside it, on collision that stays solid.
+ON_PANE = 0.001
 
 
 def load(path):
@@ -78,6 +85,37 @@ def to_cm(p):
     return [round(float(p[0]) * WU_CM, 1), round(float(-p[1]) * WU_CM, 1), round(float(p[2]) * WU_CM, 1)]
 
 
+def pane_distance(points, pane):
+    """How far each point is from a flat convex polygon, and its normal."""
+    q = np.asarray(pane, dtype=np.float64)
+    along = np.roll(q, -1, axis=0) - q
+    normal = np.cross(q - q[0], np.roll(q, -1, axis=0) - q[0]).sum(0)
+    normal /= max(np.linalg.norm(normal), 1e-12)
+    off = points[:, None, :] - q[None]
+    height = off[:, 0] @ normal
+    inside = np.all(np.cross(along[None], off) @ normal >= 0.0, axis=1)
+    t = np.clip((off * along).sum(2) / np.maximum((along * along).sum(1), 1e-12), 0.0, 1.0)
+    edge = np.linalg.norm(off - t[..., None] * along, axis=2).min(1)
+    return np.where(inside, np.abs(height), edge), normal
+
+
+def on_shards(sheets, centres, normals, near):
+    """The numbered sheet each triangle lies on, or -1. `near`: which sheets'
+    padded boxes hold its centre."""
+    which = np.full(len(centres), -1)
+    best = np.full(len(centres), ON_PANE)
+    for k, sheet in enumerate(sheets):
+        rows = np.nonzero(near[:, k])[0]
+        if not len(rows):
+            continue
+        for pane in sheet.get("panes") or []:
+            far, normal = pane_distance(centres[rows], pane)
+            hit = (far <= best[rows]) & (np.abs(normals[rows] @ normal) >= 0.5)
+            which[rows[hit]] = k
+            best[rows[hit]] = far[hit]
+    return which
+
+
 def main():
     gltf, sheets_path = sys.argv[1:3]
     sheets = json.load(open(sheets_path, encoding="utf-8")).get("sheets") or []
@@ -91,6 +129,7 @@ def main():
     extents = raw_hi - raw_lo
     thin_mask = extents.min(axis=1) < 0.15
     thin_axes = np.argmin(extents, axis=1)
+    numbered = np.array([bool(s.get("panes")) for s in sheets])
     doc, bins = load(gltf)
     moved = {}
     for mesh in doc["meshes"]:
@@ -109,12 +148,14 @@ def main():
             nlen = np.linalg.norm(normals, axis=1, keepdims=True)
             nunit = np.divide(normals, np.maximum(nlen, 1e-12))
             inside = np.all((c[:, None, :] >= lo[None]) & (c[:, None, :] <= hi[None]), axis=2)
+            shard = on_shards(sheets, c, nunit, inside)
+            inside[:, numbered] = False
             # For thin sheets (< 0.15 wu thick), reject perpendicular wall/floor triangles
             # whose normal is orthogonal to the sheet's thin normal axis.
             for sk in range(len(sheets)):
                 if thin_mask[sk]:
                     inside[:, sk] &= (nlen[:, 0] > 1e-12) & (np.abs(nunit[:, thin_axes[sk]]) >= 0.5)
-            which = np.where(inside.any(1), inside.argmax(1), -1)
+            which = np.where(shard >= 0, shard, np.where(inside.any(1), inside.argmax(1), -1))
             if not (which >= 0).any():
                 out.append(prim)
                 continue
@@ -131,6 +172,9 @@ def main():
                 halo["breakable"] = {"sheet": k, "instance": sheets[k]["instance"], "set": sheets[k]["set"],
                                      "min": to_cm([sheets[k]["min"][0], sheets[k]["max"][1], sheets[k]["min"][2]]),
                                      "max": to_cm([sheets[k]["max"][0], sheets[k]["min"][1], sheets[k]["max"][2]])}
+                if numbered[k]:
+                    halo["breakable"]["panes"] = [[[round(v) for v in to_cm(p)] for p in pane]
+                                                  for pane in sheets[k]["panes"]]
                 doc["materials"].append(mat)
                 part = dict(prim)
                 part["material"] = len(doc["materials"]) - 1

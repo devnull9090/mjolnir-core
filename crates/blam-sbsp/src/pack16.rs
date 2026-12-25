@@ -103,10 +103,48 @@ pub fn pack(c: &Collision, materials: &dyn MaterialMap) -> Result<Packed, Error>
 /// 256, the set block's 32-byte bitfield). The caller writes
 /// `breakable_sets` zeroed sets into the definition.
 pub fn pack_breakable(c: &Collision, materials: &dyn MaterialMap) -> Result<Packed, Error> {
-    let panes = breakable_panes(c);
+    let sets = |panes: &[Option<(u16, u16)>]| panes.iter().flatten().map(|&(set, _)| set as usize + 1).max().unwrap_or(0);
+    let mut panes = breakable_panes(c);
+    // The key table numbers a set in one byte. A definition with more sets
+    // than that breaks by whole sheets, which are fewer. (District has the
+    // most of Halo 2's multiplayer maps, 98.)
+    if sets(&panes) > 256 {
+        let mut whole = c.clone();
+        whole.surfaces.iter_mut().for_each(|s| s.breakable = -1);
+        panes = breakable_panes(&whole);
+    }
     let mut p = pack_with(c, materials, &panes)?;
-    p.breakable_sets = panes.iter().flatten().map(|&(set, _)| set as usize + 1).max().unwrap_or(0);
+    p.breakable_sets = sets(&panes);
     Ok(p)
+}
+
+/// Start every polygon of numbered glass (`Surface::breakable`) at its lowest
+/// corner, before the fan split. A shard in the middle of a window touches
+/// only other shards, so the walk of a break never gets from its front to its
+/// back; it clears the back because both faces are the same panes, polygon
+/// for polygon. Fans cut from the same corner keep them so. (Tombstone's
+/// shard 2: 13 polygons a side, 5 of them past four corners. Cut from the
+/// tag's own first edges, a shot broke the side it hit and left the other
+/// solid.)
+pub fn align_breakable(c: &mut Collision) {
+    for i in 0..c.surfaces.len() {
+        if c.surfaces[i].flags & 0x08 == 0 || c.surfaces[i].breakable == -1 {
+            continue;
+        }
+        let corners = crate::unpack16::polygon(c, i);
+        let Some(k) = (0..corners.len()).min_by_key(|&k| corner_key(corners[k])) else { continue };
+        let mut e = c.surfaces[i].first_edge;
+        for _ in 0..k {
+            let edge = c.edges[e as usize];
+            e = if edge.left == i as i32 { edge.forward } else { edge.reverse };
+        }
+        c.surfaces[i].first_edge = e;
+    }
+}
+
+/// A corner's place, to 1/1024 wu.
+fn corner_key(v: [f32; 3]) -> [i64; 3] {
+    v.map(|x| (x * 1024.0).round() as i64)
 }
 
 /// Each breakable surface's (set, pane), as A15's cryo glass has them: a
@@ -116,6 +154,14 @@ pub fn pack_breakable(c: &Collision, materials: &dyn MaterialMap) -> Result<Pack
 /// (breakable surfaces on the same plane, compared by value either facing,
 /// that share a corner), which a break floods across (0x265850). Sets past
 /// 256 panes continue in the next set. `None` for the rest.
+///
+/// Halo 2 numbers the shards of a window (`Surface::breakable`) and breaks
+/// one at a time, so surfaces of different numbers never share a set, however
+/// they touch (Ivory Tower: 19 shards in 4 windows). A shard may bend:
+/// surfaces of one number that share an edge are one set on any planes
+/// (Headlong's shard 10). Glass without a number (-1), as all of Halo 2's
+/// instanced geometry is (Turf's stairwell doors), goes by plane and corner
+/// alone.
 pub fn breakable_panes(c: &Collision) -> Vec<Option<(u16, u16)>> {
     let n = c.surfaces.len();
     let breakable: Vec<bool> = c.surfaces.iter().map(|s| s.flags & 0x08 != 0).collect();
@@ -127,8 +173,14 @@ pub fn breakable_panes(c: &Collision) -> Vec<Option<(u16, u16)>> {
         }
         i
     }
-    let key = |v: [f32; 3]| v.map(|x| (x * 1024.0).round() as i64);
-    let mut by_corner: std::collections::HashMap<([i64; 4], [i64; 3]), usize> = std::collections::HashMap::new();
+    let mut join = |a: usize, b: usize| {
+        let (a, b) = (find(&mut parent, a), find(&mut parent, b));
+        if a != b {
+            parent[a.max(b)] = a.min(b);
+        }
+    };
+    let key = corner_key;
+    let mut by_corner: std::collections::HashMap<([i64; 4], [i64; 3], i8), usize> = std::collections::HashMap::new();
     for (i, s) in c.surfaces.iter().enumerate() {
         if !breakable[i] {
             continue;
@@ -139,17 +191,21 @@ pub fn breakable_panes(c: &Collision) -> Vec<Option<(u16, u16)>> {
             [p.n[0] * sign, p.n[1] * sign, p.n[2] * sign, p.d * sign].map(|x| (x * 256.0).round() as i64)
         };
         for v in crate::unpack16::polygon(c, i) {
-            match by_corner.entry((plane, key(v))) {
-                std::collections::hash_map::Entry::Occupied(o) => {
-                    let (a, b) = (find(&mut parent, i), find(&mut parent, *o.get()));
-                    if a != b {
-                        parent[a.max(b)] = a.min(b);
-                    }
-                }
+            match by_corner.entry((plane, key(v), s.breakable)) {
+                std::collections::hash_map::Entry::Occupied(o) => join(i, *o.get()),
                 std::collections::hash_map::Entry::Vacant(v) => {
                     v.insert(i);
                 }
             }
+        }
+    }
+    let number = |side: i32| {
+        let s = usize::try_from(side).ok().and_then(|s| c.surfaces.get(s))?;
+        (s.flags & 0x08 != 0 && s.breakable != -1).then_some(s.breakable)
+    };
+    for e in &c.edges {
+        if number(e.left).is_some() && number(e.left) == number(e.right) {
+            join(e.left as usize, e.right as usize);
         }
     }
     // Sheets in order of their first surface; panes in a sheet by their
@@ -296,7 +352,9 @@ fn pack_with(c: &Collision, materials: &dyn MaterialMap, panes: &[Option<(u16, u
     // instead the pane did not stop a player. Each open edge of a breakable
     // surface names the breakable surface across the same two corners: one
     // facing the same way if there is one (the other half of a quad), else
-    // the mirrored face.
+    // the mirrored face. Numbered glass comes closed from the map, so an edge
+    // of it that still names none is a bad table: better no map than one that
+    // crashes on a shot.
     let open_partner = stitch_breakable(c, panes);
     for (i, e) in c.edges.iter().enumerate() {
         let (left, right) = match open_partner.get(&i) {
@@ -304,6 +362,10 @@ fn pack_with(c: &Collision, materials: &dyn MaterialMap, panes: &[Option<(u16, u
             Some(&(_, other)) => (other as i32, e.right),
             None => (e.left, e.right),
         };
+        let numbered = |s: i32| usize::try_from(s).is_ok_and(|s| panes.get(s).copied().flatten().is_some() && c.surfaces[s].breakable != -1);
+        if (left == -1 && numbered(right)) || (right == -1 && numbered(left)) {
+            return Err(Error::Staging(format!("edge {i} of breakable surface {} names no surface on its other side", left.max(right))));
+        }
         for v in [e.start, e.end, e.forward, e.reverse, left, right] {
             p.edges.extend_from_slice(&u16_of(v).to_le_bytes());
         }
@@ -845,5 +907,192 @@ mod tests {
         assert_eq!(u16::from_le_bytes([plain.surfaces[10], plain.surfaces[11]]), 0x83);
         assert_eq!(u16::from_le_bytes([plain.surfaces[24], plain.surfaces[25]]), 0x05);
         let _ = &mut c;
+    }
+
+    /// A polygon of a map's glass: its surface, Halo 2's number for it, its
+    /// plane and whether it faces the back of it, its corners in the tag's
+    /// order from its first edge, and the surface across each edge (0 for the
+    /// wall, or for a shard left out here).
+    type Shard = (i32, i8, i32, bool, &'static [[f32; 3]], &'static [i32]);
+
+    /// Headlong's shards 30 and 35: neighbours in one window. Shard 30 only
+    /// touches the wall and other shards, so its two faces share no edge.
+    const TOUCHING: (&[crate::ce::Plane], &[Shard]) = (&[crate::ce::Plane { n: [0.0, 1.0, 0.0], d: 9.6 }], &[
+        (6967, 30, 0, false, &[[-15.5, 9.6, 7.85], [-15.4625, 9.6, 7.9994], [-15.3743, 9.6, 7.9714], [-15.0665, 9.6, 6.9528], [-15.4657, 9.6, 7.2848]], &[0, 0, 6987, 7009, 0]),
+        (6968, 30, 0, true, &[[-15.4625, 9.6, 7.9994], [-15.5, 9.6, 7.85], [-15.4657, 9.6, 7.2848], [-15.0665, 9.6, 6.9528], [-15.3743, 9.6, 7.9714]], &[0, 0, 7010, 6988, 0]),
+        (6987, 30, 0, false, &[[-15.3743, 9.6, 7.9714], [-15.2922, 9.6, 8.05], [-15.1345, 9.6, 7.8535], [-15.0201, 9.6, 7.3907], [-15.0665, 9.6, 6.9528]], &[0, 0, 0, 0, 6967]),
+        (6988, 30, 0, true, &[[-15.2922, 9.6, 8.05], [-15.3743, 9.6, 7.9714], [-15.0665, 9.6, 6.9528], [-15.0201, 9.6, 7.3907], [-15.1345, 9.6, 7.8535]], &[0, 6968, 0, 0, 0]),
+        (7005, 35, 0, false, &[[-15.3938, 9.6, 6.4501], [-15.4682, 9.6, 6.5156], [-15.4475, 9.6, 6.7023], [-14.9886, 9.6, 6.4501]], &[0, 0, 7009, 7006]),
+        (7006, 35, 0, true, &[[-15.4682, 9.6, 6.5156], [-15.3938, 9.6, 6.4501], [-14.9886, 9.6, 6.4501], [-15.4475, 9.6, 6.7023]], &[0, 7005, 7010, 0]),
+        (7009, 35, 0, false, &[[-15.4475, 9.6, 6.7023], [-15.5, 9.6, 6.769], [-15.5, 9.6, 7.1448], [-15.4657, 9.6, 7.2848], [-15.0665, 9.6, 6.9528], [-14.9886, 9.6, 6.4501]], &[0, 7010, 0, 6967, 0, 7005]),
+        (7010, 35, 0, true, &[[-15.5, 9.6, 6.769], [-15.4475, 9.6, 6.7023], [-14.9886, 9.6, 6.4501], [-15.0665, 9.6, 6.9528], [-15.4657, 9.6, 7.2848], [-15.5, 9.6, 7.1448]], &[0, 7006, 0, 6968, 0, 7009]),
+    ]);
+
+    /// Headlong's shard 10: one number over four planes.
+    const BENT: (&[crate::ce::Plane], &[Shard]) = (&[
+        crate::ce::Plane { n: [0.0, 1.0, 0.0], d: -5.3471 },
+        crate::ce::Plane { n: [-0.0625, 0.9819, -0.179], d: -6.0188 },
+        crate::ce::Plane { n: [0.3983, 0.8966, -0.1936], d: -13.979 },
+        crate::ce::Plane { n: [-0.0746, 0.8638, 0.4982], d: 1.8979 },
+    ], &[
+        (4899, 10, 0, false, &[[-17.6125, -5.347, 10.4421], [-17.9297, -5.347, 10.5529], [-17.9727, -5.347, 10.7015], [-17.8396, -5.347, 10.753], [-17.2444, -5.347, 10.753], [-17.2334, -5.347, 10.6698], [-17.369, -5.347, 10.572]], &[4911, 0, 0, 4900, 0, 0, 4901]),
+        (4900, 10, 0, true, &[[-17.9297, -5.347, 10.5529], [-17.6125, -5.347, 10.4421], [-17.369, -5.347, 10.572], [-17.2334, -5.347, 10.6698], [-17.2444, -5.347, 10.753], [-17.8396, -5.347, 10.753], [-17.9727, -5.347, 10.7015]], &[4912, 4902, 0, 0, 4899, 0, 0]),
+        (4901, 10, 0, false, &[[-17.6125, -5.347, 10.4421], [-17.369, -5.347, 10.572], [-17.4204, -5.347, 10.4316], [-17.5191, -5.347, 10.4127]], &[4899, 0, 0, 0]),
+        (4902, 10, 0, true, &[[-17.6125, -5.347, 10.4421], [-17.5191, -5.347, 10.4127], [-17.4204, -5.347, 10.4316], [-17.369, -5.347, 10.572]], &[0, 0, 0, 4900]),
+        (4911, 10, 1, false, &[[-17.9297, -5.347, 10.5529], [-17.6125, -5.347, 10.4421], [-17.9377, -5.3695, 10.4324]], &[4899, 4967, 4963]),
+        (4912, 10, 1, true, &[[-17.6125, -5.347, 10.4421], [-17.9297, -5.347, 10.5529], [-17.9377, -5.3695, 10.4324]], &[4900, 4964, 4968]),
+        (4963, 10, 2, false, &[[-17.9297, -5.347, 10.5529], [-17.9377, -5.3695, 10.4324], [-17.9955, -5.347, 10.4176]], &[4911, 0, 0]),
+        (4964, 10, 2, true, &[[-17.9377, -5.3695, 10.4324], [-17.9297, -5.347, 10.5529], [-17.9955, -5.347, 10.4176]], &[4912, 0, 0]),
+        (4967, 10, 3, false, &[[-17.9377, -5.3695, 10.4324], [-17.6125, -5.347, 10.4421], [-17.8964, -5.347, 10.3996]], &[4911, 0, 0]),
+        (4968, 10, 3, true, &[[-17.6125, -5.347, 10.4421], [-17.9377, -5.3695, 10.4324], [-17.8964, -5.347, 10.3996]], &[4912, 0, 0]),
+    ]);
+
+    /// The polygons as a collision BSP's tables: surface 0 the wall, then one
+    /// a row, each edge shared by the two surfaces the tag has on it.
+    fn window((planes, rows): (&[crate::ce::Plane], &[Shard])) -> Collision {
+        use crate::ce::{Edge, Vertex};
+        let mut c = Collision { planes: planes.to_vec(), ..Default::default() };
+        c.surfaces.push(Surface { plane: 0, first_edge: -1, flags: 0, breakable: -1, material: 0 });
+        let vertex = |c: &mut Collision, p: [f32; 3]| {
+            c.vertices.iter().position(|v| v.point == p).unwrap_or_else(|| {
+                c.vertices.push(Vertex { point: p, first_edge: 0 });
+                c.vertices.len() - 1
+            }) as i32
+        };
+        let mut own: Vec<Vec<usize>> = Vec::new();
+        for (r, &(_, number, plane, back, corners, across)) in rows.iter().enumerate() {
+            let s = r as i32 + 1;
+            let mut edges = Vec::new();
+            for (k, &other) in across.iter().enumerate() {
+                let (a, b) = (vertex(&mut c, corners[k]), vertex(&mut c, corners[(k + 1) % corners.len()]));
+                let o = rows[..r].iter().position(|q| q.0 == other);
+                let made = o.and_then(|o| own[o].iter().copied().find(|&e| c.edges[e].start == b && c.edges[e].end == a && c.edges[e].right == -1));
+                edges.push(match made {
+                    Some(e) => {
+                        c.edges[e].right = s;
+                        e
+                    }
+                    None => {
+                        let wall = if other == 0 { 0 } else { -1 };
+                        c.edges.push(Edge { start: a, end: b, forward: -1, reverse: -1, left: s, right: wall });
+                        c.edges.len() - 1
+                    }
+                });
+            }
+            for (k, &e) in edges.iter().enumerate() {
+                let next = edges[(k + 1) % edges.len()] as i32;
+                if c.edges[e].left == s { c.edges[e].forward = next } else { c.edges[e].reverse = next }
+            }
+            c.surfaces.push(Surface {
+                plane: plane | if back { 0x8000_0000u32 as i32 } else { 0 },
+                first_edge: edges[0] as i32,
+                flags: 0x09,
+                breakable: number,
+                material: 54,
+            });
+            own.push(edges);
+        }
+        assert!(c.edges.iter().all(|e| e.left >= 0 && e.right >= 0), "a window is closed");
+        c
+    }
+
+    /// The sets of a packed window and, for each surface of one, how many of
+    /// its set's panes a break there clears: the simulation's walk, across
+    /// every edge into surfaces of the same set (HaloSimulation 0x266450).
+    fn breaks(p: &Packed) -> (usize, Vec<(usize, usize)>) {
+        let at = |b: &[u8], o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
+        let name = |s: usize| (at(&p.surfaces, s * 14 + 8), at(&p.surfaces, s * 14 + 6));
+        let n = p.surfaces.len() / 14;
+        let mut out = Vec::new();
+        for start in (0..n).filter(|&s| name(s).0 != 0xffff) {
+            let set = name(start).0;
+            let (mut seen, mut stack) = (vec![start], vec![start]);
+            while let Some(s) = stack.pop() {
+                let first = at(&p.surfaces, s * 14 + 2);
+                let mut e = first;
+                loop {
+                    let right = at(&p.edges, e * 12 + 10) == s;
+                    let other = at(&p.edges, e * 12 + if right { 8 } else { 10 });
+                    assert!(other < n, "the walk reads surface {other} of {n}");
+                    if name(other).0 == set && !seen.contains(&other) {
+                        seen.push(other);
+                        stack.push(other);
+                    }
+                    e = at(&p.edges, e * 12 + if right { 6 } else { 4 });
+                    if e == first {
+                        break;
+                    }
+                }
+            }
+            let distinct = |of: &mut dyn Iterator<Item = usize>| of.map(|s| name(s).1).collect::<std::collections::BTreeSet<_>>().len();
+            out.push((distinct(&mut seen.iter().copied()), distinct(&mut (0..n).filter(|&s| name(s).0 == set))));
+        }
+        (p.breakable_sets, out)
+    }
+
+    #[test]
+    fn touching_shards_break_one_at_a_time() {
+        let c = window(TOUCHING);
+        let panes = breakable_panes(&c);
+        let sets: Vec<u16> = panes[1..].iter().map(|p| p.unwrap().0).collect();
+        assert_eq!(sets, [0, 0, 0, 0, 1, 1, 1, 1]);
+
+        // Without Halo 2's numbers (its instanced glass has none) the two are
+        // one sheet, as they touch in one plane.
+        let mut plain = c.clone();
+        plain.surfaces.iter_mut().for_each(|s| s.breakable = -1);
+        assert_eq!(breakable_panes(&plain)[1..].iter().map(|p| p.unwrap().0).max(), Some(0));
+    }
+
+    #[test]
+    fn a_shards_break_clears_both_its_faces() {
+        let mut c = window(TOUCHING);
+        align_breakable(&mut c);
+        crate::split::fan_split_fit(&mut c, 4);
+        let (sets, walks) = breaks(&pack_breakable(&c, &|m| m).unwrap());
+        assert_eq!(sets, 2);
+        assert!(walks.iter().all(|(reached, all)| reached == all), "{walks:?}");
+    }
+
+    #[test]
+    fn a_shard_that_bends_is_one_set() {
+        let mut c = window(BENT);
+        assert_eq!(breakable_panes(&c)[1..].iter().map(|p| p.unwrap().0).max(), Some(0));
+        align_breakable(&mut c);
+        crate::split::fan_split_fit(&mut c, 4);
+        let (sets, walks) = breaks(&pack_breakable(&c, &|m| m).unwrap());
+        assert_eq!(sets, 1);
+        assert!(walks.iter().all(|(reached, all)| reached == all), "{walks:?}");
+    }
+
+    #[test]
+    fn numbered_glass_with_no_neighbour_does_not_pack() {
+        let mut c = window(TOUCHING);
+        // Shard 30's edge to the wall, its other side lost.
+        let e = c.edges.iter().position(|e| e.left == 1 && e.right == 0).unwrap();
+        c.edges[e].right = -1;
+        // Its mirrored face closes the edge, as it does glass without a number.
+        assert!(pack_breakable(&c, &|m| m).is_ok());
+        for back in [2, 4] {
+            c.surfaces[back].flags = 0x01;
+        }
+        assert!(pack_breakable(&c, &|m| m).is_err());
+    }
+
+    #[test]
+    fn more_sets_than_a_byte_holds_break_by_the_sheet() {
+        // Shard 35's first polygon, 300 times in a row, corner to corner.
+        let mut c = window((TOUCHING.0, &[(1, 0, 0, false, TOUCHING.1[4].4, &[0, 0, 0, 0])]));
+        let (surface, edges, vertices) = (c.surfaces[1], c.edges.clone(), c.vertices.clone());
+        let step = vertices[3].point[0] - vertices[0].point[0];
+        for k in 1..300 {
+            let (s, e, v) = (c.surfaces.len() as i32, c.edges.len() as i32, c.vertices.len() as i32);
+            c.surfaces.push(Surface { first_edge: e, breakable: (k % 2) as i8, ..surface });
+            c.edges.extend(edges.iter().map(|q| crate::ce::Edge { start: q.start + v, end: q.end + v, forward: q.forward + e, left: s, ..*q }));
+            c.vertices.extend(vertices.iter().map(|q| crate::ce::Vertex { point: [q.point[0] + step * k as f32, q.point[1], q.point[2]], ..*q }));
+        }
+        assert_eq!(breakable_panes(&c).iter().flatten().map(|p| p.0).max(), Some(299));
+        // One sheet of 300 panes: two sets, as a set holds 256.
+        assert_eq!(pack_breakable(&c, &|m| m).unwrap().breakable_sets, 2);
     }
 }

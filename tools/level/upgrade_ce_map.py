@@ -297,6 +297,20 @@ def breakable_props_guard(code, m):
                  "them over yet, so they would stay solid and unseen (#497)")
 
 
+def whole_glass(level):
+    """Whether the conversion's level hides its breakable glass by whole
+    sheets: its `breakables` list no `panes`, as conversions wrote them before
+    Halo 2's shards broke one at a time (split_breakable_glass.py). Its meshes
+    are split that way too, so the rebuilt collision has to break the same
+    sheets: a shard alone would hide its whole window and leave the rest of it
+    solid. (Zanzibar ships from such a conversion.)"""
+    if not os.path.isfile(level):
+        return False
+    with open(level, encoding="utf-8") as f:
+        decor = json.load(f).get("decor") or []
+    return any("panes" not in sheet for item in decor for sheet in item.get("breakables") or [])
+
+
 def physics_props(m):
     """The map's `physics_props`: a list, or the path of the
     physics_props.json tools/level/h2_physics_props.py writes from a Halo 2
@@ -1089,6 +1103,9 @@ def stage_collision(code, m, p):
     command=[mjolnir, "level", "collision", os.path.abspath(scene), "--out", os.path.abspath(sbsp), "--own-bsp", "--bsp-index", "0", "--paks", PAKS]
     if m.get("authored_collision"):
         command += ["--receipt",os.path.abspath(os.path.join(p["work"],"native-collision-receipt.json"))]
+    if whole_glass(p.get("level") or ""):
+        command.append("--whole-glass")
+        print(f"  {code}: glass breaks by the sheet, as this conversion's meshes are split")
     out = run(command)
     placed = [l.strip() for l in out.splitlines() if l.strip().startswith("scenery")]
     print(f"  {code}: {made[:150]}")

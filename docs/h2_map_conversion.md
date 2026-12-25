@@ -1151,22 +1151,45 @@ hard, then breaks and lets players through, as in Halo 2.
 - **Collision.** `mjolnir level collision` (Halo 2 sources only) makes the
   glass breakable surfaces of the sim's own kind
   (`blam_sbsp::convert::rebuild_breakable`): each polygon is a pane (its
-  front and back), each connected sheet a set, closed at its edges so the
-  sim's flood fill never reads a missing surface. `brittle_glass` takes the
+  front and back), and a set is what one break clears. Halo 2 cuts a window
+  into shards that go one at a time, and numbers them (a collision surface's
+  breakable index): each number is a set, whichever planes it lies in, so
+  Ivory Tower has 19, Headlong 38, Tombstone 25, District 98, Zanzibar 27 and
+  Beaver Creek 4. Instanced glass has no number (Turf 6, Terminal 32): there
+  each connected sheet in one plane is a set. Sets are closed at their edges,
+  so the sim's flood fill never reads a missing surface; numbered glass with
+  an open edge stops the build. A set's number is one byte: a map with more
+  than 256 shards would go back to whole sheets.
+  `cargo run -p blam-sbsp --example breakable_check -- <map.sbsp>` walks a
+  built pack as a break does and fails on a missing surface, or on a pane a
+  break would leave standing. `brittle_glass` takes the
   `brittle_glass_reinforced` material: plain `globals\glass` breaks at any
   touch, so walking into it broke it.
 - **Drawing.** The sheets go beside the BSP (`<map>.sbsp.breakables.json`,
   world units); `tools/level/split_breakable_glass.py` moves each sheet's
   transparent triangles into mesh slots of their own, and the level entry
-  lists them (`breakables`: sheet, box in cm, slots). The level loader
-  hooks the game's break effect (`BP_BaseBreakableSurfaceEffect_C:Spawn`,
-  which names the point it broke at): the sheet there loses its slots
-  (`M_CE_Hidden`) and throws glass chips (`NS_Impact_Glass_Lrg` without its crack decal, over a 3 x 3
-  grid). A sheet stays broken until the map loads again.
+  lists them (`breakables`: sheet, box in cm, slots). Shards interlock, so
+  their boxes overlap: a numbered sheet also lists its polygons (`panes`, in
+  whole cm), and takes only the triangles that lie on them. That is two slots
+  a shard, its glass and its reflection: 196 on District, 38 on Ivory Tower.
+  The glass Halo 2 leaves in the frame stays drawn, and stays solid.
+  The level loader hooks the game's break effect
+  (`BP_BaseBreakableSurfaceEffect_C:Spawn`, which names the point it broke
+  at): the sheet there, by its polygons if it has them
+  (`Scripts/glass.lua`), loses its slots (`M_CE_Hidden`) and throws glass
+  chips (`NS_Impact_Glass_Lrg` without its crack decal, over a 3 x 3 grid,
+  fewer on a small shard or in a big blast). A sheet stays broken until the
+  map loads again.
+- **Remasters.** `upgrade_ce_map.py` builds the collision again but keeps the
+  conversion's meshes. Where those are split by whole sheets (Zanzibar's
+  shipped conversion), it builds the collision by the same sheets
+  (`level collision --whole-glass`); shards need the map converted again,
+  which waits on its breakable props (`breakable_props_guard`, above).
 - Not done: the break's sound (the game's `HaloAudioSound` has no script
-  call to play it). Glass in the structure BSP itself (Headlong, District)
-  is built breakable too, not yet tried in game. Halo 2 breaks one pane at a
-  time where we clear every touching pane in the same plane.
+  call to play it). The numbered glass is the structure BSP's own (Headlong,
+  District); the merged collision gives it the tables Turf's instanced glass
+  has, but it is not yet tried in game. The loader ignores a break named more
+  than 30 cm off the glass; whether a blast's ever is has not been checked.
 
 ## How the open items were closed
 

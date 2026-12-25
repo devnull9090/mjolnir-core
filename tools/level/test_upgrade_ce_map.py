@@ -232,6 +232,25 @@ class CollisionHullCacheTest(unittest.TestCase):
                     run.assert_not_called()
 
 
+class WholeGlassTest(unittest.TestCase):
+    def test_collision_breaks_the_sheets_the_conversions_level_hides(self):
+        # Zanzibar's first sheet as its shipped conversion lists it, and as one
+        # split by Halo 2's shards does.
+        sheet = {"sheet": 0, "instance": 0, "set": 0, "min": [-1615.4, 6979.9, 1554.5], "max": [-1615.4, 7284.7, 1920.2], "slots": [20, 21]}
+        shard = {**sheet, "panes": [[[0, 0, 0], [0, 0, 10], [10, 0, 0]]]}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = {key: str(root) for key in ("work", "foliage", "scene", "conv")}
+            paths["level"] = str(root / "zanzibar.level.json")
+            for sheets, whole in ((None, False), ([], False), ([shard], False), ([sheet], True)):
+                decor = [{"id": "zanzibar_terrain"}, {"id": "zanzibar_terrain_1", "breakables": sheets}]
+                Path(paths["level"]).write_text(json.dumps({"decor": decor}))
+                with self.subTest(sheets=sheets), patch.object(upgrade, "run", return_value="fixture") as run, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    upgrade.stage_collision("ZAN", {"sbsp": "zanzibar.sbsp"}, paths)
+                    self.assertEqual("--whole-glass" in run.call_args_list[-1].args[0], whole)
+
+
 class LandscapeSpacingTest(unittest.TestCase):
     def test_large_map_forwards_centimetre_spacing_with_component_count(self):
         config = {"shaders": ["ground"], "landscape": "LPW", "components": 16, "quad": 200}
