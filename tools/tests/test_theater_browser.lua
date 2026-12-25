@@ -297,4 +297,11 @@ eq(#commands, prior + 1, "second request shares the selected recording")
 os.time = realTime
 io.open, os.remove = original, remove
 
+-- A film from another runtime pack says so; an unknown one stays quiet.
+local dated = TB.parseFilmsJson('{"runtime":"1.37.0","films":[{"film_name":"a","runtime":"1.36.1"},{"film_name":"b"}]}')
+eq(TB.runtimeNote(dated[1]), "RUNTIME 1.36.1, YOU HAVE 1.37.0: MAY PLAY DIFFERENTLY", "runtime note")
+eq(TB.runtimeNote(dated[2]), nil, "no stamp, no note")
+dated[1].installed_runtime = "1.36.1"
+eq(TB.runtimeNote(dated[1]), nil, "same runtime, no note")
+
 print("test_theater_browser: all assertions passed")

@@ -6,6 +6,10 @@
    and must be closed by the caller after decoding. */
 extern size_t mjolnir_film_decode(void *handle, uint8_t *dest, size_t capacity, int first_only);
 extern int mjolnir_film_prepare_share(uint8_t *dest, size_t length);
+/* The match's settings beside a film (crates/mjolnir-film/src/stamp.rs). */
+extern int mjolnir_film_write_stamp(const char *film, const char *line);
+extern int mjolnir_film_runtime(const char *film, char *out, size_t cap);
+extern size_t mjolnir_film_stamp_trailer(const char *film, uint8_t *out, size_t cap);
 
 static size_t read_film_archive(FILE *file, uint8_t *dest, size_t capacity, int first_only) {
     intptr_t handle = _get_osfhandle(_fileno(file));

@@ -7839,6 +7839,9 @@ local function loadMegaloSwitch()
         -- type<TAB>title", or no file while no multiplayer map runs.
         os.remove(MOD_DIR .. "\\running.txt")
         os.remove(MOD_DIR .. "\\theater_running.txt")
+        -- The match for its film (match_stamp.lua): gone unless this start
+        -- is a Megalo match, so no other film inherits it.
+        os.remove(MOD_DIR .. "\\match_stamp.txt")
         if not level and not code then
             Teams.warfare.select(nil, nil)
             -- A travel that names no scenario: the way back to the frontend.
@@ -7859,8 +7862,9 @@ local function loadMegaloSwitch()
             switched.code = nil
             return
         end
-        local chosen
+        local chosen, stamp
         if theaterInfo then
+            stamp = dofile(MOD_DIR .. "\\Scripts\\match_stamp.lua").load(theaterInfo.path, code, Json.decode)
             Teams.warfare.select(nil, nil)
             switched.code, switched.at = code, os.clock()
             local isForge = (tonumber(theaterInfo.engine) == 1) or (theaterInfo.gameType == "forge")
@@ -7883,7 +7887,7 @@ local function loadMegaloSwitch()
                 Log("theater switch: " .. tostring(code) .. " prepared under sandbox engine for film playback")
                 return
             end
-            local gt = theaterInfo.gameType
+            local gt = stamp and stamp.game_type or theaterInfo.gameType
             if gt and readFile(MOD_DIR .. "\\variants\\" .. tostring(gt) .. ".mglo") then
                 chosen = gt
             else
@@ -7892,6 +7896,8 @@ local function loadMegaloSwitch()
             on()
             teamArmor(Teams.TEAM_GAMES[string.lower(tostring(chosen))] == true)
             Log("theater switch: " .. tostring(code) .. " prepared under Megalo engine (" .. tostring(chosen) .. ") for film playback")
+            Log("theater switch: " .. (stamp and ("the match's settings: " .. (stamp.settings ~= "" and stamp.settings or "the variant's own"))
+                or "this film has no saved settings; the variant's own rules run"))
         else
             -- The game type: the host's choice from the multiplayer menu, which a
             -- client has from match_variant.txt or the travel's slot; else the
@@ -7943,7 +7949,18 @@ local function loadMegaloSwitch()
             -- The host's game settings (MJOLNIRLobby writes them here on the
             -- host and on every fireteam client), patched into the copy the
             -- simulation loads, so every machine runs the same rules.
-            local settingsText = (not theaterInfo) and readFile(MOD_DIR .. "\\variant_settings.txt") or nil
+            -- A film brings its own match's line.
+            local settingsText
+            if theaterInfo then
+                settingsText = stamp and stamp.settings
+            else
+                settingsText = readFile(MOD_DIR .. "\\variant_settings.txt")
+                local noted = io.open(MOD_DIR .. "\\match_stamp.txt", "wb")
+                if noted then
+                    noted:write(dofile(MOD_DIR .. "\\Scripts\\match_stamp.lua").line(code, name, settingsText))
+                    noted:close()
+                end
+            end
             local parsed = VariantSettings.parse(settingsText)
             -- The host's SPRINT. Sprint is an equipment tag the globals tag
             -- hands every player, so no variant field reaches it: the DLL

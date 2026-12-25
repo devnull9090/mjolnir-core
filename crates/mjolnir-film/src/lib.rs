@@ -6,6 +6,8 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
 };
 
+pub mod stamp;
+
 pub const MAX_DECOMPRESSED_REPLAY_BYTES: u64 = 256 * 1024 * 1024;
 
 const MAGIC: &[u8] = b"HceSvFlm\x01\0\0\0";
@@ -145,7 +147,11 @@ pub fn prepare_share(bytes: &mut [u8]) -> Result<(), String> {
     if bytes.len() as u64 > MAX_DECOMPRESSED_REPLAY_BYTES {
         return Err(BAD.into());
     }
-    check_complete(&mut std::io::Cursor::new(&*bytes), bytes, bytes.len() as u64)?;
+    check_complete(
+        &mut std::io::Cursor::new(&*bytes),
+        bytes,
+        bytes.len() as u64,
+    )?;
     scrub_share_header(bytes)
 }
 
@@ -196,8 +202,93 @@ mod native {
             return 0;
         }
         let bytes = unsafe { std::slice::from_raw_parts_mut(dest, length) };
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare_share(bytes).is_ok()))
-            .unwrap_or(false) as i32
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            prepare_share(bytes).is_ok()
+        }))
+        .unwrap_or(false) as i32
+    }
+
+    /// # Safety
+    /// `ptr` is null or a NUL-terminated string.
+    unsafe fn text<'a>(ptr: *const std::ffi::c_char) -> Option<&'a str> {
+        (!ptr.is_null())
+            .then(|| unsafe { std::ffi::CStr::from_ptr(ptr) })?
+            .to_str()
+            .ok()
+    }
+
+    /// Write the stamp beside a film just recorded. `line` is what
+    /// MJOLNIRLevelLoader noted as the match started. 1 when it is written.
+    ///
+    /// # Safety
+    /// Both arguments are null or NUL-terminated strings.
+    #[no_mangle]
+    pub unsafe extern "C" fn mjolnir_film_write_stamp(
+        film: *const std::ffi::c_char,
+        line: *const std::ffi::c_char,
+    ) -> i32 {
+        let (Some(film), Some(line)) = (unsafe { text(film) }, unsafe { text(line) }) else {
+            return 0;
+        };
+        std::panic::catch_unwind(|| {
+            stamp::Stamp::from_line(line, stamp::installed_runtime())
+                .is_some_and(|s| s.save(std::path::Path::new(film)).is_ok())
+        })
+        .unwrap_or(false) as i32
+    }
+
+    /// The runtime version a film was recorded with, or with a null `film`
+    /// the installed one. Empty when unknown. Returns 1 when there is one.
+    ///
+    /// # Safety
+    /// `film` is null or a NUL-terminated string, `out` is `cap` writable bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn mjolnir_film_runtime(
+        film: *const std::ffi::c_char,
+        out: *mut u8,
+        cap: usize,
+    ) -> i32 {
+        if out.is_null() || cap == 0 {
+            return 0;
+        }
+        let film = unsafe { text(film) };
+        let version = std::panic::catch_unwind(|| match film {
+            Some(film) => stamp::load(std::path::Path::new(film))?.runtime,
+            None => stamp::installed_runtime(),
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+        let bytes = version.as_bytes();
+        let n = if bytes.len() < cap { bytes.len() } else { 0 };
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, n);
+            *out.add(n) = 0;
+        }
+        (n > 0) as i32
+    }
+
+    /// The film's stamp as a trailer for its shared copy. Returns its length,
+    /// or zero without a stamp or with too little room.
+    ///
+    /// # Safety
+    /// `film` is null or a NUL-terminated string, `out` is `cap` writable bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn mjolnir_film_stamp_trailer(
+        film: *const std::ffi::c_char,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize {
+        let Some(film) = (unsafe { text(film) }) else {
+            return 0;
+        };
+        let trailer = std::panic::catch_unwind(|| stamp::trailer(std::path::Path::new(film)))
+            .unwrap_or_default();
+        if out.is_null() || trailer.len() > cap {
+            return 0;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(trailer.as_ptr(), out, trailer.len()) };
+        trailer.len()
     }
 
     /// Returns the total BLF size, or zero for an invalid recording. The

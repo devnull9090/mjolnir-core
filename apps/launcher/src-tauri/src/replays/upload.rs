@@ -171,7 +171,12 @@ fn prepare(dirs: &[PathBuf], name: &str) -> Result<Prepared, String> {
     // film can't make the launcher allocate its entire raw length.
     file.seek(std::io::SeekFrom::Start(prefix.len() as u64))
         .map_err(|e| e.to_string())?;
-    let clean = prefix.as_slice().chain(&mut file).take(raw_bytes);
+    let stamp = mjolnir_film::stamp::trailer(&path);
+    let clean = prefix
+        .as_slice()
+        .chain(&mut file)
+        .take(raw_bytes)
+        .chain(stamp.as_slice());
     let mut gzip = GzEncoder::new(clean, Compression::default());
     let mut payload = Vec::new();
     (&mut gzip)
@@ -182,7 +187,7 @@ fn prepare(dirs: &[PathBuf], name: &str) -> Result<Prepared, String> {
     if compressed_bytes > MAX_COMPRESSED_REPLAY_BYTES {
         return Err("The compressed film exceeds 24 MiB. You can still watch it locally.".into());
     }
-    if gzip.into_inner().limit() != 0 || !unchanged(&path, modified, source_bytes) {
+    if gzip.into_inner().into_inner().0.limit() != 0 || !unchanged(&path, modified, source_bytes) {
         return Err("Recording changed while reading. Refresh Theater and try again.".into());
     }
     let preview = Preview {
@@ -190,7 +195,7 @@ fn prepare(dirs: &[PathBuf], name: &str) -> Result<Prepared, String> {
         film_name,
         map_code,
         game_type,
-        raw_bytes,
+        raw_bytes: raw_bytes + stamp.len() as u64,
         compressed_bytes,
         duration_ms: header.duration_ms.unwrap_or_default(),
         tick_count: header.tick_count.unwrap_or_default(),

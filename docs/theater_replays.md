@@ -25,6 +25,43 @@ Build the DLL with `native/theater/build.ps1` using x64 MSVC and stable
 Rust. Run `python native/theater/test_archives.py` on Windows to exercise
 the DLL with isolated save folders, incomplete films and cancellation.
 
+## Match stamp
+
+A film runs the match's inputs again. It does not record the game type's
+exact variant, the host's settings (starting weapon, sprint, vehicles) or the
+runtime pack, which holds the weapon tuning. MJOLNIRTheater 0.5.0 and
+MJOLNIRLevelLoader 0.31.0 save them with each multiplayer film:
+
+1. As a match starts, on the host and every client, the loader notes the map,
+   the game type and the settings line it staged (`match_stamp.txt`).
+2. `mjolnir_theater.dll` takes the note as recording starts. After the match
+   it adds the installed CE runtime version and writes
+   `<film>.match.json` beside the film, once the film is on disk.
+3. When the film plays, the loader stages the same variant and settings.
+   The lobby's current settings are never used for a film.
+
+```json
+{"v":1,"map":"BGL","game_type":"slayer","settings":"sprint=0;trait.primary_weapon=11","runtime":"1.37.0"}
+```
+
+A shared or unpacked film carries the same JSON as one last line after its
+`_eof` marker, `#MJOLNIR-MATCH {...}`. The game ignores it, and the Hub stores
+the film as it is. The launcher adds it when it shares a film or unpacks a CU5
+archive to play. A stamp can come from another player, so only the characters
+the loader itself writes are accepted (`crates/mjolnir-film/src/stamp.rs`,
+`match_stamp.lua`).
+
+Films without a stamp play as before, under the map's own rules. When the
+film's runtime version differs from the installed one, Theater says so under
+its date and still plays it: the old pack's tuning is not brought back.
+
+Checked on Steam CU5 with two copies of the game in one match (needle rifle
+start, sprint off), with another weapon set in the lobby before playback.
+The client's film, and the host's as a raw copy with the stamp at its end,
+showed the match's six needles and kill, with both players where they had
+been. The host's film without a stamp showed plasma pistols and the shooter
+elsewhere.
+
 ## Playback from the launcher
 
 Launcher 0.30.0 indexes raw `.film` files and CU5 `.filmhce` archives

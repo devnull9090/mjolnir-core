@@ -297,6 +297,20 @@ fn cu5_archive_queues_only_validated_blf_and_removes_cancelled_staging() {
     assert!(send(standalone, request(), false, || Err("cancelled".into())).is_err());
     assert_eq!(standalone.read_dir().unwrap().count(), 0);
     assert_eq!(fs::read(dir.join(name)).unwrap(), wrapped);
+
+    // The staged copy carries the match's settings, and its size says so.
+    let stamp = mjolnir_film::stamp::Stamp::from_line("BGL\tslayer\tbots=0", None).unwrap();
+    stamp.save(&dir.join(name)).unwrap();
+    let session = send(standalone, request(), true, || unreachable!()).unwrap();
+    let queued = pending(standalone).unwrap();
+    let staged = fs::read(&queued.path).unwrap();
+    assert!(staged.starts_with(&raw));
+    assert_eq!(queued.bytes, staged.len() as u64);
+    assert_eq!(
+        mjolnir_film::stamp::load(Path::new(&queued.path)),
+        Some(stamp)
+    );
+    assert!(remove_if_pending(&session));
     let mut bad = film(true);
     let end = bad.len() - 21;
     bad[end] = 0;
