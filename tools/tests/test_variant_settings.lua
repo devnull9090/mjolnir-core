@@ -183,3 +183,17 @@ do
 end
 
 print("Variant settings: patched Slayer, CTF, Team King, Juggernaut, Stalker, Reverse Tag and Race match the Rust writer; bad settings are refused; script traits are stepped over; a map's starting kit is written by family")
+
+-- A variant without the jump height field (written before the setting, or by
+-- hand) takes the rest of the line and says what it left out.
+do
+    local old = read(dir .. "slayer_no_jump.mglo")
+    eq(VariantSettings.get(old, "trait.jump_height"), nil, "no field")
+    local out, note = VariantSettings.apply(old, { ["trait.jump_height"] = 134, time_limit = 10 })
+    eq(VariantSettings.get(assert(out, note), "time_limit"), 10, "the rest applies")
+    assert(note and note:find("no jump height"), "and it says so")
+    local _, quiet = VariantSettings.apply(default, { ["trait.jump_height"] = 134 })
+    eq(quiet, nil, "nothing to say when it fits")
+    none, why = VariantSettings.apply(default, { ["trait.jump_height"] = 512 })
+    assert(none == nil and why:find("does not fit"), "more than nine bits is refused")
+end
