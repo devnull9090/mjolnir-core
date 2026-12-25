@@ -44,6 +44,7 @@ export function Podium({ players }: { players: MatchPlayer[] }) {
                 ["K/D", kd(p.kills, p.deaths)],
               ]}
             />
+            {p.bot_kills > 0 && <p className="mt-2 text-[11px] text-text-dim">+{p.bot_kills} on bots</p>}
           </li>
         );
       })}

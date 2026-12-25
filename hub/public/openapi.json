@@ -3308,7 +3308,8 @@
                 "kills": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 100000
+                  "maximum": 100000,
+                  "description": "As the game's scoreboard counts them, bots included."
                 },
                 "assists": {
                   "type": "integer",
@@ -3793,7 +3794,8 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100000,
-            "default": 0
+            "default": 0,
+            "description": "As the game's scoreboard counts them, bots included. The report's kill events tell the two apart."
           },
           "assists": {
             "type": "integer",
@@ -4320,7 +4322,12 @@
                 "type": "number"
               },
               "kills": {
-                "type": "number"
+                "type": "number",
+                "description": "Kills on players."
+              },
+              "bot_kills": {
+                "type": "number",
+                "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
               },
               "assists": {
                 "type": "number"
@@ -4362,6 +4369,7 @@
               "team",
               "score",
               "kills",
+              "bot_kills",
               "assists",
               "deaths",
               "suicides",
@@ -4426,7 +4434,12 @@
             "type": "number"
           },
           "kills": {
-            "type": "number"
+            "type": "number",
+            "description": "Kills on players."
+          },
+          "bot_kills": {
+            "type": "number",
+            "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
           },
           "assists": {
             "type": "number"
@@ -4481,6 +4494,7 @@
           "team",
           "score",
           "kills",
+          "bot_kills",
           "assists",
           "deaths",
           "place",
@@ -4689,7 +4703,12 @@
             "type": "number"
           },
           "kills": {
-            "type": "number"
+            "type": "number",
+            "description": "Kills on players."
+          },
+          "bot_kills": {
+            "type": "number",
+            "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
           },
           "assists": {
             "type": "number"
@@ -4756,6 +4775,7 @@
           "team",
           "score",
           "kills",
+          "bot_kills",
           "assists",
           "deaths",
           "suicides",
@@ -4958,7 +4978,12 @@
             "type": "number"
           },
           "kills": {
-            "type": "number"
+            "type": "number",
+            "description": "Kills on players."
+          },
+          "bot_kills": {
+            "type": "number",
+            "description": "Kills on bots. Not in `kills`, and in no K/D or leaderboard; the game's own scoreboard counts the two together."
           },
           "assists": {
             "type": "number"
@@ -5004,6 +5029,7 @@
           "losses",
           "draws",
           "kills",
+          "bot_kills",
           "assists",
           "deaths",
           "suicides",
