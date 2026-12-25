@@ -270,10 +270,15 @@ units and axes, so every later step reads them unchanged:
   the sky. A separate colour and density in the sky tag (0x58) does, and
   only Backwash (density 1, its fog's own colour) and Tombstone (0.15) have
   one. Headlong has none, so its painted sky is hidden behind a flat brown
-  in our conversion. The sky tag also has a rotation (0x80, radians) that
-  turns the sky model and the sun together: 190 degrees on Headlong, 90 on
-  District, 0 elsewhere. It is not read yet, so on those two maps the sun
-  and its shadows come from the wrong side.
+  in our conversion. The sky tag also has a rotation (0x80, radians,
+  counter-clockwise from above) that turns the sky model and its lights
+  together: 190 degrees on Headlong, 90 on District, 0 elsewhere. The stage
+  writes each light's yaw already turned, so the sun, the sun mask and the
+  lightmap's sun levels follow with nothing to add, and the angle itself as
+  the sky entry's `rot`, by which `merge_ce_scene.py` turns the sky's mesh.
+  Rays traced along the staged sun from the open ground agree with the
+  shadows baked into the lightmaps: Headlong's correlate at 0.73 (0.13
+  without the turn), District's at 0.85 (0.42).
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,

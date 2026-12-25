@@ -1113,9 +1113,19 @@ fn placements<'c>(
 /// units). Sky tag: outdoor ambient 0x34, atmospheric fog block 0x48 (0x18:
 /// colour, density 0x0C, start 0x10, opaque 0x14), lights 0x78 (0x34: yaw
 /// 0x0C, pitch 0x10, radiosity block 0x2C (0x28: flags, colour 0x04, power
-/// 0x10, diameter 0x24)).
+/// 0x10, diameter 0x24)), rotation 0x80.
+///
+/// The rotation (radians, counter-clockwise from above: 190 degrees on
+/// Headlong, 90 on District, 0 on the other maps) turns the whole sky, its
+/// model and its lights alike (halo2.dll 0x7ecd30 and 0x7ed130 the model,
+/// 0x7ed3e0 a light's direction). A light's yaw is written already turned,
+/// as every reader of it wants the direction in the world, and the model's
+/// turn is the entry's `rot`, which merge_ce_scene.py gives the sky's mesh:
+/// nothing that reads the lights may add `rot` to them.
 fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
     let s = sky.root;
+    let turn = s.f32(0x80);
+    entry["rot"] = json!([turn, 0.0, 0.0]);
     let lights: Vec<Value> = s
         .block(0x78, 0x34)
         .iter()
@@ -1123,7 +1133,7 @@ fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
             let r = l.block(0x2C, 0x28).get(0);
             let flags = r.map(|r| r.u32(0)).unwrap_or(0);
             json!({
-                "yaw": l.f32(0x0C), "pitch": l.f32(0x10),
+                "yaw": l.f32(0x0C) + turn, "pitch": l.f32(0x10),
                 "color": r.map(|r| r.vec3(0x04)).unwrap_or([1.0, 1.0, 1.0]),
                 "power": r.map(|r| r.f32(0x10)).unwrap_or(0.0),
                 "diameter": r.map(|r| r.f32(0x24)).unwrap_or(0.0),
@@ -2157,6 +2167,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::h2::CacheFile;
 
     /// Halo 2's names reach the game's: exact, shortened, aliased, or the
     /// default; never a name the game does not ship.
@@ -2193,6 +2204,58 @@ mod tests {
     fn names_sanitize_as_halo2ue_does() {
         assert_eq!(sanitize("scenarios\\multi\\lockout\\Lift Tube"), "scenarios_multi_lockout_lift_tube");
         assert_eq!(sanitize("__a__b__"), "a_b");
+    }
+
+    /// A cache image holding one `sky` tag: its root (0xAC bytes) with one
+    /// light at `light` (yaw, pitch) under the tag's `rotation`.
+    fn sky_cache(rotation: f32, light: (f32, f32)) -> CacheFile {
+        const BASE: u32 = 0x1000_0000;
+        let mut d = vec![0u8; 0x800];
+        let at = |a: usize| (a as u32 - 0x400 + BASE).to_le_bytes();
+        let mut put = |o: usize, v: [u8; 4]| d[o..o + 4].copy_from_slice(&v);
+        // The header, the index at 0x400 (its one tag at 0x420), the data from 0x440.
+        for (o, v) in [(0x10, 0x400), (0x2D0, BASE), (0x2D4, 0x40), (0x2D8, 0x3C0), (0x408, 0x20), (0x418, 1)] {
+            put(o, v.to_le_bytes());
+        }
+        put(0x41C, *b"sgat");
+        put(0x420, *b" yks");
+        put(0x428, at(0x440));
+        // The root at 0x440, a light at 0x500, its radiosity at 0x540.
+        put(0x440 + 0x78, 1u32.to_le_bytes());
+        put(0x440 + 0x7C, at(0x500));
+        put(0x440 + 0x80, rotation.to_le_bytes());
+        put(0x500 + 0x0C, light.0.to_le_bytes());
+        put(0x500 + 0x10, light.1.to_le_bytes());
+        put(0x500 + 0x2C, 1u32.to_le_bytes());
+        put(0x500 + 0x30, at(0x540));
+        put(0x540, 15u32.to_le_bytes());
+        CacheFile::from_image("sky.map".into(), d).unwrap()
+    }
+
+    fn sky_entry(file: &CacheFile) -> Value {
+        let mut entry = json!({"kind": "sky", "rot": [0.0, 0.0, 0.0]});
+        sky_lighting(&Tag { file, entry: &file.tags[0], root: Struct { file, at: 0x440 } }, &mut entry);
+        entry
+    }
+
+    /// The sky tag's rotation turns its light and its model alike. Headlong:
+    /// a light at 115 degrees under 190 of rotation shines from 305;
+    /// District: 345 under 90, from 75; Zanzibar's has no rotation.
+    #[test]
+    fn a_skys_rotation_turns_its_lights_and_its_model() {
+        for (rotation, light, world) in [
+            (3.316_125_6f32, (2.007_128_7f32, 1.047_197_6f32), 305.0f32),
+            (1.570_796_4, (6.021_385_7, 1.134_464), 75.0),
+            (0.0, (2.932_153_2, 0.628_318_55), 168.0),
+        ] {
+            let entry = sky_entry(&sky_cache(rotation, light));
+            let sun = &entry["lights"][0];
+            let yaw = (sun["yaw"].as_f64().unwrap() as f32).to_degrees().rem_euclid(360.0);
+            assert!((yaw - world).abs() < 0.1, "{yaw} for {world}");
+            assert_eq!(sun["pitch"].as_f64().unwrap() as f32, light.1);
+            assert_eq!(sun["affects_exteriors"], json!(true));
+            assert_eq!(entry["rot"], json!([rotation, 0.0, 0.0]));
+        }
     }
 
     #[test]
