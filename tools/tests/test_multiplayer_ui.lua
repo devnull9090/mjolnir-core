@@ -73,10 +73,11 @@ end
 -- Drive the real HUD through its scheduled poll and incident hook using a
 -- minimal reflected game. These tests assert visible results, not local helpers.
 local FakeMedals = dofile("tools/tests/fake_medals.lua")
+local GameMedals = dofile("tools/tests/fake_game_medals.lua")
 local function runHUD(variant, client, variantFile, listing, identities, ui)
     ui = ui or {}
     local time, scheduled, held = 5, nil, true
-    local written, commands, shared = {}, {}, {}
+    local written, commands, shared, printed = {}, {}, {}, ui.printed or {}
     -- Hooks by function path; the match log's files in memory, by path; what
     -- this machine asked its host over ServerExecRPC.
     local hooks, files, asked = {}, {}, {}
@@ -117,6 +118,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             SetClipping = function(self, v) self.clipping = v end,
             SetTextOverflowPolicy = function(self, v) self.overflow = v end,
             SetVisibility = function(self, v) self.visibility = v end,
+            GetVisibility = function(self) return rawget(self, "visibility") or 0 end,
             SetBrushColor = function(self, v) self.color = v end,
             SetColorAndOpacity = function(self, v) self.tint = v end,
             SetRenderOpacity = function(self, v) self.opacity = v end,
@@ -148,7 +150,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             GetText = function(self) return { ToString = function() return self.text or "" end } end,
             HasKeyboardFocus = function(self) return self == focused end,
             SetFocus = function(self) focused = self end,
-            SetPadding = function() end, AddToViewport = function(self, z) self.z = z end },
+            SetPadding = function(self, v) self.padding = v end,
+            SetHorizontalAlignment = function(self, v) self.across = v end,
+            AddToViewport = function(self, z) self.z = z end },
             { __index = function(t, k) local child = block(); rawset(t, k, child); return child end })
     end
     local function biped(index)
@@ -156,7 +160,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         -- only while it still is (#347).
         local unit = { IsValid = function() return true end, IsControlledByAnyPlayer = function() return true end,
             GetControllingPlayerDatumIndex = function() return index end }
-        return { IsValid = function() return true end,
+        return { IsValid = function() return true end, GetAddress = function(self) return self end,
             GetComponentByClass = function() return unit end,
             K2_GetActorLocation = function() return { X = index * 100, Y = 1, Z = 2 } end,
             BlamGameTeam = { GetGameTeamString = function()
@@ -185,11 +189,18 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.localSeat or 1 },
             GetPlayerName = function() return { ToString = function() return "Bravo" end } end } }
     remote.GetWorld = pc.GetWorld
+    -- The game's own medal display, where a test has one (fake_game_medals.lua).
+    local game = ui.native and GameMedals.new({ seat = ui.localSeat or 1, clock = function() return time end }) or nil
+    if game then
+        pc.MyHUD = game.hud
+        world.GameState.GetComponentByClass = function(_, class) return class.handler and game.handler or nil end
+    end
+    local guestGame = game and ui.split and GameMedals.new({ seat = -1, clock = function() return time end }) or nil
     local locals = { { PlayerController = pc, ControllerId = 0 } }
     if ui.split then
         locals[2] = { ControllerId = 1, PlayerController = {
             IsValid = function() return true end, IsLocalController = function() return true end,
-            IsInputKeyDown = function() return ui.guestHeld end,
+            IsInputKeyDown = function() return ui.guestHeld end, MyHUD = guestGame and guestGame.hud,
             PlayerState = { IsValid = function() return true end, GetAddress = function() return 1002 end,
                 BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = -1 } },
         } }
@@ -258,7 +269,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             end
             return module
         end,
-        print = function(line) if ui.printed then ui.printed[#ui.printed + 1] = line end end, os = { clock = function() return time end, time = function() return 1000 end,
+        print = function(line) printed[#printed + 1] = tostring(line) end, os = { clock = function() return time end, time = function() return 1000 end,
             remove = function(path) files[path] = nil end },
         io = { open = function(path, mode)
             mode = mode or "r"
@@ -300,7 +311,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 if ui.pending and ui.pending[avatar] then return nil end
                 return { read = function() return "png" end, close = function() end }
             end
-            if path:match("running.txt$") then return { read = function() return "DCN\t" .. variant .. "\tDanger Canyon" end, close = function() end } end
+            if path:match("running.txt$") then
+                return { read = function() return "DCN\t" .. variant .. "\t" .. (ui.title or "Danger Canyon") end, close = function() end }
+            end
             return io.open(path, mode)
         end },
         FindAllOf = function(class)
@@ -313,12 +326,20 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 GetOuter = function() return transient end,
                 GameViewport = { GameInstance = { LocalPlayers = locals } } }
         end,
-        RegisterHook = function(path, fn) hooks[path] = fn end,
+        RegisterHook = function(path, fn)
+            if ui.noHook and path:find(ui.noHook, 1, true) then error("no such function") end
+            hooks[path] = fn
+        end,
         RegisterConsoleCommandHandler = function(name, fn) hooks[name] = fn end,
-        NotifyOnNewObject = function(class, fn) if class:find("WBP_HUD_Main", 1, true) then ui.newHud = fn end end,
+        NotifyOnNewObject = function(path, fn)
+            hooks["new " .. path] = fn
+            if path:find("WBP_HUD_Main", 1, true) then ui.newHud = fn end
+        end,
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            local native = game and game.object(path)
+            if native then return native end
             if ui.podium and path:find("ReceiveTick", 1, true) then return { IsValid = function() return true end } end
             if ui.split and path:find("Default__GameMapsSettings", 1, true) then
                 return { IsValid = function() return true end, bUseSplitscreen = true, TwoPlayerSplitscreenLayout = ui.layout }
@@ -355,6 +376,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 return { IsValid = function() return true end,
                     ImportFileAsTexture2D = function(_, _, file)
                         return { IsValid = function() return true end, file = file,
+                            GetAddress = function() return file end, -- one for each account
                             GetFullName = function() return "Texture2D /Engine/Transient." .. file:match("(av_[%w%-]+)%.png$") end }
                     end }
             end
@@ -394,7 +416,11 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         end }, { __index = _G })
     env._G = env -- each mod has its own ModRef
     assert(loadfile("mods/MJOLNIRHud/Scripts/main.lua", "t", env))()
-    local function poll(seconds) time = time + (seconds or 1.1); scheduled() end
+    local function poll(seconds)
+        time = time + (seconds or 1.1)
+        if game then game.frame() end
+        scheduled()
+    end
     --- Raises an incident without polling; `damage` = { modifier, damage tag }.
     local function raise(name, cause, effect, value, damage)
         local incidentHook
@@ -409,6 +435,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             -- A seated bot has a biped but no player index.
             CauseObjectActor = damage.attacker or (cause and cause >= 0 and biped(cause) or nil),
             EffectObjectActor = damage.victim or (effect and effect >= 0 and biped(effect) or nil) } end })
+        if game then game.after(name, cause, hooks) end
     end
     local function incident(name, cause, effect, value, damage)
         raise(name, cause, effect, value, damage)
@@ -441,7 +468,16 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         hold = function(v) held = v; poll() end,
         written = function() return table.concat(written) end, commands = commands, shared = shared,
         hooks = hooks, asked = asked, standingsAsked = standingsAsked, remote = remote, binds = binds, widgets = widgets, modes = modes, pumps = pumps,
-        loads = loads, bots = bots, raise = raise, setWorld = function(name) worldName = name end,
+        loads = loads, bots = bots, game = game, guestGame = guestGame, raise = raise,
+        --- The game's report of a death on this PC, of its player or its second.
+        die = function(killer, attackers, guest) (guest and guestGame or game).die(hooks, killer, attackers) end,
+        setWorld = function(name) worldName = name end,
+        --- How many lines of the mod's log have `text` in them.
+        logged = function(text)
+            local count = 0
+            for _, line in ipairs(printed) do if line:find(text, 1, true) then count = count + 1 end end
+            return count
+        end,
         --- The match log's file whose name matches `pattern`, and its name.
         file = function(pattern)
             for path, data in pairs(files) do
@@ -777,8 +813,56 @@ hub.incident("Kill", 2, 0, 0)
 eq(hub.board.Name0.text, "Charlie Hub")
 hub.incident("Kill", 1, 2, 0); hub.incident("Kill", 1, 2, 0)
 eq(hub.board.Name0.text, "bravo_hub")
+eq(rawget(hub.board.BoardTopRuleInk, "brush"), nil, "no picture while the match is on")
 hub.incident("round_over", -1, -1, 0)
 eq(hub.board.Title.text, "BRAVO_HUB WINS")
+-- The winner's picture, left of the name, in the place of the board's old
+-- accent line. Its slot gives its height back to the lines under it.
+do
+    local function face(h) return rawget(h.board.BoardTopRuleInk, "brush") end
+    local frame, title = hub.board.BoardTopRule, hub.board.Title
+    eq(face(hub):GetFullName(), "Texture2D /Engine/Transient.av_0000-b", "the winner's own picture")
+    eq(frame.visibility, 3); eq(frame.width, 64); eq(frame.height, 64); eq(frame.Slot.across, 1)
+    eq(frame.Slot.padding.Top + frame.height + frame.Slot.padding.Bottom, 0, "no line moves down")
+    eq(title.Slot.padding.Left, 82, "the name stands clear of it")
+    eq(hub.board.BoardTopRuleInk.color.A, 1)
+    -- Nobody's picture: a player without a hub account, a draw, a team's win.
+    local function ended(variant, list, identities, ui)
+        local h = runHUD(variant, false, nil, nil, identities, ui)
+        for _, i in ipairs(list) do h.incident(i[1], i[2], i[3], i[4] or 0) end
+        h.incident("round_over", -1, -1, 0)
+        return h
+    end
+    local ids = "Bravo\t0000-b\tbravo_hub\t3\nCharlie\t0000-c\tCharlie Hub\t0\n"
+    local plain = ended("slayer", { { "Kill", 0, 2 } }, ids)
+    eq(plain.board.Title.text, "ALPHA WINS"); eq(face(plain), nil); eq(rawget(plain.board.BoardTopRule, "visibility"), nil)
+    local draw = ended("slayer", {}, ids)
+    eq(draw.board.Title.text, "DRAW"); eq(face(draw), nil)
+    local red = runHUD("team_slayer", false, nil, nil, ids)
+    red.teams[1], red.teams[2] = "Red", "Blue"
+    red.incident("Kill", 1, 2, 0)
+    red.incident("round_over", -1, -1, 0)
+    eq(red.board.Title.text, "RED TEAM WINS"); eq(face(red), nil)
+    -- One that MJOLNIRLobby saves only now comes up on a later draw.
+    local ui = { pending = { ["0000-b"] = true } }
+    local late = ended("slayer", { { "Kill", 1, 2 } }, ids, ui)
+    eq(late.board.Title.text, "BRAVO_HUB WINS"); eq(face(late), nil)
+    ui.pending = nil
+    late.poll()
+    eq(face(late):GetFullName(), "Texture2D /Engine/Transient.av_0000-b")
+    -- Another player in the winner's seat after the end.
+    ui.indices = { 0, -1, 1 }
+    for _ = 1, 3 do late.incident("player_quit", 1, -1, 0) end
+    eq(late.board.Title.text, "BRAVO_HUB WINS")
+    eq(face(late):GetFullName(), "Texture2D /Engine/Transient.av_0000-b", "still the winner's")
+    -- A board without the line: the name stands alone and the rows are drawn.
+    local old = runHUD("slayer", false, nil, nil, ids)
+    rawset(old.board, "BoardTopRule", { IsValid = function() return false end })
+    old.incident("Kill", 1, 2, 0)
+    old.board.Name0.text = "" -- drawn again after the title
+    old.incident("round_over", -1, -1, 0)
+    eq(old.board.Title.text, "BRAVO_HUB WINS"); eq(old.board.Name0.text, "bravo_hub"); eq(rawget(old.board.Title.Slot, "padding"), nil)
+end
 local hubResults = hub.written()
 -- A joiner's "joined" line names its hub account: at once when the account
 -- is known, otherwise after a short wait for it, under the in-game name.
@@ -1128,6 +1212,26 @@ eq(Relay.seen(recent, { name = "kill", cause = 2, effect = 0, at = 10.6, relayed
 eq(Relay.seen(recent, { name = "kill", cause = 2, effect = 0, at = 11 }), false)
 eq(Relay.seen(recent, { name = "kill", cause = 2, effect = 0, at = 11.2 }), false)
 eq(Relay.seen(recent, { name = "kill", cause = 2, effect = 0, at = 20, relayed = true }), false)
+-- Over a lobby bot the own copy names nobody and stays a record of its own. The
+-- host's copy takes its time, each own copy's once and the oldest first.
+do
+    local over = {}
+    local function at(effect, t, relayed)
+        local inc = { name = "assist", cause = 1, effect = effect, at = t, relayed = relayed }
+        eq(Relay.seen(over, inc), false, "an assist at " .. t)
+        return inc.ownAt
+    end
+    eq(at(-1, 10), nil); eq(at(-1, 10.4), nil)
+    eq(at(100, 10.9, true), 10); eq(at(101, 11.2, true), 10.4)
+    eq(at(102, 11.3, true), nil, "two own copies, three assists")
+    eq(at(-1, 20), nil); eq(at(100, 22.6, true), nil, "too late to be the same")
+    eq(at(-1, 30), nil); eq(at(100, 30.2, true), 30)
+    eq(Relay.seen(over, { name = "assist", cause = 1, effect = -1, at = 30.3, relayed = true }), true,
+        "and the own copy still stands for the host's word about nobody")
+    eq(at(-1, 40), nil)
+    eq(Relay.seen(over, { name = "assist", cause = 1, effect = -1, at = 40.2, relayed = true }), true, "over an AI")
+    eq(at(100, 40.3, true), nil, "that own copy was not the bot's")
+end
 -- The host sends a kill, with what killed, to its fireteam.
 local relayHost = runHUD("slayer")
 for _ = 1, 3 do relayHost.poll() end -- the host finds its fireteam a few seconds in
@@ -1344,6 +1448,893 @@ hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,0,0,0,")
 assert(feedRow(medalJoiner, "Charlie", "Double Kill"), "the relayed Double Kill")
 medalImage(medalJoiner.feed["FeedGlyph" .. feedRow(medalJoiner, "Charlie", "Double Kill")], "Kills_DoubleKill")
 assert(medalJoiner.feed.Callout.visibility ~= 3, "another player's medal stays in the feed")
+
+-- The game's own medal display (Scripts/native_medals.lua, with the stand-in
+-- of fake_game_medals.lua): the local player's medals come up in the game's
+-- row, each once, and nothing in the middle of the screen.
+do
+    local function native(variant, client, ui)
+        ui = ui or {}
+        ui.native = true
+        local h = runHUD(variant, client, nil, nil, nil, ui)
+        for _ = 1, 4 do h.poll() end
+        return h, h.game
+    end
+    -- `awarded` by the game itself, and `handed` to its row by the HUD.
+    local function row(h, want, why, awarded, handed)
+        eq(table.concat(h.game.row(), " "), want, why)
+        if awarded then
+            eq(h.game.awarded, awarded, why .. ": awarded")
+            eq(h.game.handles - h.game.awarded, handed or 0, why .. ": handed over")
+        end
+        assert(h.feed.Callout.visibility ~= 3, why .. ": nothing in the middle")
+    end
+    local function settle(h, list)
+        for _, i in ipairs(list) do h.raise(i[1], i[2], i[3], i[4] or 0, i[5]) end
+        for _ = 1, 2 do h.poll(0.1) end
+    end
+
+    -- Another player killed: the game awards and shows both itself. The feed,
+    -- the relay and the counts are ours as before.
+    local h, game = native("slayer")
+    settle(h, { { "Kill", 1, 2 }, { "revenge_kill", 1, 2 }, { "multikill_x2", 1, 2 } })
+    row(h, "revenge medal_multikill_2", "a kill's medals", 2)
+    eq(table.concat(game.names(), " "), "revenge medal_multikill_2")
+    assert(feedRow(h, "Bravo", "Double Kill"), "the feed line stays")
+    local sent = h.remote.sent[#h.remote.sent]
+    assert(sent:find("revenge_kill,1,2", 1, true) and sent:find("multikill_x2,1,2", 1, true), sent)
+    -- Clear of the feed's sixth line, and of a seventh on its way out.
+    eq(game.main.Medals_Panel.moved.Y, -160); eq(game.main.Firefight_Banner.moved.Y, -160)
+    -- The same medal again is another medal; someone else's is not ours.
+    settle(h, { { "revenge_kill", 1, 0 }, { "revenge_kill", 2, 0 } })
+    row(h, "revenge medal_multikill_2 revenge", "again, and another player's", 3)
+    -- Shut once the last one has gone, its neighbours never opened.
+    for _, part in ipairs(game.children) do
+        eq(part.vis == 4, part.name == "Medals_Panel" or part.name == "Firefight_Banner", part.name)
+    end
+    for _ = 1, 60 do h.poll(0.1) end
+    row(h, "", "gone")
+    eq(game.main.bMedalsVisible, false); eq(game.main.FirefightAlwaysVisibleSizeBox.vis, 1); eq(game.main.Firefight_Banner.vis, 1)
+
+    -- The AI earns nobody a medal; a lobby bot is a player.
+    h, game = native("slayer")
+    local body, alive = {}, true
+    h.bots.active = function() return true end
+    h.bots.seatOf = function(actor) if alive and actor == body then return h.bots.BASE end end
+    h.bots.died = function() alive = false end
+    settle(h, { { "Kill", 1, -1, 0, { victim = {} } }, { "headshot_kill", 1, -1, 0, { victim = {} } } })
+    row(h, "", "an AI", 0)
+    settle(h, { { "Kill", 1, -1, 0, { victim = body } }, { "headshot_kill", 1, -1, 0, { victim = body } } })
+    row(h, "headshot_kill", "a lobby bot", 1)
+    -- An AI's death right after a player's in the same frame: its own answer.
+    settle(h, { { "avenger", 1, 2 }, { "supercombine_kill", 1, -1, 0, { victim = {} } } })
+    row(h, "headshot_kill avenger", "each incident its own answer", 2)
+
+    -- The game also has sprees that our records do not count: none of those.
+    -- For a beam rifle's it keeps the Sniper Spree back, which ours do count.
+    h, game = native("slayer")
+    settle(h, { { "rocket_5x", 1, 2 }, { "fuelrod_5x", 1, 2 } })
+    row(h, "", "sprees not in our records", 0, 0)
+    game.keeps.sniper_5x = true
+    settle(h, { { "sniper_5x", 1, 2 }, { "beamrifle_5x", 1, 2 } })
+    row(h, "medal_sniper_5", "a beam rifle spree", 0, 1)
+    assert(feedRow(h, "Bravo", "Sniper Spree"))
+
+    -- No victim: the game is not asked, our rules decide and the row gets it.
+    h, game = native("ctf")
+    settle(h, { { "flag_scored", 1, -1 } })
+    row(h, "medal_ctf_flag_captured", "a capture", 0, 1)
+    -- The VIP incident names a row the table does not have.
+    h, game = native("slayer")
+    settle(h, { { "vip_kill", 1, 2 } })
+    row(h, "vip_player_kill_vip", "a VIP", 1, 1)
+    -- No art for this one: not in the row. It keeps our symbol in the middle.
+    settle(h, { { "inf_last_man", 1, 2 } })
+    eq(table.concat(game.row(), " "), "vip_player_kill_vip"); eq(h.feed.CalloutTitle.text, "LAST MAN STANDING")
+
+    -- A client: the host's relay and its own copy, in either order.
+    h, game = native("slayer", true)
+    settle(h, { { "Kill", 1, 2 }, { "multikill_x2", 1, 2 } })
+    hear(h, "MJOLNIR|feed|multikill_x2,1,2,0,0,")
+    row(h, "medal_multikill_2", "its own copy, then the relay", 1)
+    h, game = native("slayer", true)
+    hear(h, "MJOLNIR|feed|kill,1,2,0,0,;multikill_x2,1,2,0,0,")
+    row(h, "medal_multikill_2", "the relay alone", 0, 1)
+    settle(h, { { "Kill", 1, 2 }, { "multikill_x2", 1, 2 } })
+    row(h, "medal_multikill_2", "the relay, then its own copy", 0, 1)
+    -- A second apart they are still one medal, in either order.
+    h, game = native("slayer", true)
+    settle(h, { { "Kill", 1, 2 }, { "multikill_x2", 1, 2 } })
+    h.poll(1)
+    hear(h, "MJOLNIR|feed|multikill_x2,1,2,0,0,")
+    row(h, "medal_multikill_2", "its own copy, the relay later", 1)
+    h, game = native("slayer", true)
+    hear(h, "MJOLNIR|feed|kill,1,2,0,0,;multikill_x2,1,2,0,0,")
+    h.poll(1)
+    settle(h, { { "Kill", 1, 2 }, { "multikill_x2", 1, 2 } })
+    row(h, "medal_multikill_2", "the relay, its own copy later", 0, 1)
+    -- The same victim twice is two medals: a matched pair is used up.
+    h, game = native("slayer", true)
+    settle(h, { { "Kill", 1, 2 }, { "headshot_kill", 1, 2 } })
+    hear(h, "MJOLNIR|feed|kill,1,2,0,0,;headshot_kill,1,2,0,0,")
+    hear(h, "MJOLNIR|feed|kill,1,2,0,0,;headshot_kill,1,2,0,0,")
+    row(h, "headshot_kill headshot_kill", "a second one from the relay", 1, 1)
+    -- And the same medal some seconds later is another medal.
+    h, game = native("slayer", true)
+    hear(h, "MJOLNIR|feed|kill,1,2,0,0,;headshot_kill,1,2,0,0,")
+    for _ = 1, 60 do h.poll(0.1) end
+    settle(h, { { "Kill", 1, 2 }, { "headshot_kill", 1, 2 } })
+    row(h, "headshot_kill", "again, much later", 1, 1)
+    -- The game shows an Assist beside its Assist Spree, our rules only the
+    -- spree. The Assist left over does not stand in for the next one.
+    h, game = native("slayer", true)
+    settle(h, { { "assist", 1, 2 }, { "assist_5x", 1, 2 } })
+    row(h, "assist assist_5", "an assist spree", 2, 0)
+    for _ = 1, 10 do h.poll(0.1) end
+    hear(h, "MJOLNIR|feed|assist,1,0,0,0,")
+    row(h, "assist assist_5 assist", "the next assist", 2, 1)
+    -- A bot's death reaches a client without its seat.
+    h, game = native("slayer", true)
+    settle(h, { { "headshot_kill", 1, -1, 0, { victim = {} } } })
+    row(h, "", "an unnamed victim", 0)
+    hear(h, "MJOLNIR|bots|100=Ezra (bot)")
+    hear(h, "MJOLNIR|feed|headshot_kill,1,100,0,0,")
+    row(h, "headshot_kill", "named by the host", 0, 1)
+    -- Some medals count without a victim, so this PC takes its own copy over a
+    -- bot, which names nobody. The host's names the bot: still one medal,
+    -- whichever came first, and one count. The loader's sound relay names
+    -- nobody either.
+    for name, art in pairs({ emp_assist = "emp_assist", lifesaver = "lifesaver", highjack = "medal_vehicle_hijack" }) do
+        for _, order in ipairs({ { "own", "feed", "sound" }, { "own", "sound", "feed" }, { "feed", "own", "sound" },
+            { "feed", "sound", "own" }, { "sound", "own", "feed" }, { "sound", "feed", "own" } }) do
+            h, game = native("slayer", true)
+            hear(h, "MJOLNIR|bots|100=Ezra (bot);101=Jude (bot)")
+            local function over(seat)
+                for _, from in ipairs(order) do
+                    if from == "own" then
+                        h.raise(name, 1, -1, 0, { victim = {} })
+                    else
+                        h.hooks["/Script/Engine.PlayerController:ClientMessage"](nil,
+                            { get = function() return { ToString = function()
+                                return from == "feed" and "MJOLNIR|feed|" .. name .. ",1," .. seat .. ",0,0,"
+                                    or "MJOLNIR|event|" .. name .. "|1|0|-1"
+                            end } end },
+                            { get = function() return { ToString = function() return "MJOLNIR" end } end })
+                    end
+                    for _ = 1, 2 do h.poll(0.1) end
+                end
+            end
+            local why = name .. ": " .. table.concat(order, ", ")
+            over(100)
+            row(h, art, why, 0, 1)
+            over(101)
+            row(h, art .. " " .. art, why .. ", and a second bot", 0, 2)
+            h.raise("game_over", -1, -1, 0)
+            for _ = 1, 3 do h.poll() end
+            assert(h.written():find("medals\t" .. name .. "=2\n", 1, true), why .. ": " .. h.written())
+        end
+        -- Over two players they are two, though each came from one side only.
+        h, game = native("slayer", true)
+        settle(h, { { name, 1, 2 } })
+        hear(h, "MJOLNIR|feed|" .. name .. ",1,0,0,0,")
+        for _ = 1, 2 do h.poll(0.1) end
+        row(h, art .. " " .. art, name .. ": two players", 1, 1)
+    end
+    -- A medal hides its Assist: a Wheelman, and an Assist Spree in our counts.
+    -- Over a bot this PC has its own Wheelman at once and the rest from the
+    -- host, up to 1.3 s later. The host sends the Assist as it comes and the
+    -- others once settled, with it or a poll after.
+    local function heard(h, text)
+        h.hooks["/Script/Engine.PlayerController:ClientMessage"](nil,
+            { get = function() return { ToString = function() return "MJOLNIR|feed|" .. text end } end },
+            { get = function() return { ToString = function() return "MJOLNIR" end } end })
+    end
+    for hiding, art in pairs({ driver_assist_gunner = "medal_driver_assist_gunner", assist_5x = "assist_5" }) do
+        for _, lag in ipairs({ 0.1, 0.4, 0.6, 1.3 }) do
+            for _, later in ipairs({ 0, 1 }) do
+                h, game = native("slayer", true)
+                hear(h, "MJOLNIR|bots|100=Ezra (bot)")
+                local why = hiding .. ", " .. lag .. " s, " .. later .. " poll(s) apart"
+                for _, name in ipairs({ "assist", hiding }) do h.raise(name, 1, -1, 0, { victim = {} }) end
+                for _ = 1, math.floor(lag * 10 + 0.5) do h.poll(0.1) end
+                heard(h, "assist,1,100,0,0,")
+                for _ = 1, later do h.poll(0.1) end
+                heard(h, hiding .. ",1,100,0,0,")
+                for _ = 1, 6 do h.poll(0.1) end
+                row(h, art, why, 0, 1)
+                h.raise("game_over", -1, -1, 0)
+                for _ = 1, 3 do h.poll() end
+                assert(h.written():find("medals\t" .. hiding .. "=1\n", 1, true), why .. ": " .. h.written())
+                assert(h.written():find("\nassists\t1\n", 1, true), why .. ": the tally is not a medal")
+            end
+        end
+    end
+    -- On its own the host's Assist comes up, once and also when this PC's own
+    -- copy is the later one, and the last of a match counts.
+    h, game = native("slayer", true)
+    hear(h, "MJOLNIR|bots|100=Ezra (bot)")
+    heard(h, "assist,1,100,0,0,")
+    for _ = 1, 4 do h.poll(0.1) end
+    row(h, "assist", "an Assist over a bot", 0, 1)
+    h, game = native("slayer", true)
+    heard(h, "assist,1,2,0,0,")
+    h.poll(0.1)
+    settle(h, { { "assist", 1, 2 } })
+    for _ = 1, 4 do h.poll(0.1) end
+    eq(#h.game.row(), 1, "the host's Assist, then its own copy")
+    h, game = native("slayer", true)
+    hear(h, "MJOLNIR|bots|100=Ezra (bot)")
+    heard(h, "assist,1,100,0,0,;game_over,-1,-1,0,0,")
+    for _ = 1, 3 do h.poll() end
+    assert(h.written():find("medals\tassist=1\n", 1, true), "the last Assist: " .. h.written())
+    -- And one that waited does not reach the next match.
+    local exports = FakeMedals.new()
+    local book = dofile("mods/MJOLNIRHud/Scripts/medals.lua").new("", function(_, name) return exports[name] end)
+    eq(book.add({ name = "assist", cause = 1, effect = 2, at = 1 }), true)
+    eq(#book.take(1.1), 1, "this PC's own does not wait")
+    for _, over in ipairs({ false, true }) do
+        eq(book.add({ name = "assist", cause = 1, effect = 100, at = 5, relayed = true }), true)
+        eq(#book.take(5.2), 0, "waiting")
+        if over then book.reset() end
+        eq(#book.take(6), over and 0 or 1, over and "a new match" or "no longer")
+    end
+
+    -- Two players came back into each other's seats: the game still numbers
+    -- this one 2, and the simulation has them in 3 (standings.lua). Their own
+    -- medals come up; those of the player now in 2 do not.
+    local seats = {}
+    for i = 0, 3 do seats[i] = { index = i, here = i == 3, user = i == 3 and 0 or -1, alive = true } end
+    h, game = native("slayer", true, { names = { "Alpha", "Charlie", "Bravo" }, indices = { 0, 3, 2 },
+        localSeat = 2, roster = { seats = seats } })
+    settle(h, { { "Kill", 3, 0 }, { "avenger", 3, 0 }, { "revenge_kill", 2, 0 } })
+    row(h, "avenger", "a changed seat", 1, 1)
+
+    -- No HUD, no medal: the game's switch and the player's own setting. What
+    -- was up goes, and a medal earned meanwhile does not come up later.
+    for _, how in ipairs({ "hud", "settings" }) do
+        h, game = native("slayer")
+        local set = how == "hud" and "bShowHUD" or "bHUDVisible"
+        settle(h, { { "revenge_kill", 1, 2 } })
+        row(h, "revenge", how, 1)
+        game[how][set] = false
+        h.poll(0.1)
+        row(h, "", how .. " off", 1)
+        settle(h, { { "avenger", 1, 2 } })
+        eq(game.main.bMedalsVisible, false); eq(#game.names(), 0)
+        game[how][set] = true
+        for _ = 1, 2 do h.poll(0.1) end
+        row(h, "", how .. " back")
+        settle(h, { { "killjoy", 1, 2 } })
+        row(h, "medal_player_kill_spreeplayer", how .. " on")
+    end
+
+    -- A new HUD mid-match comes shut; the next medal opens it.
+    h, game = native("slayer")
+    settle(h, { { "revenge_kill", 1, 2 } })
+    game.newHud()
+    h.poll(0.1)
+    settle(h, { { "avenger", 1, 2 } })
+    row(h, "avenger", "a new HUD")
+
+    -- The HUD gone between two polls is left alone; ours stands in.
+    h, game = native("ctf")
+    h.raise("flag_scored", 1, -1, 0)
+    game.leave()
+    h.raise("revenge_kill", 1, 2, 0)
+    eq(game.system.bMedalIncidentsEnabled, false, "no HUD to show it on")
+    h.poll(0.1)
+    eq(game.late, 0, "a HUD that has gone"); eq(h.feed.Callout.visibility, 3)
+    -- So is the one of the world a guest has left with the end still queued:
+    -- the award counts in the results, and nothing asks for the old HUD.
+    h, game = native("ctf", true)
+    settle(h, { { "revenge_kill", 1, 2 } })
+    row(h, "revenge", "before the end", 1)
+    h.raise("flag_scored", 1, -1, 0)
+    h.raise("game_over", -1, -1, 0)
+    game.leave()
+    h.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
+    h.poll()
+    assert(h.written():find("flag_scored=1", 1, true), h.written())
+    eq(game.asked, 0, "nothing of the old world"); eq(game.late, 0)
+
+    -- More incidents than a poll takes: the dropped one earns nothing, as
+    -- before, rather than a medal the counts do not have.
+    h, game = native("slayer")
+    for _ = 1, 63 do h.raise("respawn_tick", 0, -1, 0) end
+    settle(h, { { "avenger", 1, 2 }, { "revenge_kill", 1, 2 } })
+    row(h, "avenger", "a dropped incident", 1)
+
+    -- The row did not take it (another build of the game): ours stands in.
+    h, game = native("slayer")
+    game.broken = true
+    settle(h, { { "revenge_kill", 1, 2 } })
+    eq(h.feed.Callout.visibility, 3); eq(h.feed.CalloutTitle.text, "REVENGE")
+
+    -- Split screen keeps both players' own callouts.
+    local ui = { native = true, split = true, layout = 0, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0 }
+    h = runHUD("slayer", false, nil, nil, nil, ui)
+    settle(h, { { "revenge_kill", 0, 5 } })
+    eq(h.game.handles, 0); eq(#h.game.row(), 0); eq(h.feed.CalloutTitle.text, "REVENGE")
+
+    -- After the end the counts are final, and so are the medals.
+    h, game = native("slayer")
+    settle(h, { { "revenge_kill", 1, 2 }, { "round_over", -1, -1 } })
+    row(h, "revenge", "the last kill", 1)
+    settle(h, { { "avenger", 1, 2 } })
+    row(h, "revenge", "after the end", 1)
+
+    -- Stock Firefight after our match: the switch is the game's again, and
+    -- its medals for the AI come up as they always did.
+    h, game = native("slayer")
+    settle(h, { { "revenge_kill", 1, 2 } })
+    h.setWorld("World /Game/Levels/Halo1/Solo/A10/A10.A10")
+    game.newHud()
+    game.stock = true
+    h.poll(0.1)
+    local main = game.main
+    main.bMedalsVisible, main.Firefight_Banner.vis, main.FirefightAlwaysVisibleSizeBox.vis = true, 4, 4
+    for _ = 1, 3 do h.poll() end
+    h.raise("headshot_kill", 1, -1, 0, { victim = {} })
+    eq(table.concat(game.row(), " "), "headshot_kill", "stock Firefight's own medal")
+    eq(game.system.bMedalIncidentsEnabled, true); eq(main.Medals_Panel.moved, nil, "where the game put it")
+
+    -- The previews go to the row as well.
+    h, game = native("slayer")
+    h.hooks.mjolnir_medal_demo(nil, { "hero" })
+    h.poll(0.1)
+    row(h, "survival_hero", "a preview", 0, 1)
+    h, game = native("slayer")
+    h.hooks.mjolnir_feed_demo()
+    for _ = 1, 80 do h.poll(0.1); assert(h.feed.Callout.visibility ~= 3, "the feed demo") end
+    assert(game.handles > 0, "the feed demo's medals are in the row")
+
+    -- The chat makes room: over the row, over a name, a step for each more.
+    h, game = native("slayer")
+    local lines = {}
+    for _, w in ipairs(h.widgets) do
+        if tostring(rawget(w, "classPath") or ""):find("WBP_MJOLNIRChat", 1, true) then
+            rawset(w.ChatPanel, "GetParent", function()
+                return { SetRenderTranslation = function(_, v) lines[#lines + 1] = -v.Y end }
+            end)
+        end
+    end
+    local function rest() for _ = 1, 8 do h.poll(0.1) end return lines[#lines] end
+    eq(rest(), nil, "nothing to make room for")
+    settle(h, { { "revenge_kill", 1, 2 } })
+    eq(rest(), 149, "over the name")
+    settle(h, { { "avenger", 1, 2 }, { "killjoy", 1, 2 } })
+    eq(rest(), 257, "over three names")
+    for n = 2, #lines do assert(lines[n] >= lines[n - 1], "up without a dip") end
+    game.main.Firefight_Banner.ClearBanners()
+    eq(rest(), 74, "over the row alone")
+    for _ = 1, 60 do h.poll(0.1) end
+    eq(lines[#lines], 0, "and back")
+    print("Multiplayer UI: the game's own medal row, once each: host, client, bots, hidden HUD, split screen")
+end
+
+-- The game's own "KILLED BY" panel (Scripts/native_deaths.lua) from the game's
+-- own report of a death: what killed and how much is the game's, the names are
+-- the kill feed's where this PC knows the seat.
+do
+    local SPARTAN = "BP_SpartansBipedActor_C"
+    local ezra, jude = GameMedals.body(SPARTAN), GameMedals.body(SPARTAN)
+    local function match(client, ui)
+        ui = ui or {}
+        ui.native = true
+        local h = runHUD(ui.variant or "slayer", client, nil, nil, ui.identities, ui)
+        for _ = 1, 5 do h.poll() end
+        if not client then
+            -- Two lobby bots, whose bodies the host knows.
+            h.bots.begin = function(_, _, seat) seat(100, "Ezra (bot)"); seat(101, "Jude (bot)") end
+            h.hooks.mjolnir_bots(nil, { "2" })
+            h.bots.active = function() return true end
+            h.bots.seatOf = function(actor) return actor == ezra and 100 or actor == jude and 101 or nil end
+        end
+        return h, h.game
+    end
+    --- A player's state. The account's name is not the one the feed has.
+    local function player(index)
+        return { IsValid = function() return true end, GetPlayerId = function() return 261 + index end,
+            BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = index },
+            GetPlayerName = function() return { ToString = function() return "account " .. index end } end }
+    end
+    local function by(who, body, shield)
+        if type(who) == "number" then
+            return { state = player(who), actor = GameMedals.body(SPARTAN), kind = 5, body = body or 1, shield = shield }
+        end
+        return { actor = who, kind = 4, body = body or 1, shield = shield }
+    end
+    local charlie = by(2)
+    local function pass(h, seconds) for _ = 1, math.floor(seconds * 10 + 0.5) do h.poll(0.1) end end
+    --- A death here as the game reports it: the panel's report, then the
+    --- incident, which names a player or nobody (-1: an AI).
+    local function die(h, killer, attackers, cause)
+        h.die(killer, attackers)
+        h.poll(0.15)
+        h.raise("death", cause or -1, 1, 0)
+        h.poll(0.1)
+    end
+    local function reads(h, killer, most, why)
+        local a, b = h.game.panel()
+        eq(a, killer, why .. ": killed by"); eq(b, most, why .. ": most damage")
+        eq(h.game.crashes, 0, why .. ": empty handles")
+    end
+    local function picture(h) return h.game.hud.DeathInfoWidget.KilledByPanel.picture end
+
+    -- Who it was. A lobby bot has a Marine's mind and a Spartan's body.
+    local h, game = match()
+    die(h, charlie, nil, 2)
+    reads(h, "Charlie", nil, "a player")
+    die(h, by(ezra))
+    reads(h, "Ezra (bot)", nil, "a lobby bot"); eq(picture(h), "Spartan")
+    die(h, by(GameMedals.body(SPARTAN)))
+    reads(h, "Spartan", nil, "a Spartan in no seat"); eq(picture(h), "Spartan")
+    die(h, by(GameMedals.body("BP_MarineBipedActor_C")))
+    reads(h, "Marine", nil, "a Marine")
+    die(h, { actor = GameMedals.body("BP_EliteBipedActor_C"), kind = 15, body = 1 })
+    reads(h, "Elite", nil, "the Covenant")
+    die(h, { kind = 4, body = 1 })
+    reads(h, "Marine", nil, "a body that has gone")
+    die(h, by(1), nil, 1)
+    reads(h, "Bravo", nil, "their own grenade")
+    die(h, by(9), nil, 9)
+    reads(h, "account 9", nil, "a player the feed has no name for yet")
+    -- Whoever did the most of it, where that was someone else: the first of
+    -- two with as much, as the game picks.
+    die(h, by(2, 0.3), { by(2, 0.3), by(jude, 0.7, 1) }, 2)
+    reads(h, "Charlie", "Jude (bot)", "a bot did the most")
+    die(h, by(jude, 0.3), { by(jude, 0.3), by(0, 0.4, 0.5), by(ezra, 0.4, 0.5) })
+    reads(h, "Jude (bot)", "Alpha", "the first of two")
+    die(h, by(2, 0.1), { by(2, 0.1), by(ezra, 0.5), by(jude, 0.3, 1) }, 2)
+    reads(h, "Charlie", "Jude (bot)", "a shield counts as much as a body")
+    die(h, by(2, 0.3), { by(2, 0.3), by(GameMedals.body(SPARTAN), 0.7) }, 2)
+    reads(h, "Charlie", "Spartan", "one in no seat did the most")
+    -- A bot that died first, whose body still lies there.
+    h.bots.seatOf = function(actor) return actor == jude and 101 or nil end
+    h.bots.ownerOf = function(actor) return actor == ezra and 100 or h.bots.seatOf(actor) end
+    die(h, by(jude, 0.3), { by(jude, 0.3), by(ezra, 0.7) })
+    reads(h, "Jude (bot)", "Ezra (bot)", "a dead bot did the most")
+    -- The feed's name: the hub's, and a long one cut as the feed cuts it.
+    h, game = match(false, { identities = "Alpha\t0000-a\tAlpha, First of the Morning\t0\nCharlie\t0000-c\tCharlie Hub\t0\n" })
+    die(h, by(2, 0.3), { by(2, 0.3), by(0, 0.7) }, 2)
+    reads(h, "Charlie Hub", "Alpha, First of the …", "names of the hub")
+
+    -- It goes once the player is back, not while they are dead.
+    h, game = match()
+    die(h, charlie, nil, 2)
+    pass(h, 4)
+    reads(h, "Charlie", nil, "dead"); eq(game.closed, 0)
+    h.raise("player_spawn", 1, -1, 0)
+    pass(h, 0.5)
+    reads(h, nil, nil, "back"); eq(game.closed, 1, "closed once")
+    -- Back at once: up for two seconds, also for a second death right after.
+    for _ = 1, 2 do
+        die(h, charlie, nil, 2)
+        h.raise("player_spawn", 1, -1, 0)
+        pass(h, 1.4)
+        reads(h, "Charlie", nil, "back at once")
+    end
+    pass(h, 1)
+    reads(h, nil, nil, "two seconds on"); eq(game.closed, 2)
+    -- The same after an AI, whose death has nobody's seat.
+    die(h, by(GameMedals.body("BP_MarineBipedActor_C")))
+    h.raise("player_spawn", 1, -1, 0)
+    pass(h, 3)
+    reads(h, nil, nil, "back from an AI's shot"); eq(game.closed, 3)
+    -- A long wait: the game's own 8 seconds end it. So they do when the
+    -- incident of this death never came, whatever the one before says.
+    die(h, charlie, nil, 2)
+    pass(h, 7)
+    reads(h, "Charlie", nil, "a long wait")
+    pass(h, 2)
+    reads(h, nil, nil, "the game's own end"); eq(game.closed, 3)
+    h.raise("player_spawn", 1, -1, 0)
+    pass(h, 3)
+    h.die(charlie)
+    pass(h, 7)
+    reads(h, "Charlie", nil, "no incident"); eq(game.closed, 3)
+
+    -- No HUD, no panel: the game's switch and the player's own setting.
+    for _, how in ipairs({ "hud", "settings" }) do
+        h, game = match()
+        local set = how == "hud" and "bShowHUD" or "bHUDVisible"
+        die(h, charlie, nil, 2)
+        game[how][set] = false
+        pass(h, 0.5)
+        reads(h, nil, nil, how .. " off")
+        die(h, charlie, nil, 2)
+        reads(h, nil, nil, how .. " still off")
+        game[how][set] = true
+        pass(h, 0.2)
+        reads(h, nil, nil, how .. " back")
+        die(h, by(ezra))
+        reads(h, "Ezra (bot)", nil, how .. " on")
+    end
+
+    -- The standings close it, and nothing opens it over them.
+    h, game = match()
+    die(h, charlie, nil, 2)
+    h.raise("round_over", -1, -1, 0)
+    pass(h, 0.5)
+    reads(h, nil, nil, "the standings"); eq(game.closed, 1)
+    die(h, charlie, nil, 2)
+    reads(h, nil, nil, "after the end")
+    -- Nor in the moment between a Warfare match's end and its standings.
+    h, game = match(false, { variant = "warfare" })
+    die(h, charlie, nil, 2)
+    reads(h, "Charlie", nil, "in Warfare")
+    pass(h, 9)
+    h.raise("round_over", -1, -1, 0)
+    h.poll(0.1)
+    die(h, charlie, nil, 2)
+    reads(h, nil, nil, "Warfare is over")
+
+    -- A new HUD has no panel; the next death opens one there.
+    h, game = match()
+    die(h, charlie, nil, 2)
+    game.newHud()
+    h.poll(0.1)
+    reads(h, nil, nil, "a new HUD")
+    die(h, by(ezra))
+    reads(h, "Ezra (bot)", nil, "on the new HUD")
+    -- The HUD gone between two polls, and then its world, are left alone.
+    game.leave()
+    h.poll(0.1)
+    eq(game.late, 0, "a HUD that has gone")
+    game.asked = 0
+    h.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
+    h.poll()
+    eq(game.asked, 0, "nothing of the old world")
+
+    -- Stock Firefight after our match has its own panel, as it always did.
+    h, game = match()
+    die(h, charlie, nil, 2)
+    h.setWorld("World /Game/Levels/Halo1/Solo/A10/A10.A10")
+    game.newHud()
+    game.scoring = true
+    pass(h, 0.5)
+    h.die(by(ezra))
+    pass(h, 7.5)
+    reads(h, "Marine", nil, "stock Firefight"); eq(game.closed, 0)
+    eq(h.logged("the game's panel:"), 0, "no error in the hook")
+
+    -- The hook is tried again until the game has the function.
+    local late = { noHook = "OnUnitAttackerDeathEvent" }
+    h, game = match(false, late)
+    die(h, charlie, nil, 2)
+    reads(h, nil, nil, "no hook yet")
+    late.noHook = nil
+    for _ = 1, 2 do h.poll() end
+    die(h, charlie, nil, 2)
+    reads(h, "Charlie", nil, "hooked later")
+
+    -- A joined PC. The game brings it the report, but only the host knows the
+    -- bots' bodies: its relay of the death says which one it was.
+    local spartan = by(GameMedals.body(SPARTAN))
+    local function tell(text)
+        h.hooks["/Script/Engine.PlayerController:ClientMessage"](nil,
+            { get = function() return { ToString = function() return "MJOLNIR|" .. text end } end },
+            { get = function() return { ToString = function() return "MJOLNIR" end } end })
+        h.poll(0.1)
+    end
+    h, game = match(true)
+    die(h, by(0), nil, 0)
+    reads(h, "Alpha", nil, "a player, on a joined PC")
+    tell("bots|100=Ezra (bot);101=Jude (bot)")
+    die(h, spartan)
+    reads(h, "Spartan", nil, "before the host's word")
+    tell("feed|death,100,1,0,0,")
+    reads(h, "Ezra (bot)", nil, "the host's word")
+    pass(h, 3)
+    tell("feed|death,101,1,0,0,")
+    h.die(spartan)
+    reads(h, "Jude (bot)", nil, "the host's word came first")
+    -- That word is used up, and it does not keep.
+    pass(h, 1)
+    h.die(spartan)
+    reads(h, "Spartan", nil, "a word for the death before")
+    pass(h, 3)
+    tell("feed|death,101,1,0,0,")
+    pass(h, 3)
+    h.die(spartan)
+    reads(h, "Spartan", nil, "an old word")
+    -- Two deaths at once, and the words for both after the second.
+    pass(h, 3)
+    h.die(spartan); h.poll(0.5); h.die(spartan)
+    tell("feed|death,100,1,0,0,")
+    tell("feed|death,101,1,0,0,")
+    reads(h, "Jude (bot)", nil, "the later of two")
+    -- And the word for the second before its report.
+    pass(h, 3)
+    h.die(spartan)
+    tell("feed|death,101,1,0,0,")
+    tell("feed|death,100,1,0,0,")
+    h.die(spartan)
+    reads(h, "Ezra (bot)", nil, "two words, then the report")
+    -- A player is named by the report alone, whatever word is about.
+    pass(h, 3)
+    h.die(spartan); h.poll(0.3); h.die(by(0))
+    tell("feed|death,100,1,0,0,")
+    reads(h, "Alpha", nil, "a bot's word after a player's report")
+    pass(h, 3)
+    tell("feed|death,100,1,0,0,")
+    h.die(by(0))
+    reads(h, "Alpha", nil, "a bot's word before a player's report")
+    -- An AI in no seat stays what the game calls it.
+    pass(h, 3)
+    die(h, { actor = GameMedals.body("BP_EliteBipedActor_C"), kind = 15, body = 1 })
+    tell("feed|death,-1,1,0,0,")
+    reads(h, "Elite", nil, "the Covenant, on a joined PC")
+    -- A team game: this PC looks the players' bodies up once, for their teams.
+    -- The body the host had then is a bot's now, which is not the host. Its own
+    -- player is known by their body, dead or not.
+    for _, now in ipairs({ "a bot's", "its own player's" }) do
+        local old, seat = GameMedals.body(SPARTAN), 0
+        local unit = old.GetComponentByClass()
+        unit.IsControlledByAnyPlayer = function() return seat ~= nil end
+        unit.GetControllingPlayerDatumIndex = function() return seat or -1 end
+        old.GetFName = function() return { ToString = function() return SPARTAN .. "_7" end } end
+        h, game = match(true, { variant = "team_slayer" })
+        h.hooks["new /Script/BlamSynchronization.BlamObjectActor"](old)
+        pass(h, 3)
+        tell("bots|R100=Ezra (bot);B101=Jude (bot)")
+        tell("teams|0R;1B;2R")
+        die(h, { actor = old, kind = 5, body = 1 }, nil, 0)
+        reads(h, "Alpha", nil, "the host's body")
+        pass(h, 9)
+        seat = nil
+        local own = now == "its own player's"
+        if own then h.raise("player_spawn", 1, -1, 0, { attacker = old }) end
+        pass(h, 1)
+        local killer = { actor = old, kind = own and 5 or 4, body = 0.7, shield = 1 }
+        h.die(killer, { killer })
+        h.poll(0.1)
+        reads(h, own and "Bravo" or "Spartan", nil, "the host's old body is " .. now)
+        if not own then
+            tell("feed|death,100,1,0,0,")
+            reads(h, "Ezra (bot)", nil, "the host's word for the bot in it")
+            pass(h, 3)
+            h.die(spartan, { spartan, killer })
+            tell("feed|death,101,1,0,0,")
+            reads(h, "Jude (bot)", "Spartan", "the most damage by the bot in it")
+        end
+    end
+    -- This PC can miss its own copy of a spawn and have the host's alone, which
+    -- brings no body. The one from the life before is a bot's by now. With the
+    -- own copy, before or after the host's, the new body is known.
+    for _, order in ipairs({ { "host" }, { "host", "own" }, { "own", "host" } }) do
+        local first, second = GameMedals.body(SPARTAN), GameMedals.body(SPARTAN)
+        h, game = match(true)
+        tell("bots|100=Ezra (bot);101=Jude (bot)")
+        h.raise("player_spawn", 1, -1, 0, { attacker = first })
+        tell("feed|player_spawn,1,-1,0,0,")
+        pass(h, 5)
+        h.raise("death", 0, 1, 0)
+        tell("feed|death,0,1,0,0,")
+        pass(h, 5)
+        for _, from in ipairs(order) do
+            if from == "own" then h.raise("player_spawn", 1, -1, 0, { attacker = second }) end
+            if from == "host" then tell("feed|player_spawn,1,-1,0,0,") end
+            pass(h, 0.2)
+        end
+        pass(h, 9)
+        local why = "a spawn from " .. table.concat(order, ", ")
+        local function killed(body, kind)
+            local by = { actor = body, kind = kind, body = 1 }
+            h.die(by, { by })
+            h.poll(0.1)
+        end
+        if #order > 1 then
+            killed(second, 5)
+            reads(h, "Bravo", nil, why .. ": their own grenade")
+            pass(h, 9)
+        end
+        killed(first, 4)
+        reads(h, "Spartan", nil, why .. ": a bot in the old body")
+        tell("feed|death,100,1,0,0,")
+        reads(h, "Ezra (bot)", nil, why .. ": and the host's word")
+    end
+    -- The bots' names came after the death: the word waits for them.
+    h, game = match(true)
+    h.die(spartan)
+    tell("feed|death,100,1,0,0,")
+    reads(h, "Spartan", nil, "no names yet")
+    tell("bots|100=Ezra (bot);101=Jude (bot)")
+    reads(h, "Ezra (bot)", nil, "the names came")
+    -- Two players came back into each other's seats, and the states still have
+    -- the old numbers. The game goes by the number: for one of the two it brings
+    -- the other's state, for the other none.
+    h, game = match(true, { names = { "Alpha", "Bravo", "Charlie", "Delta" }, indices = { 0, 1, 3, -1 } })
+    tell("seats|263=2;264=3")
+    local function found(seat, body)
+        local state
+        h.remote.GetWorld().GameState.PlayerArray:ForEach(function(_, e)
+            if e:get().BlamPlayerStateComponent.BlamAbsolutePlayerIndex == seat then state = e:get() end
+        end)
+        if state then state.IsValid = function() return true end end
+        return { state = state, actor = GameMedals.body(SPARTAN, seat), kind = 5, body = body }
+    end
+    for _, two in ipairs({ { 3, 2, "Delta", "Charlie" }, { 2, 3, "Charlie", "Delta" } }) do
+        h.die(found(two[1], 0.3), { found(two[1], 0.3), found(two[2], 0.7) })
+        h.poll(0.1)
+        reads(h, two[3], two[4], "changed seats")
+        pass(h, 9)
+    end
+
+    -- Split screen: each player's own HUD, death and return.
+    local seats = { [0] = { here = true, user = 0 }, [5] = { here = true, user = 1 } }
+    h, game = match(false, { split = true, layout = 0, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0,
+        roster = { seats = seats } })
+    local guest = h.guestGame
+    h.die(by(0, 0.3), { by(0, 0.3), by(jude, 1, 1) }, true)
+    h.poll(0.15)
+    h.raise("death", 0, 5, 0)
+    pass(h, 3)
+    reads(h, nil, nil, "the other player")
+    local killer, most = guest.panel()
+    eq(killer, "Bravo"); eq(most, "Jude (bot)")
+    h.raise("player_spawn", 0, -1, 0)
+    pass(h, 0.5)
+    eq(guest.panel(), "Bravo", "the first player's spawn")
+    h.raise("player_spawn", 5, -1, 0)
+    pass(h, 0.5)
+    eq(guest.panel(), nil, "back"); eq(guest.closed, 1); eq(guest.crashes, 0)
+    -- The second player's state has no number, so the game reports their body
+    -- alone: alive, and dead, with nobody in control of it.
+    local body = GameMedals.body(SPARTAN)
+    h.raise("player_spawn", 5, -1, 0, { attacker = body })
+    h.poll(0.1)
+    for _, actor in ipairs({ GameMedals.body(SPARTAN, 5), body }) do
+        h.die(by(jude, 0.3), { by(jude, 0.3), { actor = actor, kind = 5, body = 0.7 } })
+        h.poll(0.1)
+        reads(h, "Jude (bot)", "Player 2", "the second player did the most")
+        h.die({ actor = actor, kind = 5, body = 1 })
+        h.poll(0.1)
+        reads(h, "Player 2", nil, "the second player")
+    end
+    game.hud.bShowHUD = false
+    pass(h, 0.5)
+    h.die(by(0))
+    h.poll(0.1)
+    reads(h, nil, nil, "no HUD in split screen")
+
+    -- Two parts reach the kill feed's lowest lines: it goes up for them, with
+    -- the lines that fit, and comes back down.
+    local function lines(feed)
+        local lowest, count = nil, 0
+        for i = 0, 6 do
+            local edge = (feed or h.feed)["FeedEdge" .. i]
+            if edge.visibility == 3 then
+                count = count + 1
+                lowest = math.max(lowest or -9999, edge.translation.Y)
+            end
+        end
+        return lowest, count
+    end
+    local function fill() for _ = 1, 6 do h.raise("Kill", 0, 2, 0); h.poll(0.1) end pass(h, 0.6) end
+    h, game = match()
+    fill()
+    local lowest, count = lines()
+    eq(lowest, 0); eq(count, 6)
+    h.die(by(2, 0.3), { by(2, 0.3), by(jude, 0.7, 1) })
+    pass(h, 0.6)
+    lowest, count = lines()
+    eq(lowest, -107, "clear of two parts"); eq(count, 4, "the lines that fit")
+    pass(h, 8)
+    fill()
+    lowest, count = lines()
+    eq(lowest, 0, "back in its place"); eq(count, 6)
+    h.die(charlie)
+    h.poll(0); h.poll(0.1)
+    eq(lines(), 0, "one part, before and after its first layout")
+    pass(h, 0.5)
+    lowest, count = lines()
+    eq(lowest, 0, "one part is clear of it"); eq(count, 6)
+    -- The player's text size makes the panel taller.
+    game.textSize = 1.6
+    h.poll(0.1)
+    pass(h, 0.5)
+    eq(lines(), -57, "one part in large text")
+    -- Lines that have come to rest go up as well.
+    h, game = match()
+    h.raise("Kill", 0, 2, 0)
+    pass(h, 2)
+    h.die(by(2, 0.3), { by(2, 0.3), by(jude, 0.7, 1) })
+    pass(h, 0.6)
+    lowest, count = lines()
+    eq(lowest, -107, "a line at rest"); eq(count, 1)
+    -- It glides, up and down.
+    h, game = match()
+    h.raise("Kill", 0, 2, 0)
+    h.poll(0.1)
+    pass(h, 0.6)
+    local function glides(from, to, why)
+        local last, between = from, 0
+        for _ = 1, 12 do
+            h.poll(0.03)
+            local y = lines()
+            if y ~= from and y ~= to then between = between + 1 end
+            assert((y - last) * (to - from) >= 0, why .. ": one way")
+            last = y
+        end
+        eq(last, to, why); assert(between >= 3, why .. ": in steps, not at once")
+    end
+    die(h, by(2, 0.3), { by(2, 0.3), by(jude, 0.7, 1) }, 2)
+    pass(h, 0.6)
+    eq(lines(), -107)
+    h.raise("player_spawn", 1, -1, 0)
+    pass(h, 1.2)
+    game.newHud()
+    glides(-107, 0, "down")
+    -- Split screen: the game's panel is larger there, and each player's feed
+    -- makes room for their own. Side by side it has the room already.
+    for layout = 0, 1 do
+        h, game = match(false, { split = true, layout = layout, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0,
+            roster = { seats = seats } })
+        game.textSize, h.guestGame.textSize = 1.6, 1.6
+        fill()
+        h.die(by(2, 0.3), { by(2, 0.3), by(jude, 0.7, 1) }, true)
+        pass(h, 0.6)
+        eq(lines(), 0, "the other player's feed stays")
+        lowest, count = lines(h.guest)
+        eq(lowest, layout == 0 and -266 or 0, "two parts, layout " .. layout)
+        eq(count, layout == 0 and 2 or 6, "their lines, layout " .. layout)
+        h.die(charlie)
+        pass(h, 0.6)
+        eq(lines(), layout == 0 and -57 or 0, "one part, layout " .. layout)
+        pass(h, 8)
+        eq(lines(), nil); eq(lines(h.guest), nil)
+        fill()
+        eq(lines(), 0, "down again"); eq(lines(h.guest), 0)
+    end
+    print("Multiplayer UI: the game's own death panel: names, joined PCs, its end, hidden HUD, split screen, the feed above it")
+end
+
+-- The map's name on the game's own line under the motion tracker
+-- (Scripts/map_line.lua). A place the game names is the game's.
+do
+    local function match(ui)
+        ui = ui or {}
+        ui.native = true
+        local h = runHUD("slayer", false, nil, nil, nil, ui)
+        for _ = 1, 4 do h.poll() end
+        return h, h.game
+    end
+    local h, game = match()
+    eq(game.place(), "DANGER CANYON"); eq(game.placed, 1, "written once")
+    local line = game.main.MotionTracker.LocationText
+    line.text = "Hangar Floor 2"
+    for _ = 1, 3 do h.poll() end
+    eq(game.place(), "HANGAR FLOOR 2"); eq(game.placed, 1)
+    line.text = ""
+    h.poll()
+    eq(game.place(), "DANGER CANYON", "after that place")
+    game.newHud()
+    h.poll()
+    eq(game.place(), "DANGER CANYON", "on a new HUD")
+    -- The game's own missions keep the line to themselves.
+    h.setWorld("World /Game/Levels/Halo1/Solo/A10/A10.A10")
+    game.newHud()
+    for _ = 1, 3 do h.poll() end
+    eq(game.place(), "", "a stock mission")
+    -- No title, a long one, a HUD that has gone, and split screen.
+    h, game = match({ title = "" })
+    eq(game.place(), "DCN")
+    h, game = match({ title = "The Silent Cartographer" })
+    eq(game.place(), "THE SILENT CARTOGRAPHER", "the game's line fits it")
+    h, game = match({ title = "Sanctuary at Dusk, Big Teams" })
+    eq(game.place(), "SANCTUARY AT DUSK, BIG TEAMS", "28 characters")
+    h, game = match({ title = "Sanctuary at Dusk, Big Map Remix" })
+    eq(game.place(), "SANCTUARY AT DUSK, BIG MAP…", "cut, and no space left before the dots")
+    h, game = match({ title = string.rep("é", 40) })
+    eq(game.place(), string.rep("é", 27) .. "…", "whole letters")
+    game.leave()
+    for _ = 1, 2 do h.poll() end
+    eq(game.late, 0, "a HUD that has gone")
+    h, game = match({ split = true, layout = 0, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0 })
+    eq(game.place(), "DANGER CANYON"); eq(h.guestGame.place(), "DANGER CANYON")
+    print("Multiplayer UI: the map's name under the motion tracker")
+end
 
 -- Missing stock art keeps the old tinted symbol. A missing symbol as
 -- well closes both image slots without losing text or the award.
@@ -1568,6 +2559,53 @@ Rows.step(state, 10 + Rows.HOLD + Rows.EXIT)
 eq(#state.entries, 1); eq(b.slot, 0)
 state.hide, b.fresh = {}, false -- as Rows.draw leaves them
 assert(not Rows.busy(state, 13))
+-- The whole feed raised, eased from where it is; the lines past the room it
+-- has left leave, one stays whatever the height.
+do
+    local up, drawn = Rows.new(), {}
+    local w = setmetatable({}, { __index = function(t, k)
+        local part = setmetatable({ SetRenderTranslation = function(_, v) drawn[k] = v.Y end }, { __index = function() return function() end end })
+        rawset(t, k, part)
+        return part
+    end })
+    local icons = { medalPath = function() end, glyph = function() end }
+    for i = 1, 6 do Rows.push(up, {}, 20 + i / 100) end
+    local newest = "FeedEdge" .. up.entries[6].row
+    local function at(t) Rows.draw(up, w, t, icons) return drawn[newest] end
+    eq(at(21), 0)
+    local still = Rows.new()
+    Rows.push(still, {}, 20).fresh = nil
+    assert(not Rows.busy(still, 21), "at rest")
+    Rows.lift(still, 107, 21)
+    assert(Rows.busy(still, 21.1) and not Rows.busy(still, 21.5), "on its way, and there")
+    Rows.lift(up, 107, 21)
+    eq(at(21), 0, "from where it is")
+    local half = at(21 + Rows.MOVE / 2)
+    assert(half < 0 and half > -107, "moving")
+    eq(at(21 + Rows.MOVE), -107)
+    Rows.lift(up, 107, 21.5) -- the same height again is nothing new
+    eq(at(21.5), -107)
+    eq(#up.entries, 4, "the lines that fit")
+    Rows.push(up, {}, 21.6)
+    eq(at(21.6 + Rows.MOVE), -107 - Rows.STEP, "a new line under them")
+    at(22)
+    eq(#up.entries, 4)
+    Rows.lift(up, 999, 22)
+    at(22.5)
+    eq(#up.entries, 1, "one line stays")
+    local large = Rows.new() -- split screen
+    large.scale = 1.4
+    for i = 1, 6 do Rows.push(large, {}, 20 + i / 100) end
+    Rows.lift(large, 266, 21)
+    Rows.step(large, 22)
+    eq(#large.entries, 2, "fewer of the larger lines")
+    Rows.lift(up, 0, 22.5)
+    newest = "FeedEdge" .. up.entries[1].row
+    eq(at(22.5 + Rows.MOVE), 0, "back")
+    for i = 1, 6 do Rows.push(up, {}, 23 + i / 100) end
+    at(23.5)
+    eq(#up.entries, 6, "room for six again")
+end
 local Icons = dofile("mods/MJOLNIRHud/Scripts/hudicons.lua")
 eq(Icons.forKill(DT .. "PlasmaGrenade", 4).mod, "Stuck")
 eq(Icons.forKill(DT .. "Ghost", 3).mod, "Splatter")
@@ -1598,6 +2636,9 @@ do
         end
     end
     for name in pairs(catalogue) do assert(keys[name], "missing medal key: " .. name) end
+    -- What the VIP incident names is in no table; the medal's own row is.
+    eq(keys.vip_kill, "medal_vip_player_kill_vip"); eq(textures[keys.vip_kill], nil)
+    keys.vip_kill = "vip_player_kill_vip"
     local m = runHUD("slayer")
     local icons, fallbacks, firefight, paths = 0, 0, 0, {}
     for name, key in pairs(keys) do
@@ -1607,12 +2648,12 @@ do
         eq(m.feed.Callout.visibility, 3, name)
         if catalogue[name] then eq(m.feed.CalloutTitle.text, string.upper(catalogue[name].title)) end
         if not asset or asset == "T_Medals_Undefined" then
-            assert(name == "vip_kill" or name == "inf_last_man" or name == "infection_survive")
-            eq(path, nil, name)
+            assert(name == "inf_last_man" or name == "infection_survive")
+            eq(path, nil, name); eq(Icons.medalRow(name), nil, name)
             assert(m.feed.CalloutIcon.brush.path:find("T_MJHud_" .. catalogue[name].glyph, 1, true))
             fallbacks = fallbacks + 1
         else
-            eq(path, "/Game/UI/Hud/Medals/Textures/" .. asset, name)
+            eq(path, "/Game/UI/Hud/Medals/Textures/" .. asset, name); eq(Icons.medalRow(name), key, name)
             medalImage(m.feed.CalloutIcon, asset:sub(10))
             if ff[name] then firefight = firefight + 1 end
             if not paths[path] then paths[path] = true end
@@ -1622,8 +2663,8 @@ do
     end
     local unique = 0
     for _ in pairs(paths) do unique = unique + 1 end
-    eq(icons, 109); eq(unique, 100); eq(fallbacks, 3); eq(firefight, 77)
-    eq(Icons.medalPath("/Game/Unrelated"), nil)
+    eq(icons, 110); eq(unique, 101); eq(fallbacks, 2); eq(firefight, 77)
+    eq(Icons.medalPath("/Game/Unrelated"), nil); eq(Icons.medalRow("kill"), nil)
     m.hooks.mjolnir_medal_demo(nil, { "/Game/Unrelated" })
     m.poll(0.1)
     assert(m.feed.Callout.visibility ~= 3)
@@ -1634,7 +2675,7 @@ do
     m.incident("round_over", -1, -1)
     assert(not m.written():find("multikill_x", 1, true), "preview does not count")
     for _, msg in ipairs(m.remote.sent) do assert(not msg:find("multikill_x", 1, true)) end
-    print("Multiplayer UI: 112 medal previews including all 77 Firefight mappings and three fallbacks")
+    print("Multiplayer UI: 112 medal previews including all 77 Firefight mappings and two fallbacks")
 end
 
 -- A reclaimed object must be loaded again. When the stock brush fails,
@@ -2444,6 +3485,18 @@ do
             eq(result, baseline, "personal medals leave the results alone")
             eq(relay, messages, "personal medals stay on this machine")
         end
+    end
+
+    -- Where the game has its own medal row they go there, the best last: it
+    -- never gives one for the AI itself.
+    do
+        local m = runHUD("slayer", false, nil, nil, nil, { pve = "all", native = true })
+        for _ = 1, 4 do m.poll() end
+        m.burst({ { "Kill", 1, -1, 0, shot(ai("Elite", 400)) }, { "multikill_x2", 1, -1, 0, shot() },
+            { "headshot_kill", 1, -1, 0, shot() } })
+        eq(table.concat(m.game.row(), " "), "headshot_kill medal_multikill_2")
+        eq(m.game.handles, 2, "handed over, not awarded")
+        assert(feedHas(m, "You", "Double Kill") and m.feed.Callout.visibility ~= 3)
     end
 
     do

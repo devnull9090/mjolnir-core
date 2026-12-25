@@ -5,7 +5,7 @@ MJOLNIRLevelLoader runs under the simulation's Megalo engine. It uses
 MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 
 - **`WBP_MJOLNIRKillFeed`** keeps [the kill feed](#the-kill-feed) at bottom
-  left and the medal callout and respawn countdown in the middle. The
+  left and the respawn countdown in the middle. The
   running score sits at bottom center above the build line. The digits
   share the ammo counter's type and color. The optional clock lines up
   with the scores and the goal sits between the two progress bars.
@@ -15,6 +15,14 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
   first place gets its roster name in the label. The strip waits for the
   loading screen to clear and hides while Tab/View is held. See the
   [CU5 review](cu5_multiplayer_ui.md) for the layout and portrait rules.
+- **The game's own medal row** shows your medals above the kill feed, as
+  in Firefight (see [Your medals](#your-medals) below).
+- **The game's own "KILLED BY" panel** shows who killed you, as in Firefight
+  (see [Killed by](#killed-by) below).
+- **The map's name** stands under the motion tracker, on the line where the
+  game names a place on its own levels. A name of more than 28 characters is
+  cut. None of our maps has named places. A map that has them would show the
+  place while you stand in it.
 - **Objective markers** use a rotating image beside the badge when a
   flag, hill or other objective leaves view. The lower margin leaves
   space for the full arrow and distance above the score. Two flags on
@@ -33,7 +41,7 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
   Older UI packs show kills and assists together under **K / A**.
   An assist adds no Slayer points. The host relays each base `assist` as it
   arrives so the guest can count it once even when the medal queue promotes
-  its **Assist** callout to an assist spree (#252).
+  an **Assist** to an assist spree (#252).
   Players without a reported team appear under Awaiting assignment. Each
   section is sorted by score. A gold YOU marker identifies the local player
   in addition to the row highlight.
@@ -220,29 +228,102 @@ a name, and what happened.
   `Scripts/medals.lua` hands it each incident and takes the settled awards
   once a drain, after the kill lines that earned them. Multi-kills, sprees,
   weapon sprees, objective medals and `first_blood` are feed lines for
-  everyone. For a rapid multikill the feed and callout show the highest
+  everyone. For a rapid multikill the feed shows the highest
   tier per player. A higher tier in the first 350 ms upgrades both text
   and image in place, including when two network messages carry
   the awards for one shot. A separate spree stays visible, and every
   tier still reaches the report on both PCs. Headshots, melee kills,
   revenge and the other "how" medals come
-  up only in the middle of the earner's own screen, so the feed is not one
-  line per kill again. The local player sees up to three callouts per
-  burst. On a fireteam client they come from the host. The
+  up only in the earner's own [medal row](#your-medals), so the feed is not
+  one line per kill again. The
   host relays each settled medal after its drain's kill lines (see
   [On fireteam clients](#on-fireteam-clients)), and MJOLNIRLevelLoader's
   sound relay carries the ones that have a sound. Without the DLL's medal
   exports (an older MJOLNIRLobby) player medals are unavailable and the log says why.
-- **Medal art** comes from CU5's installed textures for both the small
-  feed icon and the large image above the title. The text retains its
+- **Medal art** in the feed comes from CU5's installed textures. The text
+  retains its
   category colour. The [lookup and fallback rules](firefight_hud.md#medals-on-mjolnir-overlays)
-  cover 97 existing awards and 12 more incident names. A missing image
+  cover 98 existing awards and 12 more incident names. A missing image
   falls back to the previous glyph, then to text alone.
 - **Text** uses the game's own fonts, set from Lua over the cooked Roboto:
   Normative Pro for names, Oxanium (the menus' face) for numbers and
   captions.
 
 See the [two-player medal and feed check](firefight_hud.md#two-player-medal-and-feed-check) for the expected placements on the host and guest screens, including simultaneous AI kills.
+
+### Your medals
+
+Your own medals come up in the game's medal row, with its art, names and
+chime, as in Firefight. The row sits above the kill feed, and each name
+types out above it. `Scripts/native_medals.lua` runs it.
+
+- **The game awards them.** In a Megalo match
+  `BlamIncidentSubsystem.bMedalIncidentsEnabled` is off, so the game raises
+  no medal. The HUD hears each incident just before its medal and answers
+  for that one: yes for your own kill of a player or a named lobby bot, no
+  for any other AI and for everyone else's. The game sets the switch again
+  every frame. The game's Rocket, Fuel Rod and Beam Rifle Sprees stay out
+  against players, because our records do not count them.
+- **The game's own rules decide what stands together.** A Double Kill that
+  grows into a Triple Kill leaves both medals in the row, though the feed
+  keeps one line. An Assist stands beside the Assist Spree it completes.
+- **The HUD hands over the rest** through the game's `HandleMedal`: an award
+  with no victim (a flag capture), one that only the host heard, a
+  [personal AI award](firefight_feed.md) and a preview. Each award comes up
+  once, whichever way arrives first.
+- **The row is open only while it has a medal or a name in it.** Firefight's
+  loadout prompt beside it stays shut. A line the game itself sends there
+  meanwhile, such as "NAME Left", comes up among the names. The row hides
+  with the HUD, and with the game's own setting for it.
+- **The chat moves up** while medals and names are on screen, then returns.
+- **The names are the game's.** Its "First Strike" is our First Blood. The
+  feed, the scoreboard and the hub keep our names.
+- **The callout in the middle** remains where that row cannot serve:
+  - split screen, because the row serves one player;
+  - `inf_last_man` and `infection_survive`, which CU5 has no picture for;
+  - about the first six seconds of a match you host, until the HUD knows
+    which player is yours;
+  - a game build without the row, or a medal the row does not take.
+    `UE4SS.log` names a medal it refused.
+
+`UE4SS.log` says `medals: the game's own, in its row` the first time after a
+start that the row is in use. At the end of each match it counts them:
+`medals: 12 awarded by the game, 1 handed to its row`.
+
+### Killed by
+
+When someone kills you, Firefight's own panel opens at the lower left: who it
+was, with what weapon, and how much of your body and shield they took. A second
+part, "MOST DAMAGE", names whoever hurt you most when that was somebody else.
+`Scripts/native_deaths.lua` runs it.
+
+- **The host's game makes the report.** The simulation always knows who hurt
+  you in the last five seconds, but it tells your HUD only in the campaign and
+  Firefight. From MJOLNIRLobby 0.55.0 the host's simulation tells it in our
+  matches too, for a kill from behind as well
+  ([how the game does it](engine_death_report.md)). With an older version on
+  the host nobody gets the panel; with an older HUD on your PC, you do not.
+- **The names are the feed's.** The game takes a Spartan bot for a Marine,
+  because it has a Marine's mind. The HUD writes the bot's name instead.
+- **On a joined PC a bot's name comes a moment later.** The report does not
+  say which bot it was, so the panel opens with the bot's kind ("Spartan",
+  "Elite", "Grunt" or "Jackal") and gets the name with the kill's line in the
+  feed, about a fifth of a second after. The kind stays when the feed names no
+  killer, and a second bot under "MOST DAMAGE" always keeps it there.
+- **It closes when you are back in the game,** after two seconds at the
+  earliest and eight at the latest. Firefight always leaves it up for eight,
+  but over a live HUD it would lie on the grenade counter.
+- **The feed makes room.** Where the panel reaches up to it, as one with two
+  parts does, it moves up while the panel is open and comes back down
+  afterwards.
+- **No attacker, no panel:** a fall, the edge of the map, `/slay`. Your own
+  grenade names you.
+- It hides with the HUD. In split screen each player has their own, and their
+  own feed makes room for it.
+
+`UE4SS.log` says `deaths: the game's own panel` when the HUD is ready for it,
+and the host's `fireteam.log` says `deaths: a player's death is reported to
+their HUD`.
 
 ### Animation
 
@@ -252,7 +333,7 @@ bottom: a line slides in from the left as it fades in (0.28 s), older lines
 rise to make room (0.24 s), and each fades out after six seconds. Past six
 on screen, the oldest leaves at once. `Scripts/anim.lua` eases the score bars
 to a new score (the fill is a SizeBox width), pops a number that changes,
-and brings medals in with a small overshoot.
+and brings a callout in with a small overshoot.
 
 Every pose is a function of the time alone. The animation runs on a hook of
 `BP_MeteoritePlayerController_C:ReceiveTick`, the game's per-frame player
@@ -265,8 +346,8 @@ after a level change collects the hooked function.
 
 `mjolnir_feed_demo` (console, in a match) plays a scripted sequence through
 the HUD's own drawing with made-up names: kills with several weapons, a
-headshot, a melee, a splatter, a stuck grenade, joins, a kick, medals with
-their callouts, the score bars moving, and a respawn countdown. Nothing it
+headshot, a melee, a splatter, a stuck grenade, joins, a kick, medals in
+the game's row, the score bars moving, and a respawn countdown. Nothing it
 shows is counted, and the real scores come back after 14 seconds
 (`Scripts/demo.lua`).
 
@@ -318,7 +399,7 @@ Notes on that sequence:
 
 - `Kill` is capitalised, unlike every other incident name.
 - Every incident in it carries both players, the modifier and the damage
-  type. A named medal can drive a callout. A commendation such as
+  type. A named medal can come up in your row. A commendation such as
   `headshot_comm` is a separate incident and adds no second medal.
 - A grenade that killed both players raised `suicide` + `death` for the
   thrower and `Kill` + `grenade_kill` + `grenades_comm` + `death` for the
@@ -363,7 +444,12 @@ through the same handlers. It drops a copy from another source with the
 same name, cause and effect within 2.5 s. Sources include the local
 handler, the feed and the level loader's separate sound relay. Two
 from the same source are never merged, so a quick respawn
-killed twice by the same player counts twice. The host never takes a
+killed twice by the same player counts twice. Only the feed says which bot
+a medal was earned over. For a medal that counts without a victim, such as
+an EMP Assist, the copies that name nobody are the same award. A Wheelman or
+an Assist Spree hides its Assist only within half a second. So the host's
+copy goes by the time of the client's own, and the host's Assist waits 0.3 s
+for the medal that hides it. The host never takes a
 relay. It only sends them: a `ClientMessage` it calls on a client's
 controller runs on that client, so the host's own hook never sees it
 (checked on a live host, 2026-12-02).
@@ -572,19 +658,17 @@ See [custom_ui.md](custom_ui.md) for the build and cook commands.
 
 The HUD's glyphs are PNGs in `unreal/MJOLNIRMaterials/Art/HudIcons`; change
 one in `tools/ue/draw_hud_icons.py` (`--sheet preview.png` draws them all
-over grey and sky blue), re-run it, then build and cook the UI. The Lua
-modules `scoreboard.lua`, `variant.lua`, `buildline.lua`, `matchlog.lua`,
-`hubnames.lua`, `feed.lua`, `anim.lua`, `hudicons.lua`, `relay.lua`,
-`hitches.lua`, `bench.lua`, `chat.lua`, `commands.lua`, `demo.lua`,
-`podium.lua`, `podium_stage.lua`, `spartan_looks.lua`, `armor_parts.lua` and
-`wardrobe.lua` ship with `main.lua`. The HUD also adds the console commands `mjolnir_hitches` (the
+over grey and sky blue), re-run it, then build and cook the UI. All the
+Lua files in `mods/MJOLNIRHud/Scripts` belong together: without most of them
+`main.lua` does not load. The HUD also adds the console commands `mjolnir_hitches` (the
 hitch log) and `mjolnir_bench` ([performance.md](performance.md)).
 
 `tools/tests/test_multiplayer_ui.lua` exercises grouping, a full and uneven
 roster, sorting, CTF captures, Team Slayer kills, delayed assignment,
 switching teams, leaving, the live score strip (including tied/leaving
 leaders), holding/releasing the board, and the kill feed: which silhouette
-or glyph each kill shows, the rim, medals after their kill and the callout,
+or glyph each kill shows, the rim, medals after their kill, the game's own
+medal row (`fake_game_medals.lua` stands in for it) and the callout,
 the stacking, the oldest line leaving, the bars, the feed's model on its
 own, and the relay to fireteam clients (the wire format, taking an incident
 once, a client's feed and tallies from the host's message alone). Run from the root
@@ -600,8 +684,8 @@ lua tools/tests/test_oddball_grip.lua
 
 [Split screen](split_screen.md) has one match tally. Each controller owns
 a separate feed widget anchored to its half of the viewport. Each player
-gets their own scores, feed highlights, medal callouts, objective directions
-and respawn timer. Tab and the controller View button open a shared scoreboard.
+gets their own scores, feed highlights, medal callouts in the middle of
+their own view, objective directions and respawn timer. Tab and the controller View button open a shared scoreboard.
 Either player can check it. Player 1 owns the chat, map and mixer shortcuts.
 
 `Scripts/split_hud.lua` matches the second local controller to the simulation
@@ -618,9 +702,8 @@ whose simulation seat differs from their controller ID.
 
 - The scoreboard's own fonts (only the feed, callouts, score bars and chat
   use the game's).
-- On the [CU5 Chill Out host](firefight_hud.md#check-for-duplicate-medals),
-  earned Sniper Headshot and Double Kill showed the correct art without
-  an extra stock medal. Repeat on a guest and with stock scoring enabled.
+- The game's medal row in split screen. It serves one player, so both keep
+  the callout in the middle of their own view ([Your medals](#your-medals)).
 - Objective medals for killing a carrier (`flagcarrier_kill` and the like)
   need MJOLNIR's variants to raise them (re/medals.md, "Gaps").
 
@@ -630,4 +713,5 @@ The first `round_over` ends the match (MJOLNIR's variants have 31 rounds).
 [The podium](multiplayer_postgame.md#the-podium) shows the best three, the
 results go to `last_match.txt`, and the host takes the fireteam back to the
 lobby. Where there is no podium, the scoreboard comes up as the final
-standings.
+standings. When a player wins, their Discord picture stands left of their name
+in the title, if they have one. A team, a bot and a draw have none.

@@ -30,7 +30,7 @@ The reader accepts a JSON object with an `events` array or the array alone, up t
 
 ## Read a personal HUD check
 
-With MJOLNIRHud 0.32.0 or later, start a supported local match and enter `/pve grouped`. After a few kills, enter `/pve check` and then `/pve save`. Open **MJOLNIRHud → pve_check.json** from the installed mod directory in [Match review](/docs/firefight#review). A private test can use this path without listing a game on the hub. Each explicit save replaces that file. Copy it before the next save if you need to compare runs. The snapshot counts observed lives and body checks. [Personal medal previews and callouts](firefight_feed.md#see-medals-with-the-text) add no records.
+With MJOLNIRHud 0.32.0 or later, start a supported local match and enter `/pve grouped`. After a few kills, enter `/pve check` and then `/pve save`. Open **MJOLNIRHud → pve_check.json** from the installed mod directory in [Match review](/docs/firefight#review). A private test can use this path without listing a game on the hub. Each explicit save replaces that file. Copy it before the next save if you need to compare runs. The snapshot counts observed lives and body checks. [Personal medals and their previews](firefight_feed.md#see-medals-with-the-text) add no records.
 
 The [observer](../mods/MJOLNIRHud/Scripts/pve.lua) writes aggregate counts only. There are no player names, seat numbers, actor addresses, object IDs, weapons, timestamps or individual events in this file. It stays outside the match outbox. Turning off the feed clears memory and leaves the last saved file alone.
 

@@ -17,6 +17,11 @@ Medals.HIDDEN, Medals.CALLOUT, Medals.FEED = 0, 1, 2
 -- A medal waits this long (s) for one that hides it, arriving a moment after.
 Medals.HOLD = 0.05
 
+--- The host sends an assist as it comes, and a medal that hides it (Assist
+--- Spree) once settled, a poll later. So a client hands the host's assist to
+--- the DLL this much later (s).
+Medals.ASSIST_WAIT = 0.3
+
 -- mjolnir_medal_info returns the native class and rank after visibility.
 local MULTIKILL, SPREE, SPECIAL, ROLE_SPREE, FINESSE, CIRCUMSTANCE = 0, 1, 3, 4, 5, 6
 
@@ -87,9 +92,9 @@ function Medals.new(dll, loadlib, log)
         local cached = known[name]
         if cached ~= nil then return cached or nil end
         if not load() then return nil end
-        local ok, title, glyph, colour, show, class, rank = pcall(fns.mjolnir_medal_info, name)
+        local ok, title, glyph, colour, show, class, rank, victimless = pcall(fns.mjolnir_medal_info, name)
         local info = ok and title and { title = title, glyph = glyph, colour = colour, show = show,
-            class = class, rank = rank } or false
+            class = class, rank = rank, victimless = victimless == true } or false
         known[name] = info
         return info or nil
     end
@@ -97,6 +102,13 @@ function Medals.new(dll, loadlib, log)
     --- Whether incident `name` is a medal.
     function self.known(name)
         return self.info(name) ~= nil
+    end
+
+    --- Whether medal `name` counts when it names no victim (MEDALS_NO_VICTIM
+    --- in medals_core.h). An older DLL does not say.
+    function self.victimless(name)
+        local info = self.info(name)
+        return info ~= nil and info.victimless
     end
 
     -- Called only for local incidents the DLL declined. Restrict the
@@ -112,18 +124,34 @@ function Medals.new(dll, loadlib, log)
             and not name:match("^zombie_") then return info end
     end
 
-    --- Hands incident `inc` ({ name, cause, effect, at }) over; true when it
-    --- was a medal.
+    local assists = {} -- the host's, waiting (ASSIST_WAIT)
+
+    local function hand(inc)
+        local ok, taken = pcall(fns.mjolnir_medal_incident, inc.name, inc.cause or -1, inc.effect or -1,
+            inc.ownAt or inc.at or 0)
+        return ok and taken == true
+    end
+
+    --- Hands incident `inc` ({ name, cause, effect, at, ownAt }) over; true
+    --- when it was a medal.
     function self.add(inc)
         if not (inc and self.known(inc.name)) then return false end
-        local ok, taken = pcall(fns.mjolnir_medal_incident, inc.name, inc.cause or -1, inc.effect or -1, inc.at or 0)
-        return ok and taken == true
+        if inc.relayed and inc.name == "assist" then
+            assists[#assists + 1] = inc
+            return true
+        end
+        return hand(inc)
     end
 
     --- At the end there will be no next poll. Settle the whole final
     --- batch now, still applying the DLL's ordering and suppression.
     function self.take(t, final)
         if not load() then return {} end
+        local waiting = {}
+        for _, inc in ipairs(assists) do
+            if final or t - inc.at >= Medals.ASSIST_WAIT then hand(inc) else waiting[#waiting + 1] = inc end
+        end
+        assists = waiting
         local ok, packed = pcall(fns.mjolnir_medals_take, t, final and 0 or Medals.HOLD)
         if not ok then return {} end
         return Medals.decode(packed)
@@ -131,6 +159,7 @@ function Medals.new(dll, loadlib, log)
 
     --- A new match: nothing held from the last.
     function self.reset()
+        assists = {}
         if load() then pcall(fns.mjolnir_medals_reset) end
     end
 

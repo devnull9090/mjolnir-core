@@ -86,6 +86,18 @@ local PlayerRoster = Roster.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. 
 local MedalBook = Medals.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
     package and package.loadlib, Log)
 Relay.isMedal = MedalBook.known
+-- Over a lobby bot, a client's own copy of a medal names nobody and the host's
+-- the bot's seat. For a medal that counts either way the two are one.
+Relay.victim = function(inc)
+    return Bots.isBot(inc.effect) and MedalBook.victimless(inc.name) and -1 or inc.effect
+end
+-- The local player's medals come up in the game's own row, not in a callout
+-- of ours: awarded there by the game, or handed to it (Scripts/native_medals.lua).
+MedalBook.native = dofile(MOD_DIR .. "\\Scripts\\native_medals.lua").new({
+    log = Log, row = Icons.medalRow, ours = MedalBook.known, bot = function(actor) return Bots.seatOf(actor) end,
+})
+-- The parts of the game's own HUD that our matches use as Firefight does.
+local GameHud = { place = dofile(MOD_DIR .. "\\Scripts\\map_line.lua") }
 local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
     package and package.loadlib, Log)
 
@@ -542,10 +554,9 @@ end
 --- every 2 s while no Spartan had been seen. That is still the way, once a
 --- match, if the watch could not be armed.
 local PLAYER_BIPEDS = { "BP_SpartansBipedActor_C", "BP_EliteBipedActor_C" }
-local BIPED_CHECK_EVERY = 0.5
-local BIPED_FIND_EVERY = 2
 
 local function findBipeds()
+    local CHECK_EVERY, FIND_EVERY = 0.5, 2
     local mode = Match and Match.mode
     if not mode then return end
     -- The markers need where each player is all the time; a team game's board
@@ -556,7 +567,7 @@ local function findBipeds()
     if not (where or mode.teams) then return end
     local t = now()
     if t < (Match.nextBipedCheck or 0) then return end
-    Match.nextBipedCheck = t + BIPED_CHECK_EVERY
+    Match.nextBipedCheck = t + CHECK_EVERY
     if t < (Match.nextBipedFind or 0) then return end
     local missing = false
     for index, p in pairs(Match.players) do
@@ -569,7 +580,7 @@ local function findBipeds()
         end
     end
     if not missing then return end
-    Match.nextBipedFind = t + BIPED_FIND_EVERY
+    Match.nextBipedFind = t + FIND_EVERY
     if not Bipeds.armed() and not Match.bipedsFound then
         Match.bipedsFound = true
         for _, class in ipairs(PLAYER_BIPEDS) do Bipeds.scan(class) end
@@ -866,16 +877,24 @@ end
 
 --- Draw only. The session token keeps a personal award and a nearby
 --- player multikill from upgrading one another. Credit stays in settle.
+--- The local player's awards are in the game's own row, or go to it, the
+--- best last: the row keeps the order they came in. Our callout in the
+--- middle is for what that row cannot show (split screen, no art).
 function MedalBook.announce(awards, personal)
     local counts, t = {}, now()
-    for _, a in ipairs(awards) do
+    local native = {}
+    for n = #awards, 1, -1 do
+        local a = awards[n]
+        native[n] = a.show ~= Medals.HIDDEN and MedalBook.native.show(a.name, a.cause, a.effect)
+    end
+    for n, a in ipairs(awards) do
         local colour = FEED[a.colour] or FEED.medal
         if type(a.cause) == "number" and a.cause >= 0 then
             local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
             if not rank or not MedalBook.mergeMultikill(a, rank, t, personal) then
                 local callout
                 local view = Split.view(Match, LOCAL_PLAYER, a.cause)
-                if a.show ~= Medals.HIDDEN and view and (counts[view] or 0) < 3 then
+                if a.show ~= Medals.HIDDEN and not native[n] and view and (counts[view] or 0) < 3 then
                     callout = { title = string.upper(a.title), medal = a.name, glyph = a.glyph, color = colour }
                     counts[view] = (counts[view] or 0) + 1
                     Anim.callout(view.anim, callout, t)
@@ -892,6 +911,32 @@ function MedalBook.announce(awards, personal)
     end
 end
 
+--- The game's own "KILLED BY" panel, for each player on this PC.
+GameHud.deaths = dofile(MOD_DIR .. "\\Scripts\\native_deaths.lua").new({
+    log = Log,
+    view = function(hud)
+        if not Match or Match.over or Match.warfareEnd or Match.leaving then return nil end
+        local guest = Match.second and Split.controller(Engine)
+        return guest and guest.MyHUD:GetAddress() == hud:GetAddress() and Match.second or Match
+    end,
+    hidden = MedalBook.native.hidden,
+    body = function(actor)
+        local seat = Bots.ownerOf(actor) or controllerOf(actor)
+        if seat then return seat end
+        -- A dead player's body has nobody in control. On a joined PC only its
+        -- own players' are known for certain: another's may be from long ago
+        -- (findBipeds), and the game gives a body to someone else afterwards.
+        for index, p in pairs(Match.players) do
+            local sure = Match.host or Split.view(Match, LOCAL_PLAYER, index)
+            if sure and p.biped and p.biped:GetAddress() == actor:GetAddress() then return index end
+        end
+    end,
+    name = function(seat)
+        local name, p = nameOf(seat), Match.players[seat]
+        return (p.display or p.name) and short(name) or nil
+    end,
+})
+
 HANDLERS.death = function(inc)
     local victim = inc.effect
     if type(victim) ~= "number" or victim < 0 then return end
@@ -905,6 +950,7 @@ HANDLERS.death = function(inc)
         view.respawnTicks = 0
         view.diedAt = inc.at
         view.lastRespawnTick = nil
+        GameHud.deaths.heard(view, inc.cause)
     end
     boardDirty = true
 end
@@ -964,6 +1010,9 @@ end
 HANDLERS.player_spawn = function(inc)
     local view = Split.view(Match, LOCAL_PLAYER, inc.cause)
     if view then view.dead = false end
+    -- A client can miss its own copy of a spawn. The host's brings no body, and
+    -- the one from the last life may be somebody else's by now (KILLED BY).
+    if view and inc.relayed then stats(inc.cause).biped = nil end
     if type(inc.cause) == "number" and inc.cause >= 0 then
         local p = stats(inc.cause)
         p.dead, p.unseen = false, nil
@@ -1065,8 +1114,11 @@ local function finishMatch(how, at)
         and snapshot.sites[1].owner == 3 and snapshot.sites[2].owner == 3 and snapshot.sites[3].owner == 3 then
         Match.winnerTitle = "THE COVENANT WIN"
     end
-    -- `native`: when the game itself ended it, and so when it will leave.
-    Match.over = { at = now(), winner = Scoreboard.winner(Match),
+    -- `userId`: whose picture goes beside the title, kept now, as the seat can
+    -- go to someone else while the standings are up. `native`: when the game
+    -- itself ended the match, and so when it will leave.
+    local winner, champion = Scoreboard.winner(Match)
+    Match.over = { at = now(), winner = winner, userId = champion and champion.userId,
         native = how == "game over" and (Match.warfareEnd and Match.warfareEnd.since or at) or nil }
     -- The match's id, which the post-game screen's reports cite: the host's
     -- own record's, or the one the host told this client.
@@ -1193,6 +1245,7 @@ local function hookIncidents()
     incidentHooked = pcall(function()
         RegisterHook(INCIDENT_EVENT, function(_, incident)
             if #Queue >= 64 then
+                MedalBook.native.incident()
                 if Match and Match.pve then Match.pve.dropped = Match.pve.dropped + 1 end
                 return
             end
@@ -1209,6 +1262,7 @@ local function hookIncidents()
                 pcall(function() entry.modifier = i.DamageReportingInfo.Modifier end)
                 pcall(function() entry.biped = i.CauseObjectActor end)
                 pcall(function() entry.victimBiped = i.EffectObjectActor end)
+                MedalBook.native.incident(entry.name, entry.cause, entry.effect, entry.victimBiped)
                 pcall(function() entry.damage = i.DamageReportingInfo.Type.TagName:ToString() end)
                 if Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
                     pcall(Pve.capture, Match.pve, entry, LOCAL_PLAYER, Bipeds)
@@ -1862,6 +1916,28 @@ function ScoreStrip.clock(view, widget)
     setVisible(widget.MatchClock, shown)
 end
 
+--- The winner's hub avatar, left of their name in the final standings. It
+--- takes the accent line at the top of the board, which no longer shows: made
+--- a square level with the title, and the padding under it gives its height
+--- back, so that nothing else moves.
+function BoardPin.face(userId)
+    local tex = HubNames.avatar(userId, playerController())
+    if not tex then return end
+    local frame, picture, title = Board.BoardTopRule, Board.BoardTopRuleInk, Board.Title
+    -- A board from another UI container may have no such line.
+    if not (frame:IsValid() and picture:IsValid() and frame.Slot:IsValid() and title.Slot:IsValid()) then return end
+    picture:SetBrushFromTexture(tex)
+    if frame:GetVisibility() == VISIBLE then return end
+    local size, gap, top = 64, 18, 55
+    picture:SetBrushColor({ R = 1, G = 1, B = 1, A = 1 })
+    frame:SetWidthOverride(size)
+    frame:SetHeightOverride(size)
+    frame.Slot:SetHorizontalAlignment(1) -- left
+    frame.Slot:SetPadding({ Left = 0, Top = top, Right = 0, Bottom = -(top + size) })
+    title.Slot:SetPadding({ Left = size + gap, Top = 0, Right = 0, Bottom = 0 })
+    frame:SetVisibility(VISIBLE)
+end
+
 local function drawBoard()
     if not (Board and Board:IsValid()) then return end
     local mode = Match.mode
@@ -1871,6 +1947,7 @@ local function drawBoard()
         setText(Board.Title, string.upper(PlayerText.display(Match.over.winner)))
         setText(Board.Subtitle, mode.title .. "   /   " .. string.upper(Match.title or Match.code))
         setText(Board.BoardHint, "RETURNING TO THE LOBBY")
+        pcall(BoardPin.face, Match.over.userId)
     else
         setText(Board.Title, mode.title)
         if Chat.controls then setText(Board.BoardHint, Chat.controls.hint(Match, BoardPin.guest)) end
@@ -2351,6 +2428,7 @@ local function startMatch(running, world)
     if mod then pcall(mod.SetSharedVariable, mod, "MJOLNIR.postgame", "") end
     -- Nothing the DLL held from the last match (it outlives a Lua reload).
     MedalBook.reset()
+    MedalBook.native.reset()
     Match = {
         code = running.code,
         variant = running.variant,
@@ -2623,6 +2701,8 @@ local function ensureFrameHook()
 end
 
 local function endMatch()
+    -- The game's medal row went with its world: the replay below only counts.
+    MedalBook.native.reset()
     -- Travel can beat a guest's next poll. Only an explicit end belongs
     -- in the report. Replay the final scores with the saved seat data,
     -- never actors from the departing world or the new menu's roster.
@@ -2695,7 +2775,7 @@ local function demoTick()
                 if s[2] == "medal" then
                     feedPush({ medal = s[7], glyph = s[5], glyphColor = FEED[s[6]], lead = lead, leadColor = leadColor,
                         leadAvatar = leadAvatar, tail = s[4], tailColor = FEED[s[6]], accent = FEED[s[6]], you = you })
-                    if you then
+                    if you and not MedalBook.native.show(s[7], LOCAL_PLAYER) then
                         Anim.callout(Match.anim, { title = string.upper(s[4]), medal = s[7],
                             glyph = s[5], color = FEED[s[6]] }, t)
                     end
@@ -2880,6 +2960,7 @@ local function tick()
         return
     end
     hookIncidents()
+    if incidentHooked then MedalBook.native.arm(SetupBudget.take) end
     Steps.mark("incident hook")
     armTagWatch()
     Steps.mark("name tag watch")
@@ -2887,6 +2968,7 @@ local function tick()
     pcall(Split.hush)
     Steps.mark("widgets")
     ensureFrameHook()
+    if incidentHooked then GameHud.deaths.arm(SetupBudget.take) end
     Steps.mark("frame hook")
     refreshLocalPlayer()
     Match.host = isHostWorld(pc)
@@ -2932,6 +3014,9 @@ local function tick()
     if now() >= nextRosterRefresh then
         nextRosterRefresh = now() + 1
         refreshNames()
+        -- The map's name under the game's motion tracker, in each player's HUD.
+        local place = Match.title ~= "" and Match.title or Match.code
+        for _, owner in ipairs({ pc, guest }) do GameHud.place.fill(owner, place) end
         boardDirty = true
         Steps.mark("names")
     end
@@ -3018,6 +3103,12 @@ local function tick()
         sweepTags(true)
         Markers.follow(Match, now(), pc, hidden, LOCAL_PLAYER, code, guest)
     end
+    MedalBook.native.tick(pc, presencePlayerKnown and not second and not Match.over and LOCAL_PLAYER or nil, hidden)
+    Chat.raise(MedalBook.native.room())
+    -- Each player's death panel, and their feed clear of it.
+    local tall = Split.height(second and second.aspect or 16 / 9)
+    Rows.lift(Match.feed, GameHud.deaths.tick(pc, Match, Match.over, tall), now())
+    if second then Rows.lift(second.feed, GameHud.deaths.tick(guest, second, Match.over, tall), now()) end
     Steps.mark("board state")
     if boardDirty then
         boardDirty = false

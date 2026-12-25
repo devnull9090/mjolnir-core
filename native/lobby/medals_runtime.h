@@ -7,8 +7,9 @@
  * drain:
  *
  *     mjolnir_medal_info(name)                  title, glyph, colour, show,
- *                                               class, rank; nil when `name`
- *                                               is not a medal
+ *                                               class, rank, whether it counts
+ *                                               without a victim; nil when
+ *                                               `name` is not a medal
  *     mjolnir_medal_incident(name, cause, effect, at)
  *                                               true when it was a medal
  *     mjolnir_medals_take(now, hold)            the settled awards, packed
@@ -49,8 +50,9 @@ __declspec(dllexport) int mjolnir_medal_info(void *L) {
     lc_push_integer(&f, d->show);
     lc_push_integer(&f, d->klass);
     lc_push_integer(&f, d->rank);
+    lc_push_bool(&f, !medals_needs_victim(def));
     lc_end(&f);
-    return 6;
+    return 7;
 }
 
 __declspec(dllexport) int mjolnir_medal_incident(void *L) {

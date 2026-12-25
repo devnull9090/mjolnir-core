@@ -104,6 +104,12 @@ function HubNames.avatar(id, world)
     if not (valid(krl) and world) then return nil end
     local ok, tex = pcall(function() return krl:ImportFileAsTexture2D(world, path) end)
     if not (ok and valid(tex)) then return nil end
+    -- In the memory of another account's collected avatar it would pass for
+    -- that one as well: every avatar has the same size.
+    local at = tex:GetAddress()
+    for other, held in pairs(handles) do
+        if held:GetAddress() == at then handles[other] = nil end
+    end
     handles[id], sizes[id] = tex, sizeOf(tex)
     return tex
 end

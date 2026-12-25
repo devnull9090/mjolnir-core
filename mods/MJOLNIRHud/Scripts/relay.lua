@@ -59,6 +59,10 @@ function Relay.carried(name)
     return CARRIED[name] or Relay.isMedal(name) == true
 end
 
+--- Whom `inc` is over, for telling its copies apart: main.lua settles what a
+--- client's own copy and the host's call a lobby bot.
+Relay.victim = function(inc) return inc.effect end
+
 --- Incidents whose value tells two apart: a score, or a rank.
 local BY_VALUE = { ball_taken = true, hill_controlled = true, checkpoint_reached = true, final_lap = true }
 
@@ -123,7 +127,7 @@ end
 --- earlier way removed a record at its first match, so a capture's third copy
 --- found nothing and was taken again (#486, #487).
 function Relay.seen(recent, inc)
-    local key = inc.name .. "|" .. tostring(inc.cause) .. "|" .. tostring(inc.effect)
+    local key = inc.name .. "|" .. tostring(inc.cause) .. "|" .. tostring(Relay.victim(inc))
     if BY_VALUE[inc.name] then key = key .. "|" .. tostring(inc.value) end
     local source = inc.source or (inc.relayed and "feed" or "own")
     local list = recent[key] or {}
@@ -140,6 +144,18 @@ function Relay.seen(recent, inc)
     if match then
         match.from[source] = true
         return true
+    end
+    -- Over a lobby bot this machine's own copy names nobody, so the host's is
+    -- a second record. The first still says when it happened here (`ownAt`):
+    -- one medal hides another of the same moment, however late the host's
+    -- word of one of them comes.
+    if source == "feed" then
+        for _, r in ipairs(recent[inc.name .. "|" .. tostring(inc.cause) .. "|-1"] or {}) do
+            if r.from.own and not (r.from.feed or r.timed) and math.abs(inc.at - r.at) < Relay.WINDOW then
+                r.timed, inc.ownAt = true, r.at
+                break
+            end
+        end
     end
     list[#list + 1] = { at = inc.at, from = { [source] = true } }
     return false
