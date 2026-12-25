@@ -107,6 +107,11 @@ pub struct CollisionArgs {
     /// `blam.single_bsp`, which leaves the map's BSP the scenario's only one.
     #[arg(long, requires = "own_bsp")]
     pub bsp_index: Option<u8>,
+    /// Break Halo 2's glass by whole sheets, not by its numbered shards: for
+    /// a map whose meshes were already split that way, as a break has to
+    /// clear exactly what the level file hides for it.
+    #[arg(long)]
+    pub whole_glass: bool,
 }
 
 /// What `level collision` wrote, for the steps that place things on top.
@@ -290,13 +295,14 @@ pub fn run(a: CollisionArgs) -> Result<()> {
             )
         })?;
 
-    let staged = blam_sbsp::ce::load(&a.collision)
+    let mut staged = blam_sbsp::ce::load(&a.collision)
         .map_err(|e| anyhow::anyhow!("{e}"))
         .with_context(|| format!("reading {}", a.collision.display()))?;
     let ce_bounds = staged
         .collision
         .bounds()
         .context("the collision BSP has no vertices")?;
+    let numbered_glass = number_glass(&staged.manifest.source_layout, a.whole_glass, &mut staged.collision);
 
     let idx = index::build(&a.src.paks)?;
     let shipped_bsp = |leaf: &str| -> Result<Vec<u8>> {
@@ -404,12 +410,19 @@ pub fn run(a: CollisionArgs) -> Result<()> {
                 r.breakable_sheets.len()
             );
             // The sheets in staged world units, for tools/level/
-            // split_breakable_glass.py and the level loader.
+            // split_breakable_glass.py and the level loader. Numbered glass
+            // breaks by the shard, so its sheets carry their polygons too.
             let back = |v: [f32; 3]| [v[0] - delta[0], v[1] - delta[1], v[2] - delta[2]];
             let sheets: Vec<serde_json::Value> = r
                 .breakable_sheets
                 .iter()
-                .map(|s| serde_json::json!({"instance": s.instance, "set": s.set, "min": back(s.min), "max": back(s.max)}))
+                .map(|s| {
+                    let mut sheet = serde_json::json!({"instance": s.instance, "set": s.set, "min": back(s.min), "max": back(s.max)});
+                    if numbered_glass {
+                        sheet["panes"] = s.panes.iter().map(|p| p.iter().map(|&v| back(v)).collect::<Vec<_>>()).collect();
+                    }
+                    sheet
+                })
                 .collect();
             let path = a.out.with_extension("sbsp.breakables.json");
             std::fs::write(&path, serde_json::to_string_pretty(&serde_json::json!({"units": "halo_wu", "sheets": sheets}))?)
@@ -918,6 +931,18 @@ fn should_enable_breakable(
             .any(|p| p.surfaces.iter().any(|s| s.flags & 0x08 != 0))
 }
 
+/// Whether the collision's glass is numbered shard by shard, which
+/// `pack16::breakable_panes` then breaks one at a time. Only Halo 2's number
+/// is known to mean that (its BSP's render materials name the same shards), so
+/// every other source's is cleared and its glass breaks by the sheet, as all
+/// of it does with `whole` (`--whole-glass`).
+fn number_glass(source_layout: &str, whole: bool, collision: &mut blam_sbsp::ce::Collision) -> bool {
+    if whole || source_layout != "h2_mcc" {
+        collision.surfaces.iter_mut().for_each(|s| s.breakable = -1);
+    }
+    collision.surfaces.iter().any(|s| s.flags & 0x08 != 0 && s.breakable != -1)
+}
+
 /// The game material a CE shader `material type` becomes: the name of a
 /// globals `materials` entry that ships a `shaders\<name>` render method
 /// (the shipped BSPs' collision materials point at those).
@@ -1194,6 +1219,28 @@ mod plan_tests {
         assert!(should_enable_breakable("haloreach_mcc", &brk, &[]));
         assert!(should_enable_breakable("haloreach_mcc", &plain, &[brk.clone()]));
         assert!(should_enable_breakable("halo4_mcc", &plain, &[brk]));
+    }
+
+    #[test]
+    fn only_halo_2_numbers_its_glass() {
+        // Ivory Tower's surface flags (two sided, breakable) and its last shard.
+        let glass = |breakable| {
+            let mut c = blam_sbsp::ce::Collision::default();
+            c.surfaces.push(blam_sbsp::ce::Surface { plane: 0, first_edge: 0, flags: 0x09, breakable, material: 0 });
+            c
+        };
+        let mut h2 = glass(18);
+        assert!(number_glass("h2_mcc", false, &mut h2));
+        assert_eq!(h2.surfaces[0].breakable, 18);
+        assert!(!number_glass("h2_mcc", true, &mut h2));
+        assert_eq!(h2.surfaces[0].breakable, -1);
+        // Halo 2's instanced glass, which has no number, breaks by the sheet.
+        assert!(!number_glass("h2_mcc", false, &mut glass(-1)));
+        for other in ["ce_pc_v7", "h1_mcc", "h1_classic", "h3_mcc", "haloreach_mcc", "halo4_mcc", "halo2a_mcc"] {
+            let mut c = glass(18);
+            assert!(!number_glass(other, false, &mut c));
+            assert_eq!(c.surfaces[0].breakable, -1, "{other}");
+        }
     }
 
     #[test]

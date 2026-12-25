@@ -379,6 +379,8 @@ def main():
             if b and m["name"] in slot_names:
                 sheet = sheets.setdefault(b["sheet"], {"sheet": b["sheet"], "instance": b["instance"], "set": b["set"],
                                                         "min": b["min"], "max": b["max"], "slots": []})
+                if "panes" in b:
+                    sheet["panes"] = b["panes"]
                 sheet["slots"].append(slot_names.index(m["name"]) + (1 if is_opaque else 0))
         args = [exe("mesh_rewrite"), a.paks, donor, gltf, uasset, "--offset", a.offset, "--lightmap-uvs",
                 "--rename", package]

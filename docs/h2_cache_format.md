@@ -167,7 +167,9 @@ from 0.1 world units below the lowest flag to 0.8 above the highest
 **sbsp** (base 0x23C): collision materials 0x0C (0x14: old shader ref, i16
 global material index, i16 conveyor surface, shader ref at 0x0C), collision
 BSP 0x14 (0x40), clusters 0x9C (0xB0: vertex count at 0x00, geometry block
-info at 0x28), materials 0xA4 (0x20: old shader ref, shader ref at 0x08),
+info at 0x28), materials 0xA4 (0x20: old shader ref, shader ref at 0x08, i8
+breakable index at 0x1C, the number the collision surfaces of the same pane
+of glass carry),
 instanced geometry definitions 0x138 (0xC8: vertex count 0x00, geometry
 block info 0x28, bounding sphere 0x60, collision BSP 0x70), instances 0x140
 (0x58: scale, forward, left, up, position; i16 definition 0x34; name 0x50).

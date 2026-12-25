@@ -162,6 +162,9 @@ jobs:
       - name: Test kill floors
         run: lua5.4 tools/tests/test_kill_floor.lua
 
+      - name: Test which sheet of glass a break names
+        run: lua5.4 tools/tests/test_glass.lua
+
       - name: Test Halo 2 and Forge pack lifts
         run: |
           lua5.4 tools/tests/test_lifts.lua
@@ -488,6 +491,8 @@ jobs:
         run: python -m unittest discover -s tools/level -p "test_h2_*machines.py"
       - name: Halo 2 breakable prop rule tests
         run: python -m unittest discover -s tools/level -p test_h2_breakable_props.py
+      - name: Breakable glass, movables and volumes tests
+        run: python -m unittest discover -s tools/level -p test_mp_wave4.py
       - name: Cladding rock material tests
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests

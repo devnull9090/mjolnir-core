@@ -2976,7 +2976,8 @@ end
 --- throws glass chips. Sheets stay broken until the world is rebuilt.
 local BREAK_EVENT = "/Game/Blueprints/FX/Breakable/Data/BP_BaseBreakableSurfaceEffect.BP_BaseBreakableSurfaceEffect_C:Spawn"
 local BREAK_FX = "/Game/FX/Library/Sandbox/Weapons/Impacts/Glass/NS_Impact_Glass_Lrg.NS_Impact_Glass_Lrg"
-local BREAK_PAD = 30.0 -- cm around a sheet's box: a melee or a body touches off its plane
+-- Which sheet a point names (glass.lua, tools/tests/test_glass.lua).
+local Glass = dofile(MOD_DIR .. "\\Scripts\\glass.lua")
 local breakHooked = false
 
 local function levelHasBreakables()
@@ -2986,57 +2987,19 @@ local function levelHasBreakables()
     return false
 end
 
---- The sheet whose padded box holds `p` (nearest centre wins), and its actor.
-local function sheetAt(p)
-    local best, bestActor, bestKey, bestD
-    for index, item in ipairs(Current.level and Current.level.decor or {}) do
-        if type(item) == "table" and type(item.breakables) == "table" then
-            local actor = Current.actors[item.id or ("#" .. index)]
-            for _, s in ipairs(item.breakables) do
-                local lo, hi = s.min, s.max
-                if type(lo) == "table" and type(hi) == "table"
-                    and p.X >= lo[1] - BREAK_PAD and p.X <= hi[1] + BREAK_PAD
-                    and p.Y >= lo[2] - BREAK_PAD and p.Y <= hi[2] + BREAK_PAD
-                    and p.Z >= lo[3] - BREAK_PAD and p.Z <= hi[3] + BREAK_PAD then
-                    local cx, cy, cz = (lo[1] + hi[1]) / 2 - p.X, (lo[2] + hi[2]) / 2 - p.Y, (lo[3] + hi[3]) / 2 - p.Z
-                    local d = cx * cx + cy * cy + cz * cz
-                    if not bestD or d < bestD then
-                        best, bestActor, bestKey, bestD = s, actor, tostring(item.id or index) .. "/" .. tostring(s.sheet), d
-                    end
-                end
-            end
-        end
-    end
-    return best, bestActor, bestKey
-end
-
-local function shatter(world, sheet)
+local function shatter(world, sheet, breaks)
     local okF, nfl = pcall(findObject, "/Script/Niagara.Default__NiagaraFunctionLibrary")
     local fx = resolveMesh(BREAK_FX)
     if not (okF and nfl and fx) then return end
-    local lo, hi = sheet.min, sheet.max
-    -- Chips over the sheet: a 3 x 3 grid across its two long axes.
-    local span = { hi[1] - lo[1], hi[2] - lo[2], hi[3] - lo[3] }
-    for a = 0, 2 do
-        for b = 0, 2 do
-            local u, v = (a + 0.5) / 3, (b + 0.5) / 3
-            local p
-            if span[1] <= span[2] and span[1] <= span[3] then
-                p = { X = (lo[1] + hi[1]) / 2, Y = lo[2] + span[2] * u, Z = lo[3] + span[3] * v }
-            elseif span[2] <= span[3] then
-                p = { X = lo[1] + span[1] * u, Y = (lo[2] + hi[2]) / 2, Z = lo[3] + span[3] * v }
-            else
-                p = { X = lo[1] + span[1] * u, Y = lo[2] + span[2] * v, Z = (lo[3] + hi[3]) / 2 }
-            end
-            -- Spawned inactive so its crack decal (Crack_Masked_Dithered) is
-            -- off before the first frame: nine cracks on a grid stayed
-            -- hanging where the glass had been, nowhere near the shots.
-            pcall(function()
-                local c = nfl:SpawnSystemAtLocation(world, fx, p, { Pitch = 0, Yaw = 0, Roll = 0 }, { X = 1, Y = 1, Z = 1 }, true, false, 0, true)
-                c:SetEmitterEnable(FName("Crack_Masked_Dithered"), false)
-                c:Activate(false)
-            end)
-        end
+    for _, at in ipairs(Glass.chips(sheet, breaks)) do
+        -- Spawned inactive so its crack decal (Crack_Masked_Dithered) is
+        -- off before the first frame: nine cracks on a grid stayed
+        -- hanging where the glass had been, nowhere near the shots.
+        pcall(function()
+            local c = nfl:SpawnSystemAtLocation(world, fx, { X = at[1], Y = at[2], Z = at[3] }, { Pitch = 0, Yaw = 0, Roll = 0 }, { X = 1, Y = 1, Z = 1 }, true, false, 0, true)
+            c:SetEmitterEnable(FName("Crack_Masked_Dithered"), false)
+            c:Activate(false)
+        end)
     end
 end
 
@@ -3044,19 +3007,25 @@ end
 --- call. The sim waits on that call, and a blocking load inside it (the
 --- chips or the hide material, after a map reload emptied the asset cache)
 --- deadlocked the game for good (2026-11-10).
-local function breakAt(p)
-    local sheet, actor, key = sheetAt(p)
-    if not sheet or not actor or not actor:IsValid() then return end
+local function breakAt(p, again, breaks)
     Current.broken = Current.broken or {}
-    if Current.broken[key] then return end
-    Current.broken[key] = true
+    local decor = Current.level and Current.level.decor
+    local sheet, key = Glass.pick(decor, { p.X, p.Y, p.Z }, Current.broken, again)
+    if not sheet or Current.broken[key] then return end
     local hidden = resolveMesh(TRIAL_MASTERS .. "M_CE_Hidden.M_CE_Hidden")
-    if hidden then
-        for _, slot in ipairs(sheet.slots or {}) do
-            pcall(function() actor.StaticMeshComponent:SetMaterial(slot, hidden) end)
+    local drawn = false
+    for _, piece in ipairs(Glass.pieces(decor, sheet)) do
+        local actor = Current.actors[piece.item.id or ("#" .. piece.index)]
+        if actor and actor:IsValid() then
+            drawn = true
+            for _, slot in ipairs(hidden and piece.slots or {}) do
+                pcall(function() actor.StaticMeshComponent:SetMaterial(slot, hidden) end)
+            end
         end
     end
-    shatter(Current.world or getWorld(), sheet)
+    if not drawn then return end
+    Current.broken[key] = true
+    shatter(Current.world or getWorld(), sheet, breaks)
     Log(string.format("glass: sheet %s broke at (%.0f, %.0f, %.0f)", key, p.X, p.Y, p.Z))
 end
 
@@ -3067,8 +3036,11 @@ local function drainBreaks()
     breakDrainPending = false
     local queued = BreakQueue
     BreakQueue = {}
+    local named = {}
     for _, p in ipairs(queued) do
-        local ok, err = pcall(breakAt, p)
+        local at = string.format("%.1f %.1f %.1f", p.X, p.Y, p.Z)
+        local ok, err = pcall(breakAt, p, named[at], #queued)
+        named[at] = true
         if not ok then Log("glass: " .. tostring(err)) end
     end
 end
@@ -3081,7 +3053,8 @@ local function onBreak(ev)
     end)
     -- The effect's first call names no point (all zero).
     if not okP or not p or (p.X == 0 and p.Y == 0 and p.Z == 0) then return end
-    if #BreakQueue >= 32 then return end
+    -- The game keeps no more breaks than this under way.
+    if #BreakQueue >= 64 then return end
     BreakQueue[#BreakQueue + 1] = p
     if not breakDrainPending then
         breakDrainPending = true

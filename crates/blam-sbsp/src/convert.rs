@@ -161,12 +161,15 @@ pub struct Report {
 }
 
 /// A breakable sheet ([`rebuild_breakable`]): one set of one instance.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct BreakableSheet {
     pub instance: u16,
     pub set: u8,
     pub min: [f32; 3],
     pub max: [f32; 3],
+    /// Its panes' polygons, one face of each: the shards of a window
+    /// interlock, so their boxes overlap and only these tell them apart.
+    pub panes: Vec<Vec<[f32; 3]>>,
 }
 
 /// Run the whole recipe. `collision` is the CE BSP in CE world coordinates.
@@ -501,6 +504,9 @@ pub fn transplant_definition_with(
     }
     // Shipped definitions are triangles and quads only; larger CE polygons
     // took the simulation down once lookups reached them.
+    if breakable {
+        pack16::align_breakable(&mut collision);
+    }
     let (split, rewired) = split::fan_split_fit(&mut collision, 4);
     collision.fits_16bit()?;
     let local = collision
@@ -1732,9 +1738,10 @@ pub fn convert_own_with(
 pub fn rebuild_breakable(file: &[u8]) -> Result<(Vec<u8>, usize, Vec<BreakableSheet>), Error> {
     const KEYS: &str = "structure_physics.breakable surfaace key table";
     const BLOCK: &str = "structure_physics.breakable surfaces mopp code block";
-    let keys = with_tag(file, |layout, root| {
+    let (keys, polygons) = with_tag(file, |layout, root| {
         let inst = find_block(layout, file, root, INSTANCES)?;
         let mut keys: Vec<(u16, u8, u8, u32, [f32; 3], [f32; 3])> = Vec::new();
+        let mut polygons: Vec<Vec<[f32; 3]>> = Vec::new();
         for i in 0..inst.block.count as usize {
             let Some(fr) = inst.block.element(i).and_then(frame_of) else { continue };
             let base = transplant::definition(fr.3);
@@ -1774,25 +1781,27 @@ pub fn rebuild_breakable(file: &[u8]) -> Result<(Vec<u8>, usize, Vec<BreakableSh
                     None => {
                         panes.insert(id, keys.len());
                         keys.push((i as u16, id.0, id.1, s as u32, lo, hi));
+                        polygons.push(unpack16::polygon(&c, s).into_iter().map(|p| to_world(&fr, p)).collect());
                     }
                 }
             }
         }
-        Ok(keys)
+        Ok((keys, polygons))
     })?;
     if keys.is_empty() {
         return Ok((file.to_vec(), 0, Vec::new()));
     }
     let mut sheets: Vec<BreakableSheet> = Vec::new();
-    for (inst, set, _, _, lo, hi) in &keys {
+    for ((inst, set, _, _, lo, hi), polygon) in keys.iter().zip(polygons) {
         match sheets.iter_mut().find(|s| s.instance == *inst && s.set == *set) {
             Some(s) => {
                 for a in 0..3 {
                     s.min[a] = s.min[a].min(lo[a]);
                     s.max[a] = s.max[a].max(hi[a]);
                 }
+                s.panes.push(polygon);
             }
-            None => sheets.push(BreakableSheet { instance: *inst, set: *set, min: *lo, max: *hi }),
+            None => sheets.push(BreakableSheet { instance: *inst, set: *set, min: *lo, max: *hi, panes: vec![polygon] }),
         }
     }
     let mut table = Vec::with_capacity(keys.len() * 32);
