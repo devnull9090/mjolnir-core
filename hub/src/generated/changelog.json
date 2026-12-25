@@ -39,6 +39,78 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.84.0",
+      "tag": "mods-v0.84.0",
+      "title": "Jump as high as in Halo 3",
+      "date": "2026-12-25",
+      "summary": "Players now jump as high as in Halo 3, and the host can switch back to the original jump. Films of a match you joined late save the right settings.",
+      "body": "### Added\n\n- **JUMP HEIGHT**, on the PLAYERS page of GAME SETTINGS. HALO 3 is the default: 3.6 m, where the game's own jump is 2.1 m. ORIGINAL puts the game's own jump back. Campaign is not changed.\n\n### Fixed\n\n- If you joined as a match started, or while it ran, your own film of it could save the wrong settings. The host now tells every player what the match runs.\n- A host with custom vehicles and a chosen starting weapon could fail to list their game.\n\n### Known issues\n\n- The higher jump may reach roofs and ledges that some maps never closed off. If a map plays badly with it, set JUMP HEIGHT to ORIGINAL, and tell us which map.\n- Films recorded before this update play with the original jump, as they were played.\n\n### Goes with this update\n\n- CE runtime 1.38.0 changes two rifles to match earlier Halo games. The battle rifle takes four bursts to the head to kill, not three. The needle rifle takes seven head shots, not two. This applies in campaign and Firefight too. Update it from the launcher: everyone in a match should have the same version.\n\n### Mod versions\n\nLevelLoader 0.32.0, Lobby 0.54.0, Theater 0.5.1",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "JUMP HEIGHT, on the PLAYERS page of GAME SETTINGS. HALO 3 is the default: 3.6 m, where the game's own jump is 2.1 m. ORIGINAL puts the game's own jump back. Campaign is not changed."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "If you joined as a match started, or while it ran, your own film of it could save the wrong settings. The host now tells every player what the match runs.",
+            "A host with custom vehicles and a chosen starting weapon could fail to list their game."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "The higher jump may reach roofs and ledges that some maps never closed off. If a map plays badly with it, set JUMP HEIGHT to ORIGINAL, and tell us which map.",
+            "Films recorded before this update play with the original jump, as they were played."
+          ]
+        },
+        {
+          "heading": "Goes with this update",
+          "items": [
+            "CE runtime 1.38.0 changes two rifles to match earlier Halo games. The battle rifle takes four bursts to the head to kill, not three. The needle rifle takes seven head shots, not two. This applies in campaign and Firefight too. Update it from the launcher: everyone in a match should have the same version."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.84.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.84.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.84.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.83.0",
+      "tag": "mods-v0.83.0",
+      "title": "Theater films play back with the settings their match had",
+      "date": "2026-12-25",
+      "summary": "A saved film now replays with its own match's game type and host settings, such as the starting weapon and SPRINT, instead of the map's own rules.",
+      "body": "### Added\n\n- **A film keeps its match's settings.** The host and every player save the game type and the host's settings beside their film. Theater uses those when the film plays, whatever the lobby is set to now.\n- **A note when a film was made on another runtime version.** Theater shows both versions under the film's date. The film still plays, with the tuning you have installed.\n- Films you share from Theater carry the settings with them, so others see the match as it was.\n\n### Known issues\n\n- Films recorded before this update have no saved settings. They play as they did before.\n- If you join by invite as a match starts or while it runs, your own film of it can carry the wrong settings. The match itself is not affected. A fix is planned for the next update.\n- Films in the game's current format that you play or share from the launcher do not carry the settings yet. That needs the next launcher release.\n\n### Mod versions\n\nTheater 0.5.0, LevelLoader 0.31.0, Lobby 0.53.2",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "A film keeps its match's settings. The host and every player save the game type and the host's settings beside their film. Theater uses those when the film plays, whatever the lobby is set to now.",
+            "A note when a film was made on another runtime version. Theater shows both versions under the film's date. The film still plays, with the tuning you have installed.",
+            "Films you share from Theater carry the settings with them, so others see the match as it was."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Films recorded before this update have no saved settings. They play as they did before.",
+            "If you join by invite as a match starts or while it runs, your own film of it can carry the wrong settings. The match itself is not affected. A fix is planned for the next update.",
+            "Films in the game's current format that you play or share from the launcher do not carry the settings yet. That needs the next launcher release."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.83.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.83.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.83.0"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.31.1",

@@ -91,7 +91,7 @@ const STATES = ["open", "in_game", "full"] as const;
  */
 const SETTINGS = z
   .string()
-  .max(400)
+  .max(1024)
   .regex(/^([a-z0-9_.]{1,40}=\d{1,5}(;[a-z0-9_.]{1,40}=\d{1,5})*)?$/)
   .openapi({ example: "score.ctf=3;score.slayer=15;time_limit=5;trait.shields=1" });
 

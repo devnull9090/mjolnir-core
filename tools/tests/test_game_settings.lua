@@ -20,7 +20,7 @@ end
 
 -- Defaults: the rules MJOLNIR's variants have always had.
 eq(Settings.variantLine(),
-    "bot_level=2;bot_type=0;bots=0;map_flags=31;respawn_seconds=5;score.assault=3;score.ctf=3;score.slayer=25;score.team_slayer=50;suicide_seconds=5;"
+    "bot_level=2;bot_type=0;bots=0;map_flags=31;respawn_seconds=5;score.assault=3;score.ctf=3;score.jump_height=134;score.slayer=25;score.team_slayer=50;suicide_seconds=5;"
         .. "time_limit=0;trait.camo=0;trait.shields=0;vehicles.blue=0;vehicles.red=0",
     "defaults")
 -- The loader keeps the score of the game type it stages.
@@ -63,7 +63,7 @@ for _, id in ipairs({ "time_limit", "shields", "invisible", "grenades", "powerup
 end
 Settings.step(Settings.option("respawn"), -1)
 local line = Settings.variantLine()
-eq(line, "bot_level=2;bot_type=0;bots=0;map_flags=22;respawn_seconds=0;score.assault=3;score.ctf=3;score.slayer=50;score.team_slayer=50;suicide_seconds=5;"
+eq(line, "bot_level=2;bot_type=0;bots=0;map_flags=22;respawn_seconds=0;score.assault=3;score.ctf=3;score.jump_height=134;score.slayer=50;score.team_slayer=50;suicide_seconds=5;"
     .. "time_limit=5;trait.camo=4;trait.shields=1;vehicles.blue=0;vehicles.red=0", "changed line")
 eq(table.concat(Settings.changes("slayer"), "|"),
     "KILLS TO WIN: 50|TIME LIMIT: 5 MINUTES|RESPAWN TIME: INSTANT|SHIELDS: OFF|INVISIBLE PLAYERS: YES|"
@@ -95,6 +95,30 @@ do
     eq(table.concat(Settings.describe(generic, "slayer"), "|"), "STARTING EQUIPMENT: GENERIC", "a client reads it back")
     Settings.load(kept)
     eq(Settings.variantLine(), generic, "GENERIC saves and loads")
+    Settings.reset()
+end
+
+-- JUMP HEIGHT: Halo 3's by default and always on the line; a line without it
+-- (an older film's or host's) means the original jump.
+do
+    Settings.reset()
+    local opt = Settings.option("jump_height")
+    eq(opt.page, 2, "JUMP HEIGHT on the PLAYERS page")
+    eq(Settings.text(opt), "HALO 3", "Halo 3's jump by default")
+    local base = read("tools/tests/fixtures/settings/slayer_default.mglo")
+    eq(VariantSettings.get(base, "trait.jump_height"), 100, "a shipped variant changes nothing by itself")
+    local function staged(line)
+        return assert(VariantSettings.apply(base, VariantSettings.forMode(VariantSettings.parse(line), "slayer")))
+    end
+    local line = Settings.variantLine()
+    eq(VariantSettings.get(staged(line), "trait.jump_height"), 134, "the default line")
+    eq(#Settings.describe(line, "slayer"), 0, "the default is no change")
+    local old = line:gsub("score%.jump_height=%d+;?", "")
+    eq(VariantSettings.get(staged(old), "trait.jump_height"), 100, "a line from before the setting")
+    eq(table.concat(Settings.describe(old, "slayer"), "|"), "JUMP HEIGHT: ORIGINAL", "and a client says so")
+    Settings.step(opt, 1)
+    eq(VariantSettings.get(staged(Settings.variantLine()), "trait.jump_height"), 100, "ORIGINAL")
+    eq(table.concat(Settings.changes("slayer"), "|"), "JUMP HEIGHT: ORIGINAL", "the lobby card names it")
     Settings.reset()
 end
 
