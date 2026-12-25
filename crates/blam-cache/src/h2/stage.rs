@@ -1875,7 +1875,8 @@ fn decorator_entries<'c>(
     let palette: Vec<Option<Tag<'c>>> = scnr.root.block(0x378, 8).iter().map(|r| r.tagref(0).and_then(|r| cache.follow(r))).collect();
     let mut sets: BTreeMap<usize, Option<(Tag<'c>, decorator::Set)>> = BTreeMap::new();
     let mut entries = Vec::new();
-    let (mut models, mut other) = (0usize, 0usize);
+    // The map's totals by class type, against what is placed below.
+    let (mut models, mut map_models, mut quads) = (0usize, 0usize, 0usize);
     for p in &placements {
         let set = sets.entry(p.set).or_insert_with(|| {
             let tag = palette.get(p.set).cloned().flatten()?;
@@ -1886,9 +1887,10 @@ fn decorator_entries<'c>(
         let Some(class) = set.classes.get(p.class) else { continue };
         let Some(perm) = class.permutations.get(p.permutation) else { continue };
         if class.kind != 0 {
-            other += 1;
+            quads += 1;
             continue;
         }
+        map_models += 1;
         let shader = set.shaders.get(perm.shader).and_then(|&d| cache.tag(tag.file, d));
         let Some(model) = render.decorator_model(tag.name(), set, perm.index, shader)? else { continue };
         // Its colour and light as halo2.dll builds the vertex colour
@@ -1970,11 +1972,10 @@ fn decorator_entries<'c>(
         placed_decals += list.len();
     }
     summary.notes.push(format!(
-        "{} decorator placement(s): {models} model(s) placed as scenery; {placed_decals} of {} decal quad(s) and sprite card(s) as meshes",
+        "{} decorator placement(s): {models} of {map_models} model(s) placed as scenery; {placed_decals} of {quads} decal quad(s) and sprite card(s) as meshes; {} skipped",
         placements.len(),
-        decals.len(),
+        placements.len().saturating_sub(models + placed_decals),
     ));
-    let _ = other;
     Ok(entries)
 }
 

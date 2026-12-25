@@ -22,6 +22,8 @@ pub mod scenario_ai;
 pub mod script;
 pub mod sound;
 pub mod stage;
+#[cfg(test)]
+mod testmap;
 
 use std::path::{Path, PathBuf};
 
