@@ -29,6 +29,7 @@ use crate::h1::script::cstr_lossy;
 use crate::h2::collision::{self, Collision, ARRAY_ORDER, CE_SIZES, TWO_SIDED};
 use crate::h2::render::Renderer;
 use crate::h2::sound::Sounds;
+use crate::h2::variant::{self, Look};
 use crate::h2::{Cache, Group, Struct, Tag};
 use crate::Error;
 
@@ -321,15 +322,17 @@ fn write_collision(dir: &Path, bsp_idx: usize, sbsp: &Tag<'_>, col: &Collision, 
 /// `mjolnir level machine-collision`: the collision model the simulation
 /// turns with the part. `None` (with a note) unless the model has exactly
 /// one BSP on its first node (Ascension's antennas, Zanzibar's wheels,
-/// Foundation's fans).
-fn machine_bsp(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<String>) -> Result<Option<String>, Error> {
+/// Foundation's fans). A machine placement names no variant, so every one of
+/// a kind has the same `look` and its files need no name for it.
+fn machine_bsp(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>) -> Result<Option<String>, Error> {
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(None) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else { return Ok(None) };
     let bsps: Vec<Struct<'_>> = coll
         .root
         .block(0x1C, 0x0C)
         .iter()
-        .filter_map(|region| region.block(0x04, 0x14).get(0))
+        .enumerate()
+        .filter_map(|(r, region)| region.block(0x04, 0x14).get(look.collision(r)?))
         .flat_map(|perm| perm.block(0x04, 0x44).iter().collect::<Vec<_>>())
         .collect();
     if bsps.len() != 1 || bsps[0].i16(0) > 0 {
@@ -359,12 +362,12 @@ fn machine_bsp(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<Stri
 /// `collision/<object>.node<n>_<k>.bsp.json` (node-local, as `machine_bsp`
 /// writes a gear's), with the node it hangs on: the parts that move become
 /// machines of their own (tools/level/h2_door_machines.py).
-fn door_bsps(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<(i16, String)>, Error> {
+fn door_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<(i16, String)>, Error> {
     let mut out = Vec::new();
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(out) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else { return Ok(out) };
-    for region in coll.root.block(0x1C, 0x0C).iter() {
-        let Some(perm) = region.block(0x04, 0x14).get(0) else { continue };
+    for (r, region) in coll.root.block(0x1C, 0x0C).iter().enumerate() {
+        let Some(perm) = look.collision(r).and_then(|p| region.block(0x04, 0x14).get(p)) else { continue };
         for (k, b) in perm.block(0x04, 0x44).iter().enumerate() {
             let node = b.i16(0);
             let col = collision::read(b.at(0x04));
@@ -691,7 +694,13 @@ fn placements<'c>(
                 s if s == 0.0 || (s - 1.0).abs() < 1e-4 => 1.0,
                 s => s,
             };
-            let collision = if door { None } else { stage_object_collision(cache, &object, dir, &mut notes, scale)? };
+            // The variant it wears (crate::h2::variant): the placement's own
+            // (a machine or a control has none), else its object's.
+            let look = variant::look(cache, &object, if matches!(group, "scen" | "bipd" | "bloc") { e.sid(0x34) } else { "" });
+            for (region, from, chosen) in &look.random {
+                notes.push(format!("{}: Halo 2 draws its {region} at random from {}; here it is always {chosen}", object.name(), from.join(", ")));
+            }
+            let collision = if door { None } else { stage_object_collision(cache, &object, &look, dir, &mut notes, scale)? };
             let mut entry = json!({
                 "kind": if group == "bipd" { "biped" } else { "scenery" },
                 "asset": object.name(),
@@ -766,7 +775,7 @@ fn placements<'c>(
                                 "automatic_radius": r.f32(0x118),
                             },
                         });
-                        let bsps = door_bsps(cache, &object, dir, &mut notes)?;
+                        let bsps = door_bsps(cache, &object, &look, dir, &mut notes)?;
                         entry["h2_door"]["collision"] =
                             json!(bsps.iter().map(|(n, p)| json!({"node": n, "bsp": p})).collect::<Vec<_>>());
                         // Its sounds (mach: open 0xDC, close 0xE4, opened
@@ -825,7 +834,7 @@ fn placements<'c>(
             }
             if let Some(model) = object_model(cache, &object, &mut notes) {
                 let jmad = object_jmad(cache, &object);
-                if let Some(record) = render.model(&model, jmad.as_ref(), object.name(), group, scale)? {
+                if let Some(record) = render.model_look(&model, jmad.as_ref(), object.name(), group, scale, &look)? {
                     entry["model"] = record["gltf"].clone();
                     if record["skeletal"].as_bool().unwrap_or(false) {
                         entry["skeletal"] = json!(true);
@@ -842,7 +851,7 @@ fn placements<'c>(
             }
             if let Some(turn) = &turn {
                 entry["h2_motion"] = turn.to_json();
-                if let Some(bsp) = machine_bsp(cache, &object, dir, &mut notes)? {
+                if let Some(bsp) = machine_bsp(cache, &object, &look, dir, &mut notes)? {
                     entry["h2_motion"]["bsp"] = json!(bsp);
                 }
                 // The sounds its turn raises (the antennas' starts and
@@ -1536,12 +1545,15 @@ fn change_colors(object: &Tag<'_>, placement: &Struct<'_>) -> Option<Value> {
 }
 
 /// A placed object's collision model as `collision/<name>.json`: every
-/// region's first permutation, each BSP's polygons placed by its node's rest
-/// pose (the BSP's vertices are node-local) and fan-split into a flat
-/// triangle list (9 floats each, object space, world units).
+/// region's permutation in `look`, each BSP's polygons placed by its node's
+/// rest pose (the BSP's vertices are node-local) and fan-split into a flat
+/// triangle list (9 floats each, object space, world units). A look whose
+/// collision is not every region's first permutation is a file of its own,
+/// `<name>__<variant>.json`.
 fn stage_object_collision(
     cache: &Cache,
     object: &Tag<'_>,
+    look: &Look,
     dir: &Path,
     notes: &mut Vec<String>,
     scale: f32,
@@ -1549,7 +1561,9 @@ fn stage_object_collision(
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(None) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else {
         // No collision model: the physics model's solid shapes are what
-        // Halo 2 collides with (crate::h2::phantom::solid_triangles).
+        // Halo 2 collides with (crate::h2::phantom::solid_triangles). All
+        // of them: no such prop on MCC's maps has a rigid body its variant
+        // leaves out (hlmt region +0x05, permutation +0x06, phmo +0xC0).
         let solid = crate::h2::phantom::solid_triangles(cache, object);
         if solid.is_empty() {
             return Ok(None);
@@ -1565,8 +1579,8 @@ fn stage_object_collision(
     let coll_nodes = coll.root.block(0x2C, 0x0C);
     let mut tris = Vec::new();
     let mut unplaced = 0;
-    for region in coll.root.block(0x1C, 0x0C).iter() {
-        let Some(perm) = region.block(0x04, 0x14).get(0) else { continue };
+    for (r, region) in coll.root.block(0x1C, 0x0C).iter().enumerate() {
+        let Some(perm) = look.collision(r).and_then(|p| region.block(0x04, 0x14).get(p)) else { continue };
         for bsp in perm.block(0x04, 0x44).iter() {
             let node = bsp.i16(0).max(0) as usize;
             let pose = poses.get(node).copied();
@@ -1597,7 +1611,7 @@ fn stage_object_collision(
     if tris.is_empty() {
         return Ok(None);
     }
-    let rel = format!("collision/{}{}.json", sanitize(object.name()), scale_suffix(scale));
+    let rel = format!("collision/{}{}{}.json", sanitize(object.name()), scale_suffix(scale), look.collision_suffix());
     write_json(&dir.join(&rel), &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris}))?;
     Ok(Some(rel))
 }
@@ -2281,8 +2295,8 @@ mod tests {
     }
 
     /// One of MCC's maps staged for a test: its placement.json and its
-    /// manifest's notes. `None` where MCC is not installed.
-    fn live_stage(map: &str, tag: &str) -> Option<(Value, Vec<String>)> {
+    /// manifest.json. `None` where MCC is not installed.
+    fn live_stage(map: &str, tag: &str) -> Option<(Value, Value)> {
         let dir = Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo2\h2_maps_win64_dx11");
         let path = dir.join(map);
         if !path.exists() {
@@ -2291,10 +2305,10 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("blam_cache_test_h2_{tag}"));
         let _ = std::fs::remove_dir_all(&tmp);
         let cache = Cache::open(&path, None).expect("open h2 map");
-        let summary = stage(&cache, &tmp).expect("stage h2 map");
-        let placement = serde_json::from_slice(&std::fs::read(tmp.join("placement.json")).unwrap()).unwrap();
+        stage(&cache, &tmp).expect("stage h2 map");
+        let [placement, manifest] = ["placement.json", "manifest.json"].map(|f| serde_json::from_slice(&std::fs::read(tmp.join(f)).unwrap()).unwrap());
         let _ = std::fs::remove_dir_all(&tmp);
-        Some((placement, summary.notes))
+        Some((placement, manifest))
     }
 
     /// The staged entries of the object tag whose path ends in `leaf`.
@@ -2309,11 +2323,11 @@ mod tests {
     /// also names, are not flagged and stay.
     #[test]
     fn optional_live_h2_objects_only_a_script_creates_are_left_out() {
-        if let Some((zan, notes)) = live_stage("zanzibar.map", "zan_script") {
+        if let Some((zan, manifest)) = live_stage("zanzibar.map", "zan_script") {
             assert_eq!(placed(&zan, "bloc", "fusion_coil").len(), 22);
             assert_eq!(placed(&zan, "scen", "battle_rifle").len() + placed(&zan, "scen", "energy_blade").len(), 0);
             let note = "3 x objects\\gear\\human\\military\\fusion_coil\\fusion_coil (created only by a script) not placed";
-            assert!(notes.iter().any(|n| n == note), "{notes:?}");
+            assert!(manifest["notes"].as_array().unwrap().iter().any(|n| n == note), "{}", manifest["notes"]);
         }
         if let Some((bws, _)) = live_stage("backwash.map", "bws_script") {
             let lifts: Vec<&str> = bws["lifts"].as_array().unwrap().iter().map(|l| l["asset"].as_str().unwrap()).collect();
@@ -2325,6 +2339,45 @@ mod tests {
             for train in ["ze_train", "ze_train_west", "ze_train_deathball", "ze_train_west_deathball"] {
                 assert_eq!(placed(&trm, "mach", train).len(), 1, "{train}");
             }
+        }
+    }
+
+    /// A prop is drawn in its variant: a teleporter placed as a `receiver`
+    /// has 174 triangles of rings where the sender has 348 (Coagulation, and
+    /// Gemini's own teleporter), and Colossus's empty gas container, whose
+    /// default variant hides the gas, loses its 176. Turf's white trucks name
+    /// a variant too, but the parts are the first ones: same file as ever.
+    #[test]
+    fn optional_live_h2_props_wear_their_variant() {
+        let triangles = |manifest: &Value, gltf: &Value| -> u64 {
+            let models = manifest["models"].as_array().unwrap();
+            models.iter().find(|m| m["gltf"] == *gltf).unwrap_or_else(|| panic!("{gltf} is not staged"))["triangles"].as_u64().unwrap()
+        };
+        for (map, tag, leaf) in [("coagulation.map", "coa_look", "2way_teleporter"), ("gemini.map", "gmn_look", "2way_teleporter_variant")] {
+            let Some((placement, manifest)) = live_stage(map, tag) else { continue };
+            let (receivers, senders): (Vec<&Value>, Vec<&Value>) = placed(&placement, "scen", leaf)
+                .into_iter()
+                .map(|e| &e["model"])
+                .partition(|m| m.as_str().unwrap().ends_with("__receiver__scen.gltf"));
+            assert_eq!(receivers.len(), 2, "{map}");
+            assert!(!senders.is_empty() && senders.iter().all(|m| m.as_str().unwrap().ends_with(&format!("_{leaf}__scen.gltf"))), "{senders:?}");
+            // The rings, and a plasma sheet of its own (16 and 24).
+            assert_eq!(triangles(&manifest, senders[0]), 348 + 16, "{map}");
+            assert_eq!(triangles(&manifest, receivers[0]), 174 + 24, "{map}");
+        }
+        if let Some((placement, manifest)) = live_stage("colossus.map", "col_look") {
+            let cans = placed(&placement, "bloc", "gas_container");
+            assert_eq!(cans.len(), 4);
+            for can in cans {
+                assert!(can["model"].as_str().unwrap().ends_with("gas_container__default__bloc.gltf"), "{}", can["model"]);
+                assert!(can["collision"].as_str().unwrap().ends_with("gas_container.json"), "{}", can["collision"]);
+                assert_eq!(triangles(&manifest, &can["model"]), 712 - 176);
+            }
+        }
+        if let Some((placement, _)) = live_stage("turf.map", "trf_look") {
+            let trucks = placed(&placement, "bloc", "panel_truck");
+            assert_eq!(trucks.len(), 2);
+            assert!(trucks.iter().all(|t| t["model"].as_str().unwrap().ends_with("panel_truck__bloc.gltf")), "{trucks:?}");
         }
     }
 }

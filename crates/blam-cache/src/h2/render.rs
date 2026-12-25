@@ -34,6 +34,7 @@ use serde_json::{json, Value};
 use crate::h2::bitmap::{self, Image};
 use crate::h2::geometry::{self, Compression, Section};
 use crate::h2::stage::{sanitize, Summary};
+use crate::h2::variant::Look;
 use crate::h2::{Cache, CacheFile, Struct, Tag};
 use crate::Error;
 
@@ -2397,17 +2398,33 @@ impl<'c> Renderer<'c> {
         }))
     }
 
+    /// Stage a render model (`mode`), every region its first permutation
+    /// (the sky's; see [`Self::model_look`]).
+    pub fn model(&mut self, mode: &Tag<'c>, jmad: Option<&Tag<'c>>, object: &str, class: &str, scale: f32) -> Result<Option<Value>, Error> {
+        self.model_look(mode, jmad, object, class, scale, &Look::default())
+    }
+
     /// Stage a render model (`mode`) as `models/<name>__<class>.gltf` (a
     /// scaled placement's copy as `<name>_x<scale>__<class>.gltf`), in
     /// object space (a section's vertices are stored posed, whatever node
     /// they belong to; the node transforms serve animation): every region's
-    /// first permutation at its most detailed level, one primitive per
+    /// permutation in `look` at its most detailed level, one primitive per
     /// shader, named for the shader (the scene merge adds the object
-    /// lighting suffix). Returns the manifest's model
-    /// record (`gltf` relative to the staging), or `None` when the model has
-    /// no drawable geometry.
-    pub fn model(&mut self, mode: &Tag<'c>, jmad: Option<&Tag<'c>>, object: &str, class: &str, scale: f32) -> Result<Option<Value>, Error> {
-        let rel = format!("models/{}{}__{class}.gltf", sanitize(object), crate::h2::stage::scale_suffix(scale));
+    /// lighting suffix). A look other than every region's first permutation
+    /// is a file of its own, `<name>__<variant>__<class>.gltf`. Returns the
+    /// manifest's model record (`gltf` relative to the staging), or `None`
+    /// when the model has no drawable geometry.
+    pub fn model_look(
+        &mut self,
+        mode: &Tag<'c>,
+        jmad: Option<&Tag<'c>>,
+        object: &str,
+        class: &str,
+        scale: f32,
+        look: &Look,
+    ) -> Result<Option<Value>, Error> {
+        let rel =
+            format!("models/{}{}{}__{class}.gltf", sanitize(object), crate::h2::stage::scale_suffix(scale), look.render_suffix());
         if let Some(done) = self.models.get(&rel) {
             return Ok(done.clone());
         }
@@ -2440,8 +2457,8 @@ impl<'c> Renderer<'c> {
             .collect();
         let sections = root.block(0x24, 0x5C);
         let mut wanted = Vec::new();
-        for region in root.block(0x1C, 0x10).iter() {
-            let Some(perm) = region.block(0x08, 0x10).get(0) else { continue };
+        for (r, region) in root.block(0x1C, 0x10).iter().enumerate() {
+            let Some(perm) = look.render(r).and_then(|p| region.block(0x08, 0x10).get(p)) else { continue };
             // L1 (super low) .. L6 (super high): the last that is set.
             if let Some(s) = (0..6).rev().map(|k| perm.i16(0x04 + 2 * k)).find(|&s| s >= 0) {
                 if !wanted.contains(&s) {

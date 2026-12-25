@@ -322,6 +322,20 @@ units and axes, so every later step reads them unchanged:
   a battle rifle, an energy sword, an Elite and a Master Chief. The scripts
   of Elongation and Colossus do create theirs (16 and 12); that is not
   converted, so those crates and containers never appear.
+  A prop wears its variant (`crate::h2::variant`): the one its placement
+  names, else its object's default, else its model's first. The variant
+  picks one permutation for each region of the model, or hides the region,
+  for what is drawn and for its collision alike. On MCC's maps that changes
+  what is drawn of 13 props: the nine teleporters placed as a `receiver`
+  (Ascension 1, Coagulation, Containment, Waterworks and Gemini 2 each) get
+  their one ring and their own plasma, and Colossus's four empty gas
+  containers lose the gas. No prop's collision changes, and no door or other
+  machine does. A model whose parts are not every region's first ones is
+  staged as `<name>__<variant>__<class>.gltf` (its collision as
+  `<name>__<variant>.json`), so every other file keeps its name. Where Halo
+  2 draws a region at random each game (Zanzibar's pillars pick their core
+  from two), the heaviest choice, the first of equals, always stands, and
+  the stage notes it.
 - **Planar fog.** A BSP's fog plane (Ascension's cloud deck, Lockout's
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
@@ -1066,8 +1080,7 @@ hard, then breaks and lets players through, as in Halo 2.
 ## Not yet done
 
 - Only BSP 0 is converted (every multiplayer map has one).
-- Placed object models take each region's first permutation at its most
-  detailed level.
+- Placed object models are staged at their most detailed level only.
 - Specular's colour blends by the view (N.V) where Halo 2's blends by the
   light (N.L), and alpha-tested templates other than `tex_alpha_test` have
   none (see Specular).

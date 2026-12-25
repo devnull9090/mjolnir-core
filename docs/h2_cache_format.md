@@ -392,8 +392,19 @@ position, bit 1 texture coordinate), its own compression info 0x1C, geometry
 block info 0x38), nodes 0x48, materials 0x60 (0x20: shader ref at 0x08). A
 compressed value is stored in -1..1 across its range (`min + (v + 1) / 2 *
 (max - min)`): Lockout's sky spans hundreds of world units from vertices
-within -1..1. BSP clusters and instanced geometry carry no ranges. **hlmt**: render model 0x00, collision model 0x08. Objects: model at
-0x34. **sky**: render model 0x00. **itmc** / **vehc**: permutations 0x00
-(0x10: weight, item reference, variant). **coll**: regions 0x1C (0x0C:
-permutations at 0x04, 0x14 each: BSPs at 0x04, 0x44 each: i16 node, then the
-collision BSP).
+within -1..1. BSP clusters and instanced geometry carry no ranges. **hlmt**:
+render model 0x00, collision model 0x08, variants 0x50 (0x38: name; 0x04
+sixteen i8, for each region of the model the entry in the variant's own
+regions or -1; those 0x14, 0x14 each: name, permutations at 0x08, 0x20 each:
+name, i8 permutation 0x04 with -1 for a hidden region, f32 weight 0x08, states
+0x0C), the model's regions 0x70 (0x10: name, i8 collision region 0x04, i8
+physics region 0x05, permutations at 0x08, 8 bytes: name, u8 flags 0x04 with
+bit 0 for never drawn at random, i8 collision permutation 0x05, i8 physics
+permutation 0x06; in the render model's order). Objects: default variant name
+0x30, model at 0x34; a scenery, biped or crate placement names its variant at
+0x34 (a machine's or control's groups are there). A name the model lacks is no
+variant (`halo2.dll` 0x735ab0), and a region its variant leaves out draws from
+the model's own permutations (0x735eb0). **sky**: render model 0x00. **itmc**
+/ **vehc**: permutations 0x00 (0x10: weight, item reference, variant).
+**coll**: regions 0x1C (0x0C: permutations at 0x04, 0x14 each: BSPs at 0x04,
+0x44 each: i16 node, then the collision BSP).
