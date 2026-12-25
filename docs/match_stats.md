@@ -132,15 +132,42 @@ Pages: `/matches` (filters by game type and map, player search),
 positions over the map, per player with `?p=<index>`), `/players/<name>`
 (the combat record below), and the same record on `/users/<id>`.
 
+### Bot kills
+
+Anyone can fill a lobby with bots, so a kill on one is counted apart from a
+kill on a player. A report gives the kills the game's scoreboard had for a
+seat, bots included. The hub stores that in `match_players.kills`, and next to
+it `bot_kills`: that count, less the seat's `kill` events on another seated
+player. Counting the `-1` victims instead would come out too high: the log also
+has AI that never had a seat, Pelican Warfare's among them, and the scoreboard
+counted none of those.
+
+The API and the pages give a reported match's kills as two numbers. `kills` is
+on players: it is what K/D, the weapons, the career map and the leaderboards
+use. `bot_kills` is a number of its own on a profile, a match history and a
+match's page. A match's score, places and winner stay as the game had them, a
+death to a bot is still a death, and a medal earned on a bot is still a medal.
+Two numbers still have bots in them: the kills of a match under way, which are
+the game's own scoreboard, and the home page's total of kills recorded.
+
+Checked on the 323 public matches up to 2026-12-25: every kill on the
+scoreboard is in the log as one on a player or one on a bot. A seat that passes
+to another player starts from nothing on the scoreboard while the log keeps the
+first one's kills, so `bot_kills` can come out low there; none of the 38 seats
+that emptied and filled again in those matches did. A kill past the log's
+20,000 events counts as one on a bot; the longest of those logs has 3,434.
+
 ### The combat record
 
 `players/_components/PlayerRecordView.tsx` draws a career from the match
 tables (`lib/api/player-record.ts`), read on each view; no rollup table yet.
+Kills are kills on players throughout; the ones on bots are the Bot kills
+figure and nothing else.
 
 - The **career signature** (`CareerRing.tsx`): every match the player fought
   in as a spoke around a ring, oldest at the top and clockwise, kills reaching
-  out and deaths reaching in, wins gold. Matches with no kill or death are left
-  off it, and it keeps the newest 200.
+  out and deaths reaching in, wins gold. A match with no death and no kill, not
+  even on a bot, is left off it, and it keeps the newest 200.
 - **Form**: career K/D match by match, and personal bests.
 - **Battlegrounds**: where the player stood for each kill and died, over the
   map (`?map=<CODE>`, the newest 600 marks). It defaults to their busiest map.
@@ -166,17 +193,31 @@ the same account.
 ### Leaderboards
 
 `/leaderboards` ranks hub accounts by kills, K/D, wins, win rate, headshots and
-best match, all time or over 30 or 7 days (`lib/api/leaderboards.ts`). Two
-rules decide what counts, both about trust:
+best match, all time or over 30 or 7 days (`lib/api/leaderboards.ts`). Four
+rules decide what counts, all about trust:
 
 - Only a linked seat places. Anyone can play under any name, so a name on a
   board would be a way to wear someone else's record.
-- Only a match with two linked seats counts. A report is its host's word, and a
-  host alone, or alone with AI bots, could otherwise fill a board.
+- Only a match three linked accounts took part in counts, and only for the
+  accounts that did (each has a score, a kill or a death: holding a seat is not
+  enough). A report is its host's word, and a host alone, or with one friend,
+  could otherwise fill a board.
+- There must be something in the match to rank. For wins and win rate somebody
+  scored or killed, so three friends who only died to Pelican Warfare's AI beat
+  nobody. For the other boards somebody killed a player, so a match of nothing
+  but bot kills is not one of the three that K/D needs.
+- A kill on a bot counts for nothing, and a match with one in it, whoever made
+  it, is left out of wins and win rate, because bots can decide who won. Three
+  linked accounts took part in 12 finished Slayer and Team Slayer matches with
+  bot kills, and 4 of those would have gone another way without them
+  (2026-12-25). Taking bot kills off the winner's score is not enough: outside
+  Slayer they are no points, and three friends could beat a team of bots to a
+  hill. So a loser can void a result by killing a bot, but only where the host
+  added bots, and a host can void one anyway by going back to the lobby.
 
 So a board can read lower than the career total on a profile, and the page says
 so. K/D needs 20 kills over 3 matches, and win rate 3 finished matches, to place. Banned
-accounts never show. Two colluding accounts can still report what they like:
+accounts never show. Three colluding accounts can still report what they like:
 weighing host trust is what real ranking still has to add.
 
 ### The map under the positions
@@ -226,6 +267,11 @@ per-host history) before it trusts a report.
 `match_players` tables; 0014 renames them to `legacy_*` rather than dropping
 them unseen. Like every migration it must be applied to production by hand
 before the hub deploy that uses it (`pnpm db:migrate:prod`).
+
+`0037_bot_kills.sql` adds `bot_kills` and fills it in for every stored match
+from its events. The old hub leaves the column at 0 in a match reported between
+the migration and the deploy, so run the file's `UPDATE` once more after the
+deploy. It gives the same numbers however often it runs.
 
 ## Testing
 

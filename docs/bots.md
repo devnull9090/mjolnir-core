@@ -263,7 +263,8 @@ biped's actor: a player who kills a bot raises `Kill` (no `death`), or
 `kill_betrayal` and no `Kill` when the bot is on their side; a bot that kills
 a player raises the player's `death` (no `Kill`). The HUD gives bot `k`
 the seat 100 + k (the match log records only seats 0-15, so bots never reach
-the hub) and translates -1 to the seat by actor, then counts both ways (a
+the hub, which keeps a player's kills on them apart: match_stats.md, "Bot
+kills") and translates -1 to the seat by actor, then counts both ways (a
 `kill_betrayal` of a bot as a kill: -1 in Team Slayer).
 
 **A bot killed by a bot raises nothing**: no `Kill`, no `death`, only kill
