@@ -52,7 +52,7 @@ Companion references:
 | Shaders & Lightmaps (`G5.1`–`G5.4`) | Complete (`0` fallback) | Complete (`0` unhandled) | Complete (`only rmhg:soft_fade guard`) | Complete (`rmgl`/`rmhg`/VMF) | Complete (`Dual-VMF + PBR`) | Complete (`Dual-VMF + PBR`) |
 | UE5 `--remaster` Tuning (`G5.5`) | Verified (`BLG`) | Verified (`LCK`) | Verified (`RVW`) | Verified (`SWD`) | Verified (`V4H`) | Verified (`L2A`) |
 | Audio (`snd!`/`lsnd`/`snde`) (`G6.1`) | Complete | Complete | Complete | Complete | Complete (`Wwise PCM/ADPCM/Vorbis`) | Complete (`Wwise PCM/ADPCM/Vorbis`) |
-| Niagara Particle VFX (`G6.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Niagara Particle VFX (`G6.2`) | Complete | Partial (30 of 112 effects on objects) | Complete | Complete | Complete | Complete |
 | `blam-sim` Coverage (`G7.1`–`G7.2`) | 60 Hz + Live `sim-sync` | 60 Hz | 60 Hz | 60 Hz | 60 Hz + Live `sync-bridge` | 60 Hz (`determinism_verified`) |
 
 ---

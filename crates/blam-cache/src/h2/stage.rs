@@ -621,6 +621,8 @@ fn placements<'c>(
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
     let mut placed_vfx: Vec<Value> = Vec::new();
+    // The placed effects no Unreal system comes near, for the notes.
+    let mut undrawn_vfx: BTreeMap<String, usize> = BTreeMap::new();
     let mut jmad_summaries: BTreeMap<String, (crate::anim::DecodedGraphSummary, bool)> = BTreeMap::new();
     // Scenery (0x5C), crates (0x4C) and machines (0x48): props, each placed
     // by its palette's object, with the object's collision model staged in
@@ -907,7 +909,9 @@ fn placements<'c>(
                 entry["lights"] = json!(lights);
             }
             for (gname, marker, fx_tag) in crate::h2::effect::object_vfx_refs(cache, &object) {
-                if !crate::h4::stage::is_static_world_vfx_socket(group, fx_tag.name()) {
+                // World furniture only: a vehicle's or a character's effects
+                // are its own to raise.
+                if !matches!(group, "scen" | "mach" | "bloc") {
                     continue;
                 }
                 let local_xf = marker_local_transforms(cache, &object, marker, scale);
@@ -923,14 +927,15 @@ fn placements<'c>(
                 } else {
                     crate::h2::effect::parse_emitter(cache, &fx_tag)
                 };
-                let suggested = parsed_fx
-                    .as_ref()
-                    .map(|d| d.suggested_niagara.clone())
-                    .unwrap_or_else(|| crate::reach::effect::suggest_niagara_template(&gname, fx_tag.name()).to_string());
+                let suggested = parsed_fx.as_ref().and_then(|d| d.suggested_niagara);
+                let color = parsed_fx.as_ref().and_then(|d| d.color);
                 let bitmaps = parsed_fx.map(|d| d.bitmaps).unwrap_or_default();
+                if suggested.is_none() {
+                    *undrawn_vfx.entry(fx_tag.name().to_string()).or_default() += xfs.len();
+                }
                 for (offset, _) in xfs {
                     let wpos = crate::h1::cinematic::halo_offset_to_world(obj_pos, obj_rot, offset);
-                    placed_vfx.push(json!({
+                    let mut fx = json!({
                         "id": format!("placed_{}_{}_{}", group, placed_vfx.len(), sanitize(fx_tag.name())),
                         "tag_class": gname,
                         "tag_path": fx_tag.name(),
@@ -942,7 +947,11 @@ fn placements<'c>(
                         "scale_hint": scale.clamp(0.25, 4.0),
                         "bitmaps": bitmaps,
                         "world_placed": true,
-                    }));
+                    });
+                    if let Some(color) = color {
+                        fx["color"] = json!(color);
+                    }
+                    placed_vfx.push(fx);
                 }
             }
             sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
@@ -953,6 +962,15 @@ fn placements<'c>(
 
     for (what, n) in skipped {
         notes.push(format!("{n} x {what} not placed"));
+    }
+    if !undrawn_vfx.is_empty() {
+        let list: Vec<String> = undrawn_vfx.iter().map(|(name, n)| format!("{n} x {name}")).collect();
+        notes.push(format!(
+            "{} of {} placed effect(s) not drawn, no particle system being near them: {}",
+            undrawn_vfx.values().sum::<usize>(),
+            placed_vfx.len(),
+            list.join(", "),
+        ));
     }
 
     // Placed scenario lights (`scnr +0xE8`, stride `0x6C`, palette `scnr +0xF0` stride `0x28`).
@@ -2001,7 +2019,8 @@ fn decorator_entries<'c>(
     let palette: Vec<Option<Tag<'c>>> = scnr.root.block(0x378, 8).iter().map(|r| r.tagref(0).and_then(|r| cache.follow(r))).collect();
     let mut sets: BTreeMap<usize, Option<(Tag<'c>, decorator::Set)>> = BTreeMap::new();
     let mut entries = Vec::new();
-    let (mut models, mut other) = (0usize, 0usize);
+    // The map's totals by class type, against what is placed below.
+    let (mut models, mut map_models, mut quads) = (0usize, 0usize, 0usize);
     for p in &placements {
         let set = sets.entry(p.set).or_insert_with(|| {
             let tag = palette.get(p.set).cloned().flatten()?;
@@ -2012,9 +2031,10 @@ fn decorator_entries<'c>(
         let Some(class) = set.classes.get(p.class) else { continue };
         let Some(perm) = class.permutations.get(p.permutation) else { continue };
         if class.kind != 0 {
-            other += 1;
+            quads += 1;
             continue;
         }
+        map_models += 1;
         let shader = set.shaders.get(perm.shader).and_then(|&d| cache.tag(tag.file, d));
         let Some(model) = render.decorator_model(tag.name(), set, perm.index, shader)? else { continue };
         // Its colour and light as halo2.dll builds the vertex colour
@@ -2096,11 +2116,10 @@ fn decorator_entries<'c>(
         placed_decals += list.len();
     }
     summary.notes.push(format!(
-        "{} decorator placement(s): {models} model(s) placed as scenery; {placed_decals} of {} decal quad(s) and sprite card(s) as meshes",
+        "{} decorator placement(s): {models} of {map_models} model(s) placed as scenery; {placed_decals} of {quads} decal quad(s) and sprite card(s) as meshes; {} skipped",
         placements.len(),
-        decals.len(),
+        placements.len().saturating_sub(models + placed_decals),
     ));
-    let _ = other;
     Ok(entries)
 }
 

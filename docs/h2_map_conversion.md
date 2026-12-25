@@ -1028,10 +1028,11 @@ no tag carries the finished geometry, so the decode was read from there):
 - tint and lightmap colours, two light directions.
 
 On Zanzibar, Turf and Beaver Creek the decoded placements lie on the BSP's
-surface (median 0.1 units). The 20 maps with decorators hold 38,600:
-31,000 models, 6,300 floating decals and 1,300 camera-facing sprites
-(Zanzibar's, all). A group's own type byte disagrees with its class's on
-Turf, so the class's (`DECR` class +0x04) decides.
+surface (median 0.1 units). A group names its set (+0x00) and its class in
+that set (+0x01, equal to the class bits of every placement on all 20 maps).
+It carries no type: the class does (`DECR` class +0x04). The 20 maps with
+decorators hold 38,606: 8,843 models, 3,872 floating decals and 25,891
+axis-rotating sprites.
 
 DXT1 bitmaps decode with their one-bit alpha (a three-colour block's
 index 3 is transparent black, as D3D samples it). Read opaque, the debris
@@ -1069,9 +1070,7 @@ group and shader (`models/<set>__decals<group>_<shader>.gltf`, at the
 quads' centre): `decorator_decal_paint` alpha blended,
 `decorator_decal_paint_multiply` (stains, blast scorches) multiplying the
 frame by the map where its alpha covers, baked into an alpha blend as the
-overlay's is. Turf's 322 (posters, rubble, stains) draw in game. A group's
-own type byte calls Turf's posters and rubble models; their class and
-their decal vertices say decals.
+overlay's is. Turf's 322 (posters, rubble, stains) draw in game.
 
 The axis-rotating sprites (grass: Coagulation's 14,362, Relic's, Beaver
 Creek's, Containment's) are stored the same way, in the block's sprite
@@ -1090,10 +1089,14 @@ centimetres, the way from the vertex to its base point on the axis
 `_BILLBOARD` in the staged mesh, converted by merge_ce_scene.py, written by
 mesh_rewrite as channels 2 and 3 when a mesh has them. A runtime pack
 without the master draws the cards unturned (the level loader falls back
-to `M_CE_EnvironmentMaskedTwoSided`). A group
-draws from the sprite buffer when its block has one and its type says
-quad, or it has no decal buffer. Zanzibar's "screen-facing quads" (group
-type 3) are `foliage_earth` models by their class, and are placed as models.
+to `M_CE_EnvironmentMaskedTwoSided`). A block
+may hold both buffers, and the group's class type says which is its own: 3
+to 5 the sprite vertices, 1 and 2 the decal ones. Our reader took the class
+index for the type until 2026-12-24, so on six maps the grass that shares a
+block with decals was read from the decal vertices, 2,069 cards missing or
+drawn as another group's quad: Beaver Creek 862, Uplift 476, Warlock 366,
+Terminal 208, Relic 82, District 75. Staging notes how many of a map's
+models and quads it placed and how many it skipped (none on any map).
 
 merge_ce_scene.py merges every decorator primitive of a material into
 one: each glTF primitive becomes a section of the terrain mesh, drawn in
@@ -1107,6 +1110,38 @@ Coagulation without decorators 9.21 ms (GPU 6.53); with them as sections
 slower state (the game thread on its V-Cache cores, by the 9 ms baseline;
 docs/performance.md, "Reading the numbers"); a control in the faster state
 read 7.80 ms.
+
+## Effects
+
+112 effects stand on the objects of the 25 maps (the object's attachments,
++0x94): lift steam, waterfall spray, drips, the teleporters' motes, fire,
+sparks and light volumes. Staging writes each one's place to
+`placement.json` (`vfx_descriptors`, `world_placed`), and
+tools/level/vfx_niagara_map.py puts one of the game's own Niagara systems
+there. No published level has any yet.
+
+An effect (`effe`) holds its locations at +0x0C, its events at +0x14 (0x38),
+an event's particle systems at +0x30 (0x38: the particle, emitters +0x30)
+and an emitter's numbers as functions (0xB8: movement +0x00, speed +0x28,
+size +0x48, tint +0x58). `crates/blam-cache/src/h2/effect.rs` chooses the
+system from those and from how the particle's shader template blends, never
+from the path: the two-way teleporters' effect sits in a folder named
+`waterworks`, and words made it a waterfall. A light volume's group is
+spelled `MGS2`, in capitals.
+
+| System | Chosen when | Effects |
+|---|---|---|
+| `NS_CE_Waterfall` | pale blended sprites thrown out, growing, falling back | 10: Sanctuary's falls 6, Ivory Tower's fountains 2, the feet of Warlock's streams 2 |
+| `NS_CE_Steam` | the same, not falling | 18: `hvac_steam` 12, Warlock's `air_jet` 4, `steam_slow_small` 2 |
+| `NS_CE_Sparks` | small additive sprites, thrown fast, falling | 2: Relic's and Elongation's `spark_iceblue`, in their blue |
+
+The rest get a null and are not drawn, since none of the systems is near
+them: 28 teleporters' motes, 11 drips, Warlock's 2 streams, 11 lifts and
+antigravity effects, Containment's 6 cores, Turf's 4 bins, 2 glow bugs,
+Relic's smoke, Elongation's fire, Burial Mounds' meteors, Midship's debris,
+Zanzibar's sword and the 5 light volume beams (Relic's watchtower, Terminal's
+headlights). Terminal's other 8 are the trains' kill effects, which hold
+damage and no particles. Staging notes each map's.
 
 ## Breakable glass
 
@@ -1181,6 +1216,12 @@ hard, then breaks and lets players through, as in Halo 2.
   and the map's 985/986 containers): `--install` also copies this project's
   material cook over chunk 988, which on a box with the hub's runtime
   replaces the runtime's masters.
+- 82 of the 112 effects on objects draw nothing (see Effects), 8 of them
+  because they hold no particles. Most of the rest need one sprite system
+  fed with the tag's own bitmap, rate, life, speed, size, tint and alpha;
+  the light volumes and the effects whose particles are models (`PRTM`:
+  Midship's debris, Turf's bins) need more than that. The three systems used
+  are also the game's own, at their own sizes, not the tag's.
 - All 24 multiplayer maps stage; Lockout, Ascension and Zanzibar have been
   converted end to end and started.
 
