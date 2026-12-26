@@ -80,7 +80,10 @@ def level_changes(old, new, labels=False):
         problems.append("keys ce_objectives.py does not write changed")
     kept = [o for o in new["blam"]["objects"] if o.get("set", {}).get(ce_objectives.LABEL) not in OBJECTIVE_LABELS]
     was = [o for o in old["blam"]["objects"] if o.get("set", {}).get(ce_objectives.LABEL) not in OBJECTIVE_LABELS]
-    if [_plain(o) for o in kept] != [_plain(o) for o in was]:
+    expected = [_plain(o) for o in was]
+    for item in expected:
+        ce_objectives.refresh_pad(old.get("game"), item)
+    if [_plain(o) for o in kept] != expected:
         problems.append("objects other than the objectives changed")
     for before, after in zip(was, kept):
         team = "multiplayer data.owner team"

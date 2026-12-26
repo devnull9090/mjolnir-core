@@ -70,6 +70,20 @@ CHANNELS = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "ho
             "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango",
             "uniform", "victor", "whiskey", "xray", "yankee", "zulu")
 CHANNEL = "multiplayer data.teleporter channel"
+PAD_RADIUS = "multiplayer data.boundary width or radius"
+LEGACY_PAD_RADIUS = 0.35
+H2_TELEPORTER_RADIUS = 0.5
+
+
+def refresh_pad(game, item):
+    """Update the old generated cylinder on a Halo 2 rebake. Leave custom
+    bounds and the pairing, orientation and landing correction alone."""
+    if str(game).lower() not in ("halo2", "halo2_mcc") or not is_teleporter(item):
+        return
+    values = item.get("set") or {}
+    if (CHANNEL in values and values.get("multiplayer data.boundary shape") == "cylinder"
+            and values.get(PAD_RADIUS) == str(LEGACY_PAD_RADIUS)):
+        values[PAD_RADIUS] = str(H2_TELEPORTER_RADIUS)
 
 
 def drop_teleporters(level, channels):
@@ -278,10 +292,11 @@ def apply(level, race=True):
     drive: Coldsnap's flies, with a 7 km closing leg."""
     objects = level["blam"]["objects"]
     objects[:] = [o for o in objects if o.get("set", {}).get(LABEL) not in (HILL_LABEL, BALL_LABEL, RACE_LABEL)]
+    game = level.get("game")
     for o in objects:
+        refresh_pad(game, o)
         if o.get("set", {}).get(LABEL) == HEALTH_LABEL:
             o["set"]["multiplayer data.owner team"] = MARKER_TEAM
-    game = level.get("game")
     added, modes = objective_objects(level.get("markers") or [], hill_flags_for(game),
                                      halo2=str(game).lower() in ("halo2", "halo2_mcc"))
     if not race:

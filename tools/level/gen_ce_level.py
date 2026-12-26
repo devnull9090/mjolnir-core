@@ -30,7 +30,8 @@ import re
 import struct
 import sys
 
-from ce_objectives import MARKER_TEAM, hill_flags_for, hill_list, objective_objects, race_list
+from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
+                           hill_flags_for, hill_list, objective_objects, race_list)
 from import_skinned_anims import build_skinned_plan
 from vfx_niagara_map import build_niagara_manifest
 
@@ -1460,8 +1461,7 @@ TELEPORTER_CHANNELS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", 
                        "india", "juliet", "kilo", "lima", "mike", "november", "oscar", "papa",
                        "quebec", "romeo", "sierra", "tango", "uniform", "victor", "whiskey",
                        "xray", "yankee", "zulu"]
-TELEPORTER_RADIUS = 0.35   # world units, also the tolerance for pairing flags
-H2_TELEPORTER_RADIUS = 0.5  # trigger only, never the pairing tolerance
+TELEPORTER_RADIUS = LEGACY_PAD_RADIUS  # pairing tolerance for every game
 TELEPORTER_HEIGHT = 0.6
 # The simulation keeps a table of at most 32 teleporters, filled once per
 # tick from the map's sender, receiver and 2-way scenery
