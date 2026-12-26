@@ -74,13 +74,12 @@ def copy_pair(src_stem, dst_dir, dst_stem=None):
 def map_cook_source(code, m, work, cache):
     """Only use a refreshed cook with the conversion's shader-library number."""
     legacy = f"pakchunk985-MJOLNIRCOOK-{code}_P"
-    conv = cooked_map_container(m["conversion"], code) if m.get("conversion") else None
-    fresh = os.path.join(work, conv.name if conv else legacy)
-    if os.path.isfile(fresh + ".utoc"):
-        return fresh
-    if conv and (m.get("conversion_containers") or conv.name != legacy):
-        return str(conv)
-    return os.path.join(cache, legacy)
+    if m.get("conversion"):
+        conv = cooked_map_container(m["conversion"], code, refresh=work)
+        if m.get("conversion_containers") or conv.name != legacy:
+            return str(conv)
+    fresh = os.path.join(work, legacy)
+    return fresh if os.path.isfile(fresh + ".utoc") else os.path.join(cache, legacy)
 
 
 def stage_h2_decals(code, m, level, dst):

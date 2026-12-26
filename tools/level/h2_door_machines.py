@@ -612,6 +612,7 @@ def main():
         pos = [c + d for c, d in zip(e["pos"], delta)]
         doors.append({"entry": index, "asset": e["asset"], "seconds": e["h2_door"]["seconds"],
                       "sounds": e["h2_door"].get("sounds") or e["h2_door"].get("h3_sounds") or {},
+                      **({"glow_inputs": e["h2_glow_inputs"]} if e.get("h2_glow_inputs") else {}),
                       "press_sound": ((ctl or {}).get("h2_device") or {}).get("press_sound"),
                       "at_cm": [round(pos[0] * WU_CM, 1), round(-pos[1] * WU_CM, 1), round(pos[2] * WU_CM, 1)],
                       **({"control_cm": built["control"]["at_cm"], "sim_control": built["control"]}

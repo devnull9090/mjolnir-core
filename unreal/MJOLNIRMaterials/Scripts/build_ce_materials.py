@@ -254,18 +254,23 @@ def ce_texture_settings(tex, lightmap=False):
         tex.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
 
 
-def build_defaults():
+def build_defaults(*, glow_folder=None):
     scratch = os.path.join(unreal.Paths.project_saved_dir(), "ce_defaults")
     os.makedirs(scratch, exist_ok=True)
     out = {}
     for name, rgba in (("T_CE_White", (255, 255, 255, 255)), ("T_CE_Grey", (128, 128, 128, 255)),
                        ("T_CE_Flat", (128, 128, 255, 255))):
-        file = os.path.join(scratch, name + ".png")
+        # A map-owned glow graph must bind its own sampler defaults as
+        # well. Keep these inside the same label as the graph.
+        leaf = name.replace("T_CE_", "T_H2_Prop") if glow_folder else name
+        file = os.path.join(scratch, leaf + ".png")
         write_png(file, rgba)
-        tex = import_texture(file, ROOT, name)
+        tex = import_texture(file, glow_folder or ROOT, leaf)
         ce_texture_settings(tex)
         eal.save_loaded_asset(tex)
         out[name] = tex
+    if glow_folder:
+        return out
     file = os.path.join(scratch, "T_CE_BlackCube.dds")
     write_cube_dds(file, [bytes((0, 0, 0, 255)) * 16] * 6, 4)
     cube = import_texture(file, ROOT, "T_CE_BlackCube")
@@ -5782,6 +5787,19 @@ def build_plasma(defaults):
     eal.save_loaded_asset(m)
 
 
+H2_PROP_GLOW_CODE = WAVE + r"""
+if (HasSelfIllum < 0.5 || SelfIllumAdd < 0.5) return 0.0.xxx;
+float3 tint = GlowTint.rgb;
+if (GlowDriver > 0.5)
+{
+    float drive = GlowDriver < 1.5 ? Time : (GlowDriver < 2.5 ? saturate(Health) : GlowInput);
+    float w = CE_WAVE(GlowWave.x, drive * GlowWave.y + GlowWave.z);
+    tint = lerp(tint, GlowEnd.rgb, saturate(lerp(GlowRange.x, GlowRange.y, w)));
+}
+return Glow.rgb * tint * GlowBrightness * (1.0 - saturate(Charred));
+""" + WAVE_END
+
+
 PROP_GLOW_CODE = r"""
 // A prop's glow: its self-illumination map, brighter than CE drew it, with
 // an optional pulse (GlowPulse: depth 0..1, period seconds) and a fusion
@@ -5826,7 +5844,7 @@ return lerp(C, soot, saturate(Charred));
 """
 
 
-def build_prop_lit(defaults):
+def build_prop_lit(defaults, *, glow_folder=None):
     """M_CE_PropLit: a converted prop that moves (MJOLNIRLevelLoader props.lua,
     upgrade_ce_map.py `physics_props`), lit by Unreal: the sun, Lumen's sky and
     bounce, and shadows as it tumbles. M_CE_Environment draws a placed
@@ -5840,7 +5858,9 @@ def build_prop_lit(defaults):
     bitmaps and their redrawn copies are imported without sRGB, and read as
     linear the props drew pale and washed out. Takes M_CE_Environment's parameter names, so a slot's
     material spec moves over by its parent alone."""
-    m = fresh(ROOT, "M_CE_PropLit", unreal.Material, unreal.MaterialFactoryNew())
+    # props.lua recognizes this leaf for Health and Charred on older
+    # installs. Map packages and CETrial still have separate full paths.
+    m = fresh(glow_folder or ROOT, "M_CE_PropLit", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("used_with_static_lighting", False)
     g = Graph(m)
     white, grey, flat = defaults["T_CE_White"], defaults["T_CE_Grey"], defaults["T_CE_Flat"]
@@ -5874,16 +5894,29 @@ def build_prop_lit(defaults):
     bump = g.texture("Bump", flat, scaled("BumpScale"))
     normal = g.custom(NORMAL_CODE, [("Bump", bump, "RGBA"), ("HasBump", g.scalar("HasBump", 0.0), ""),
                                     ("BumpIsSpecMask", g.scalar("BumpIsSpecMask", 0.0), "")], description="prop normal")
-    emissive = g.custom(PROP_GLOW_CODE, [
-        ("Glow", glow, "RGBA"), ("HasSelfIllum", has_glow, ""), ("UV", uv0, ""),
-        ("GlowTint", g.vector("GlowTint", (1.0, 1.0, 1.0, 1.0)), ""), ("GlowBrightness", g.scalar("GlowBrightness", 8.0), ""),
-        ("GlowPulse", g.vector("GlowPulse", (0.0, 1.0, 0.0, 0.0)), ""),
-        ("Fusion", g.vector("Fusion", (3.0, 0.5, 0.0, 0.0)), ""), ("FusionHaze", g.scalar("FusionHaze", 0.0), ""),
-        ("HazeColor", g.vector("HazeColor", (0.08, 0.39, 0.0, 1.0)), ""), ("Charred", charred, ""),
-        ("H2Glow", g.scalar("H2Glow", 0.0), ""), ("Health", g.scalar("Health", 1.0), ""),
-        ("H2Healthy", g.vector("H2Healthy", (1.0, 0.56, 0.17, 1.0)), ""),
-        ("H2Damaged", g.vector("H2Damaged", (1.0, 0.53, 0.53, 1.0)), ""),
-        ("Time", g.node(unreal.MaterialExpressionTime, x=-2000), "")], description="prop glow")
+    if glow_folder:
+        emissive = g.custom(H2_PROP_GLOW_CODE, [
+            ("Glow", glow, "RGBA"), ("HasSelfIllum", has_glow, ""), ("Charred", charred, ""),
+            ("GlowTint", g.vector("GlowTint", (1.0, 1.0, 1.0, 1.0)), ""),
+            ("GlowBrightness", g.scalar("GlowBrightness", 8.0), ""),
+            ("SelfIllumAdd", g.scalar("SelfIllumAdd", 0.0), ""),
+            ("GlowDriver", g.scalar("GlowDriver", 0.0), ""), ("GlowInput", g.scalar("GlowInput", 0.0), ""),
+            ("GlowEnd", g.vector("GlowEnd", (1.0, 1.0, 1.0, 1.0)), ""),
+            ("GlowWave", g.vector("GlowWave", (0.0, 1.0, 0.0, 0.0)), ""),
+            ("GlowRange", g.vector("GlowRange", (0.0, 1.0, 0.0, 0.0)), ""),
+            ("Health", g.scalar("Health", 1.0), ""),
+            ("Time", g.node(unreal.MaterialExpressionTime, x=-2000), "")], description="H2 prop glow")
+    else:
+        emissive = g.custom(PROP_GLOW_CODE, [
+            ("Glow", glow, "RGBA"), ("HasSelfIllum", has_glow, ""), ("UV", uv0, ""),
+            ("GlowTint", g.vector("GlowTint", (1.0, 1.0, 1.0, 1.0)), ""), ("GlowBrightness", g.scalar("GlowBrightness", 8.0), ""),
+            ("GlowPulse", g.vector("GlowPulse", (0.0, 1.0, 0.0, 0.0)), ""),
+            ("Fusion", g.vector("Fusion", (3.0, 0.5, 0.0, 0.0)), ""), ("FusionHaze", g.scalar("FusionHaze", 0.0), ""),
+            ("HazeColor", g.vector("HazeColor", (0.08, 0.39, 0.0, 1.0)), ""), ("Charred", charred, ""),
+            ("H2Glow", g.scalar("H2Glow", 0.0), ""), ("Health", g.scalar("Health", 1.0), ""),
+            ("H2Healthy", g.vector("H2Healthy", (1.0, 0.56, 0.17, 1.0)), ""),
+            ("H2Damaged", g.vector("H2Damaged", (1.0, 0.53, 0.53, 1.0)), ""),
+            ("Time", g.node(unreal.MaterialExpressionTime, x=-2000), "")], description="prop glow")
     mel.connect_material_property(colour, "", unreal.MaterialProperty.MP_BASE_COLOR)
     mel.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
     mel.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
