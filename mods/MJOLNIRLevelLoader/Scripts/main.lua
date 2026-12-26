@@ -439,6 +439,7 @@ local function resetState()
     Current.reverbPool = nil
     Current.reverbSlot = nil
     Current.world = nil
+    Current.worldAddress = nil
     Current.skyRecapture = nil
     Current.fluxPending = nil
     Current.fluxRuntime = nil
@@ -485,6 +486,7 @@ local function clearActors()
     -- capture before destroying them, and allow the replacement sky to capture.
     Current.skyRecapture = nil
     Current.fluxRuntime = nil
+    Current.fluxPending = nil
     if Current.niagaraHandles then
         if Effects and Effects.NiagaraFx and Effects.NiagaraFx.cleanup then
             pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
@@ -3782,6 +3784,28 @@ Effects.FLUX_DOMAIN = "/Game/FluidFlux/Simulation/Blueprints/BP_FluxSimulationDo
 Effects.FLUX_SOURCE = "/Game/FluidFlux/Simulation/Modifiers/BP_FluxModifierSourceActor.BP_FluxModifierSourceActor_C"
 Effects.FLUX_SURFACE = "/Game/FluidFlux/Surface/Templates/River/BP_FluxSurface_River.BP_FluxSurface_River_C"
 
+--- A level change is polled, so a callback can run after travel and before
+--- resetState. Read the current world via the viewport, never via a saved
+--- actor. Even IsValid on a freed UE handle can crash outside Lua's pcall.
+function Effects.fluxWorld()
+    if not Current.level or not Current.worldAddress then return nil end
+    local world = getWorld()
+    if world and world:GetAddress() == Current.worldAddress and world:GetFullName() == Current.worldName then
+        return world
+    end
+end
+
+--- The same world can also be cleared and furnished again. Old water work
+--- must not touch its replacement, including the coast's final restore.
+function Effects.delayFlux(ms, fn)
+    local level, gen = Current.level, Current.dressGen
+    ExecuteInGameThreadWithDelay(ms, function()
+        if Current.level ~= level or Current.dressGen ~= gen then return end
+        local world = Effects.fluxWorld()
+        if world then fn(world) end
+    end)
+end
+
 --- Optional river colour, on the new Flux surface's own material instances.
 --- CE's rivers.spec belongs to the hidden CE water and cannot colour Flux.
 function Effects.fluxColor(surf, spec)
@@ -3851,7 +3875,7 @@ function Effects.fluxCoast(w, k, origin, cls, gs, tag)
     -- sets it in the level); unset, the sea was a pale flat sheet with no
     -- swell and no surf. InitializeStates hands the wave to its materials.
     local wave = Current.actors["__flux_wave"]
-    ExecuteInGameThreadWithDelay(1500, function()
+    Effects.delayFlux(1500, function()
         pcall(function()
             local surf = dom:IsValid() and dom.SurfaceActorRenderer
             if surf and surf:IsValid() and wave:IsValid() then
@@ -3981,7 +4005,8 @@ end
 --- reads right or the tries run out; `done` (the ground put back) runs then.
 --- `try` counts from 1. A level left behind is left alone.
 function Effects.coastCheck(level, try, done)
-    local dom = Current.level == level and Current.actors["__flux_coast"]
+    if Current.level ~= level then return end
+    local dom = Current.actors["__flux_coast"]
     local alive = dom and dom:IsValid()
     local ok, dry = false, nil
     if alive then ok, dry = pcall(Effects.coastDry, dom) end
@@ -4005,13 +4030,14 @@ function Effects.coastCheck(level, try, done)
         done()
         return
     end
-    ExecuteInGameThreadWithDelay(wait, function() Effects.coastCheck(level, try + 1, done) end)
+    Effects.delayFlux(wait, function() Effects.coastCheck(level, try + 1, done) end)
 end
 
 --- `mjolnir_flux_recapture`: a coast's ground capture again, by hand. Ground
 --- that stands only for the capture has to stand for this one too: without
 --- Death Island's the island left the coast map.
 function Effects.fluxRecapture()
+    if not Effects.fluxWorld() then return "no Flux coast on this level" end
     local dom = Current.actors and Current.actors["__flux_coast"]
     if not (dom and dom:IsValid()) then return "no Flux coast on this level" end
     local shown = {}
@@ -4023,7 +4049,7 @@ function Effects.fluxRecapture()
         end
     end
     dom:RebuildAll()
-    ExecuteInGameThreadWithDelay(3000, function()
+    Effects.delayFlux(3000, function()
         for _, a in ipairs(shown) do
             pcall(function() if a:IsValid() then a:SetActorHiddenInGame(true) end end)
         end
@@ -4157,7 +4183,7 @@ end
 --- domain it fits. tools/level/upgrade_ce_map.py ships them.
 function Effects.fluxAPI()
     return { Current=Current, modDir=MOD_DIR, findObject=findObject, getWorld=getWorld,
-        delay=ExecuteInGameThreadWithDelay, name=FName, construct=StaticConstructObject,
+        delay=Effects.delayFlux, name=FName, construct=StaticConstructObject,
         color=Effects.fluxColor, hide=Effects.hideCE, log=Log,
         class=function(path)
             local ksl=findObject("/Script/Engine.Default__KismetSystemLibrary")
@@ -4223,9 +4249,7 @@ function Effects.flux(world)
     -- 2026-10-18). Its capture came out the same. A river keeps 4 s: that
     -- wait is what its capture of the ground was proved with (Timberland).
     local delay = tonumber(spec.delay_ms) or (type(spec.domain) == "table" and 4000 or 300)
-    ExecuteInGameThreadWithDelay(delay, function()
-        local w = getWorld()
-        if not w or Current.worldName ~= name or Current.level ~= level then return end
+    Effects.delayFlux(delay, function(w)
         Current.fluxPending = false
         Current.fluxHideLater = false
         local ok, err = pcall(function()
@@ -4345,7 +4369,7 @@ function Effects.flux(world)
                 -- `prime` sources fill the river at the start, then go: held,
                 -- a Set source takes away the water that runs in, and the river
                 -- stood still (Timberland, 2026-10-14).
-                ExecuteInGameThreadWithDelay(tonumber(spec.prime_ms) or 60000, function()
+                Effects.delayFlux(tonumber(spec.prime_ms) or 60000, function()
                     if Current.worldName ~= name or Current.level ~= level then return end
                     local gone = 0
                     for _, key in ipairs(primed) do
@@ -4373,7 +4397,7 @@ function Effects.flux(world)
                     -- InitializeStates applies the preset again when the domain
                     -- binds its state. Apply our vectors after that startup; the
                     -- surface's later 2 s callback only initializes overlaps.
-                    ExecuteInGameThreadWithDelay(math.max(1500, ((tonumber(dom.RuntimeCaptureDelay) or 0) + 0.5) * 1000), function()
+                    Effects.delayFlux(math.max(1500, ((tonumber(dom.RuntimeCaptureDelay) or 0) + 0.5) * 1000), function()
                         if Current.worldName ~= name or Current.level ~= level then return end
                         local applied, why = pcall(function()
                             if surf:IsValid() then Effects.fluxColor(surf, spec) end
@@ -4392,7 +4416,7 @@ function Effects.flux(world)
                 local a = type(item) == "table" and item.capture_only and Current.actors[item.id]
                 if a then only[#only + 1] = a end
             end
-            ExecuteInGameThreadWithDelay(3000, function()
+            Effects.delayFlux(3000, function()
                 -- Checked before the ground goes back: a capture taken again
                 -- has to see what this one was meant to.
                 Effects.coastCheck(level, 1, function()
@@ -6435,6 +6459,7 @@ end
 local function spawnDecor(world)
     local level = Current.level
     Current.world = world
+    Current.worldAddress = level.flux and world:GetAddress() or nil
     Current.dressGen = Current.dressGen + 1
     Current.dressing = true
     Current.dressQueue = Dress.queue(function(err) Log("dressing: " .. tostring(err)) end)

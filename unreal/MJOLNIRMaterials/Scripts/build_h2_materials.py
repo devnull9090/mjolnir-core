@@ -222,7 +222,8 @@ def build_billboard():
     ce.build_environment("M_H2_Billboard", True, ce.build_defaults(), two_sided=True, offset=billboard_offset)
 
 
-build_label()
-build_plasma_alpha()
-build_billboard()
-unreal.log("MJOLNIR H2 materials built")
+if __name__ == "__main__":
+    build_label()
+    build_plasma_alpha()
+    build_billboard()
+    unreal.log("MJOLNIR H2 materials built")
