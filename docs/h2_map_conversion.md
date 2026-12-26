@@ -312,8 +312,12 @@ units and axes, so every later step reads them unchanged:
   centre of each view. Ascension, Backwash and Lockout have neither.
   The staged direction already includes the sky rotation. Gemini's two
   skies share a direction, so the conversion uses the first sky once.
-  Cook `M_H2_SunFlare` and rebuild the map textures. The material
-  projects a quad per picture and checks scene depth at the sun in each
+  Rebuild the level and cook together. A coded map with visible sun
+  pictures owns `Materials/M_H2_SunFlare` under its map folder and uses
+  the first picture as the default texture. Its cook keeps the map's
+  chunk number so the launcher opens the shader library. The map no
+  longer needs this master in the shared runtime. The material projects one
+  quad per picture and checks scene depth at the sun in each
   player's view. Opaque geometry within 1 km of the camera along that
   view hides the whole set. This threshold assumes the distant sky mesh.
   The check samples one point, so an edge can hide the flare abruptly.
