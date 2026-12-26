@@ -12,6 +12,9 @@ shapes, so each hill becomes a cylinder of the polygon's area around its
 centre, tall enough for every corner. Hills rotate in team index order, which
 the script reads from each object's spawn order.
 
+Identified Halo 2 flags instead describe curved outlines and separate
+height limits. Fit each outline with a scoring box or cylinder.
+
 CE reads a hill's first 12 flags in tag order and no more, and `markers` keeps
 tag order, so a CE map's hill uses those 12. One flag alone is a 2 by 2 wu
 square around it.
@@ -30,6 +33,7 @@ import argparse
 import copy
 import json
 import math
+import statistics
 from collections import defaultdict
 from pathlib import Path
 
@@ -175,6 +179,104 @@ def fit_hill(corners):
             round((high - low) / CM_PER_WORLD_UNIT + HILL_HEADROOM, 4), HILL_FOOTROOM)
 
 
+def _outline(corners):
+    """32 points along a Halo 2 hill, in marker order. Each pair controls
+    one cubic arc between the midpoints of the gaps to adjacent pairs."""
+    arcs = len(corners) // 2
+    points = []
+    for i in range(arcs):
+        a, b = corners[i * 2:i * 2 + 2]
+        prev, nxt = corners[i * 2 - 1], corners[(i * 2 + 2) % len(corners)]
+        count = 32 * (i + 1) // arcs - 32 * i // arcs
+        for j in range(count):
+            t = j / count
+            u = 1 - t
+            points.append(tuple(u**3 * (prev[k] + a[k]) / 2 + 3 * u*u*t * a[k]
+                                + 3 * u*t*t * b[k] + t**3 * (b[k] + nxt[k]) / 2
+                                for k in (0, 1)))
+    return points
+
+
+def _overlap(points, area, sides, size):
+    """Intersection over union with a convex shape. Clip the outline
+    against each face (unit normal x, y and distance from the origin)."""
+    for nx, ny, distance in sides:
+        clipped = []
+        x, y = points[-1]
+        start = nx * x + ny * y - distance
+        for a, b in points:
+            end = nx * a + ny * b - distance
+            if (end > 0) != (start > 0):
+                t = start / (start - end)
+                clipped.append((x + t * (a - x), y + t * (b - y)))
+            if end <= 0:
+                clipped.append((a, b))
+            x, y, start = a, b, end
+        if len(clipped) < 3:
+            return 0
+        points = clipped
+    shared, _ = _area_and_centre(points)
+    return shared / (area + size - shared)
+
+
+def _box(points):
+    """The minimum-area enclosing rectangle lies along a hull edge."""
+    hull = _hull(points)
+    best = None
+    for (x, y), (a, b) in zip(hull, hull[1:] + hull[:1]):
+        angle = math.atan2(b - y, a - x) % (math.pi / 2)
+        c, s = math.cos(angle), math.sin(angle)
+        u = [px * c + py * s for px, py in points]
+        v = [py * c - px * s for px, py in points]
+        w, h = (max(u) - min(u)) / 2, (max(v) - min(v)) / 2
+        if best is None or 4 * w * h < best[0]:
+            best = 4 * w * h, angle, min(u) + w, min(v) + h, w, h
+    return best
+
+
+def _fit_outline(points):
+    """Choose between an equal-area circle and a turned box. Return centre,
+    radius or half extents, and yaw, in Unreal cm and degrees."""
+    area, (x, y) = _area_and_centre(points)
+    if area < 1e-6:
+        return None
+    radius = math.sqrt(area / math.pi)
+    # A 64-sided approximation is sufficient to rank the circle.
+    sides = ((math.cos(i * math.tau / 64), math.sin(i * math.tau / 64),
+              radius * math.cos(math.pi / 64)) for i in range(64))
+    score = _overlap([(px - x, py - y) for px, py in points], area, sides, area)
+    fit = x, y, radius, 0, 0
+    _, angle, u, v, w, h = _box(points)
+    c, s = math.cos(angle), math.sin(angle)
+    local = [(px * c + py * s - u, py * c - px * s - v) for px, py in points]
+    # Trim each side independently. A hill with a tapered end can have
+    # most of its area in just one half of the enclosing box.
+    def quality(faces):
+        right, left, up, down = faces
+        sides = [(1, 0, right), (-1, 0, left), (0, 1, up), (0, -1, down)]
+        return _overlap(local, area, sides, (right + left) * (up + down))
+
+    extents = [w, w, h, h]
+    faces = extents.copy()
+    best = quality(faces)
+    for step in (0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125):
+        for i, extent in enumerate(extents):
+            start = faces[i]
+            for delta in (-step, step):
+                candidate = faces.copy()
+                candidate[i] = start + delta * extent
+                if candidate[i] <= extent:
+                    value = quality(candidate)
+                    if value > best:
+                        faces, best = candidate, value
+    if best <= score:
+        return fit
+    right, left, up, down = faces
+    u += (right - left) / 2
+    v += (up - down) / 2
+    return u*c - v*s, u*s + v*c, (right + left) / 2, (up + down) / 2, math.degrees(angle)
+
+
 def _marker_object(pos, label, order, radius, top, bottom):
     return {
         "tag": MARKER_SCENERY,
@@ -217,6 +319,74 @@ def _hills(markers, max_flags):
     return ordered
 
 
+def _halo2_hills(markers):
+    """A marker's identifier separates outline controls from height limits.
+    An older pack with no identifiers must keep its original cylinders."""
+    by_index = defaultdict(list)
+    for m in markers:
+        if m["type"] == "hill":
+            by_index[m["team"]].append(m)
+    hills = []
+    for index in sorted(by_index):
+        group = by_index[index]
+        corners = [m["pos"] for m in group if m["identifier"] == 0][:16]
+        if len(corners) < 4:
+            continue
+        corners = corners[:len(corners) // 2 * 2]
+        fit = _fit_outline(_outline(corners))
+        if fit is None:
+            continue
+        x, y, hw, hh, yaw = fit
+        heights = [m["pos"] for m in group if m["identifier"] == 1][:8]
+        z = [p[2] for p in corners + heights]
+        # Draw the wall near the playable surface, even on bridges where
+        # a separate height marker extends the scoring volume below it.
+        surface = round(statistics.median(p[2] for p in corners), 3)
+        pos = [round(x, 3), round(y, 3), surface]
+        # The target counts a biped even if just its head reaches the
+        # boundary. Put the floor on the lowest flag.
+        top = round((max(z) - surface) / CM_PER_WORLD_UNIT + 0.8, 4)
+        bottom = round((surface - min(z)) / CM_PER_WORLD_UNIT, 4)
+        # Width follows local X. Both box dimensions are full lengths.
+        width = (2 * hw if hh else hw) / CM_PER_WORLD_UNIT
+        obj = _marker_object(pos, HILL_LABEL, len(hills), round(width, 4), top, bottom)
+        if hh:
+            obj["set"]["multiplayer data.boundary shape"] = "box"
+            obj["set"]["multiplayer data.boundary box length"] = str(round(2 * hh / CM_PER_WORLD_UNIT, 4))
+            obj["rot"][1] = round(yaw, 4)
+        hills.append(obj)
+    return hills
+
+
+def _identified(markers):
+    hills = [m for m in markers if m["type"] == "hill"]
+    return bool(hills) and all("identifier" in m for m in hills)
+
+
+def write_hills(level, objects, halo2):
+    """Keep the four-number list for older HUDs. New HUDs also know the
+    half extents along and across the object, yaw and heights above and
+    below the surface. Distances are in cm and yaw in degrees."""
+    hills = [o for o in objects if o["set"].get(LABEL) == HILL_LABEL]
+    level.pop("koth_hills", None)
+    level.pop("koth_bounds", None)
+    if not hills:
+        return
+    level["koth_hills"] = hill_list(hills)
+    if halo2 and _identified(level["markers"]):
+        bounds = []
+        for o in sorted(hills, key=lambda h: int(h["set"]["multiplayer data.spawn order"])):
+            fields = o["set"]
+            hx = hy = 0
+            if fields["multiplayer data.boundary shape"] == "box":
+                hx = float(fields["multiplayer data.boundary width or radius"]) * CM_PER_WORLD_UNIT / 2
+                hy = float(fields["multiplayer data.boundary box length"]) * CM_PER_WORLD_UNIT / 2
+            top = float(fields["multiplayer data.boundary positive height"]) * CM_PER_WORLD_UNIT
+            bottom = float(fields["multiplayer data.boundary negative height"]) * CM_PER_WORLD_UNIT
+            bounds.append([round(hx, 1), round(hy, 1), o["rot"][1], round(top, 1), round(bottom, 1)])
+        level["koth_bounds"] = bounds
+
+
 def race_radius(track):
     """One checkpoint radius for a track's flags (cm positions in rank order),
     in world units."""
@@ -237,11 +407,13 @@ def objective_objects(markers, hill_flags=HILL_MAX_FLAGS, *, halo2=False):
     """The level objects for a level's markers, and the modes they allow.
     `hill_flags` is how many of a hill's flags count, None for all of them."""
     objects, modes = [], []
-    ordered = _hills(markers, hill_flags)
-    for order, corners in enumerate(ordered):
-        pos, radius, top, bottom = fit_hill(corners)
-        objects.append(_marker_object(pos, HILL_LABEL, order, radius, top, bottom))
-    if ordered:
+    if halo2 and _identified(markers):
+        objects.extend(_halo2_hills(markers))
+    else:
+        for order, corners in enumerate(_hills(markers, hill_flags)):
+            pos, radius, top, bottom = fit_hill(corners)
+            objects.append(_marker_object(pos, HILL_LABEL, order, radius, top, bottom))
+    if objects:
         modes.append("koth")
     balls = [m for m in markers if m["type"] == "oddball"]
     if halo2:
@@ -266,8 +438,14 @@ def _in_order(objects, label):
     order."""
     found = [o for o in objects if o["set"].get(LABEL) == label]
     found.sort(key=lambda o: int(o["set"]["multiplayer data.spawn order"]))
-    return [[*o["pos"], round(float(o["set"]["multiplayer data.boundary width or radius"]) * CM_PER_WORLD_UNIT, 1)]
-            for o in found]
+    rows = []
+    for obj in found:
+        fields = obj["set"]
+        radius = float(fields["multiplayer data.boundary width or radius"])
+        if fields.get("multiplayer data.boundary shape") == "box":
+            radius = math.sqrt(radius * float(fields["multiplayer data.boundary box length"]) / math.pi)
+        rows.append([*obj["pos"], round(radius * CM_PER_WORLD_UNIT, 1)])
+    return rows
 
 
 def hill_list(objects):
@@ -304,10 +482,8 @@ def apply(level, race=True):
         modes = [m for m in modes if m != "race"]
     objects.extend(added)
     level["modes"] = [m for m in level.get("modes", ["slayer"]) if m not in ("koth", "oddball", "race")] + modes
-    level.pop("koth_hills", None)
+    write_hills(level, added, str(game).lower() in ("halo2", "halo2_mcc"))
     level.pop("race_flags", None)
-    if "koth" in modes:
-        level["koth_hills"] = hill_list(added)
     if "race" in modes:
         level["race_flags"] = race_list(added)
     return level
@@ -323,7 +499,7 @@ def settle(level, race=True):
     def placed(lv):
         return sorted(json.dumps(o, sort_keys=True) for o in lv["blam"]["objects"])
 
-    same = (all(level.get(k) == new.get(k) for k in ("modes", "koth_hills", "race_flags"))
+    same = (all(level.get(k) == new.get(k) for k in ("modes", "koth_hills", "koth_bounds", "race_flags"))
             and placed(level) == placed(new))
     return (level, False) if same else (new, True)
 

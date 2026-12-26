@@ -684,12 +684,17 @@ run on a level file, it upgrades a map already converted). Of the 48 converted
 maps counted, 46 offer both, with 4 to 14 hills. Nightfall has one stray
 `HillFlag` and no ball spawn, and TST authors its own (`prepare_runtime.py`).
 
-- **A hill is a polygon.** Its corners are the `HillFlag`s sharing a team index,
+- **A CE hill is a polygon.** Its corners are the `HillFlag`s sharing a team index,
   and that index is the hill's number. The simulation's boundaries are simple
   shapes, so each hill is a cylinder of the polygon's area around its centroid,
   from its lowest corner to 1.5 world units over its highest. A player in a
   sharp corner of a long polygon is outside the cylinder. Fitted radii run from
   1.9 m to 78 m, median 6.4 m (Coldsnap's hills are the wide ones).
+- **Halo 2 uses curved outlines.** The converter fits a rotated box or
+  cylinder to each outline. The simulation reads full box dimensions,
+  with width along the object's local X axis. The HUD uses the same yaw
+  and half extents to place the walls and calculate distance to the edge.
+  See [Halo 2 map conversion](h2_map_conversion.md).
 - **One `koth.mglo` serves every map.** A label per hill would pass the
   simulation's 16 filters, so every hill has the label `koth_hill` and the
   script reads its place in the rotation from `object.spawn_sequence` (Number

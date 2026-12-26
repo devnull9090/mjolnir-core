@@ -31,7 +31,7 @@ import struct
 import sys
 
 from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
-                           hill_flags_for, hill_list, objective_objects, race_list)
+                           hill_flags_for, objective_objects, race_list, write_hills)
 from import_skinned_anims import build_skinned_plan
 from vfx_niagara_map import build_niagara_manifest
 
@@ -5620,7 +5620,11 @@ def main():
     for f in placement["netgame_flags"]:
         kind = tag_map["markers"].get(f["type"])
         if kind:
-            markers.append({"type": kind, "team": f.get("team", f.get("team_index", 0)), "pos": to_ue(f["pos"]), "yaw": yaw_ue(f["facing"])})
+            marker = {"type": kind, "team": f.get("team", f.get("team_index", 0)),
+                      "pos": to_ue(f["pos"]), "yaw": yaw_ue(f["facing"])}
+            if source == "halo2_mcc" and kind == "hill" and "identifier" in f:
+                marker["identifier"] = f["identifier"]
+            markers.append(marker)
         else:
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
@@ -5812,8 +5816,7 @@ def main():
                         mat.setdefault("scalars", {})["DisplayGain"] = gain
                         mat["scalars"].setdefault("ExposureCancel", 0.0)
                         mat["scalars"].update(illum or {})
-    if "koth" in objective_modes:
-        level["koth_hills"] = hill_list(objectives)
+    write_hills(level, objectives, source == "halo2_mcc")
     if "race" in objective_modes:
         level["race_flags"] = race_list(objectives)
     if ctf:
