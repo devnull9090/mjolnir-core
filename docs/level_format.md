@@ -600,6 +600,11 @@ Named points the bake does not place. An authored level names them, following th
 objects (`koth_hill`, `oddball_spawn`, `race_flag`) and the map's `koth`, `oddball` and `race`
 modes; the bake and the game read nothing else from them.
 
+On Halo 2 maps a single `oddball_spawn` has a spherical boundary of radius
+0.5 world units. Its spawn order of 40 selects a 40-second return timer
+that runs only while the loose ball is outside that boundary. Older stands
+use spawn order 0 and keep the variant's timeout regardless of distance.
+
 A CE hill keeps CE's first 12 flags in marker order, which is tag order, and a one-flag hill is
 CE's 2 by 2 wu square. A Halo 2 hill keeps every corner. Race flags take spawn order 0 to n-1 from
 their sorted team index, and share one radius: 6 m, less where two flags in a row, the closing leg

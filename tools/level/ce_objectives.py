@@ -41,6 +41,9 @@ from pathlib import Path
 MARKER_SCENERY = r"objects\multi\ctf\flag_stand"
 HILL_LABEL = "koth_hill"
 BALL_LABEL = "oddball_spawn"
+# A single-ball map has no sequence to walk. A 40 here opts in to the
+# matching return rule in the shared Oddball and Team Oddball variants.
+H2_BALL_SECONDS = 40
 RACE_LABEL = "race_flag"
 HEALTH_LABEL = "ce_health_pack"
 LABEL = "multiplayer data.megalo label"
@@ -421,7 +424,12 @@ def objective_objects(markers, hill_flags=HILL_MAX_FLAGS, *, halo2=False):
         # has one ball. Keep the rest in markers for later multi-ball games.
         balls = balls[:1]
     for m in sorted(balls, key=lambda b: b["team"]):
-        objects.append(_marker_object(m["pos"], BALL_LABEL, 0, 1, 1, 0.5))
+        if halo2:
+            home = _marker_object(m["pos"], BALL_LABEL, H2_BALL_SECONDS, 0.5, 0, 0)
+            home["set"]["multiplayer data.boundary shape"] = "sphere"
+            objects.append(home)
+        else:
+            objects.append(_marker_object(m["pos"], BALL_LABEL, 0, 1, 1, 0.5))
     if balls:
         modes.append("oddball")
     track = _race_track(markers)

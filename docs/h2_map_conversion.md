@@ -326,6 +326,11 @@ units and axes, so every later step reads them unchanged:
   paired by identifier); assault, territories and headhunter keep names the
   tag map leaves out. Single-ball Oddball places only the first ball flag
   in scenario order. All the other flags stay in the level's markers.
+  In Oddball and Team Oddball a loose ball returns after 40 seconds
+  continuously outside the stand's half-world-unit sphere. Holding it or
+  bringing it back inside clears the timer. Rebuild the scenario with
+  `add_objectives.py` and use the new variants to update an older pack.
+
   King keeps the hill marker identifiers. Pairs of outline flags control
   cubic curves sampled at 32 points around the hill. Each hill gets the
   closer fit of a circle and a rotated rectangle, measured by the area
