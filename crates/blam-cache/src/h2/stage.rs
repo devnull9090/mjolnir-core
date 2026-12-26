@@ -894,6 +894,9 @@ fn placements<'c>(
                             }
                         }
                         entry["h2_door"]["collision"] = Value::Array(part_bsps(cache, &object, &look, dir, &mut notes, false)?);
+                        if let Some(shape) = super::joints::machine_shape(cache, &object, &o.nodes) {
+                            entry["h2_door"]["physics_shape"] = shape;
+                        }
                         // Its sounds (mach: open 0xDC, close 0xE4, opened
                         // 0xEC, closed 0xF4), staged as one-shots.
                         for (key, off) in [("open", 0xDCusize), ("close", 0xE4), ("opened", 0xEC), ("closed", 0xF4)] {

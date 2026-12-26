@@ -36,7 +36,9 @@ def door_containers(m):
     each, and their actors' (h2_door_machines), written beside doors.json."""
     out = []
     if m.get("doors") and os.path.exists(m["doors"]):
-        for door in json.load(open(m["doors"], encoding="utf-8")):
+        with open(m["doors"], encoding="utf-8") as stream:
+            doors = json.load(stream)
+        for door in doors:
             for owner in (door.get("machines") or []) + [door.get("sim_control") or {}]:
                 for stem in owner.get("containers") or []:
                     item = (os.path.join(os.path.dirname(m["doors"]), f"{stem}_P"), stem.split("-", 1)[1])
