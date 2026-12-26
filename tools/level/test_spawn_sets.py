@@ -11,6 +11,7 @@ from unittest.mock import patch
 import add_netgame as net
 import add_objectives
 import gen_ce_level as g
+import h2_spawns
 
 
 def start(x, types, team=0, spawn_types=None):
@@ -22,6 +23,65 @@ def start(x, types, team=0, spawn_types=None):
 
 def summary(spawns):
     return collections.Counter((s["label"], s["hidden"]) for s in spawns)
+
+
+class Halo2Zones(unittest.TestCase):
+    @staticmethod
+    def zone(x=0, teams=3, games=8, flags=0, weight=10, inner=1, outer=3):
+        return {"pos": [x, 0, 0], "lower": 2, "upper": 5, "inner": inner, "outer": outer,
+                "weight": weight, "team_mask": teams, "game_mask": games, "flags": flags}
+
+    def test_cylinder_uses_planar_distance_and_inclusive_height_limits(self):
+        z = self.zone()
+        self.assertEqual(h2_spawns.influence([0, 1, -2], z), 10)
+        self.assertEqual(h2_spawns.influence([2, 0, 5], z), 5)
+        for point in ([0, 0, -2.01], [0, 0, 5.01], [0, 3, 0]):
+            self.assertEqual(h2_spawns.influence(point, z), 0)
+        self.assertEqual(h2_spawns.influence([1, 0, 0], self.zone(inner=3)), 10)
+
+    def test_first_spawns_require_positive_scores_and_include_eighth_place_ties(self):
+        starts = [start(x, ["Oddball"]) for x in range(12)]
+        zones = {"initial": [self.zone(teams=1, inner=0, outer=1),
+                             self.zone(6, teams=2, inner=4, outer=5)], "respawn": []}
+        self.assertEqual(h2_spawns.ctf_points(starts, zones, 0)[0], {0})
+        self.assertEqual(h2_spawns.ctf_points(starts, zones, 1)[0], set(range(2, 11)))
+        zones["initial"] = [self.zone(0, inner=0, outer=13)]
+        self.assertEqual(h2_spawns.ctf_points(starts, zones, 0)[0], set(range(8)))
+
+    def test_game_and_team_masks_and_flag_at_home(self):
+        starts = [start(0, ["None"])]
+        zones = [self.zone(teams=0, games=0), self.zone(teams=1, flags=1, weight=2),
+                 self.zone(teams=2, flags=2, weight=3), self.zone(games=1, weight=-100)]
+        self.assertEqual(h2_spawns.scores(starts, zones, "ctf", 0), [0])
+        self.assertEqual(h2_spawns.scores(starts, zones, "ctf", 1), [3])
+        self.assertEqual(h2_spawns.scores(starts, zones, "slayer"), [-90])
+
+    def test_duplicates_ordinary_sharing_and_team_specific_exclusion(self):
+        p = {"player_starts": [start(0, ["Territories"]), start(0, ["Slayer"]), start(7, [])],
+             "spawn_zones": {"initial": [self.zone(teams=1), self.zone(7, teams=2)],
+                             "respawn": [self.zone(7, teams=2, weight=-10)]}}
+        plan = g.h2_spawn_plan(p, {}, "LOK")
+        ordinary = h2_spawns.respawn_tag("LOK")
+        self.assertEqual(ordinary, r"objects\mjolnir\lok\player_respawn")
+        self.assertTrue(net.is_spawn({"group": "scenery", "tag": ordinary}))
+        self.assertFalse(net.is_spawn({"group": "scenery", "tag": r"objects\custom\player_respawn"}))
+        self.assertEqual([(s["start"]["pos"][0], s["label"], s["hidden"], s.get("tag")) for s in plan], [
+            (0, "ctf_spawn_red", True, None), (0, "ctf_spawn_red", False, ordinary),
+            (0, "ctf_spawn_blue", True, ordinary), (7, "ctf_spawn_blue", True, None),
+            (7, "ctf_spawn_red", False, ordinary)])
+
+    def test_excluded_mode_does_not_hide_the_start_in_other_games(self):
+        p = {"player_starts": [start(0, ["Ctf"]), start(7, ["Oddball"])],
+             "spawn_zones": {"initial": [], "respawn": [self.zone(games=2, weight=-100),
+                                                        self.zone(7, games=4, weight=-9.9)]}}
+        sets = {}
+        plan = g.h2_spawn_plan(p, sets, "TRM")
+        self.assertEqual(len(plan), 6)
+        self.assertTrue(all(s["hidden"] for s in plan))
+        self.assertEqual([sets[frozenset(g.H2_NONCTF_FAMILIES) - {blocked}] for blocked in ("oddball", "king")],
+                         ["spawn_set_0", "spawn_set_1"])
+        self.assertEqual(summary(plan)[("ctf_spawn_red", True)], 2)
+        self.assertEqual(summary(plan)[("ctf_spawn_blue", True)], 2)
 
 
 class CeSpawnSets(unittest.TestCase):
@@ -120,6 +180,32 @@ class RebuildStarts(unittest.TestCase):
         return {"name": "test", "blam": {"player_starts": starts, "objects": objects,
                                          "weapons": [], "equipment": [], "vehicles": []}}
 
+    def test_repeated_upgrade_recognises_map_owned_ordinary_points(self):
+        old = self.level((0, "ctf_spawn_red", False))
+        fresh = self.level((0, "ctf_spawn_red", True), (0, "ctf_spawn_red", False))
+        fresh["blam"]["objects"][1]["tag"] = h2_spawns.respawn_tag("LOK")
+        level, why = net.splice(old, fresh)
+        self.assertIsNone(why)
+        self.assertEqual(level["blam"]["objects"], fresh["blam"]["objects"])
+        self.assertEqual(net.splice(level, fresh), (level, None))
+
+    def test_first_upgrade_adds_only_the_ordinary_point_container(self):
+        level = self.level((0, "ctf_spawn_red", False))
+        files = {f"content/pakchunk986-MJOLNIRMACH-LOK-RESPAWN_P.{ext}" for ext in ("utoc", "ucas")}
+        with patch.object(add_objectives, "run") as run:
+            self.assertFalse(add_objectives.stage_respawn(level, "LOK", [], "out", "paks"))
+            tag = h2_spawns.respawn_tag("LOK")
+            level["blam"]["objects"][0]["tag"] = tag
+            self.assertEqual(add_objectives.stage_respawn(level, "LOK", [], "out", "paks"), files)
+            self.assertIn(tag, run.call_args.args[0])
+            self.assertIn("object.multiplayer object[0].flags=none", run.call_args.args[0])
+            self.assertFalse(add_objectives.stage_respawn(level, "LOK", list(files), "out", "paks"))
+            with self.assertRaisesRegex(SystemExit, "incomplete"):
+                add_objectives.stage_respawn(level, "LOK", [next(iter(files))], "out", "paks")
+            with self.assertRaisesRegex(SystemExit, "expected ordinary spawns"):
+                add_objectives.stage_respawn(level, "BAD", [], "out", "paks")
+            run.assert_called_once()
+
     def test_upgrades_refresh_flags_and_teams_and_preserve_other_scenery(self):
         old = self.level((0, "ctf_spawn_red", False), (1, "ctf_spawn_none", False))
         fresh = self.level((0, "ctf_spawn_red", True), (1, "ctf_spawn_blue", False))
@@ -146,6 +232,31 @@ class RebuildStarts(unittest.TestCase):
         self.assertEqual(level["blam"]["objects"], fresh["blam"]["objects"])
         self.assertEqual(net.rest(level, True), net.rest(old, True))
         self.assertEqual(net.splice(level, fresh, spawns_only=True), (level, None))
+
+    def test_zone_filter_keeps_shipped_pickups_in_their_game_modes(self):
+        old = self.level((0, "ctf_spawn_red", False))
+        old["game"] = "halo2"
+        old["spawn_sets"] = [{"label": "spawn_set_0", "families": ["ctf"]}]
+        old["blam"]["weapons"] = [{"type": "pistol", "pos": [2, 3, 4], "set": {net.LABEL: "spawn_set_0"}}]
+        fresh = copy.deepcopy(old)
+        fresh["blam"]["objects"] = self.level((0, "ctf_spawn_red", True),
+                                              (0, "spawn_set_0", True))["blam"]["objects"]
+        fresh["blam"]["objects"][1]["tag"] = h2_spawns.respawn_tag("ABC")
+        fresh["spawn_sets"] = [{"label": "spawn_set_0", "families": ["slayer"]},
+                               {"label": "spawn_set_1", "families": ["ctf"]}]
+        fresh["blam"]["weapons"][0]["set"][net.LABEL] = "spawn_set_1"
+        level, why = net.splice(old, fresh, spawns_only=True)
+        self.assertIsNone(why)
+        self.assertEqual(level["blam"]["weapons"], old["blam"]["weapons"])
+        self.assertEqual(level["blam"]["objects"][1]["set"][net.LABEL], "spawn_set_1")
+        self.assertEqual(level["spawn_sets"], old["spawn_sets"] + [{"label": "spawn_set_1", "families": ["slayer"]}])
+        self.assertEqual(net.splice(level, fresh, spawns_only=True), (level, None))
+        self.assertEqual(net.splice(old, fresh), (fresh, None))
+        # A full refresh cannot change a custom label on a retained object.
+        old["blam"]["objects"][-1]["set"][net.LABEL] = "spawn_set_0"
+        self.assertIn("shipped spawn sets", net.splice(old, fresh)[1])
+        old["game"] = fresh["game"] = "halo1"
+        self.assertIn("shipped spawn sets", net.splice(old, fresh, spawns_only=True)[1])
 
     def test_removals_need_the_exact_reviewed_points(self):
         old = self.level((0, "ctf_spawn_none", False), (1, "ctf_spawn_none", False))

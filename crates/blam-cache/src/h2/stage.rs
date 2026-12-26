@@ -164,6 +164,30 @@ fn spawn_type(v: i16) -> String {
     }
 }
 
+/// Two independent lists of cylinders. A zero height inherits the scenario
+/// height on that side, then the multiplayer default (three world units).
+fn spawn_zones(root: Struct<'_>) -> Option<Value> {
+    let data = root.block(0x318, 0x60).get(0)?;
+    let height = |local: f32, default: f32| {
+        [local, default].into_iter().find(|v| v.is_finite() && *v != 0.0).unwrap_or(3.0).abs()
+    };
+    let zones = |offset| {
+        data.block(offset, 0x30)
+            .iter()
+            .map(|z| {
+                json!({
+                    "team_mask": z.u32(0x04), "game_mask": z.u32(0x08), "flags": z.u32(0x0C),
+                    "pos": z.vec3(0x10),
+                    "lower": height(z.f32(0x1C), data.f32(0)),
+                    "upper": height(z.f32(0x20), data.f32(4)),
+                    "inner": z.f32(0x24), "outer": z.f32(0x28), "weight": z.f32(0x2C),
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    Some(json!({ "respawn": zones(0x50), "initial": zones(0x58) }))
+}
+
 /// A netgame flag's type in halo2ue's names where CE has the same thing;
 /// Halo 2's own (assault, territories, headhunter) keep a name of their
 /// own, which the tag map leaves unmapped.
@@ -500,12 +524,8 @@ fn placements<'c>(
     let mut entries = Vec::new();
     let mut notes = Vec::new();
     let count = |summary: &mut Summary, kind: &str| *summary.placements.entry(kind.to_string()).or_default() += 1;
-    // Halo 2 spawns by influence, so its starts carry no CTF side (all of
-    // Lockout's are team 0), where halo2ue's carry CE's red or blue and the
-    // level generator labels CTF spawns (and vehicle sets) by it. Starts and
-    // vehicles take the side of the nearer CTF flag spawn (netgame flag type
-    // 0, team 0 or 1) when the map has both; Halo 2's own designator stays
-    // as `h2_team`.
+    // Vehicles and legacy readers use the nearer flag. The level generator
+    // selects a player's CTF sides from the zones in the scenario instead.
     let flags = root.block(0x118, 0x20);
     let ctf: Vec<(i16, [f32; 3])> = flags
         .iter()
@@ -1163,6 +1183,7 @@ fn placements<'c>(
         "rotation_convention": "halo_yaw_pitch_roll_radians",
         "entries": entries,
         "player_starts": player_starts,
+        "spawn_zones": spawn_zones(root),
         "starting_equipment": starting,
         "netgame_flags": netgame_flags,
         "decals": decals,
@@ -2531,6 +2552,16 @@ mod tests {
         // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), and no
         // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
+        let zones = &zan_p["spawn_zones"];
+        assert_eq!(zones["initial"].as_array().unwrap().len(), 7);
+        assert_eq!(zones["respawn"].as_array().unwrap().len(), 13);
+        let zone = &zones["respawn"][0];
+        assert_eq!(zone["team_mask"], 1);
+        assert_eq!(zone["game_mask"], 8);
+        assert_eq!(zone["flags"], 2);
+        assert_eq!(zone["lower"], 3.0);
+        assert_eq!(zone["upper"], 3.0);
+        assert_eq!(zone["weight"], 0.5);
         assert!(zan_p["object_names"].as_array().unwrap().iter().any(|o| o["name"].as_str() == Some("bob")));
         assert!(zan_p["device_groups"].as_array().unwrap().iter().any(|g| g["name"].as_str() == Some("gate")));
         assert!(zan_p["trigger_volumes"].as_array().unwrap().iter().any(|v| v["name"].as_str() == Some("kill_sharks")));
