@@ -479,7 +479,7 @@ def _ray_hit(origin, direction, tris, skip):
     return best
 
 
-def slabs(triangles, depth=SLAB_DEPTH, band=SLAB_BAND, limit=SLAB_LIMIT):
+def slabs(triangles, depth=SLAB_DEPTH, band=SLAB_BAND, limit=SLAB_LIMIT, *, rotation_axis=None):
     """Boxes that lie in a mesh's own faces (world units, outward winding):
     each box's top in the face, reaching `depth` in behind it (less where
     the part is thinner), turned with it (`axes`: the box's x, y and z, z
@@ -542,7 +542,25 @@ def slabs(triangles, depth=SLAB_DEPTH, band=SLAB_BAND, limit=SLAB_LIMIT):
         if len(out) <= limit:
             return out
         band *= 2
-    return boxes(triangles, limit=limit)
+    grid = boxes(triangles, limit=limit)
+    # The last grid cell can extend almost a full cell past the mesh.
+    # For a turn about a grid axis that overhang sweeps a continuous
+    # barrier in front of the wheel. Keep the grid between the two end
+    # planes without changing its radial fit or the donor's contact skin.
+    axes = [i for i, v in enumerate(rotation_axis or ()) if abs(v) > 1e-6]
+    if len(axes) == 1:
+        k = axes[0]
+        lo, hi = min(triangles[k::3]), max(triangles[k::3])
+        # Keep even a cell starting exactly on an end plane, with the
+        # same minimum half extent as a face slab. Leave flat parts alone.
+        if hi - lo >= 0.004:
+            for box in grid:
+                c, h = box["center"][k], box["half"][k]
+                start = max(lo, min(c - h, hi - 0.004))
+                end = min(hi, max(c + h, lo + 0.004))
+                box["center"][k] = (start + end) / 2
+                box["half"][k] = (end - start) / 2
+    return grid
 
 
 def box_reach(b):
@@ -594,14 +612,14 @@ DONOR_ACTOR = "BP_ElevatorAB40"
 GLTF_UE = [[1, 0, 0], [0, 0, 1], [0, 1, 0]]
 
 
-def mesh_list_edits(items, at_cm, rot):
+def mesh_list_edits(items, at_cm, rot, *, bones=None, region="default"):
     """vehicle_actor edits that make the elevator Blueprint wear `items`
     (decor entries with mesh, pos, scale: world-aligned meshes standing at
     rest), each on bone `Root` (the simulation's root node, which carries
     the part) at its rest offset from the actor. `rot`: the actor's rotation
     in Unreal's axes (3x3, columns its axes), so the offsets and the mesh's
-    rotation undo it. An actor with no item wears nothing."""
-    base = "RuntimeRegions{default}.Permutations{default}"
+    rotation undo it. A rig can give a bone per mesh in node-local space."""
+    base = f"RuntimeRegions{{{region}}}.Permutations{{default}}"
     edits = [f"0|{base}.StaticMeshes|@len={len(items)}"]
     inv = [[rot[j][i] for j in range(3)] for i in range(3)]
     q = matrix_quat(inv)
@@ -609,17 +627,18 @@ def mesh_list_edits(items, at_cm, rot):
         d = [item["pos"][k] - at_cm[k] for k in range(3)]
         local = [sum(inv[r][c] * d[c] for c in range(3)) for r in range(3)]
         sc = item.get("scale") or [1.0, 1.0, 1.0]
+        bone = bones[i] if bones is not None else "Root"
         pth = f"{base}.StaticMeshes[{i}]"
         edits += [f"0|{pth}.Asset|{item['mesh']}", f"0|{pth}.Class|/Script/Engine.StaticMeshComponent",
-                  f"0|{pth}.ParentBoneName|Root", f"0|{pth}.MaterialOverrides|@len=0", f"0|{pth}.ComponentTags|@len=0",
+                  f"0|{pth}.ParentBoneName|{bone}", f"0|{pth}.MaterialOverrides|@len=0", f"0|{pth}.ComponentTags|@len=0",
                   f"0|{pth}.Transform.Translation|{local[0]:.3f},{local[1]:.3f},{local[2]:.3f}",
                   f"0|{pth}.Transform.Rotation|{q[0]:.6f},{q[1]:.6f},{q[2]:.6f},{q[3]:.6f}",
                   f"0|{pth}.Transform.Scale3D|{sc[0]:.5f},{sc[1]:.5f},{sc[2]:.5f}"]
     return edits
 
 
-def write_actor_container(actors, name, out, paks, examples):
-    """Clone B40's elevator Blueprint once per (actor path, edits) into the
+def write_actor_container(actors, name, out, paks, examples, *, donor=DONOR_ACTOR):
+    """Clone a Blueprint (by default B40's elevator) per actor into the
     container `name` (with the .pak stub the game mounts it beside) in
     `out`, by crates/ue-asset/examples/vehicle_actor.rs, which renames the
     package, its generated class and default object. Returns the count."""
@@ -633,7 +652,7 @@ def write_actor_container(actors, name, out, paks, examples):
         path = os.path.join(work, leaf_ + ".edits.txt")
         open(path, "w", encoding="utf-8").write("\n".join(edits) + "\n")
         uasset = os.path.join(work, leaf_ + ".uasset")
-        subprocess.run([os.path.join(examples, "vehicle_actor.exe"), paks, DONOR_ACTOR, actor, uasset, "@" + path],
+        subprocess.run([os.path.join(examples, "vehicle_actor.exe"), paks, donor, actor, uasset, "@" + path],
                        check=True, capture_output=True, text=True, env=env)
         packages += ["--package", f"{actor}={uasset}"]
     subprocess.run([os.path.join(examples, "package_add.exe"), paks, out, "--name", name, *packages],
@@ -728,7 +747,7 @@ def main():
                 run("new-tag", "--group", "collision_model", "--from", DONOR, "--to", tag, "--payload", coll,
                     "--out-dir", a.out, "--name", name("C"))
                 tris = json.load(open(os.path.join(a.staging, e["collision"]), encoding="utf-8"))["triangles"]
-                pargs = physics_args(slabs(tris))
+                pargs = physics_args(slabs(tris, rotation_axis=axis))
                 sets = os.path.join(work, f"{k}.sets")
                 # Hundreds of boxes outgrow a command line (Zanzibar's wheel).
                 open(sets, "w", encoding="utf-8").write("\n".join(v for f, v in zip(pargs[::2], pargs[1::2]) if f == "--set"))

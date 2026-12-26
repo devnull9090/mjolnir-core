@@ -23,10 +23,14 @@ new-tag), chained by reference:
                  class of the prop type's own, so the loader can tell which
                  prop to draw on it (level `dress`, props.lua)
 
-The collision model (what bullets hit) stays crate_space_a's. Writes three
+With --jointed, read a staged hinge assembly in place of --half and --height.
+It uses its own PHMO, skeleton and collision model and loosens a joint at
+the damage threshold. For box props the collision model stays the donor's.
+Writes three
 containers into --out, for `mjolnir dev install` or a map pack.
 """
 import argparse
+import json
 import math
 import os
 import re
@@ -187,13 +191,21 @@ ARCS = "objects\\weapons\\grenade\\plasma_grenade\\fx\\detonation"
 BLAST = "globals\\damage_effects\\trans_damage_large"
 
 
+def crate(a, base, *extra):
+    bind = [] if a.blueprint.split(".")[0].lower() == DONOR_BLUEPRINT.lower() else ["--asset-reference", a.blueprint]
+    run(a.cli, "new-tag", "--paks", a.paks, "--group", "crate", "--from", DONOR + "-crate", "--to", a.tag,
+        "--set", f"object.model=hlmt:{a.tag}", "--set", "object.multiplayer object[0].default abandonment time=32767",
+        *extra, *bind, "--out-dir", a.out, "--name", base + "-C")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--paks", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--tag", required=True, help="the new tags' path, objects\\...\\leaf")
-    ap.add_argument("--half", required=True, help="the prop's half widths hx,hy (world units)")
-    ap.add_argument("--height", type=float, required=True, help="the prop's top above its origin (world units)")
+    ap.add_argument("--jointed", help="staged damage-released hinge JSON")
+    ap.add_argument("--half", help="the prop's half widths hx,hy (world units)")
+    ap.add_argument("--height", type=float, help="the prop's top above its origin (world units)")
     ap.add_argument("--bottom", type=float, default=0.0, help="the prop's foot relative to its origin (world units, <= 0)")
     ap.add_argument("--blueprint", required=True, help="the crate actor Blueprint package the new crate binds to")
     ap.add_argument("--mass-scale", type=float, default=0.2)
@@ -205,10 +217,21 @@ def main():
     ap.add_argument("--cli", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target",
                                                   "release", "mjolnir.exe"))
     a = ap.parse_args()
-    hx, hy = (float(v) for v in a.half.split(","))
     leaf = a.tag.replace("/", "\\").split("\\")[-1]
     base = a.name or f"pakchunk996-MJOLNIRPROP-{leaf}"
     os.makedirs(a.out, exist_ok=True)
+    if a.jointed:
+        if a.half is not None or a.height is not None or a.explode is not None or a.die is not None:
+            ap.error("--jointed takes its own geometry and damage")
+        from h2_joint_tags import build, crate_fields
+        with open(a.jointed, encoding="utf-8") as source:
+            rig = json.load(source)
+        build(rig, a, base, DONOR, run)
+        crate(a, base, *crate_fields(rig))
+        return
+    if a.half is None or a.height is None:
+        ap.error("supply both --half and --height, or --jointed")
+    hx, hy = (float(v) for v in a.half.split(","))
     dump = run(a.cli, "values", "--paks", a.paks, "--group", "physics_model", "--tag", DONOR,
                "--depth", "4", "--elements", "1000", "--all")
     # The convex radius pads the polyhedron on every side and is not scaled:
@@ -226,10 +249,7 @@ def main():
         "--set", f"physics_model=phmo:{a.tag}",
         *(explode_args(a.explode) if a.explode else explode_args(a.die, blast=False)),
         "--out-dir", a.out, "--name", base + "-H")
-    bind = [] if a.blueprint.split(".")[0].lower() == DONOR_BLUEPRINT.lower() else ["--asset-reference", a.blueprint]
-    run(a.cli, "new-tag", "--paks", a.paks, "--group", "crate", "--from", DONOR + "-crate", "--to", a.tag,
-        "--set", f"object.model=hlmt:{a.tag}", "--set", "object.multiplayer object[0].default abandonment time=32767",
-        *bind, "--out-dir", a.out, "--name", base + "-C")
+    crate(a, base)
     print(f"{a.tag}: shape x{k[0]:.2f} y{k[1]:.2f} z{k[2]:.2f}, mass scale {a.mass_scale}, "
           f"{len(sets)} physics field(s); containers {base}-P/-H/-C in {a.out}")
 
