@@ -3238,6 +3238,15 @@ def weather_roofs(staging, to_ue):
     return {"cell": ROOF_CELL, "reach": ROOF_REACH, "cells": cells}
 
 
+def use_captured_fog_light(source, env):
+    """A live capture of Halo 2 sky fog already contains the loader's light scale."""
+    sky = env.get("skylight")
+    if (source == "halo2_mcc" and env.get("sky_fog") and sky
+            and sky.get("realtime") is not False and not sky.get("cubemap")):
+        # Applying that scale again clips the colour on weapons and vehicles.
+        sky.setdefault("physical", True)
+
+
 def sky_and_weather(placement, staging, to_ue=None):
     """The level's `sky_fog` and `weather` (environment keys), as far as it has
     them. A sky with no model (Coldsnap's) is its outdoor fog's colour: the
@@ -6087,6 +6096,7 @@ def main():
         n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir,
                                   scene=scene, source=source, code=a.code, offset_cm=offset_cm)
         print(f"  ue5 lumen: {n_lumen} point/volume light(s), skylight={'yes' if 'skylight' in level['environment'] else 'no'}")
+    use_captured_fog_light(source, level["environment"])
     if a.lumen_cells and os.path.isdir(a.lumen_cells):
         code_upper = a.code.upper() if a.code else "MAP"
         gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"

@@ -202,6 +202,16 @@ echo "== 2/6 collision"
 # triggers, gates, and switches carry through into collision & level generation.
 machine_args=()
 auto_script_arg=()
+prop_args=()
+if [ -n "${H2_RETAIN_PROPS:-}${H2_REMOVED_PROPS:-}" ]; then
+  if [ "$source_game" != halo2_mcc ] || [ "$cook" != 1 ] || [ ! -f "${H2_RETAIN_PROPS:-}" ]; then
+    echo "Retaining props needs a fresh cooked Halo 2 conversion and H2_RETAIN_PROPS pointing to its previous level.json" >&2
+    exit 2
+  fi
+  prop_args+=(--retain-props "$H2_RETAIN_PROPS")
+  [ -z "${H2_REMOVED_PROPS:-}" ] || prop_args+=(--removed-props "$H2_REMOVED_PROPS")
+  [ -z "${DELTA:-}" ] || prop_args+=(--delta $DELTA)
+fi
 if { [ "$source_game" = halo1_classic ] || [ "$source_game" = halo_ce ] || [ "$source_game" = halo1_mcc ]; }; then
   if [ "${CE_AUTO_SCRIPTS:-1}" != "0" ] && [ -f "$staging/scripts.json" ]; then
     has_scripts="$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print(1 if d.get('scripts') else 0)" "$staging/scripts.json" 2>/dev/null | tr -d '\r' || echo 0)"
@@ -256,7 +266,7 @@ case "$source_game" in
       rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
     fi
     if [ "$cook" = "1" ]; then
-      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
+      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code" "${prop_args[@]}"
       if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
         breakable=1
         machine_args+=(--extra "$out/props/collision.json")
@@ -312,6 +322,9 @@ if [ "$cook" = "1" ]; then
   # A Halo 2 gear that turns (Ascension's antennas) is a mesh of its own,
   # scene_machine_<k>.gltf, which the level loader turns.
   [ -n "$out" ] && rm -f -- "$out"/scene_machine_*.gltf "$out"/scene_machine_*.bin "$out"/scene_machine_*.motion.json "$out"/scene_machine_*.door.json
+  if [ "${#prop_args[@]}" -gt 0 ] && [ "$breakable" = "1" ]; then
+    door_scene_args+=(--prop-plan "$out/props/plan.json")
+  fi
   python "$here/merge_ce_scene.py" "$staging" "$out/scene.gltf" --translucent "$out/scene_translucent.gltf" \
     --sky "$out/scene_sky.gltf" --occluders "$out/scene_occluders.gltf" --lights "$out/scene_lights.json" \
     --machines "$out/scene_machine" "${door_scene_args[@]}"
@@ -469,14 +482,17 @@ PY_LM_PAGES
   # goes into the map's mesh container beside the terrain.
   prop_jobs=()
   if [ "$breakable" = "1" ]; then
-    asset_args=()
-    while IFS= read -r line; do
-      line="${line%%[[:space:]]}"
-      [ -n "$line" ] && asset_args+=(--asset "$line")
-    done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
-    for f in scene scene_translucent; do
-      python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
-    done
+    # Retained props already left the static meshes by placement index.
+    if [ "${#prop_args[@]}" -eq 0 ]; then
+      asset_args=()
+      while IFS= read -r line; do
+        line="${line%%[[:space:]]}"
+        [ -n "$line" ] && asset_args+=(--asset "$line")
+      done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+      for f in scene scene_translucent; do
+        python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
+      done
+    fi
     # (The package root is added here: passed to Python as an argument,
     # Git Bash rewrote /Game/... into a Windows path.)
     while IFS= read -r line; do

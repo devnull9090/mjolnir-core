@@ -680,11 +680,11 @@ units and axes, so every later step reads them unchanged:
   bake checks the rebuilt BSP, the staging and the same indices against
   `prop-collision.json`. Rerun the collision stage after a new conversion.
 
-  The older Zanzibar remaster uses a separate scene and a hand-built
-  `physics_props` list that includes additional movable crates. Keep that
-  workflow on its original conversion until its other props and scenery
-  can move over together. A fresh conversion with a second prop list
-  still stops the upgrade.
+  The older Zanzibar remaster has a second list of movable crates. The
+  [fresh remaster workflow](#refresh-a-configured-remaster) matches them by
+  tag and position, then uses the new placement indices to remove their
+  static geometry, occluders and collision. A second prop list would
+  duplicate those objects and still stops the upgrade.
 
   The crate's origin is the prop's foot, whatever the model's: a power
   module's origin is its middle, so its crate stands 0.41 wu lower than the
@@ -1564,10 +1564,10 @@ and the level takes the map's name.
   wall's Halo 2 base map kept as its colour and its lightmap as shade
   (docs/remaster_asset_inventory.md). The surfaces cook into the runtime
   container, so they too need a runtime release.
-- **Still CE-runtime bound.** The cliffs' tessellated meshes cook into the
-  trial masters' container (983), as for the CE remasters, and Halo 2's
-  masters are in 981: publishing a Halo 2 remaster needs a runtime release
-  with both.
+- **Shared runtime.** Earlier remasters cooked their cliffs into the
+  trial masters' container (983). A fresh configured upgrade ships generated
+  meshes in the map's own cook. Keep the shared runtime with the Halo 2
+  masters in 981 and trial masters in 983 installed.
 - **Measured** on PC 1 at 4K, standing in the grass: 13.9 ms a frame, 2.5 ms
   of it the foliage.
 - **Not done:** no side-by-side from fixed cameras. The three cedars' own
@@ -1575,3 +1575,41 @@ and the level takes the map's name.
   can leave out a placed object but not an instance. They are inside the
   pines' trunk collision near the ground and stand out of it by under a
   metre from about 9 m up.
+
+### Refresh a configured remaster
+
+Use `--conversion` with an existing recipe for ASC, CNT, COA or ZAN.
+It keeps the authored terrain, lighting, foliage density and vehicle
+adjustments while taking gameplay, doors and props from the new conversion.
+
+Use the same prepared UE 5.5 project for both cooks. Build the current CLI
+and release examples, set `HCE_GAME`, `HCE_PAKS` and `MCC_TAGS` (HCEEK),
+and keep the MCC resource maps beside the source map. Ascension,
+Coagulation and Zanzibar require Poly Haven's Namaqualand pack at
+`/Game/Namaqualand`. Include its CC BY 4.0 credit when publishing.
+
+For Zanzibar, set `MCC_MAPS` to the map folder and `RUN` to a new build
+directory. Copy the 35 finished PNGs from the previous redraws into
+`$RUN/work/ZAN/redrawn`, leaving out `*.raw.png`. Export `H2_RETAIN_PROPS`
+with the released `map/level.json` path for the conversion and first upgrade.
+If the converter reports missing crates, review each placement against MCC.
+Zanzibar 1.7.0 includes three script-only coils. For approved removals,
+export `H2_REMOVED_PROPS` with the path to a JSON array containing only the
+complete old object records in their original order.
+
+Run these commands from the repository root in Git Bash.
+
+```bash
+CE_COOK=1 bash tools/level/convert_ce_map.sh "$MCC_MAPS/zanzibar.map" ZAN "$RUN/conv/ZAN"
+python tools/level/upgrade_ce_map.py ZAN --conversion "$RUN/conv/ZAN" --work "$RUN/work" \
+  --stages land,foliage,swap,collision
+python tools/level/upgrade_ce_map.py ZAN --work "$RUN/work" --stages editor,cook,bake,assemble
+```
+
+For the other maps, omit the two prop variables and the redraws. Keep
+`editor,cook` together. Use the same `--work` for `pack_remastered.py`
+with the previous Hub release installed. Keep the conversion's `staging/textures`
+through packing. The pack includes each placed decal's original PNG under
+`map/decals/` alongside its cooked texture. Keep the build receipts private.
+Changed inputs require a fresh work directory. Test the unsigned pack,
+including moving props, switches and collision, before signing.

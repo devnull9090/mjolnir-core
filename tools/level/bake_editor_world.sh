@@ -49,7 +49,10 @@ if "$examples/extract_file" "$out/staged" "$rel.ubulk" "$out/$leaf.ubulk" 2>/dev
   "$repo/defs/ue/Meteorite-2607-CU3.usmap" "$out/$leaf.stock.umap" "$out/$leaf.umap" | grep -v "^export .*kept$" || true
 # The bake reads the bulk data beside the world, by the same stem.
 [ "$ubulk" = 1 ] || rm -f "$out/$leaf.ubulk"
-"$mjolnir" level bake "$level" --paks "$HCE_PAKS" --standalone "$code" --bsp "8=$sbsp" --out-dir "$out" \
+# Keep the per-map registration record. The launcher or local install
+# registers the full set later. Building the shared table here can fail on
+# CU5's ScenarioList after the map has already baked successfully.
+"$mjolnir" level bake "$level" --paks "$HCE_PAKS" --standalone "$code" --pack-only --bsp "8=$sbsp" --out-dir "$out" \
   --world "$out/$leaf.umap" | grep -E "world|wrote.*997|rror"
 stub="$HCE_PAKS/pakchunk115-Windows.pak"
 for e in utoc ucas; do
