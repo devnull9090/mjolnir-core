@@ -201,10 +201,11 @@ def write_bsp(bsp, base):
     points = [struct.unpack_from("<3f", bsp["arrays"][7][1], 16 * i) for i in range(bsp["arrays"][7][0])]
     lo = [min(p[k] for p in points) for k in range(3)]
     hi = [max(p[k] for p in points) for k in range(3)]
-    open(base + ".bsp.bin", "wb").write(blob)
-    json.dump({"layout": "ce_pc_v7", "coordinate_space": "halo_wu_node_local", "bin": os.path.basename(base) + ".bsp.bin",
-               "world_bounds": {"min": lo, "max": hi}},
-              open(base + ".bsp.json", "w", encoding="utf-8"))
+    with open(base + ".bsp.bin", "wb") as stream:
+        stream.write(blob)
+    with open(base + ".bsp.json", "w", encoding="utf-8") as stream:
+        json.dump({"layout": "ce_pc_v7", "coordinate_space": "halo_wu_node_local",
+                   "bin": os.path.basename(base) + ".bsp.bin", "world_bounds": {"min": lo, "max": hi}}, stream)
 
 
 def main():

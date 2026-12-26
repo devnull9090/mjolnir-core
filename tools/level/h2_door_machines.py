@@ -8,8 +8,9 @@ The Blam simulation does all collision and networking. Each of the machine's
 collision BSPs (crate::h2::door; the staged `h2_door.collision` BSPs, one a
 node) becomes a device machine with tags of its own: animation, collision,
 physics, model and machine, written into the layout of B40's elevator family,
-whose Unreal class draws it. A node that moves without collision gets one
-too, with no collision or physics model, to carry its mesh. The machine's
+whose Unreal class draws it. A moving node with just a convex physics
+shape keeps it, even without a collision BSP. A node with neither still
+gets a machine to carry its mesh. The machine's
 root follows its node exactly, turning and sliding as the node does at every
 frame of Halo 2's motion (`h2_machines.pose_resource`), so a ramp that swings
 about its hinge and a bar that rides a sliding lock are one machine each.
@@ -37,6 +38,7 @@ shot is that, not a fault (docs/h2_map_conversion.md).
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -208,6 +210,130 @@ def root_frames(frames, n, origin, rest):
     return out
 
 
+def physics_for_parts(door, parts):
+    """A physics-only solid belongs on its existing moving part."""
+    if door.get("collision"):
+        return None
+    physics = door.get("physics_shape")
+    if physics and (physics["node"], None) not in parts:
+        raise ValueError("machine physics has no moving node")
+    if physics and physics["name"] != door["nodes"][physics["node"]]["name"]:
+        raise ValueError("machine physics node name mismatch")
+    return physics
+
+
+def convex_collision(shape):
+    """Build a closed node-local collision BSP from the source solid.
+
+    The front of each outward plane is empty. The back goes on to the
+    next plane, ending inside the solid. Each empty leaf refers to one
+    face. Build both directions of each edge from the same two vertices.
+    """
+    from merge_ce_collision import FORMATS
+
+    points = np.asarray(shape["vectors"]).transpose(0, 2, 1).reshape(-1, 3)[:shape["vertices"]]
+    planes = np.asarray(shape["planes"])
+    count = len(planes)
+    # Bound the depth of the plane chain. A closed convex polyhedron of F
+    # faces can have at most 2F - 4 vertices.
+    if not 4 <= count <= 512 or len(points) > 2 * count - 4:
+        raise ValueError("unsupported machine collision hull")
+    nodes, leaves, refs, surfaces, edges = [], [], [], [], []
+    starts = [None] * len(points)
+    directed = {}
+
+    def leaf(index):
+        return -(1 << 31) + index
+
+    for i, plane in enumerate(planes):
+        normal = plane[:3]
+        distance = points @ normal + plane[3]
+        face = np.flatnonzero(np.abs(distance) < 1e-4)
+        if not 3 <= len(face) <= 64 or np.max(distance) > 1e-4:
+            raise ValueError("invalid machine collision plane")
+        # Order each plane's vertices counterclockwise about the centroid.
+        local = points[face] - np.mean(points[face], axis=0)
+        angles = np.arctan2(local @ np.cross(normal, local[0]), local @ local[0])
+        ring = face[np.argsort(angles)].tolist()
+        xyz = points[ring]
+        sides = np.roll(xyz, -1, axis=0) - xyz
+        if not np.all(np.cross(sides, np.roll(sides, -1, axis=0)) @ normal > 0):
+            raise ValueError("invalid machine collision face")
+        loop = []
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            if (a, b) in directed:
+                raise ValueError("duplicate machine collision edge")
+            if (b, a) in directed:
+                edge = directed[b, a]
+                edges[edge][5] = i
+            else:
+                edge = len(edges)
+                edges.append([a, b, -1, -1, i, -1])
+            directed[a, b] = edge
+            starts[a] = edge
+            loop.append(edge)
+        for current, following in zip(loop, loop[1:] + loop[:1]):
+            edge = edges[current]
+            edge[2 if edge[4] == i else 3] = following
+        surfaces.append((i, loop[0], 0, -1, 0))
+        # Order leaves from the innermost plane out.
+        outside = count - 1 - i
+        nodes.append((i, i + 1 if i + 1 < count else -1, leaf(outside)))
+        leaves.append((0, 1, i))
+        refs.append((outside, leaf(outside)))
+
+    if None in starts or any(-1 in edge for edge in edges) or len(points) - len(edges) + count != 2:
+        raise ValueError("machine collision hull is not closed")
+    vertices = [(*point, start) for point, start in zip(points, starts)]
+    # Havok uses n.p + d = 0. A BSP plane stores n.p = distance.
+    rows = (nodes, [(*row[:3], -row[3]) for row in planes], leaves, refs, [], surfaces, edges, vertices)
+    return {"arrays": [(len(seq), b"".join(struct.pack(FORMATS[name], *row) for row in seq))
+                       for (name, _), seq in zip(ce_scenario.BSP_ARRAYS, rows)]}
+
+
+def machine_convex(physics, rest, platform_t):
+    """Carry a physics-only machine's solid in the animated root's frame.
+
+    The source vertices and planes are node-local. Transform the vertices
+    and the plane equations together, including the grid-cell offset.
+    Both donor bodies use the same solid as in the BSP-backed case.
+    """
+    from h2_joint_tags import shape_edits
+
+    shape = dict(physics["shape"], material=0)
+    rotation = rest[:3, :3]
+    offset = np.asarray(platform_t)
+    groups = np.asarray(shape["vectors"])
+    planes = np.asarray(shape["planes"])
+    count = shape["vertices"]
+    if (not 4 <= count <= 2 * len(planes) - 4 or groups.shape != ((count + 3) // 4, 3, 4)
+            or not 4 <= len(planes) <= 512 or planes.shape != (len(planes), 4)
+            or not np.isfinite(groups).all() or not np.isfinite(planes).all()
+            or not np.allclose(np.linalg.norm(planes[:, :3], axis=1), 1, atol=1e-4)
+            or not np.isfinite(shape["radius"]) or shape["radius"] < 0):
+        raise ValueError("invalid machine convex shape")
+    groups = rotation @ groups + offset[:, None]
+    vertices = groups.transpose(0, 2, 1).reshape(-1, 3)[:count]
+    normals = planes[:, :3] @ rotation.T
+    distances = planes[:, 3] - normals @ offset
+    if any(np.max(vertices @ normal + d) > 1e-4 for normal, d in zip(normals, distances)):
+        raise ValueError("machine vertex outside convex shape")
+    shape.update(vectors=groups.tolist(), planes=np.column_stack((normals, distances)).tolist(),
+                 center=((vertices.max(axis=0) + vertices.min(axis=0)) / 2).tolist(),
+                 half=(np.ptp(vertices, axis=0) / 2).tolist())
+    # Discard the donor platform's unused list and its references to other
+    # polyhedra. Its original material 1 is a lift phantom, so use slot 0.
+    args = ["--keep", "lists=", "--keep", "list shapes=", "--keep", "mopps="]
+    material = physics["game_material"]
+    sets = [f"materials[0].name={material}", f"materials[0].global material name={material}"]
+    shape_edits({"boxes": [], "polyhedra": [shape], "children": []}, args, sets)
+    radius = np.linalg.norm(vertices, axis=1).max() + shape["radius"]
+    for i in (0, 1):
+        sets += [f"rigid bodies[{i}].shape reference.shape type=polyhedron",
+                 f"rigid bodies[{i}].shape reference.shape=#0", f"rigid bodies[{i}].bounding sphere radius={radius:.6f}"]
+    return vertices, args, sets
+
+
 def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     """The machine tags of one Halo 2 machine tag, its machines on grid cells
     from `first` (`spot`). Returns [{tag, node, origin, root, containers}]."""
@@ -222,8 +348,10 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
         return subprocess.run([mjolnir, *args], check=True, capture_output=True, text=True).stdout
 
     run("extract", "--out", work, "--group", "model_animation_graph", "--filter", DONOR)
-    donor = open(next(os.path.join(dp, f) for dp, _, fs in os.walk(work) for f in fs
-                      if f.endswith(".model_animation_graph")), "rb").read()
+    graph = next(os.path.join(dp, f) for dp, _, fs in os.walk(work) for f in fs
+                 if f.endswith(".model_animation_graph"))
+    with open(graph, "rb") as stream:
+        donor = stream.read()
     built = []
     # Where each part moves from. A door staged with `"anchor": "rest"`
     # (Halo 2's and Halo 3's, whose animations are added to the rest pose:
@@ -232,6 +360,7 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     # the rest pose its mesh is drawn in; any other from frame 0.
     rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
     parts = moving_parts(door, frames, rests)
+    physics = physics_for_parts(door, parts)
     for k, (n, bsp) in enumerate(parts):
         rest = rests[n]
         origin = spot(first + k)
@@ -244,22 +373,23 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
         def name(g, k=k):
             return f"pakchunk986-MJOLNIRMACH-{code}-{prefix}G{k}{g}"
 
-        open(base + ".jmad", "wb").write(pose_resource(donor, platform_q, platform_t, root))
+        with open(base + ".jmad", "wb") as stream:
+            stream.write(pose_resource(donor, platform_q, platform_t, root))
         run("new-tag", "--group", "model_animation_graph", "--from", DONOR, "--to", tag, "--payload", base + ".jmad",
             "--set", f"definitions.animations[0].shared animation data[0].frame count={len(root)}",
             "--out-dir", out, "--name", name("J"))
         groups, surfaces = "JH", 0
         tris = np.array([platform_t])
+        solid = physics and physics["node"] == n
         if bsp:
-            bsp_json = json.load(open(os.path.join(fresh_dir, bsp), encoding="utf-8"))
+            with open(os.path.join(fresh_dir, bsp), encoding="utf-8") as stream:
+                bsp_json = json.load(stream)
             shutil.copyfile(os.path.join(fresh_dir, os.path.dirname(bsp), os.path.basename(bsp_json["bin"])),
                             base + ".bsp.bin")
             bsp_json["bin"] = os.path.basename(base) + ".bsp.bin"
-            json.dump(bsp_json, open(base + ".bsp.json", "w", encoding="utf-8"))
+            with open(base + ".bsp.json", "w", encoding="utf-8") as stream:
+                json.dump(bsp_json, stream)
             surfaces = bsp_json["counts"].get("surfaces")
-            run("level", "machine-collision", base + ".bsp.json", "--donor", DONOR, "--out", base + ".coll")
-            run("new-tag", "--group", "collision_model", "--from", DONOR, "--to", tag, "--payload", base + ".coll",
-                "--out-dir", out, "--name", name("C"))
             # Physics boxes lying in the BSP's own faces (a box over its
             # bounds filled a barred gate's gaps and a ramp's whole swing; a
             # grid of boxes made a ramp a stair no one could walk up, #496),
@@ -267,11 +397,23 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
             tris = np.array(ce_scenario.triangles(ce_scenario.read_bsp(base + ".bsp.json")), dtype=float).reshape(-1, 3)
             tris = tris @ rest[:3, :3].T + np.array(platform_t)
             pargs = physics_args(slabs(tris.reshape(-1).tolist()))
-            sets = base + ".sets"
-            open(sets, "w", encoding="utf-8").write("\n".join(v for f, v in zip(pargs[::2], pargs[1::2]) if f == "--set"))
-            resizes = [x for f, v in zip(pargs[::2], pargs[1::2]) if f == "--resize" for x in (f, v)]
-            run("new-tag", "--group", "physics_model", "--from", DONOR, "--to", tag, *resizes, "--set-file", sets,
-                "--out-dir", out, "--name", name("P"))
+            edits = [v for f, v in zip(pargs[::2], pargs[1::2]) if f == "--set"]
+            args = [x for f, v in zip(pargs[::2], pargs[1::2]) if f == "--resize" for x in (f, v)]
+        elif solid:
+            # The target needs both references for player contact. Keep
+            # the BSP on the platform node and the physics in root space.
+            tris, args, edits = machine_convex(physics, rest, platform_t)
+            hull = convex_collision(physics["shape"])
+            ce_scenario.write_bsp(hull, base)
+            surfaces = hull["arrays"][5][0]
+        if bsp or solid:
+            run("level", "machine-collision", base + ".bsp.json", "--donor", DONOR, "--out", base + ".coll")
+            run("new-tag", "--group", "collision_model", "--from", DONOR, "--to", tag, "--payload", base + ".coll",
+                "--out-dir", out, "--name", name("C"))
+            with open(base + ".sets", "w", encoding="utf-8") as stream:
+                stream.write("\n".join(edits))
+            run("new-tag", "--group", "physics_model", "--from", DONOR, "--to", tag, *args,
+                "--set-file", base + ".sets", "--out-dir", out, "--name", name("P"))
             run("new-tag", "--group", "model", "--from", DONOR, "--to", tag,
                 "--set", f"animation=jmad:{tag}", "--set", f"physics_model=phmo:{tag}",
                 "--set", f"collision model=coll:{tag}", "--out-dir", out, "--name", name("H"))
@@ -288,8 +430,9 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
                       "containers": [name(g) for g in groups], "m_sets": m_sets, "m_name": name("M"),
                       "reach": max(reach, 1.0)})
         turn = 2 * np.degrees(np.arccos(min(1.0, abs(root[-1][0][3]))))
+        contact = f"{surfaces or 'no'} collision surfaces"
         print(f"  machine {k}: {nodes[n]['name']} slides {[round(v, 3) for v in root[-1][1]]} wu, turns {turn:.0f} deg, "
-              f"{surfaces or 'no'} collision surfaces, machine type {kind.get('type')}")
+              f"{contact}, machine type {kind.get('type')}")
     return built
 
 
