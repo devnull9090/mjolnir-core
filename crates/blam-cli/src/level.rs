@@ -164,6 +164,10 @@ pub struct BakeArgs {
     /// Repeatable.
     #[arg(long = "bsp", value_name = "INDEX=PAYLOAD")]
     pub bsps: Vec<String>,
+    /// Scenario-only rebake. Reuse the BSP and lighting packages from the
+    /// map's existing container. The supplied BSP payload must still match.
+    #[arg(long, value_name = "UTOC", requires_all = ["bsps", "pack_only"])]
+    pub reuse_bsp_from: Option<PathBuf>,
     /// The payload of the level's structure BSP, read to generate AI
     /// pathfinding (`blam.pathfinding`) and not written anywhere: for a level
     /// that plays on a canvas BSP as it ships.
@@ -4549,6 +4553,50 @@ impl Baker {
     }
 }
 
+/// A scenario-only update must not silently switch to the current game's
+/// shader references or lighting. Keep each original wrapper with its bulk
+/// data, and register its own imports in the rebuilt container.
+fn original_bsp_part(
+    source: &ue_iostore::Container,
+    name: &str,
+    expected: Option<&[u8]>,
+    oodle: &[PathBuf],
+) -> Result<blam_pack::NewPackage> {
+    let id = ue_iostore::city::package_id(name);
+    let read = |kind| -> Result<Vec<u8>> {
+        let chunk = source
+            .chunks
+            .iter()
+            .find(|c| c.chunk_id == id && c.chunk_type == kind)
+            .with_context(|| format!("--reuse-bsp-from: missing {name} chunk {kind}"))?;
+        Ok(ue_iostore::read_chunk(source, chunk, None, oodle)?)
+    };
+    let uasset = read(1)?;
+    let ubulk = read(2)?;
+    let package = ue_asset::zen::Package::parse(&uasset)
+        .map_err(|e| anyhow::anyhow!("original BSP package {name}: {e}"))?;
+    if package.name != name {
+        bail!("--reuse-bsp-from: expected {name}, found {}", package.name);
+    }
+    if expected.is_some_and(|payload| payload != ubulk) {
+        bail!("--reuse-bsp-from: the supplied BSP differs from {name}");
+    }
+    let (uasset_meta, ubulk_meta) =
+        blam_pack::newtag::donor_chunk_meta(source, id).map_err(|e| anyhow::anyhow!(e))?;
+    Ok(blam_pack::NewPackage {
+        package_name: package.name,
+        uasset,
+        ubulk,
+        imported_package_ids: package
+            .imported_package_names
+            .iter()
+            .map(|n| ue_iostore::city::package_id(n))
+            .collect(),
+        uasset_meta,
+        ubulk_meta,
+    })
+}
+
 fn bake(a: BakeArgs) -> Result<()> {
     let mut level = load_level(&a.file)?;
     for note in validate_level(&level)? {
@@ -4780,6 +4828,7 @@ fn bake(a: BakeArgs) -> Result<()> {
         let old_seg = format!("\\{}\\", scen.to_lowercase());
         let new_seg = format!("\\{}\\", code.to_lowercase());
         ensure_same_len(&old_seg, &new_seg)?;
+        let previous = a.reuse_bsp_from.as_ref().map(ue_iostore::load_container).transpose()?;
         for spec in &a.bsps {
             let (index, payload) = spec
                 .split_once('=')
@@ -4795,10 +4844,12 @@ fn bake(a: BakeArgs) -> Result<()> {
             // sector (docs/re/ai_in_multiplayer.md "The flag rooms"). Lowered
             // a hair, the copy is never the nearer.
             use blam_sbsp::pathfinding::{lower_shell_copies, COPY_DROP};
-            match lower_shell_copies(&mut new_body, COPY_DROP) {
-                Ok(0) => {}
-                Ok(n) => println!("  bsp {index}: {n} copy of the shell lowered {COPY_DROP} wu"),
-                Err(e) => println!("  bsp {index}: no copy of the shell looked for ({e})"),
+            if previous.is_none() {
+                match lower_shell_copies(&mut new_body, COPY_DROP) {
+                    Ok(0) => {}
+                    Ok(n) => println!("  bsp {index}: {n} copy of the shell lowered {COPY_DROP} wu"),
+                    Err(e) => println!("  bsp {index}: no copy of the shell looked for ({e})"),
+                }
             }
             if let Some(cfg) = level.blam.pathfinding.as_ref().filter(|_| Some(index) == level_bsp) {
                 let g = generate_ground(cfg, &new_body, level_dir)?;
@@ -4863,13 +4914,6 @@ fn bake(a: BakeArgs) -> Result<()> {
                     .find(|c| c.chunk_id == donor_entry.chunk.chunk_id && c.chunk_type == 1)
                     .context("the tag has no package chunk beside its payload")?;
                 let donor_uasset = ue_iostore::read_chunk(source, uasset_chunk, None, &oodle)?;
-                let donor_body = idx.read(donor_entry, None, &oodle)?;
-                let body: Vec<u8> = body
-                    .map(<[u8]>::to_vec)
-                    .unwrap_or_else(|| donor_body.clone());
-                let (uasset_meta, ubulk_meta) =
-                    blam_pack::newtag::donor_chunk_meta(source, donor_entry.chunk.chunk_id)
-                        .map_err(|e| anyhow::anyhow!(e))?;
                 let donor_pkg = ue_asset::zen::Package::parse(&donor_uasset)
                     .map_err(|e| anyhow::anyhow!("{group} donor package: {e}"))?;
                 let old_pkg = donor_pkg.name.clone();
@@ -4878,6 +4922,19 @@ fn bake(a: BakeArgs) -> Result<()> {
                     &format!("/{}/", code),
                 );
                 ensure_same_len(&old_pkg, &new_pkg)?;
+                apply_set(&mut baker.file, &field, &format!("{cc}:{new_path}"))?;
+                if let Some(previous) = &previous {
+                    extra_packages.push(original_bsp_part(previous, &new_pkg, body, &oodle)?);
+                    println!("  {cc}     [{index}] retained {new_pkg}");
+                    continue;
+                }
+                let donor_body = idx.read(donor_entry, None, &oodle)?;
+                let body: Vec<u8> = body
+                    .map(<[u8]>::to_vec)
+                    .unwrap_or_else(|| donor_body.clone());
+                let (uasset_meta, ubulk_meta) =
+                    blam_pack::newtag::donor_chunk_meta(source, donor_entry.chunk.chunk_id)
+                        .map_err(|e| anyhow::anyhow!(e))?;
                 let uasset = crate::rename::clone_tag_uasset(
                     &donor_uasset,
                     &[(old_pkg.clone(), new_pkg.clone())],
@@ -4893,7 +4950,6 @@ fn bake(a: BakeArgs) -> Result<()> {
                     "  {cc}     [{index}] {current}\n        -> {new_path} ({} bytes)",
                     body.len()
                 );
-                apply_set(&mut baker.file, &field, &format!("{cc}:{new_path}"))?;
                 extra_packages.push(blam_pack::NewPackage {
                     package_name: new_pkg,
                     uasset,
@@ -5888,6 +5944,8 @@ mod tests {
         assert!(parse(&["--standalone", "MAP"]).is_ok());
         assert!(parse(&[]).is_err());
         assert!(parse(&["--standalone", "MAP", "--install-test"]).is_err());
+        assert!(parse(&["--standalone", "MAP", "--reuse-bsp-from", "map.utoc"]).is_err());
+        assert!(parse(&["--standalone", "MAP", "--bsp", "8=map.sbsp", "--reuse-bsp-from", "map.utoc"]).is_ok());
     }
 
     /// A baked water state of the first format, written and read back.

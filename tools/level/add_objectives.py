@@ -225,7 +225,8 @@ def repack(p, level, a, bots):
     # A repack preserves map/registration.json. The launcher's shared
     # registry is installation-specific and never goes into the archive.
     bake = [CLI, "level", "bake", bake_file, "--paks", a.paks, "--standalone", code, "--pack-only",
-            "--bsp", f"{index}={bsps[0]}", "--out-dir", os.path.join(w, "bake")]
+            "--bsp", f"{index}={bsps[0]}", "--reuse-bsp-from", os.path.join(src, f"{stem}.utoc"),
+            "--out-dir", os.path.join(w, "bake")]
     if len(worlds) == 1:
         world = os.path.join(w, os.path.basename(worlds[0]))
         run([EXTRACT, src, worlds[0], world])
