@@ -110,6 +110,9 @@ CE_VEHICLE_TYPE_SETS = {"human_jeep": "warthog", "human_tank": "scorpion", "alie
                         "human_turret": "turret", "turret": "turret"}
 CE_TEAMS = {0: "red", 1: "blue"}
 CE_OWNER_TEAMS = {"red": "defender", "blue": "attacker"}   # scenario owner team 0 and 1
+# Megalo's fixed label pool is smaller than the loader's custom vehicle menu.
+# Keep the menu type on the set, but rank all remaining types together in "other".
+VEHICLE_LABEL_TYPES = frozenset(("warthog", "rwarthog", "scorpion", "ghost", "banshee", "turret", "other"))
 VEHICLE_SET_RANKS = 10   # crates/blam-cli megalo.rs: labels in the variants' pool
 HIDE_UNLESS_REQUIRED = "0x4"   # scenario multiplayer data spawn flags bit 2
 # Staging from before halo2ue read the spawn flags: every game type, both ways.
@@ -130,6 +133,21 @@ def vehicle_set_type(asset, ce_type):
         if key in name:
             return kind
     return CE_VEHICLE_TYPE_SETS.get(ce_type or "", "other")
+
+
+def assign_vehicle_labels(vehicle_sets, vehicles):
+    """The k-th vehicle of each team shares a label, with the most common defaults first."""
+    ranked = collections.defaultdict(list)
+    for i, vs in enumerate(vehicle_sets):
+        pool = vs["type"] if vs["type"] in VEHICLE_LABEL_TYPES else "other"
+        ranked[(pool, vs["team"])].append(i)
+    for (pool, _team), members in ranked.items():
+        members.sort(key=lambda i: (-bin(vehicle_sets[i]["default"]).count("1"), -vehicle_sets[i]["default"],
+                                    -vehicle_sets[i]["allowed"], i))
+        for rank, i in enumerate(members, 1):
+            label = f"ce_{pool}_{min(rank, VEHICLE_SET_RANKS)}"
+            vehicle_sets[i]["label"] = label
+            vehicles[i]["set"]["multiplayer data.megalo label"] = label
 
 
 def spread(seconds, k):
@@ -5599,19 +5617,7 @@ def main():
         kits = profile_fallback_kits
     generic = generic_kit(kit_generic, resolve, palette.get("trait_weapons", []), kit_grenades)
 
-    # The vehicle set labels: by type and team, the vehicles default in the
-    # most game types first, then CE's order; the k-th of each team share
-    # `ce_<type>_<k>`.
-    ranked = collections.defaultdict(list)
-    for i, vs in enumerate(vehicle_sets):
-        ranked[(vs["type"], vs["team"])].append(i)
-    for members in ranked.values():
-        members.sort(key=lambda i: (-bin(vehicle_sets[i]["default"]).count("1"), -vehicle_sets[i]["default"],
-                                    -vehicle_sets[i]["allowed"], i))
-        for rank, i in enumerate(members, 1):
-            label = f"ce_{vehicle_sets[i]['type']}_{min(rank, VEHICLE_SET_RANKS)}"
-            vehicle_sets[i]["label"] = label
-            vehicles[i]["set"]["multiplayer data.megalo label"] = label
+    assign_vehicle_labels(vehicle_sets, vehicles)
 
     single_bsp = bool(t.get("own_bsp")) and t.get("scenario_bsp_index") == 0
     wb = t["world_bounds"]
