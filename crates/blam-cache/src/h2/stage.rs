@@ -406,11 +406,11 @@ fn placed_device_groups(groups: &[Value], power: i16, position: i16) -> Option<V
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
-/// Every collision BSP of a door's collision model, each written as
+/// Every collision BSP of a door or a hinged crate, each written as
 /// `collision/<object>.node<n>_<k>.bsp.json` (node-local, as `machine_bsp`
 /// writes a gear's), with the node it hangs on: the parts that move become
 /// machines of their own (tools/level/h2_door_machines.py).
-fn door_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<(i16, String)>, Error> {
+fn part_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>, jointed: bool) -> Result<Vec<Value>, Error> {
     let mut out = Vec::new();
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(out) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else { return Ok(out) };
@@ -434,7 +434,13 @@ fn door_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &m
                     "world_bounds": {"min": lo, "max": hi},
                 }),
             )?;
-            out.push((node, format!("{stem}.json")));
+            let mut row = json!({"node": node, "bsp": format!("{stem}.json")});
+            if jointed {
+                row["region"] = json!(region.sid(0));
+                row["permutation"] = json!(perm.sid(0));
+                row["material"] = json!(col.surfaces.first().map(|s| s.4));
+            }
+            out.push(row);
         }
     }
     Ok(out)
@@ -859,9 +865,7 @@ fn placements<'c>(
                                 }
                             }
                         }
-                        let bsps = door_bsps(cache, &object, &look, dir, &mut notes)?;
-                        entry["h2_door"]["collision"] =
-                            json!(bsps.iter().map(|(n, p)| json!({"node": n, "bsp": p})).collect::<Vec<_>>());
+                        entry["h2_door"]["collision"] = Value::Array(part_bsps(cache, &object, &look, dir, &mut notes, false)?);
                         // Its sounds (mach: open 0xDC, close 0xE4, opened
                         // 0xEC, closed 0xF4), staged as one-shots.
                         for (key, off) in [("open", 0xDCusize), ("close", 0xE4), ("opened", 0xEC), ("closed", 0xF4)] {
@@ -905,6 +909,15 @@ fn placements<'c>(
                 // breaks; its functions are what its shaders animate by.
                 if let Some(p) = crate::h2::props::physics(cache, &object) {
                     entry["h2_physics"] = json!({"mass": p.mass, "motion": p.motion, "bodies": p.bodies, "constraints": p.constraints});
+                    if group == "bloc" && p.constraints > 0 && scale == 1.0 {
+                        if let Some(mut rig) = super::joints::read(cache, &object) {
+                            let parts = part_bsps(cache, &object, &look, dir, &mut notes, true)?;
+                            if !parts.is_empty() {
+                                rig["collision"] = Value::Array(parts);
+                                entry["h2_jointed"] = rig;
+                            }
+                        }
+                    }
                 }
                 if let Some(d) = crate::h2::props::damage(cache, &object) {
                     let responses: Vec<Value> = d

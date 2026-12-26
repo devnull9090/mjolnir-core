@@ -659,6 +659,17 @@ units and axes, so every later step reads them unchanged:
   moves but never kills (District's 100-odd packing crates, Beaver Creek's
   rocks) stays static, as before.
 
+  For a private cooked conversion, `H2_JOINTS=1` adds staged props whose
+  damage releases a hinge. Each assembly has one crate and one actor. In
+  addition to P, H and C it needs collision L, skeleton S, animation graph J
+  and actor A. The graph gives the engine the node list and a stationary
+  rest pose so that it sends the physics pose to the actor. Without that
+  graph a deck can fall in the simulation and still look upright. The
+  actor uses the elevator's skeletal mesh to drive up to two moving
+  parts in a chain. Fixed supports keep their offsets and rotations on
+  the stationary parent. The converter rejects unsupported hierarchies
+  before removing the static geometry.
+
   For a remaster, `upgrade_ce_map.py` can use a fresh conversion's
   breakable props. Keep its level, staging, `props`, terrain list, machine
   tags and mesh container together. Enable `conversion_containers` and

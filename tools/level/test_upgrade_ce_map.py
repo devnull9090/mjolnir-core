@@ -271,6 +271,52 @@ class ConvertedPropsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return upgrade.breakable_props_guard("TST", self.m, self.p)
 
+    def test_jointed_rebuild_requires_its_actor_and_the_same_damage_target(self):
+        rig = {"release": {"section": 1}}
+        kind = {"asset": "props/bridge", "leaf": "bridge", "placements": [1],
+                "jointed": rig, "meshes": [{"mesh": "Arm"}, {"mesh": "Pin"}]}
+        self.write("staging/placement.json", {"entries": [{}, {"asset": "props/bridge", "pos": [1, 2, 3],
+                                                               "h2_jointed": rig}]})
+        self.write("props/plan.json", {"types": [kind], "skip_entries": [1]})
+        tags = [f"pakchunk986-MJOLNIRMACH-TST-PROP-bridge-{part}_P" for part in "PHCLSJA"]
+        meshes = [f"/Game/MJOLNIR/Maps/TST/{leaf}.{leaf}" for leaf in ("Arm", "Pin")]
+        tag = r"objects\mjolnir\tst\bridge\bridge"
+        self.level["blam"]["objects"][0]["tag"] = tag
+        spec = {**kind, "jointed": True, "crate": tag, "meshes": meshes, "tags": tags}
+        self.write("props/physics_props.json", [spec])
+        self.write("terrain.json", [{"mesh": path} for path in meshes])
+        self.write("map.level.json", {"blam": self.level["blam"]})
+        for tag in tags:
+            for suffix in (".utoc", ".ucas"):
+                (self.root / "machines" / (tag + suffix)).write_bytes(b"container")
+        self.assertEqual(self.check(), [1])
+        self.write("props/physics_props.json", [{**spec, "crate": "stale"}])
+        with self.assertRaisesRegex(SystemExit, "wrong crate tag"):
+            self.check()
+        duplicate = {**kind, "meshes": kind["meshes"][:1] * 2}
+        self.write("props/plan.json", {"types": [duplicate], "skip_entries": [1]})
+        self.write("props/physics_props.json", [{**spec, "meshes": meshes[:1] * 2}])
+        with self.assertRaisesRegex(SystemExit, "jointed mesh list"):
+            self.check()
+        self.write("props/plan.json", {"types": [kind], "skip_entries": [1]})
+        self.write("props/physics_props.json", [spec])
+        self.write("map.level.json", {"blam": self.level["blam"], "decor": [{"mesh": meshes[1]}]})
+        with self.assertRaisesRegex(SystemExit, "also static decor"):
+            self.check()
+        self.write("map.level.json", {"blam": self.level["blam"]})
+        graph = self.root / "machines" / (tags[-2] + ".utoc")
+        graph.unlink()
+        with self.assertRaisesRegex(SystemExit, "missing or empty .*bridge-J_P"):
+            self.check()
+        graph.write_bytes(b"container")
+        (self.root / "machines" / (tags[-1] + ".ucas")).unlink()
+        with self.assertRaisesRegex(SystemExit, "missing or empty .*bridge-A_P"):
+            self.check()
+        rig["release"]["section"] = 0
+        self.write("props/plan.json", {"types": [kind], "skip_entries": [1]})
+        with self.assertRaisesRegex(SystemExit, "joint data differ"):
+            self.check()
+
     def test_exclude_only_the_live_crate_and_reject_reusing_old_collision(self):
         self.p["converted_props"] = self.check()
         self.assertEqual(self.p["converted_props"], [1])

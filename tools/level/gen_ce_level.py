@@ -3881,11 +3881,15 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
         specs = json.load(_fh)
     offset = [delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8]
     by_mesh = {item.get("mesh"): item for item in decor}
-    crates, dress = [], []
+    crates, dress, meshes = [], [], set()
     for spec in specs:
-        item = by_mesh.get(spec["mesh"])
-        if not item:
-            sys.exit(f"physics prop mesh {spec['mesh']} is not in the terrain list")
+        # Jointed crates carry a synchronized actor. Its meshes only
+        # appear as terrain items until their offsets have been baked.
+        jointed = spec.get("jointed")
+        pieces = spec["meshes"] if jointed else [spec["mesh"]]
+        if not pieces or not all(mesh in by_mesh for mesh in pieces):
+            sys.exit(f"physics prop mesh missing from the terrain list: {pieces}")
+        meshes.update(pieces)
         # The crate's origin is the prop's foot (h2_breakable_props.py
         # `foot`, world units, <= 0): the crate stands that much lower than
         # the prop's origin, and the prop is drawn that much above the crate's.
@@ -3894,7 +3898,7 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
         for n in spec["placements"]:
             e = placement["entries"][n]
             x, y, z = e["pos"]
-            pos = to_ue([x, y, z + foot + PROP_LIFT])
+            pos = to_ue([x, y, z if jointed else z + foot + PROP_LIFT])
             r_h = ce_rotation(*(e.get("rot") or [0, 0, 0]))
             rx = [r_h[0][0], -r_h[1][0], r_h[2][0]]
             ry = [-r_h[0][1], r_h[1][1], -r_h[2][1]]
@@ -3909,6 +3913,9 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
             crates.append({"tag": spec["crate"], "group": "crates", "pos": pos,
                            "rot": [round(c_pitch, 3), round(c_yaw, 3), round(c_roll, 3)], "set": {}})
             spawns.append(pos)
+        if jointed:
+            continue
+        item = by_mesh[spec["mesh"]]
         lift = [0.0, 0.0, -foot * 304.8]
         dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
                       "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
@@ -3916,12 +3923,11 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
                       "materials": [prop_lit(m, {}) if isinstance(m, dict) else m for m in item.get("materials") or []],
                       "spawns": spawns,
                       **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
-    meshes = {spec["mesh"] for spec in specs}
     decor[:] = [item for item in decor if item.get("mesh") not in meshes]
     level["blam"]["objects"] += crates
     if dress:
         level["dress"] = dress
-    print(f"  {len(dress)} breakable prop type(s), {len(crates)} crate(s) for the simulation")
+    print(f"  {len(specs)} prop type(s), {len(crates)} crate(s) for the simulation")
 
 
 def machine_sounds(decor, sounds_dir, root):
