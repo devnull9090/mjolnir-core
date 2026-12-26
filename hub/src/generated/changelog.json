@@ -41,8 +41,8 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
-      "version": "0.87.0",
-      "tag": "mods-v0.87.0",
+      "version": "0.87.1",
+      "tag": "mods-v0.87.1",
       "title": "Safer returns to the lobby and support for rebuilt Halo 2 maps",
       "date": "2026-12-26",
       "summary": "The level loader stops delayed water work when you leave a map. It also supports breakable glass, local weather, sound zones and moving machinery in rebuilt Halo 2 packs.",
@@ -64,9 +64,9 @@
           ]
         }
       ],
-      "path": "/changelog/mods/0.87.0",
-      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.87.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.87.0"
+      "path": "/changelog/mods/0.87.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.87.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.87.1"
     },
     {
       "product": "launcher",
