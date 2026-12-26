@@ -298,6 +298,35 @@ def _marker_object(pos, label, order, radius, top, bottom):
     }
 
 
+def h2_fall_markers(z, bounds, offset_z, hidden):
+    """Two copies of the return plane, one visible in each pair of modes.
+    Reuse labels already in the variants so a map loses no vehicle filters.
+    The spawn order distinguishes the box from both starts and live balls.
+    """
+    if not z or not math.isfinite(z):
+        return []
+    lo, hi = bounds["min"], bounds["max"]
+    # The scenario bounds include the canvas translation and the margin.
+    # Place the top just below the reset height (the test is strict).
+    top_z = (z + offset_z) * CM_PER_WORLD_UNIT
+    pos = [round((lo[0] + hi[0]) * CM_PER_WORLD_UNIT / 2, 1),
+           round(-(lo[1] + hi[1]) * CM_PER_WORLD_UNIT / 2, 1),
+           (math.ceil(top_z * 10) - 1) / 10]
+    width = round(hi[0] - lo[0] + 2, 4)
+    length = round(hi[1] - lo[1] + 2, 4)
+    depth = round(max(1, z + offset_z - lo[2]) + 1, 4)
+    markers = []
+    for label in ("ctf_spawn_none", "oddball_ball"):
+        obj = _marker_object(pos, label, 101, width, 0, depth)
+        obj["set"].update({
+            "multiplayer data.spawn flags": hidden,
+            "multiplayer data.boundary shape": "box",
+            "multiplayer data.boundary box length": str(length),
+        })
+        markers.append(obj)
+    return markers
+
+
 def _lone_flag_corners(pos):
     """CE's square around a hill of one flag (cm)."""
     half = HILL_LONE_FLAG_HALF * CM_PER_WORLD_UNIT

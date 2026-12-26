@@ -28,7 +28,8 @@
 //! The graph's sound references sit at +0x14 (0x0C each, the `snd!` at
 //! 0x00), and an animation's sound events at +0x48 (8 bytes: i16 sound
 //! reference, i16 frame, marker string id); the game plays one as the
-//! animation passes its frame.
+//! animation passes its frame. Effect references start at +0x1C. An
+//! effect event (+0x50) is just the two indices, without a marker.
 
 use std::collections::BTreeSet;
 
@@ -232,21 +233,16 @@ pub fn gear_events<'a>(cache: &'a Cache, machine: &Tag<'a>, period: f32) -> Vec<
     out
 }
 
-/// Extract sound (`anim + 0x48`) and effect (`anim + 0x54`) frame events from a
-/// single Halo 2 `jmad` animation block entry.
+fn event_paths(graph: &Tag<'_>, offset: usize) -> Vec<Option<String>> {
+    graph.root.block(offset, 0x0C).iter()
+        .map(|r| r.tagref(0).map(|tr| tr.name().to_string()).filter(|s| !s.is_empty()))
+        .collect()
+}
+
+/// The sound and effect events in one Halo 2 animation.
 pub fn extract_animation_events(graph: &Tag<'_>, anim: &Struct<'_>, fps: f32) -> Vec<DecodedFrameEvent> {
-    let sound_refs: Vec<Option<String>> = graph
-        .root
-        .block(0x14, 0x0C)
-        .iter()
-        .map(|r| r.tagref(0x00).map(|tr| tr.name().to_string()).filter(|s| !s.is_empty()))
-        .collect();
-    let effect_refs: Vec<Option<String>> = graph
-        .root
-        .block(0x20, 0x0C)
-        .iter()
-        .map(|r| r.tagref(0x00).map(|tr| tr.name().to_string()).filter(|s| !s.is_empty()))
-        .collect();
+    let sound_refs = event_paths(graph, 0x14);
+    let effect_refs = event_paths(graph, 0x1C);
     extract_events_with_refs(anim, &sound_refs, &effect_refs, fps)
 }
 
@@ -258,15 +254,14 @@ fn extract_events_with_refs(
 ) -> Vec<DecodedFrameEvent> {
     let safe_fps = if fps.is_finite() && fps > 0.0 { fps } else { DEFAULT_FPS };
     let mut events = Vec::new();
-    for (block_off, kind, refs) in [
-        (0x48usize, FrameEventKind::Sound, sound_refs),
-        (0x54usize, FrameEventKind::Effect, effect_refs),
+    for (block_off, stride, kind, refs) in [
+        (0x48, 8, FrameEventKind::Sound, sound_refs),
+        (0x50, 4, FrameEventKind::Effect, effect_refs),
     ] {
-        for e in anim.block(block_off, 8).iter() {
+        for e in anim.block(block_off, stride).iter() {
             let ref_idx = e.i16(0x00);
             let frame = e.i16(0x02).max(0);
-            let marker_s = e.sid(0x04);
-            let marker = (!marker_s.is_empty()).then(|| marker_s.to_string());
+            let marker = (kind == FrameEventKind::Sound).then(|| e.sid(4)).filter(|s| !s.is_empty()).map(str::to_owned);
             let tag_path = usize::try_from(ref_idx)
                 .ok()
                 .and_then(|idx| refs.get(idx))
@@ -292,18 +287,8 @@ pub fn decode_graph_summary(
     mode_nodes: &[GltfJoint],
     max_clips: usize,
 ) -> DecodedGraphSummary {
-    let sound_references: Vec<Option<String>> = graph
-        .root
-        .block(0x14, 0x0C)
-        .iter()
-        .map(|r| r.tagref(0x00).map(|tr| tr.name().to_string()).filter(|s| !s.is_empty()))
-        .collect();
-    let effect_references: Vec<Option<String>> = graph
-        .root
-        .block(0x20, 0x0C)
-        .iter()
-        .map(|r| r.tagref(0x00).map(|tr| tr.name().to_string()).filter(|s| !s.is_empty()))
-        .collect();
+    let sound_references = event_paths(graph, 0x14);
+    let effect_references = event_paths(graph, 0x1C);
 
     let nodes: Vec<DecodedJoint> = graph
         .root
@@ -566,6 +551,41 @@ pub(crate) fn turn_from_codec(d: &[u8], frames: f32, period: f32) -> Result<Turn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn four_byte_effects_and_marked_sounds_share_the_timeline() {
+        let mut m = crate::h2::testmap::TestMap::new();
+        let (id, root) = m.tag(b"jmad", "gear", 0x80);
+        let (audio, _) = m.tag(b"snd!", "click", 8);
+        let (effect, _) = m.tag(b"effe", "impact", 8);
+        let s = m.block(root + 0x14, 1, 12);
+        m.tagref(s, b"snd!", audio);
+        let f = m.block(root + 0x1C, 1, 12);
+        m.tagref(f, b"effe", effect);
+        let anim = m.block(root + 0x2C, 1, 0x60);
+        m.string_id(anim, "motion");
+        m.put(anim + 0x14, &[35, 0]);
+        let sounds = m.block(anim + 0x48, 1, 8);
+        m.put(sounds, &[0, 0, 4, 0]);
+        m.string_id(sounds + 4, "tip");
+        let effects = m.block(anim + 0x50, 3, 4);
+        m.put(effects, &[0, 0, 2, 0, 0, 0, 8, 0, 255, 255, 9, 0]);
+        let cache = m.open();
+        let g = cache.tag(&cache.map, id).unwrap();
+        let a = g.root.block(0x2C, 0x60).get(0).unwrap();
+        let events = extract_animation_events(&g, &a, DEFAULT_FPS);
+        assert_eq!(events.iter().map(|e| e.frame).collect::<Vec<_>>(), [2, 4, 8, 9]);
+        assert_eq!(events[0].kind, FrameEventKind::Effect);
+        assert_eq!(events[0].time_sec, 2.0 / DEFAULT_FPS);
+        assert_eq!(events[0].tag_path.as_deref(), Some("impact"));
+        assert_eq!(events[1].tag_path.as_deref(), Some("click"));
+        assert_eq!(events[1].marker.as_deref(), Some("tip"));
+        assert_eq!(events[2].tag_path, events[0].tag_path);
+        assert!(events[3].tag_path.is_none());
+        assert!(events.iter().filter(|e| e.kind == FrameEventKind::Effect).all(|e| e.marker.is_none()));
+        let summary = decode_graph_summary(&g, &[], 1);
+        assert_eq!(summary.clips[0].events, events);
+    }
 
     /// A codec 6 block with one node's keys at frames 0, 3 and 20 of 21:
     /// 0, +20 and 0 degrees about +Z over 40 s.
