@@ -114,6 +114,19 @@ class Objectives(unittest.TestCase):
         self.assertEqual(co.objective_objects([track(0, 0), track(1, 5000)])[1], ["race"])
         self.assertEqual(co.objective_objects([ball(8), ball(8, 100.0)])[1], ["oddball"])
 
+    def test_halo2_uses_the_first_ball_in_scenario_order_on_rebake(self):
+        markers = [ball(8, 100), corner(1, 2), ball(0, 200), ball(8, 300)]
+        for game in ("halo2", "halo2_mcc", "halo1", "halo3", "haloreach", "halo2a", "halo4"):
+            with self.subTest(game=game):
+                level = {"game": game, "markers": copy.deepcopy(markers), "blam": {"objects": []}}
+                co.apply(level)
+                objects = level["blam"]["objects"]
+                expected = [100] if game in ("halo2", "halo2_mcc") else [200, 100, 300]
+                self.assertEqual([o["pos"][0] for o in objects], expected)
+                self.assertTrue(all(o["set"]["multiplayer data.owner team"] == co.MARKER_TEAM for o in objects))
+                self.assertEqual(level["markers"], markers)
+                self.assertEqual(co.settle(level), (level, False))
+
     def test_apply_takes_health_spots_out_of_the_spawn_search(self):
         spot = {"tag": "a", "set": {co.LABEL: co.HEALTH_LABEL, "multiplayer data.owner team": "neutral"}}
         level = {"blam": {"objects": [spot]}}

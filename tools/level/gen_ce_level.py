@@ -1438,7 +1438,8 @@ TELEPORTER_CHANNELS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", 
                        "india", "juliet", "kilo", "lima", "mike", "november", "oscar", "papa",
                        "quebec", "romeo", "sierra", "tango", "uniform", "victor", "whiskey",
                        "xray", "yankee", "zulu"]
-TELEPORTER_RADIUS = 0.35   # world units
+TELEPORTER_RADIUS = 0.35   # world units, also the tolerance for pairing flags
+H2_TELEPORTER_RADIUS = 0.5  # trigger only, never the pairing tolerance
 TELEPORTER_HEIGHT = 0.6
 # The simulation keeps a table of at most 32 teleporters, filled once per
 # tick from the map's sender, receiver and 2-way scenery
@@ -5472,7 +5473,8 @@ def main():
                 "multiplayer data.owner team": MARKER_TEAM,
                 "multiplayer data.teleporter channel": channel_value(channel),
                 "multiplayer data.boundary shape": "cylinder",
-                "multiplayer data.boundary width or radius": f"{TELEPORTER_RADIUS}",
+                "multiplayer data.boundary width or radius": str(
+                    H2_TELEPORTER_RADIUS if source == "halo2_mcc" else TELEPORTER_RADIUS),
                 "multiplayer data.boundary positive height": f"{TELEPORTER_HEIGHT}",
                 "multiplayer data.boundary negative height": "0.1",
             },
@@ -5514,7 +5516,7 @@ def main():
         else:
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
-        markers, hill_flags_for("halo2" if source in CACHE_STAGED else "halo1"))
+        markers, hill_flags_for(source), halo2=source == "halo2_mcc")
 
     # Halo 2's turning parts as the simulation's own machines (h2_machines.py),
     # at the parts' places and full rotation (Zanzibar's flywheels are
