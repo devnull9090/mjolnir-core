@@ -976,6 +976,14 @@ units and axes, so every later step reads them unchanged:
   (h2_door_machines.py). The rules, from the tags:
   - one machine a collision BSP, and one a node that moves without
     collision (no collision or physics model: Dune's teleporter legs);
+  - when the model has no collision tag, a single solid convex body can
+    still block players. Its physics node must match a moving node by
+    index and name. The converter builds a closed collision BSP from
+    the body's faces and moves the matching physics shape with the
+    machine. Players could walk through a cover with only the physics
+    tag. On Relic the switch lowers both covers together. Stage the map
+    again and rebuild to include both tags. Existing collision BSPs
+    take priority.
   - the machine tag's type is Halo 2's: a door (0) opens by itself within
     its activation radius (proven on Zanzibar with Triplicate's garage
     gate: a Ghost parked inside its 5 wu opened it, as Halo 2 does), a gear
