@@ -69,10 +69,10 @@ export default function PlayOptions({
               </h3>
               {protectedRoute ? (
                 <p>{blocked
-                  ? "The store launch is blocked while mod files are in the game folder. Set them aside to use Easy Anti-Cheat, or change your launch method to play with mods."
+                  ? "The store launch is blocked while mod files are in the game folder. Set them aside to use Easy Anti-Cheat."
                   : "Launch Game starts through the store with Easy Anti-Cheat. No active mod files were found in the game folder."}</p>
               ) : (
-                <p>Launch Game starts with Easy Anti-Cheat off (<code>-noeac</code>) for MJOLNIR lobbies. For Firefight and other protected modes, set aside your mods and use Steam or Game Pass.</p>
+                <p>Launch Game starts with Easy Anti-Cheat off (<code>-noeac</code>) for MJOLNIR lobbies. For Firefight and other protected modes, set aside your mods.</p>
               )}
             </div>
             {!status.safe_for_online && <AffectedFiles status={status} />}

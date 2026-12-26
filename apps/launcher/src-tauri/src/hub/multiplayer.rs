@@ -295,6 +295,11 @@ mod tests {
             Some(bin.join("ue4ss/Mods"))
         );
         put(root.join("start_protected_game.exe"));
+        // Mods in the folder start without Easy Anti-Cheat from either store.
+        assert!(launch("steam_protected").multiplayer_mods().is_some());
+        fs::remove_file(bin.join("dwmapi.dll")).unwrap();
+        fs::remove_file(bin.join("dwmapi.dll.disabled")).unwrap();
+        fs::remove_dir_all(bin.join("ue4ss")).unwrap();
         assert!(launch("steam_protected").multiplayer_mods().is_none());
     }
 }

@@ -63,6 +63,18 @@ const stats = { mods_published: 0, downloads_received: 0, views_received: 0, rat
   mods_downloaded: 4, ratings_given: 0, comments_posted: 0, media_contributed: 0, player_reports: 0 };
 let oldKey = params.has("oldkey");
 
+let launchMethod = params.has("xboxOnly") ? "gamepass" : "steam";
+let customExe: string | null = null;
+const launchOptions = () => {
+  const none = params.has("noGame");
+  return {
+    steam: none || params.has("xboxOnly") ? null : "C:\\Games\\Halo",
+    gamepass: none || params.has("steamOnly") ? null : "C:\\XboxGames\\Halo- Campaign Evolved\\Content",
+    active: none ? null : launchMethod, custom_exe: customExe, folder_set: false, modded: !aside,
+    problem: none ? "Halo: Campaign Evolved was not found on this PC." : null,
+  };
+};
+
 mockWindows("main");
 mockIPC(async (cmd, raw) => {
   const args = raw as Record<string, string>;
@@ -70,7 +82,13 @@ mockIPC(async (cmd, raw) => {
   switch (cmd) {
     case "plugin:app|version": return "0.30.2";
     case "hub_state": return library;
-    case "get_settings": return { launch_method: "exe", show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true, custom_exe_path: null, install_path: null };
+    case "get_settings": return { show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true };
+    case "get_launch_options": return launchOptions();
+    case "set_launch_method":
+      launchMethod = args.method;
+      customExe = args.exe ?? null;
+      return launchOptions();
+    case "plugin:dialog|open": return "D:\\Builds\\HaloCampaignEvolved.exe";
     case "get_build_info": return { launcher_version: "0.30.2", game_found: installed, install_source: "auto",
       install_path: "C:\\Games\\Halo", ue4ss_installed: true, mods_count: 3, mods_path: "C:\\Games\\Halo\\Mods" };
     case "hub_check_updates": return params.has("updates") ? entries.slice(0, 2).map((m) => ({
