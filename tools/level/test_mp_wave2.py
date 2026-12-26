@@ -202,9 +202,9 @@ class WaveMp2LightsTests(unittest.TestCase):
                  "r_ue_mat": [[0, -1, 0], [1, 0, 0], [0, 0, 1]]}
         second = {**first, "class": "Second"}
         door = {"entry": 1, "machines": [first, second]}
-        gen_ce_level.bind_machine_flares(door, [], pending)
+        gen_ce_level.bind_machine_attachments(door, [], pending)
         self.assertNotIn("flares", first)
-        gen_ce_level.bind_machine_flares(door, [{"node": "car", "mesh": "Part"}], pending)
+        gen_ce_level.bind_machine_attachments(door, [{"node": "car", "mesh": "Part"}], pending)
         self.assertEqual([o["pos"] for o in first["flares"]], [[12, -1, 5], [22, -1, 5]])
         self.assertEqual(len({o["id"] for o in first["flares"]}), 2)
         self.assertNotIn("flares", second)

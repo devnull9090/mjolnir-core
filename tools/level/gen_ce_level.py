@@ -3510,7 +3510,7 @@ def _resolve_sound_stem(sounds_dir, file):
     return None
 
 
-def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
+def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=None):
     """The level's ambient sound, for MJOLNIRLevelLoader: the BSP's background
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
     positions, falling off over CE's distance bounds), as the SoundWaves
@@ -3678,6 +3678,7 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
         return [round(u[k] - origin[k], 1) for k in range(3)]
 
     for e in manifest.get("emitters") or []:
+        first_loop, first_detail = len(emitters), len(details)
         # Distance bounds: the placement's override (Halo 2's sound
         # scenery), else the looping sound's own (Halo 2's lsnd; its loops'
         # samples mostly carry none), else the sample's (CE).
@@ -3716,6 +3717,13 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
                                      "s0": m["s0"], "s1": m["s1"], "period": m["period"],
                                      "position": m["position"]}
             emitters.append(emitter)
+        if moving is not None and manifest.get("source") == "halo2_mcc" and e.get("node"):
+            index = e.get("machine_entry")
+            # An older placement list may refer to another object here.
+            if (isinstance(index, int) and 0 <= index < len(entries)
+                    and entries[index].get("asset") == e.get("attached_to")):
+                moving.setdefault((index, e["node"]), []).extend(
+                    emitters[first_loop:] + details[first_detail:])
     return {"background": background, "emitters": emitters, **({"details": details} if details else {}),
             **({"zones": zones} if zones else {})}
 
@@ -3744,31 +3752,39 @@ def add_gears(level, decor, gear_actors):
         print(f"  {len(gears)} turning part mesh(es) worn by {len(gear_actors)} machine actor(s)")
 
 
-def bind_machine_flares(door, parts, pending):
+def bind_machine_attachments(door, parts, pending, moving=None):
     """Match the first machine wearing each node, as h2_door_machines
     does. Its part meshes and the markers on them share the same rest
     frame. Undo the machine's placement, including its grid offset."""
-    if not pending:
+    if not pending and not moving:
         return
     worn = {p["node"] for p in parts if p.get("mesh")}
     for machine in door["machines"]:
         node = machine["node"]
         if node not in worn:
             continue
-        flares = pending.pop((door["entry"], node), [])
-        if not flares:
+        key = (door["entry"], node)
+        flares = pending.pop(key, []) if pending else []
+        sounds = moving.pop(key, []) if moving else []
+        if not flares and not sounds:
             continue
         rot = machine.get("r_ue_mat")
         if not rot:
             rot = ce_rotation(math.radians(machine.get("yaw_ue", 0)), 0, 0)
+        def local_pos(pos):
+            delta = [v - p for v, p in zip(pos, machine["at_cm"])]
+            return [round(sum(x * r for x, r in zip(delta, axis)), 3) for axis in zip(*rot)]
+
         for i, item in enumerate(flares):
             item["id"] = f'flare_{machine["class"]}_{i}'
-            delta = [v - p for v, p in zip(item["pos"], machine["at_cm"])]
-            item["pos"] = [round(sum(x * r for x, r in zip(delta, axis)), 3) for axis in zip(*rot)]
-        machine["flares"] = flares
+            item["pos"] = local_pos(item["pos"])
+        if flares:
+            machine["flares"] = flares
+        for sound in sounds:
+            sound["machine"] = {"class": machine["class"], "offset": local_pos(sound["pos"])}
 
 
-def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=None):
+def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=None, moving=None):
     """Halo 2's machines that move in parts (h2_door_machines.py doors.json):
     their machines and controls into the scenario's objects, their device
     groups (one a Halo 2 position group), and the level's `doors` for the
@@ -3810,7 +3826,7 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
         parts = [{"id": item["id"], "node": item["door_part"]["node"], "mesh": item.get("mesh"),
                   "materials": item.get("materials")} for item in decor
                  if (item.get("door_part") or {}).get("entry") == d["entry"]]
-        bind_machine_flares(d, parts, machine_flares)
+        bind_machine_attachments(d, parts, machine_flares, moving)
         raw_snds = d.get("sounds") or d.get("h3_sounds") or {}
         sounds = {k: w for k, w in ((k, waves(v)) for k, v in raw_snds.items()) if w}
         if d.get("press_sound") and (press := waves(d["press_sound"])):
@@ -5979,15 +5995,16 @@ def main():
     ai_encounters = staged_ai_encounters(a.staging, to_ue, yaw_ue)
     if ai_encounters:
         level["ai_encounters"] = ai_encounters
+    moving_sounds = {}
     if a.sounds:
-        sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
+        sound_root = f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
         level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue, a.staging,
-                                                       placement.get("entries") or [])
+                                                       placement.get("entries") or [], moving_sounds)
         machine_sounds(decor, a.sounds, sound_root)
     if gear_actors:
         add_gears(level, decor, gear_actors)
     if a.doors:
-        add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None, machine_flares)
+        add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None, machine_flares, moving_sounds)
     if a.physics_props:
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
     want_lumen = a.lumen or a.render_mode == "ue5"
