@@ -179,6 +179,31 @@ function Doors.new(d)
         return n, waiting
     end
 
+    -- A machine's part is already attached to the bone driven by the
+    -- simulation. Use the same parent and socket with the marker's offset
+    -- in that frame, even when the first pose we see is mid-journey.
+    local function attachFlares(m)
+        if not (m.spec.flares and m.part and m.part:IsValid()) then return end
+        local parent = m.part:GetAttachParent()
+        if not (parent and parent:IsValid()) then return end
+        local socket = m.part:GetAttachSocketName()
+        for _, item in ipairs(m.spec.flares) do
+            local actor, err = d.spawnDecorItem(d.getWorld(), { 0, 0, 0 }, item)
+            if actor then
+                local ok, attached = pcall(function()
+                    return actor:K2_AttachToComponent(parent, socket, 0, 0, 1, false)
+                end)
+                if ok and attached then
+                    d.Current.actors[item.id] = actor
+                else
+                    actor:K2_DestroyActor()
+                    err = "could not attach to the moving part"
+                end
+            end
+            if err then d.Log("door: " .. tostring(item.id) .. ": " .. tostring(err)) end
+        end
+    end
+
     --- Find and dress each machine's actor, once.
     local function setup(door, now, scans)
         if door.done or now - door.seek < Doors.SCAN_S then return end
@@ -199,6 +224,7 @@ function Doors.new(d)
                     m.dressed = not waiting
                     m.at = a.K2_GetActorLocation
                     m.partAt = m.part and m.part.K2_GetComponentLocation
+                    if m.dressed then attachFlares(m) end
                 end
                 meshes = meshes + (m.meshes or 0)
                 if m.dressed then dressed = dressed + 1 end

@@ -533,7 +533,10 @@ and the loader's comments beside each are the reference.
   "slayer"]}]`; the loader adds a filter for each set the game type's family is in, see
   [ce_map_conversion.md](ce_map_conversion.md), "Spawn sets"), `ctf` (Capture the Flag's look: the flag mesh, its materials, the
   stands), `health_pack` (the CE health pack's look), `koth_hills` (King's hills in rotation order, for
-  the HUD's hill line: x, y, z and radius in cm, from `tools/level/ce_objectives.py`), `race_flags`
+  the HUD's hill line: x, y, z and radius in cm, from `tools/level/ce_objectives.py`),
+  `koth_bounds` (optional, one row per hill with half width, half length,
+  yaw in degrees, height above and depth below the wall's origin, all
+  distances in cm. Zero half extents use the radius in `koth_hills`), `race_flags`
   (Race's checkpoints by rank, in the same form) and
   `foliage` (the game's grass, tufts and stones, from a file beside the level). Also `game`
   (`halo1` or `halo2`: the map select's game filter), `warfare` (`{protocol, layout_revision}`,
@@ -577,6 +580,12 @@ If a runtime material has `"required": true`, the loader keeps the mesh
 hidden until all its slots have been applied. A missing texture in a required
 slot fails that slot. This keeps an untextured flare from appearing as an
 opaque sphere while the level loads or if the pack is incomplete.
+
+On a Halo 2 machine, `doors[].machines[].flares` holds decor entries whose
+`pos` is a local offset in centimetres from the machine's attachment socket.
+The loader attaches each sprite to the same socket as its part once the
+part appears. A missing part or failed attachment leaves no sprite in the
+world. These entries do not also belong in the top-level `decor` array.
 
 A converted map's decor also uses `cast_shadow` (false on level geometry whose shadows are
 baked), `sort_priority` (translucent sort order, for the sky), `pulse` (one runtime-material
