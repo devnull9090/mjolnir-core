@@ -778,6 +778,14 @@ units and axes, so every later step reads them unchanged:
   cook (CE_COOK=0), and on a level built before this, the loader dresses the
   parts once a world, as before.
 
+  A fresh project can cook moving parts before it has built any remasters.
+  For a map's `MachineMaterials` folder, the editor builds a missing
+  `M_CE_PropLit` or `M_CE_PropOverlay` parent on demand. Backwash's
+  monitor needs the first one. These parents live under `CETrial` in runtime
+  chunk 983. Gemini also needs `M_H2_PlasmaAlpha`, built on demand under
+  `H2` in chunk 981. The map ships only its instances and textures.
+  Existing parents and the separate upgrade workflow stay in place.
+
   An upgraded map (upgrade_ce_map.py) does the same from its own stages.
   `h2_physics_props.py --instance-root /Game/MJOLNIR/MachineParts/<landscape>`
   builds the turning parts and the door parts naming instances in that
