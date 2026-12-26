@@ -557,6 +557,14 @@ and the loader's comments beside each are the reference.
   multiplier) and `fade_in` (`false` opts out of the fade-in the loader asks the Blam console
   for).
 
+Halo 2's `environment.sounds.zones` are cluster boxes in level-local
+centimetres (`min`, `max`). Each selects a background `set` or silence
+(`-1`). Optional `levels` gives a linear multiplier for each one-based
+`track` in the set. The optional `fade` is in seconds. Older boxes use
+unit levels and a one-second fade. Background entries with the same
+`voice` share one component at their common `peak` gain. Each entry
+keeps its own `source` for the mixer and its own `gain` in that set.
+
 ### `decor`
 
 `mesh` is a full UE object path: `/Engine/BasicShapes/*`, any shipped `SM_` package

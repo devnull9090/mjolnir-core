@@ -994,22 +994,27 @@ units and axes, so every later step reads them unchanged:
   Elongation's 100 belt emitters play their hum at half speed (-1200
   cents). Ascension's humming light plays 5 semitones down.
   A loop's distance bounds come from its `lsnd` (most loop samples
-  carry none) unless the sound scenery overrides them. Halo 2 adds its
-  sound class's gain to the sound's own (halo2.dll 0x6e5bd0: the class's
-  upper gain bound and the sound's scale bound at scale 1), so the entry's
-  `gain` carries it. The stage takes -7 dB for the ambient classes and
-  -11 dB for machinery, from the remastered sounds' class table; classic
-  sounds, which are the ones we stage, have a table of their own with -4
-  and -9 dB. The class also caps how many of one sound play at once ("max
-  sounds
-  per tag", 4 for these classes), which becomes the emitter's `max`: the
-  loader gives each such sound a concurrency group that keeps the nearest
-  playing (Elongation places its belt hum 100 times with two tracks; all
-  200 played, at the tag's gain, with every cluster's background on top).
-  A background loop belongs to BSP clusters: `zones` are the clusters'
-  bounds with the set of loops each plays, and the loader fades to the set
-  of the box the camera is in or nearest to, the smallest when boxes
-  overlap (the clusters themselves are not boxes). An attachment scaled
+  carry none) unless the sound scenery overrides them. Detail sounds at
+  an emitter use their own playback or class distances when present.
+  The stage follows the two class table references in the globals.
+  Classic ambient and machinery sounds use their own class gains of
+  -4 and -9 dB. The class also caps how many instances of one tag can
+  play at once. The loader uses this limit (`max`) to keep the nearest
+  emitters playing. Stages marked `class_tables` supply both ends of the
+  gain scale and get a 7 dB ambient lift. Older stages keep their 10 dB
+  lift. The final balance still needs a listening comparison with MCC.
+
+  A background loop belongs to BSP clusters. The loader takes the
+  smallest cluster box containing the camera or the nearest one. It
+  fades each track to the room's level, interpolated between the two
+  scale bounds in linear amplitude. A room with no background fades
+  the loops to silence. Sets sharing a wave at the same pitch use one
+  playing component. Unreal stops a loop when a fade reaches zero, so
+  the loader starts it again on re-entry. The same restart works with
+  older zoned packs. Backwash uses the alternate rain loop in the 12
+  weather clusters. Rebuild the pack to include that wave and the new
+  room data. The box test is an approximation near cluster boundaries.
+  An attachment scaled
   by an object function (the jump pads' launch loop, `phantom_power`) is
   left out: it sounds only while the object drives it.
 - **Lightmaps.** Halo 2 keeps its pages at half their light and doubles

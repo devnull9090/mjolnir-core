@@ -411,6 +411,16 @@ fullband 5 ms (0xE8 mono, 0xEC stereo), and a permutation's chunks are one
 stream, its first packet 240 samples of silence the tag counts. Xbox ADPCM
 is CE's 36-byte block a channel, 65 samples. Every Opus decode of the
 two maps' 677 looping permutations matched its tag's byte count.
+
+The globals (`matg`) block at 0xC0 has stride 0x24. Its first row refers
+to the remastered `sncl` at 0x00 and the classic one at 0x08. Use the
+remastered table when the sound has flag 0x0800. The table's block at
+0x00 has stride 0x78. The per-tag limit is i16 at 0x00. Flags 0x1000
+and 0x2000 on the sound independently select the class's minimum and
+maximum distances at 0x18 and 0x1C in place of the playback distances.
+At scales zero and one add the class gains at 0x20 and 0x24 to the
+playback gain and the corresponding scale adjustment, all in dB.
+
 `lsnd` (0x34): distance bounds 0x14, tracks 0x24 (0x58: gain dB 0x08, fade
 in / out 0x0C / 0x10, in / loop / out / alternate loop / alternate out
 references 0x14 / 0x1C / 0x24 / 0x2C / 0x34, output effect i16 0x3C, 1
@@ -422,7 +432,11 @@ object's attachments (+0x94 on every object tag, 0x18: reference 0x00,
 marker 0x08, primary scale function 0x10) carry its loops. The BSP's
 background sound: sbsp clusters 0x9C (0xB0: background sound i16 0x72,
 sound environment i16 0x74) into the palettes at 0xD4 (0x64, `lsnd` 0x20)
-and 0xDC (0x48, `snde` 0x20).
+and 0xDC (0x48, `snde` 0x20). On the 0x64-byte background entry, bit
+0 at 0x48 selects the interior scale at 0x4C and bit 3 enables weather
+tracks. When weather is on, take the alternate loop at track offset 0x2C
+where present. The background fade at 0x58 is in seconds. Use two seconds
+for an unset fade. Keep clusters with an empty background as silent rooms.
 
 **Cube maps** (`bitm` type 2) are stored mip-major, the six faces of each
 level together in the order +X, +Y, -X, -Y, +Z, -Z on Halo's axes, no face
