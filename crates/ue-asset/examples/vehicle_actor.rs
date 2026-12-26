@@ -3,8 +3,9 @@
 //! the stock one stays stock. The clone keeps the donor's Blueprint code and native Blam bindings.
 //! vehicle_actor <paks> <donor leaf> <new /Game/MJOLNIR/.../BP_* path>
 //!               <out.uasset> [<export name or index>|<field>|<value> ...]
-//! A value of `@len=N` resizes the array at `field`. A long list goes in a
-//! file, one edit a line, as `@file`.
+//! A value of `@len=N` resizes the array at `field`. On a name-keyed map,
+//! `@clone=body` at `RuntimeRegions{default}` copies that entry to `body`.
+//! A long list goes in a file, one edit a line, as `@file`.
 use std::error::Error;
 use ue_asset::{
     edit,
@@ -127,6 +128,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         if let Some(len) = value.strip_prefix("@len=") {
             let names = pkg.names.names.clone();
             edit::resize(&usmap, &e.class, &names, &mut e.block, field, len.parse()?)
+                .map_err(fail)?;
+        } else if let Some(key) = value.strip_prefix("@clone=") {
+            edit::clone_named_entry(&usmap, &e.class, &mut pkg.names, &mut e.block, field, key)
                 .map_err(fail)?;
         } else {
             edit::set(&usmap, &e.class, &mut pkg.names, &mut e.block, field, value)

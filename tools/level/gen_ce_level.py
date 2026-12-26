@@ -31,7 +31,7 @@ import struct
 import sys
 
 from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
-                           hill_flags_for, objective_objects, race_list, write_hills)
+                           h2_fall_markers, hill_flags_for, objective_objects, race_list, write_hills)
 from h2_sound_events import event_group, sound_lift
 from import_skinned_anims import build_skinned_plan
 from vfx_niagara_map import build_niagara_manifest
@@ -110,6 +110,9 @@ CE_VEHICLE_TYPE_SETS = {"human_jeep": "warthog", "human_tank": "scorpion", "alie
                         "human_turret": "turret", "turret": "turret"}
 CE_TEAMS = {0: "red", 1: "blue"}
 CE_OWNER_TEAMS = {"red": "defender", "blue": "attacker"}   # scenario owner team 0 and 1
+# Megalo's fixed label pool is smaller than the loader's custom vehicle menu.
+# Keep the menu type on the set, but rank all remaining types together in "other".
+VEHICLE_LABEL_TYPES = frozenset(("warthog", "rwarthog", "scorpion", "ghost", "banshee", "turret", "other"))
 VEHICLE_SET_RANKS = 10   # crates/blam-cli megalo.rs: labels in the variants' pool
 HIDE_UNLESS_REQUIRED = "0x4"   # scenario multiplayer data spawn flags bit 2
 # Staging from before halo2ue read the spawn flags: every game type, both ways.
@@ -130,6 +133,21 @@ def vehicle_set_type(asset, ce_type):
         if key in name:
             return kind
     return CE_VEHICLE_TYPE_SETS.get(ce_type or "", "other")
+
+
+def assign_vehicle_labels(vehicle_sets, vehicles):
+    """The k-th vehicle of each team shares a label, with the most common defaults first."""
+    ranked = collections.defaultdict(list)
+    for i, vs in enumerate(vehicle_sets):
+        pool = vs["type"] if vs["type"] in VEHICLE_LABEL_TYPES else "other"
+        ranked[(pool, vs["team"])].append(i)
+    for (pool, _team), members in ranked.items():
+        members.sort(key=lambda i: (-bin(vehicle_sets[i]["default"]).count("1"), -vehicle_sets[i]["default"],
+                                    -vehicle_sets[i]["allowed"], i))
+        for rank, i in enumerate(members, 1):
+            label = f"ce_{pool}_{min(rank, VEHICLE_SET_RANKS)}"
+            vehicle_sets[i]["label"] = label
+            vehicles[i]["set"]["multiplayer data.megalo label"] = label
 
 
 def spread(seconds, k):
@@ -2499,55 +2517,48 @@ DECAL_CROP_GRID = 12  # samples a side when cropping a decal to its face
 DECAL_CROP_DEPTH = 0.3  # m either side of the quad a surface counts as under it
 
 
-def h2_sun_flares(placement, texture_root, to_ue):
+def h2_sun_flares(placement, texture_root, to_ue, spec=None):
     """Pictures projected from a distant light. The staged light's yaw
     includes the sky rotation. All the pictures share its visibility."""
-    from ce_material_spec import asset_name
+    from ce_material_spec import asset_name, h2_sun_reflections
 
-    sky = next((e for e in placement["entries"] if e.get("kind") == "sky"), None) or {}
-    transmission = 1.0 - min(1.0, max(0.0, (sky.get("sky_fog") or {}).get("density", 0.0)))
+    parent = H2_SUN_MATERIAL
+    if spec and spec.get("h2_sun_flare"):
+        if spec["root"] + "/Textures" != texture_root:
+            raise ValueError("Sun flare material belongs to another map")
+        parent = f"{spec['root']}/Materials/M_H2_SunFlare.M_H2_SunFlare"
     out = []
-    for light in sky.get("lights") or []:
-        flare = light.get("lens_flare")
-        if not flare or not transmission:
-            continue
+    for light, flare, part, radius, brightness in h2_sun_reflections(placement):
         yaw, pitch = light["yaw"], light["pitch"]
         source = [math.cos(pitch) * math.cos(yaw), -math.cos(pitch) * math.sin(yaw), math.sin(pitch)]
-        for part in flare.get("reflections", []):
-            if not part.get("bitmap") or not part.get("scale_by_distance"):
-                continue
-            radius = part["radius"][-1]
-            brightness = part["brightness"][-1] * transmission
-            if radius <= 0 or brightness <= 0:
-                continue
-            t = asset_name("T_", os.path.splitext(part["bitmap"])[0])
-            rx = ry = radius
-            if part.get("corona"):
-                rx *= flare.get("horizontal_scale", 1.0)
-                ry *= flare.get("vertical_scale", 1.0)
-            # Position 0 is on the light, 0.5 at screen centre and 1
-            # opposite the light. The tint already includes its colour.
-            axis = 1.0 - 2.0 * part.get("position", 0.0)
-            tint = part.get("tint_argb") or [0.0]
-            color = tint[1:4] if tint[0] > 0 else [1.0, 1.0, 1.0]
-            out.append({
-                "id": f"h2_sun_flare_{len(out)}",
-                "mesh": DECAL_QUAD,
-                "pos": to_ue([0, 0, 0]),
-                "cast_shadow": False,
-                "materials": [{
-                    "parent": H2_SUN_MATERIAL,
-                    "required": True,
-                    "bounds_scale": 5000.0,
-                    "textures": {"Flare": f"{texture_root}/{t}.{t}"},
-                    "vectors": {
-                        "SourceDirection": [round(n, 7) for n in source] + [0.0],
-                        "FlareShape": [round(rx, 6), round(ry, 6), round(axis, 6), 0.0],
-                        "Tint": [round(c, 5) for c in color] + [1.0],
-                    },
-                    "scalars": {"Brightness": round(brightness, 6), "SkyFollow": 1.0},
-                }],
-            })
+        t = asset_name("T_", os.path.splitext(part["bitmap"])[0])
+        rx = ry = radius
+        if part.get("corona"):
+            rx *= flare.get("horizontal_scale", 1.0)
+            ry *= flare.get("vertical_scale", 1.0)
+        # Position 0 is on the light, 0.5 at screen centre and 1
+        # opposite the light. The tint already includes its colour.
+        axis = 1.0 - 2.0 * part.get("position", 0.0)
+        tint = part.get("tint_argb") or [0.0]
+        color = tint[1:4] if tint[0] > 0 else [1.0, 1.0, 1.0]
+        out.append({
+            "id": f"h2_sun_flare_{len(out)}",
+            "mesh": DECAL_QUAD,
+            "pos": to_ue([0, 0, 0]),
+            "cast_shadow": False,
+            "materials": [{
+                "parent": parent,
+                "required": True,
+                "bounds_scale": 5000.0,
+                "textures": {"Flare": f"{texture_root}/{t}.{t}"},
+                "vectors": {
+                    "SourceDirection": [round(n, 7) for n in source] + [0.0],
+                    "FlareShape": [round(rx, 6), round(ry, 6), round(axis, 6), 0.0],
+                    "Tint": [round(c, 5) for c in color] + [1.0],
+                },
+                "scalars": {"Brightness": round(brightness, 6), "SkyFollow": 1.0},
+            }],
+        })
     return out
 
 
@@ -2598,19 +2609,32 @@ def ray_hit(v0, e1, e2, origin, d):
     return k, float(t[k])
 
 
+def h2_decal_axis(projection, normal):
+    """Picture U on a surface. Do the turn in Halo space before mirroring Y."""
+    import numpy as np
+    mirror = np.array([1.0, -1.0, 1.0])
+    n = normal * mirror
+    turn = projection.get("turn")
+    if turn is None:
+        v = np.asarray(projection["cast"])
+        along = v - n * (v @ n)
+        if np.linalg.norm(along) > 1e-6:
+            return mirror * along / np.linalg.norm(along)
+        # A perpendicular cast has no preferred tangent.
+        turn = 0.0
+    axis = np.eye(3)[np.argmin(np.abs(n))]
+    tangent = n * (axis @ n) - axis
+    tangent /= np.linalg.norm(tangent)
+    return mirror * (math.cos(turn) * tangent + math.sin(turn) * np.cross(n, tangent))
+
+
 def decal_decor(placement, scene_gltf, texture_root, delta):
-    """Halo 2's decals (placement `decals`, every one lit alpha blend) as
-    decor: a quad each on the first surface along minus the decal's `up`
-    where it has one (Halo 3's projection, and only on a surface within the
-    decal's `cull_angle` of that axis), else on the surface nearest the
-    decal within 3 m, facing its open side, its texture's width along the decal's `left` axis where
-    it has one (Halo 3) and otherwise upright on walls, its longer side twice the
-    decal's radius and its other side by the bitmap's aspect, drawn with
-    the transparent alpha master over the cooked bitmap. Candidates are the
-    triangles whose bounds come within 3 m and the nearest is by true
-    distance: a wall's big triangles have their centres far off (taken by
-    centre and by plane distance, Zanzibar's flywheel sign went onto a
-    slanted face nearby, tilted and half buried)."""
+    """Lay a decal quad on its surface. Halo 2 supplies the cast direction,
+    turn, dimensions and registration. For older stages use the bitmap's
+    aspect and the placement angles. Halo 3 uses its own projection below.
+    Search the triangles whose bounds are within 3 m by true distance.
+    Using triangle centres put Zanzibar's flywheel sign on the wrong face.
+    """
     decals = placement.get("decals") or []
     if not decals or not scene_gltf or not os.path.exists(scene_gltf):
         return []
@@ -2667,6 +2691,12 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         if up and 0.0 < cull < 180.0 and float(np.dot(ng, u)) < math.cos(math.radians(cull)):
             continue
         n = np.array([ng[0], ng[2], ng[1]])  # Unreal axes = glTF (x, z, y)
+        projection = d.get("projection")
+        if projection:
+            # The mark is on the side the ray enters.
+            dx, dy, dz = projection["cast"]
+            if n @ [dx, -dy, dz] > 0:
+                n = -n
         pos = np.array([g[0], g[2], g[1]]) * 100.0 + n * DECAL_LIFT
         # A decal that says which way its bitmap's width runs (Halo 3's
         # rotation left axis, in Halo axes) lies that way on the surface.
@@ -2682,6 +2712,8 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
             lx = -np.array([left[0], -left[1], left[2]], dtype=float)
             lx -= n * float(lx @ n)
             lx = lx / np.linalg.norm(lx) if np.linalg.norm(lx) > 1e-3 else None
+        elif projection:
+            lx = h2_decal_axis(projection, n)
         elif d.get("yaw") or d.get("pitch"):
             dy_rad = float(d.get("yaw") or 0) / 127.0 * math.pi
             dp_rad = float(d.get("pitch") or 0) / 127.0 * math.pi
@@ -2702,9 +2734,17 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         pitch = math.degrees(math.asin(max(-1.0, min(1.0, x[2]))))
         yaw = math.degrees(math.atan2(x[1], x[0]))
         roll = math.degrees(math.atan2(-y[2], n[2]))
-        size = float(d.get("radius") or 0.5) * 2 * unit
-        aspect = float(d.get("aspect") or 1.0)
-        sx, sy = (size, size * aspect) if aspect <= 1.0 else (size / aspect, size)
+        if projection:
+            if math.hypot(x[0], x[1]) < 1e-6:
+                yaw, roll = math.degrees(math.atan2(-y[0], y[1])), 0.0
+            sx, sy = (v * unit for v in projection["size"])
+            # Registration is relative to the top left. V runs against Y.
+            cx, cy = projection["center"]
+            pos += (cx * x - cy * y) * unit * 100.0
+        else:
+            size = float(d.get("radius") or 0.5) * 2 * unit
+            aspect = float(d.get("aspect") or 1.0)
+            sx, sy = (size, size * aspect) if aspect <= 1.0 else (size / aspect, size)
         # Halo 3 draws a decal only on the surface inside its box; a flat
         # quad bigger than the face it lies on hangs past the face's edge
         # (Guardian's 4.9 m water stain on a pillar's front smeared across
@@ -3216,6 +3256,15 @@ def weather_roofs(staging, to_ue):
     return {"cell": ROOF_CELL, "reach": ROOF_REACH, "cells": cells}
 
 
+def use_captured_fog_light(source, env):
+    """A live capture of Halo 2 sky fog already contains the loader's light scale."""
+    sky = env.get("skylight")
+    if (source == "halo2_mcc" and env.get("sky_fog") and sky
+            and sky.get("realtime") is not False and not sky.get("cubemap")):
+        # Applying that scale again clips the colour on weapons and vehicles.
+        sky.setdefault("physical", True)
+
+
 def sky_and_weather(placement, staging, to_ue=None):
     """The level's `sky_fog` and `weather` (environment keys), as far as it has
     them. A sky with no model (Coldsnap's) is its outdoor fog's colour: the
@@ -3510,7 +3559,7 @@ def _resolve_sound_stem(sounds_dir, file):
     return None
 
 
-def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
+def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=None):
     """The level's ambient sound, for MJOLNIRLevelLoader: the BSP's background
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
     positions, falling off over CE's distance bounds), as the SoundWaves
@@ -3678,6 +3727,7 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
         return [round(u[k] - origin[k], 1) for k in range(3)]
 
     for e in manifest.get("emitters") or []:
+        first_loop, first_detail = len(emitters), len(details)
         # Distance bounds: the placement's override (Halo 2's sound
         # scenery), else the looping sound's own (Halo 2's lsnd; its loops'
         # samples mostly carry none), else the sample's (CE).
@@ -3716,6 +3766,13 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
                                      "s0": m["s0"], "s1": m["s1"], "period": m["period"],
                                      "position": m["position"]}
             emitters.append(emitter)
+        if moving is not None and manifest.get("source") == "halo2_mcc" and e.get("node"):
+            index = e.get("machine_entry")
+            # An older placement list may refer to another object here.
+            if (isinstance(index, int) and 0 <= index < len(entries)
+                    and entries[index].get("asset") == e.get("attached_to")):
+                moving.setdefault((index, e["node"]), []).extend(
+                    emitters[first_loop:] + details[first_detail:])
     return {"background": background, "emitters": emitters, **({"details": details} if details else {}),
             **({"zones": zones} if zones else {})}
 
@@ -3744,31 +3801,39 @@ def add_gears(level, decor, gear_actors):
         print(f"  {len(gears)} turning part mesh(es) worn by {len(gear_actors)} machine actor(s)")
 
 
-def bind_machine_flares(door, parts, pending):
+def bind_machine_attachments(door, parts, pending, moving=None):
     """Match the first machine wearing each node, as h2_door_machines
     does. Its part meshes and the markers on them share the same rest
     frame. Undo the machine's placement, including its grid offset."""
-    if not pending:
+    if not pending and not moving:
         return
     worn = {p["node"] for p in parts if p.get("mesh")}
     for machine in door["machines"]:
         node = machine["node"]
         if node not in worn:
             continue
-        flares = pending.pop((door["entry"], node), [])
-        if not flares:
+        key = (door["entry"], node)
+        flares = pending.pop(key, []) if pending else []
+        sounds = moving.pop(key, []) if moving else []
+        if not flares and not sounds:
             continue
         rot = machine.get("r_ue_mat")
         if not rot:
             rot = ce_rotation(math.radians(machine.get("yaw_ue", 0)), 0, 0)
+        def local_pos(pos):
+            delta = [v - p for v, p in zip(pos, machine["at_cm"])]
+            return [round(sum(x * r for x, r in zip(delta, axis)), 3) for axis in zip(*rot)]
+
         for i, item in enumerate(flares):
             item["id"] = f'flare_{machine["class"]}_{i}'
-            delta = [v - p for v, p in zip(item["pos"], machine["at_cm"])]
-            item["pos"] = [round(sum(x * r for x, r in zip(delta, axis)), 3) for axis in zip(*rot)]
-        machine["flares"] = flares
+            item["pos"] = local_pos(item["pos"])
+        if flares:
+            machine["flares"] = flares
+        for sound in sounds:
+            sound["machine"] = {"class": machine["class"], "offset": local_pos(sound["pos"])}
 
 
-def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=None):
+def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=None, moving=None):
     """Halo 2's machines that move in parts (h2_door_machines.py doors.json):
     their machines and controls into the scenario's objects, their device
     groups (one a Halo 2 position group), and the level's `doors` for the
@@ -3807,16 +3872,40 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
         # Its parts are worn by its machines' actors (h2_door_machines.py
         # actors), not spawned as decor: each carries its mesh and materials
         # for the loader to dress the actor's components with.
-        parts = [{"id": item["id"], "node": item["door_part"]["node"], "mesh": item.get("mesh"),
-                  "materials": item.get("materials")} for item in decor
-                 if (item.get("door_part") or {}).get("entry") == d["entry"]]
-        bind_machine_flares(d, parts, machine_flares)
+        parts = []
+        for item in decor:
+            meta = item.get("door_part") or {}
+            if meta.get("entry") != d["entry"]:
+                continue
+            part = {"id": item["id"], "node": meta["node"], "mesh": item.get("mesh"),
+                    "materials": item.get("materials")}
+            for slot in meta.get("glow_slots", []):
+                signal = (d.get("glow_inputs") or {}).get(slot["input"])
+                if signal and signal["source"] == "position":
+                    part.setdefault("glow_slots", []).append({"slot": slot["slot"], "range": signal["range"]})
+            parts.append(part)
+        # A frame may start several one-shots on different parts. Bind
+        # each to its own socket just like an intermittent sound.
+        cues = []
+        if moving is None:
+            moving = {}
+        for cue in d.get("cues", []):
+            group = waves(cue["sound"])
+            if not group:
+                continue
+            item = {"phase": cue["phase"], "pos": cue["pos"], "group": group}
+            if cue.get("node"):
+                moving.setdefault((d["entry"], cue["node"]), []).append(item)
+            cues.append(item)
+        bind_machine_attachments(d, parts, machine_flares, moving)
         raw_snds = d.get("sounds") or d.get("h3_sounds") or {}
         sounds = {k: w for k, w in ((k, waves(v)) for k, v in raw_snds.items()) if w}
         if d.get("press_sound") and (press := waves(d["press_sound"])):
             sounds["press"] = press
         rec = {"asset": d["asset"], "seconds": d["seconds"], "at_cm": d["at_cm"], "parts": parts,
                "machines": d["machines"], "sounds": sounds}
+        if cues:
+            rec.update(cues=cues, cyclic=d.get("cyclic", False))
         if d.get("sim_control"):
             rec["sim_control"], rec["control_cm"] = d["sim_control"], d["control_cm"]
         out.append(rec)
@@ -3848,11 +3937,15 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
         specs = json.load(_fh)
     offset = [delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8]
     by_mesh = {item.get("mesh"): item for item in decor}
-    crates, dress = [], []
+    crates, dress, meshes = [], [], set()
     for spec in specs:
-        item = by_mesh.get(spec["mesh"])
-        if not item:
-            sys.exit(f"physics prop mesh {spec['mesh']} is not in the terrain list")
+        # Jointed crates carry a synchronized actor. Its meshes only
+        # appear as terrain items until their offsets have been baked.
+        jointed = spec.get("jointed")
+        pieces = spec["meshes"] if jointed else [spec["mesh"]]
+        if not pieces or not all(mesh in by_mesh for mesh in pieces):
+            sys.exit(f"physics prop mesh missing from the terrain list: {pieces}")
+        meshes.update(pieces)
         # The crate's origin is the prop's foot (h2_breakable_props.py
         # `foot`, world units, <= 0): the crate stands that much lower than
         # the prop's origin, and the prop is drawn that much above the crate's.
@@ -3861,7 +3954,7 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
         for n in spec["placements"]:
             e = placement["entries"][n]
             x, y, z = e["pos"]
-            pos = to_ue([x, y, z + foot + PROP_LIFT])
+            pos = to_ue([x, y, z if jointed else z + foot + PROP_LIFT])
             r_h = ce_rotation(*(e.get("rot") or [0, 0, 0]))
             rx = [r_h[0][0], -r_h[1][0], r_h[2][0]]
             ry = [-r_h[0][1], r_h[1][1], -r_h[2][1]]
@@ -3876,19 +3969,22 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
             crates.append({"tag": spec["crate"], "group": "crates", "pos": pos,
                            "rot": [round(c_pitch, 3), round(c_yaw, 3), round(c_roll, 3)], "set": {}})
             spawns.append(pos)
+        if jointed:
+            continue
+        item = by_mesh[spec["mesh"]]
         lift = [0.0, 0.0, -foot * 304.8]
+        source = placement["entries"][spec["placements"][0]] if spec["placements"] else {}
         dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
                       "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
                       "scale": item.get("scale") or 1.0,
-                      "materials": [prop_lit(m, {}) if isinstance(m, dict) else m for m in item.get("materials") or []],
+                      "materials": [prop_lit(m, source) if isinstance(m, dict) else m for m in item.get("materials") or []],
                       "spawns": spawns,
                       **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
-    meshes = {spec["mesh"] for spec in specs}
     decor[:] = [item for item in decor if item.get("mesh") not in meshes]
     level["blam"]["objects"] += crates
     if dress:
         level["dress"] = dress
-    print(f"  {len(dress)} breakable prop type(s), {len(crates)} crate(s) for the simulation")
+    print(f"  {len(specs)} prop type(s), {len(crates)} crate(s) for the simulation")
 
 
 def machine_sounds(decor, sounds_dir, root):
@@ -5531,19 +5627,7 @@ def main():
         kits = profile_fallback_kits
     generic = generic_kit(kit_generic, resolve, palette.get("trait_weapons", []), kit_grenades)
 
-    # The vehicle set labels: by type and team, the vehicles default in the
-    # most game types first, then CE's order; the k-th of each team share
-    # `ce_<type>_<k>`.
-    ranked = collections.defaultdict(list)
-    for i, vs in enumerate(vehicle_sets):
-        ranked[(vs["type"], vs["team"])].append(i)
-    for members in ranked.values():
-        members.sort(key=lambda i: (-bin(vehicle_sets[i]["default"]).count("1"), -vehicle_sets[i]["default"],
-                                    -vehicle_sets[i]["allowed"], i))
-        for rank, i in enumerate(members, 1):
-            label = f"ce_{vehicle_sets[i]['type']}_{min(rank, VEHICLE_SET_RANKS)}"
-            vehicle_sets[i]["label"] = label
-            vehicles[i]["set"]["multiplayer data.megalo label"] = label
+    assign_vehicle_labels(vehicle_sets, vehicles)
 
     single_bsp = bool(t.get("own_bsp")) and t.get("scenario_bsp_index") == 0
     wb = t["world_bounds"]
@@ -5720,6 +5804,9 @@ def main():
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
         markers, hill_flags_for(source), halo2=source == "halo2_mcc")
+    if source == "halo2_mcc":
+        reset_z = (placement.get("spawn_zones") or {}).get("objective_reset_z")
+        objectives.extend(h2_fall_markers(reset_z, world_bounds, delta[2], HIDE_UNLESS_REQUIRED))
 
     # Halo 2's turning parts as the simulation's own machines (h2_machines.py),
     # at the parts' places and full rotation (Zanzibar's flywheels are
@@ -5764,8 +5851,13 @@ def main():
     flares = flare_decor(placement, texture_root, to_ue, halo2=source == "halo2_mcc",
                          machine_flares=machine_flares)
     decor.extend(flares)
+    spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
     if source == "halo2_mcc":
-        decor.extend(h2_sun_flares(placement, texture_root, to_ue))
+        spec = None
+        if a.code and os.path.isfile(spec_path):
+            with open(spec_path, encoding="utf-8") as f:
+                spec = json.load(f)
+        decor.extend(h2_sun_flares(placement, texture_root, to_ue, spec))
     decals = decal_decor(placement, scene, texture_root, delta) if (
         source in CACHE_STAGED or source in ("halo1_mcc", "halo1_classic")
     ) else []
@@ -5782,7 +5874,6 @@ def main():
     flux = flux_sea(decor, a.staging)
     sky_cutoff = None
     if source == "halo3_mcc":
-        spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
         sky_cutoff = h3_sky_atmosphere(a.staging, placement, spec_path, t.get("world_bounds"))
     level = {
         "schema_version": 1,
@@ -5976,15 +6067,16 @@ def main():
     ai_encounters = staged_ai_encounters(a.staging, to_ue, yaw_ue)
     if ai_encounters:
         level["ai_encounters"] = ai_encounters
+    moving_sounds = {}
     if a.sounds:
-        sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
+        sound_root = f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
         level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue, a.staging,
-                                                       placement.get("entries") or [])
+                                                       placement.get("entries") or [], moving_sounds)
         machine_sounds(decor, a.sounds, sound_root)
     if gear_actors:
         add_gears(level, decor, gear_actors)
     if a.doors:
-        add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None, machine_flares)
+        add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None, machine_flares, moving_sounds)
     if a.physics_props:
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
     want_lumen = a.lumen or a.render_mode == "ue5"
@@ -6026,6 +6118,7 @@ def main():
         n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir,
                                   scene=scene, source=source, code=a.code, offset_cm=offset_cm)
         print(f"  ue5 lumen: {n_lumen} point/volume light(s), skylight={'yes' if 'skylight' in level['environment'] else 'no'}")
+    use_captured_fog_light(source, level["environment"])
     if a.lumen_cells and os.path.isdir(a.lumen_cells):
         code_upper = a.code.upper() if a.code else "MAP"
         gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"

@@ -30,7 +30,7 @@ use crate::h2::collision::{self, Collision, ARRAY_ORDER, CE_SIZES, TWO_SIDED};
 use crate::h2::render::Renderer;
 use crate::h2::sound::Sounds;
 use crate::h2::variant::{self, Look};
-use crate::h2::{Cache, Group, Struct, Tag};
+use crate::h2::{Block, Cache, Group, Struct, Tag};
 use crate::Error;
 
 /// The surface materials the game ships a `shaders\<name>` for (CU4,
@@ -185,7 +185,14 @@ fn spawn_zones(root: Struct<'_>) -> Option<Value> {
             })
             .collect::<Vec<_>>()
     };
-    Some(json!({ "respawn": zones(0x50), "initial": zones(0x58) }))
+    // An absolute height in the source world. Zero disables the return
+    // before any canvas translation, and a positive height is valid.
+    let reset = data.f32(8);
+    let mut value = json!({ "respawn": zones(0x50), "initial": zones(0x58) });
+    if reset.is_finite() && reset != 0.0 {
+        value["objective_reset_z"] = json!(reset);
+    }
+    Some(value)
 }
 
 /// A netgame flag's type in halo2ue's names where CE has the same thing;
@@ -381,6 +388,33 @@ fn machine_bsp(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: 
     Ok(Some(format!("{stem}.json")))
 }
 
+/// Direct object inputs used by moving shaders. Limit this to the
+/// unscaled, linear mappings we can reproduce from the simulation.
+fn glow_inputs(object: &Tag<'_>) -> Value {
+    let mut out = json!({});
+    for f in object.root.block(0x64, 0x20).iter() {
+        let (source, name) = (f.sid(4), f.sid(8));
+        if !matches!(source, "position" | "body_vitality") || name.is_empty() || f.u32(0) > 1 || f.f32(12) != 0.0
+            || !f.sid(16).is_empty() || !f.sid(28).is_empty() || f.u32(20) < 20 {
+            continue;
+        }
+        let Some(at) = f.file.offset(f.u32(24)) else { continue };
+        let Some(raw) = f.file.data.get(at..at + 20) else { continue };
+        if raw[0] != 0 || raw[1] != 0 {
+            continue;
+        }
+        let mut bounds = [4, 8].map(|i| f32::from_le_bytes(raw[i..i + 4].try_into().unwrap()));
+        if !bounds.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        if f.u32(0) == 1 {
+            bounds.reverse();
+        }
+        out[name] = json!({"source": source, "range": bounds});
+    }
+    out
+}
+
 /// A placed machine's or control's device groups, by its power and position
 /// indices (-1: none), each with the value it starts the match at and its
 /// flags: bit 0, it may change only once (halo2.dll 0x921120 refuses the
@@ -399,11 +433,11 @@ fn placed_device_groups(groups: &[Value], power: i16, position: i16) -> Option<V
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
-/// Every collision BSP of a door's collision model, each written as
+/// Every collision BSP of a door or a hinged crate, each written as
 /// `collision/<object>.node<n>_<k>.bsp.json` (node-local, as `machine_bsp`
 /// writes a gear's), with the node it hangs on: the parts that move become
 /// machines of their own (tools/level/h2_door_machines.py).
-fn door_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<(i16, String)>, Error> {
+fn part_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &mut Vec<String>, jointed: bool) -> Result<Vec<Value>, Error> {
     let mut out = Vec::new();
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(out) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else { return Ok(out) };
@@ -427,7 +461,13 @@ fn door_bsps(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: &m
                     "world_bounds": {"min": lo, "max": hi},
                 }),
             )?;
-            out.push((node, format!("{stem}.json")));
+            let mut row = json!({"node": node, "bsp": format!("{stem}.json")});
+            if jointed {
+                row["region"] = json!(region.sid(0));
+                row["permutation"] = json!(perm.sid(0));
+                row["material"] = json!(col.surfaces.first().map(|s| s.4));
+            }
+            out.push(row);
         }
     }
     Ok(out)
@@ -515,6 +555,7 @@ const CREATED_BY_SCRIPT: u32 = 1;
 fn placements<'c>(
     cache: &'c Cache,
     scnr: &Tag<'c>,
+    bsps: &[Tag<'c>],
     dir: &Path,
     summary: &mut Summary,
     render: &mut Renderer<'c>,
@@ -638,6 +679,7 @@ fn placements<'c>(
         })
         .collect();
 
+    let globals = global_materials(cache);
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
     let mut placed_vfx: Vec<Value> = Vec::new();
@@ -742,7 +784,7 @@ fn placements<'c>(
             for (region, from, chosen) in &look.random {
                 notes.push(format!("{}: Halo 2 draws its {region} at random from {}; here it is always {chosen}", object.name(), from.join(", ")));
             }
-            let collision = if door { None } else { stage_object_collision(cache, &object, &look, dir, &mut notes, scale)? };
+            let collision = if door { None } else { stage_object_collision(cache, &object, &look, dir, &mut notes, scale, globals)? };
             let mut entry = json!({
                 "kind": if group == "bipd" { "biped" } else { "scenery" },
                 "asset": object.name(),
@@ -851,15 +893,33 @@ fn placements<'c>(
                                 }
                             }
                         }
-                        let bsps = door_bsps(cache, &object, &look, dir, &mut notes)?;
-                        entry["h2_door"]["collision"] =
-                            json!(bsps.iter().map(|(n, p)| json!({"node": n, "bsp": p})).collect::<Vec<_>>());
+                        entry["h2_door"]["collision"] = Value::Array(part_bsps(cache, &object, &look, dir, &mut notes, false)?);
                         // Its sounds (mach: open 0xDC, close 0xE4, opened
                         // 0xEC, closed 0xF4), staged as one-shots.
                         for (key, off) in [("open", 0xDCusize), ("close", 0xE4), ("opened", 0xEC), ("closed", 0xF4)] {
                             if let Some(id) = object.root.tagref(off).and_then(|r| cache.follow(r)).and_then(|t| sounds.sound(&t, false)) {
                                 entry["h2_door"]["sounds"][key] = json!(id);
                             }
+                        }
+                        // A multipart machine can raise several sounds in
+                        // the same frame. The simulation drives its position,
+                        // so keep the fraction of the motion, not wall time.
+                        let mut cues = Vec::new();
+                        for ev in crate::h2::animation::gear_events(cache, &object, 1.0) {
+                            if ev.t > 1.0 {
+                                continue;
+                            }
+                            let Some(id) = sounds.sound(&ev.sound, false) else { continue };
+                            let mut markers = marker_instances(cache, &object, ev.marker, scale);
+                            if markers.is_empty() {
+                                markers.push(([0.0; 3], [1.0, 0.0, 0.0], None));
+                            }
+                            for (offset, _, node) in markers {
+                                cues.push(json!({"phase": ev.t, "sound": id, "node": node, "offset": offset}));
+                            }
+                        }
+                        if !cues.is_empty() {
+                            entry["h2_door"]["cues"] = json!(cues);
                         }
                     }
                     Err(why) => notes.push(format!("{}: its opening not read: {why}", object.name())),
@@ -877,6 +937,15 @@ fn placements<'c>(
                 // breaks; its functions are what its shaders animate by.
                 if let Some(p) = crate::h2::props::physics(cache, &object) {
                     entry["h2_physics"] = json!({"mass": p.mass, "motion": p.motion, "bodies": p.bodies, "constraints": p.constraints});
+                    if group == "bloc" && p.constraints > 0 && scale == 1.0 {
+                        if let Some(mut rig) = super::joints::read(cache, &object) {
+                            let parts = part_bsps(cache, &object, &look, dir, &mut notes, true)?;
+                            if !parts.is_empty() {
+                                rig["collision"] = Value::Array(parts);
+                                entry["h2_jointed"] = rig;
+                            }
+                        }
+                    }
                 }
                 if let Some(d) = crate::h2::props::damage(cache, &object) {
                     let responses: Vec<Value> = d
@@ -909,6 +978,12 @@ fn placements<'c>(
                 let functions = crate::h2::props::functions(&object);
                 if !functions.is_empty() {
                     entry["h2_functions"] = json!(functions);
+                }
+            }
+            if door || group == "bloc" {
+                let inputs = glow_inputs(&object);
+                if inputs.as_object().is_some_and(|v| !v.is_empty()) {
+                    entry["h2_glow_inputs"] = inputs;
                 }
             }
             if let Some(model) = object_model(cache, &object, &mut notes) {
@@ -993,7 +1068,8 @@ fn placements<'c>(
                     placed_vfx.push(fx);
                 }
             }
-            sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
+            let machine = entry.get("h2_door").map(|_| entries.len());
+            sounds.placed_object(&object, e.vec3(0x08), e.vec3(0x14), scale, machine);
             entries.push(entry);
             count(summary, match group { "scen" => "scenery", "bipd" => "biped", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
         }
@@ -1129,18 +1205,21 @@ fn placements<'c>(
     // lit alpha blend prelight, 1 lit alpha blend, 2 double multiply, 3
     // multiply, 4 max, 5 add), radius 0x10 (world units), bitmap 0x88. Zanzibar's caution and safety signs;
     // tools/level/gen_ce_level.py lays each on the nearest surface.
-    let decal_palette = root.block(0x140, 0x08);
+    let origins = super::decal::Origins::new(bsps);
     let mut decals = Vec::new();
-    for d in root.block(0x138, 0x10).iter() {
-        let Some(deca) = decal_palette.get(d.i16(0x00).max(0) as usize).and_then(|p| follow(cache, p, 0x00, &mut notes)) else {
-            continue;
-        };
+    for (d, slot) in super::decal::placed(root) {
+        let Some(deca) = follow(cache, slot, 0x00, &mut notes) else { continue };
         let Some(bitm) = deca.root.tagref(0x88).and_then(|r| cache.follow(r)) else { continue };
         let layer = deca.root.u16(0x04);
-        let Some((texture, w, h)) = render.stage_decal(&bitm, layer) else { continue };
+        let Some(mark) = super::decal::mark(d, deca.root, &bitm, &origins) else {
+            notes.push(format!("{} has no usable decal picture", deca.name()));
+            continue;
+        };
+        let Some(texture) = render.decal_picture(&bitm, layer, mark.image, mark.crop) else { continue };
         decals.push(json!({
-            "pos": d.vec3(0x04), "radius": deca.root.f32(0x10), "texture": texture,
-            "aspect": h as f32 / w.max(1) as f32, "layer": layer, "tag_path": deca.name(),
+            "pos": d.vec3(0x04), "radius": mark.radius, "texture": texture,
+            "aspect": mark.size[1] / mark.size[0], "layer": layer, "tag_path": deca.name(),
+            "projection": {"cast": mark.cast, "turn": mark.turn, "size": mark.size, "center": mark.center},
             "yaw": d.u8(0x02) as i8, "pitch": d.u8(0x03) as i8,
             // CE's framebuffer blend: max (4) and add (5) as add, the rest
             // (the multiplies baked) alpha blended.
@@ -1345,9 +1424,9 @@ pub(crate) fn marker_local_transforms(
     marker_instances(cache, object, marker, scale).into_iter().map(|(p, d, _)| (p, d)).collect()
 }
 
-type MarkerInstance<'c> = ([f32; 3], [f32; 3], Option<&'c str>);
+pub(super) type MarkerInstance<'c> = ([f32; 3], [f32; 3], Option<&'c str>);
 
-fn marker_instances<'c>(
+pub(super) fn marker_instances<'c>(
     cache: &'c Cache,
     object: &Tag<'c>,
     marker: &str,
@@ -1397,13 +1476,6 @@ fn marker_instances<'c>(
         }
     }
     out
-}
-
-pub(crate) fn marker_local_positions(cache: &Cache, object: &Tag<'_>, marker: &str, scale: f32) -> Vec<[f32; 3]> {
-    marker_local_transforms(cache, object, marker, scale)
-        .into_iter()
-        .map(|(p, _)| p)
-        .collect()
 }
 
 /// CE/Halo 2 object Euler rotation (yaw Z, pitch Y, roll X).
@@ -1721,6 +1793,30 @@ fn mix_by_hue(from: [f32; 3], to: [f32; 3], t: f32) -> [f32; 3] {
     })
 }
 
+/// A model's material indices refer to the global palette. Retail multiplayer
+/// maps keep it in the shared cache. A standalone map can carry its own.
+fn global_materials(cache: &Cache) -> Option<Block<'_>> {
+    cache.files().find_map(|file| {
+        let entry = file.tags.iter().find(|e| e.group == Group::new(b"matg") && e.address.is_some())?;
+        Some(cache.tag(file, entry.datum)?.root.block(0x150, 0xB4))
+    })
+}
+
+/// A collision face indexes the model's materials in collision-model order.
+/// The name at +0 may be local to the model and the one at +0x0C is often
+/// empty. Use the resolved global index, including zero (default_material).
+fn object_materials(model: Struct<'_>, globals: Option<Block<'_>>) -> Vec<Option<String>> {
+    model
+        .block(0x58, 0x14)
+        .iter()
+        .map(|row| {
+            let index = usize::try_from(row.i16(0x10)).ok()?;
+            let name = globals?.get(index)?.sid(0);
+            (!name.is_empty()).then(|| game_material(name).0)
+        })
+        .collect()
+}
+
 /// A placed object's collision model as `collision/<name>.json`: every
 /// region's permutation in `look`, each BSP's polygons placed by its node's
 /// rest pose (the BSP's vertices are node-local) and fan-split into a flat
@@ -1734,6 +1830,7 @@ fn stage_object_collision(
     dir: &Path,
     notes: &mut Vec<String>,
     scale: f32,
+    globals: Option<Block<'_>>,
 ) -> Result<Option<String>, Error> {
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(None) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else {
@@ -1754,6 +1851,8 @@ fn stage_object_collision(
     // The collision model's own node list matches the render model's by
     // index (158 of 159 models with both; the odd one is single-node).
     let coll_nodes = coll.root.block(0x2C, 0x0C);
+    let materials = object_materials(model.root, globals);
+    let mut surface_materials = Vec::new();
     let mut tris = Vec::new();
     let mut unplaced = 0;
     for (r, region) in coll.root.block(0x1C, 0x0C).iter().enumerate() {
@@ -1774,7 +1873,9 @@ fn stage_object_collision(
                         None => [v[0] * scale, v[1] * scale, v[2] * scale],
                     })
                     .collect();
+                let material = usize::try_from(c.surfaces[s].4).ok().and_then(|i| materials.get(i)).and_then(Option::as_deref);
                 for k in 1..pts.len().saturating_sub(1) {
+                    surface_materials.push(material);
                     for v in [pts[0], pts[k], pts[k + 1]] {
                         tris.extend_from_slice(&v);
                     }
@@ -1789,7 +1890,10 @@ fn stage_object_collision(
         return Ok(None);
     }
     let rel = format!("collision/{}{}{}.json", sanitize(object.name()), scale_suffix(scale), look.collision_suffix());
-    write_json(&dir.join(&rel), &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris}))?;
+    write_json(
+        &dir.join(&rel),
+        &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris, "surface_materials": surface_materials}),
+    )?;
     Ok(Some(rel))
 }
 
@@ -2260,7 +2364,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     }
 
     let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
-    let (mut placement, anim_graphs) = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
+    let (mut placement, anim_graphs) = placements(cache, &scnr, &all_sbsps, dir, &mut summary, &mut renderer, &mut sounds)?;
     sounds.scenario_scenery(&scnr);
     let mut weather_entries = Vec::new();
     let mut weather_systems = Vec::new();
@@ -2464,6 +2568,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn object_materials_follow_the_global_index_even_when_the_model_names_differ() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (_, globals) = map.tag(b"matg", "globals", 0x158);
+        let names = map.block(globals + 0x150, 3, 0xB4);
+        map.string_id(names, "default_material");
+        map.string_id(names + 0xB4, "hard_metal_thin_hum");
+        let (id, model) = map.tag(b"hlmt", "panel", 0x60);
+        let rows = map.block(model + 0x58, 5, 0x14);
+        map.string_id(rows, "brittle_glass");
+        for (i, index) in [1i16, 0, -1, 2, 3].into_iter().enumerate() {
+            map.put(rows + i * 0x14 + 0x10, &index.to_le_bytes());
+        }
+        let cache = map.open();
+        let model = cache.tag(&cache.map, id).unwrap().root;
+        assert_eq!(
+            object_materials(model, global_materials(&cache)),
+            [Some("hard_metal_thin".into()), Some("default_material".into()), None, None, None]
+        );
+        assert_eq!(object_materials(model, None), [None, None, None, None, None]);
+    }
+
     /// Zanzibar's crane: the link node under the arm (rotated -75 degrees
     /// about Y) at (1.5, 0, 0.05) sits at (0.3399, 0, 1.4618) in the
     /// object, as its stored inverse transform has it.
@@ -2654,6 +2780,7 @@ mod tests {
         // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
         let zones = &zan_p["spawn_zones"];
+        assert!(zones["objective_reset_z"].as_f64().unwrap() < 0.0);
         assert_eq!(zones["initial"].as_array().unwrap().len(), 7);
         assert_eq!(zones["respawn"].as_array().unwrap().len(), 13);
         let zone = &zones["respawn"][0];
@@ -2746,6 +2873,23 @@ mod tests {
                 let system = &rain["weather"][0]["systems"][0];
                 assert_eq!(system["particles"][0]["type"], 2);
                 assert_eq!(system["clusters"], count);
+                let _ = std::fs::remove_dir_all(&tmp);
+            }
+        }
+
+        for (map, count) in [("backwash.map", 4), ("triplicate.map", 2)] {
+            if dir.join(map).exists() {
+                let (tmp, placement, manifest) = stage_tmp(map, &format!("moving_sounds_{count}"));
+                let attached: Vec<_> =
+                    manifest["emitters"].as_array().unwrap().iter().filter(|e| e["machine_entry"].is_number()).collect();
+                assert_eq!(attached.len(), count, "{map}");
+                for sound in attached {
+                    let index = sound["machine_entry"].as_u64().unwrap() as usize;
+                    let owner = &placement["entries"][index];
+                    assert!(owner["h2_door"].is_object());
+                    assert_eq!(owner["asset"], sound["attached_to"]);
+                    assert!(sound["node"].as_str().is_some_and(|s| !s.is_empty()));
+                }
                 let _ = std::fs::remove_dir_all(&tmp);
             }
         }

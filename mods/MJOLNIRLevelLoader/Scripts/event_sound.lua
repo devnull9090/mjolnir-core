@@ -18,7 +18,7 @@ local function attenuation(d, world, category, settings)
     return att
 end
 
-local function play(d, category, group, at)
+local function play(d, category, group, at, machine)
     local paths = group.paths
     local index = math.random(#paths)
     local playback = group.playback
@@ -40,16 +40,17 @@ local function play(d, category, group, at)
     if not (statics and wave) then return false end
     local att = attenuation(d, world, category, settings)
     if settings and not att then return false end
-    statics:SpawnSoundAtLocation(world, wave, at, { Pitch = 0, Yaw = 0, Roll = 0 },
+    local comp = statics:SpawnSoundAtLocation(world, wave, at, { Pitch = 0, Yaw = 0, Roll = 0 },
         volume, settings and settings.pitch or 1.0, 0.0, att, nil, true)
+    if machine and d.Current.doors then d.Current.doors.attachSound(machine, comp) end
     return true
 end
 
-return function(d, category, group, at)
+return function(d, category, group, at, machine)
     if type(group) ~= "table" or type(group.paths) ~= "table" or #group.paths == 0 or not at then
         return false
     end
-    local ok, result = pcall(play, d, category, group, at)
+    local ok, result = pcall(play, d, category, group, at, machine)
     if not ok then d.Log("one-shot sound: " .. tostring(result)) end
     return ok and result
 end

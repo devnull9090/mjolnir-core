@@ -337,6 +337,8 @@ def main():
                 "mesh": f"/Game/MJOLNIR/Maps/{code}/{mesh_name}.{mesh_name}",
                 "terrain": os.path.join(out, "terrain.json").replace("\\", "/"),
                 "tags": [f"pakchunk996-MJOLNIRPROP-{leaf}-{p}_P" for p in prop_parts(death)]}
+        if e.get("h2_glow_inputs"):
+            spec["h2_glow_inputs"] = e["h2_glow_inputs"]
         if death:
             fx = json.loads(json.dumps(DEATH_FX))
             waves = prop_waves(manifest, death.get("sounds") or [], code)

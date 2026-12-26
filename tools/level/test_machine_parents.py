@@ -46,6 +46,17 @@ class MachineParents(unittest.TestCase):
         self.library["build_prop_lit"].assert_called_once_with(self.library["build_defaults"].return_value)
         self.library["build_prop_overlay"].assert_not_called()
 
+    def test_map_owned_light_does_not_refresh_the_runtime_parent(self):
+        self.exists.return_value = True
+        plan = self.plan("M_CE_PropLit")
+        plan["instances"][0]["scalars"] = {"SelfIllumAdd": 1.0}
+        glow = FOLDER.rsplit("/", 1)[0] + "/Materials/M_CE_PropLit.M_CE_PropLit"
+        plan["instances"].append({"parent": glow, "scalars": {"GlowDriver": 3.0}})
+        with patch("runpy.run_path") as load:
+            self.ensure(plan)
+            load.assert_not_called()
+        self.editor.load_asset.assert_not_called()
+
     def test_existing_label_textures_and_parent_are_reused(self):
         self.exists.side_effect = lambda p: not p.endswith("/M_CE_PropOverlay")
         with patch("runpy.run_path", return_value=self.library):

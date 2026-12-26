@@ -2,7 +2,7 @@
 """The props a Halo 2 map's tags let players destroy, as physics objects of
 the simulation's own, for a fresh conversion (tools/level/convert_ce_map.sh).
 
-    python tools/level/h2_breakable_props.py plan <staging> <props dir> --code <CODE>
+    python tools/level/h2_breakable_props.py plan <staging> <props dir> --code <CODE> [--jointed]
     python tools/level/h2_breakable_props.py tags <props dir> <machines dir> --code <CODE> --paks <Paks>
         [--cli mjolnir.exe]
 
@@ -18,7 +18,14 @@ Lockout's power modules, the fusion coils of Ivory Tower, Foundation,
 Headlong, Tombstone and Waterworks, Colossus's full gas containers,
 Containment's expelled cores, Midship's batteries, and the pallets, benches
 and barrels that break without a blast. A crate Halo 2 moves but never kills
-stays in the static mesh and collision, as before.
+stays in the static mesh and collision unless --retain-props names the
+previous remaster level where it could already move.
+
+A private cooked conversion can also opt in to --jointed (H2_JOINTS=1).
+Only a staged hinge with a damage response qualifies. Each assembly becomes
+a crate with its own collision model, skeleton and synchronized actor.
+A bridge and its supports move on their original nodes after the joint
+releases. Their static copies leave the level by placement index.
 
 `plan` runs before the collision merge. It copies each prop type's model out
 of the staging (its materials named as the merged scene's object-lit slots,
@@ -42,12 +49,14 @@ each type's mesh into the map's mesh container.
 import argparse
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from h2_retained_props import crate_tag, previous_crates, retained, verify_positions  # noqa: E402
 from h2_sound_events import prop_waves, resolve_sound_entry  # noqa: E402,F401
 from physics_prop_tags import blast_args, prop_parts  # noqa: E402
 from h2_physics_props import CRATE_ACTOR, DEATH_FX, WU, camel, gltf_bounds  # noqa: E402
@@ -79,20 +88,33 @@ def leaf_of(asset):
     return asset.replace("/", "\\").split("\\")[-1]
 
 
-def plan(staging, out, code):
-    placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
+def plan(staging, out, code, *, retain_props=None, removed_props=None, delta=(0, 0, 0), jointed=False):
+    placement = json.loads((Path(staging) / "placement.json").read_bytes())
+    if removed_props and not retain_props:
+        sys.exit("--removed-props needs --retain-props")
+    previous = previous_crates(staging, retain_props, code) if retain_props else []
+    keep = retained(placement["entries"], code, previous, delta) if previous else set()
     types, skip = {}, []
     for n, e in enumerate(placement["entries"]):
-        if not breakable(e):
+        rig = e.get("h2_jointed") if jointed else None
+        if not rig and not breakable(e) and n not in keep:
             continue
         skip.append(n)
         t = types.get(e["asset"])
         if t:
+            if t.get("jointed") != rig or (rig and t["model"] != e["model"]):
+                sys.exit(f"inconsistent jointed prop model for {e['asset']}")
+            if previous and placement["entries"][t["placements"][0]]["model"] != e["model"]:
+                sys.exit(f"multiple meshes for retained crate {e['asset']}")
             t["placements"].append(n)
             continue
         leaf = leaf_of(e["asset"])
+        if rig:
+            from h2_jointed import plan_type
+            types[e["asset"]] = plan_type(staging, out, code, e, n, leaf)
+            continue
         os.makedirs(out, exist_ok=True)
-        g = json.load(open(os.path.join(staging, e["model"]), encoding="utf-8"))
+        g = json.loads((Path(staging) / e["model"]).read_bytes())
         for mat in g.get("materials", []):
             if not mat["name"].endswith("__lmobj"):
                 mat["name"] += "__lmobj"
@@ -101,12 +123,12 @@ def plan(staging, out, code):
                             os.path.join(out, leaf + ".bin"))
             b["uri"] = leaf + ".bin"
         gpath = os.path.join(out, leaf + ".gltf")
-        json.dump(g, open(gpath, "w", encoding="utf-8"))
+        Path(gpath).write_text(json.dumps(g), encoding="utf-8")
         lo, hi = gltf_bounds(gpath)
         # glTF (x, y up, -z) metres -> Halo world units.
         hx = max(abs(lo[0]), abs(hi[0])) / WU
         hy = max(abs(lo[2]), abs(hi[2])) / WU
-        death = death_response(e)
+        death = death_response(e) or {}
         types[e["asset"]] = {
             "asset": e["asset"], "leaf": leaf, "gltf": gpath.replace("\\", "/"),
             "mesh": f"SM_{code}_{camel(leaf)}",
@@ -115,7 +137,7 @@ def plan(staging, out, code):
             "half": [round(max(hx, 0.03), 4), round(max(hy, 0.03), 4)],
             "height": round(max(hi[1] / WU, 0.05), 4), "bottom": round(min(0.0, lo[1] / WU), 4),
             "mass_scale": round(min(3.0, max(0.05, e["h2_physics"]["mass"] / 900.0)), 3),
-            "vitality": e["h2_damage"]["vitality"],
+            "vitality": e["h2_damage"]["vitality"] if death else None,
             # A damage effect on the death is Halo 2's blast (the fusion
             # coil's explosion): without one the prop just breaks (a pallet).
             "blast": bool(death.get("damage_effect")),
@@ -124,12 +146,30 @@ def plan(staging, out, code):
         }
         if death.get("blast") is not None:
             types[e["asset"]]["death"]["blast"] = death["blast"]
+    if jointed and not any(t.get("jointed") for t in types.values()):
+        sys.exit("No staged damage-released joints. Check that the cache was freshly staged with joint support.")
+    if jointed:
+        from h2_hinge_clearance import contact_bevel
+        for t in types.values():
+            if t.get("jointed"):
+                entries = [placement["entries"][n] for n in t["placements"]]
+                cut = contact_bevel(staging, t["jointed"], entries)
+                if cut:
+                    t["hinge_clearance"] = cut
+    if previous:
+        verify_positions(previous, types.values(), placement["entries"], code, removed_props, delta)
     doc = {"types": sorted(types.values(), key=lambda t: t["leaf"]), "skip_entries": skip}
     os.makedirs(out, exist_ok=True)
-    json.dump(doc, open(os.path.join(out, "plan.json"), "w", encoding="utf-8"), indent=1)
-    json.dump({"skip_entries": skip, "triangles": [], "materials": []},
-              open(os.path.join(out, "collision.json"), "w", encoding="utf-8"))
+    (Path(out) / "plan.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    collision = {"skip_entries": skip, "triangles": [], "materials": []}
+    (Path(out) / "collision.json").write_text(json.dumps(collision), encoding="utf-8")
     for t in doc["types"]:
+        if t.get("jointed"):
+            print(f"  {t['leaf']}: {len(t['placements'])} jointed placement(s), {len(t['meshes'])} meshes")
+            continue
+        if t["vitality"] is None:
+            print(f"  {t['leaf']}: {len(t['placements'])} retained movable placement(s)")
+            continue
         print(f"  {t['leaf']}: {len(t['placements'])} placement(s), vitality {t['vitality']:g}, "
               f"{'blast' if t['blast'] else 'breaks'}")
     print(f"{code}: {len(doc['types'])} breakable prop type(s) over {len(skip)} placement(s) -> {out}")
@@ -144,7 +184,7 @@ def tag_base(code, leaf):
 
 
 def tags(props, machines, code, paks, cli, staging_sounds=None):
-    doc = json.load(open(os.path.join(props, "plan.json"), encoding="utf-8"))
+    doc = json.loads((Path(props) / "plan.json").read_bytes())
     manifest = {}
     if staging_sounds and os.path.exists(os.path.join(staging_sounds, "sounds.json")):
         with open(os.path.join(staging_sounds, "sounds.json"), encoding="utf-8") as src:
@@ -152,8 +192,12 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
     os.makedirs(machines, exist_ok=True)
     specs = []
     for t in doc["types"]:
-        tag = "\\".join(["objects", "mjolnir", code.lower(), t["leaf"], t["leaf"]])
+        tag = crate_tag(code, t["leaf"])
         base = tag_base(code, t["leaf"])
+        if t.get("jointed"):
+            from h2_jointed import build_tags
+            specs.append(build_tags(t, tag, base, code, machines, paks, cli))
+            continue
         # The crate's origin is the prop's foot, its shape standing on it, as
         # a fusion coil's is. What bullets hit is crate_space_a's collision
         # model, which stands 0.72 wu up from the crate's origin: from a power
@@ -161,20 +205,29 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
         # and the air above it, from its foot most of the module.
         # gen_ce_level.py lowers the crate by `foot` and raises the drawn
         # prop by as much.
+        # A retained remaster crate has no death response. Keep its original
+        # model origin and shape, including the part below the origin.
+        foot = t["bottom"] if t["vitality"] else 0.0
+        bottom = "0" if t["vitality"] else f"{t['bottom']:.4f}"
         args = [sys.executable, os.path.join(HERE, "physics_prop_tags.py"), "--paks", paks, "--out", machines,
                 "--tag", tag, "--half", ",".join(f"{v:.4f}" for v in t["half"]),
-                "--height", f"{t['height'] - t['bottom']:.4f}", "--bottom", "0",
+                "--height", f"{t['height'] - foot:.4f}", "--bottom", bottom,
                 "--blueprint", CRATE_ACTOR, "--mass-scale", str(t["mass_scale"]),
-                "--name", base, "--cli", cli, "--explode" if t["blast"] else "--die", str(t["vitality"])]
-        args += blast_args(t["death"])
+                "--name", base, "--cli", cli]
+        if t["vitality"]:
+            args.extend(["--explode" if t["blast"] else "--die", str(t["vitality"])])
+            args += blast_args(t["death"])
         r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
         if r.returncode:
             sys.exit(f"physics_prop_tags.py failed for {t['leaf']}:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
         print("  " + r.stdout.strip().splitlines()[-1])
         mesh = f"/Game/MJOLNIR/Maps/{code}/{t['mesh']}"
         spec = {"asset": t["asset"], "crate": tag, "actor_class": f"{CRATE_ACTOR}.{CRATE_ACTOR.rsplit('/', 1)[-1]}_C",
-                "mesh": f"{mesh}.{t['mesh']}", "placements": t["placements"], "foot": t["bottom"],
+                "mesh": f"{mesh}.{t['mesh']}", "placements": t["placements"], "foot": foot,
                 "tags": [f"{base}-{p}_P" for p in prop_parts(t["death"])]}
+        if t["vitality"] is None:
+            specs.append(spec)
+            continue
         # Halo 2's own death sounds (staged as one-shots, imported with the
         # map's sounds under /Game/MJOLNIR/Maps/<CODE>/Sounds); a blast also
         # plays our explosion, fire and scorch (props.lua), a break the
@@ -187,7 +240,7 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
             spec["death_fx"] = fx
         spec["h2_death"] = t["death"]
         specs.append(spec)
-    json.dump(specs, open(os.path.join(props, "physics_props.json"), "w", encoding="utf-8"), indent=1)
+    (Path(props) / "physics_props.json").write_text(json.dumps(specs, indent=1), encoding="utf-8")
     print(f"{code}: crate tags for {len(specs)} prop type(s) in {machines}")
 
 
@@ -198,6 +251,11 @@ def main():
     p.add_argument("staging")
     p.add_argument("props")
     p.add_argument("--code", required=True)
+    p.add_argument("--jointed", action="store_true", help="build damage-released hinges for a private play test")
+    p.add_argument("--retain-props", help="previous remaster level.json with movable crates to keep")
+    p.add_argument("--removed-props", help="exact previous crate records approved for removal, in order")
+    p.add_argument("--delta", type=float, nargs=3, default=(0, 0, 0))
+    sub.add_parser("meshes", help="list prop mesh build jobs").add_argument("plan")
     t = sub.add_parser("tags")
     t.add_argument("props")
     t.add_argument("machines")
@@ -206,8 +264,15 @@ def main():
     t.add_argument("--sounds", help="the staging's sounds_out (its sounds.json): the props' death sounds")
     t.add_argument("--cli", default=os.path.join(REPO, "target", "release", "mjolnir.exe"))
     a = ap.parse_args()
-    if a.cmd == "plan":
-        plan(a.staging, a.props, a.code)
+    if a.cmd == "meshes":
+        with open(a.plan, encoding="utf-8") as fh:
+            for t in json.load(fh)["types"]:
+                prefix = "joint:" if t.get("jointed") else ""
+                for p in t.get("meshes", [t]):
+                    print(f"{prefix}{p['gltf']}={p['donor']}={p['mesh']}")
+    elif a.cmd == "plan":
+        plan(a.staging, a.props, a.code, retain_props=a.retain_props, removed_props=a.removed_props,
+             delta=a.delta, jointed=a.jointed)
     else:
         tags(a.props, a.machines, a.code, a.paks, a.cli, a.sounds)
 

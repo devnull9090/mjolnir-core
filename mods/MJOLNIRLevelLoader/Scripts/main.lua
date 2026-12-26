@@ -2385,14 +2385,14 @@ local function spawnSounds(world)
     end
 
     -- Spawned at the sliders' volume (gameVolume), kept there by syncVolumes.
-    local function keep(key, comp, fade, gain, category, volume, set, tag, track)
+    local function keep(key, comp, fade, gain, category, volume, set, tag, soundTrack)
         if not (comp and comp:IsValid()) then
             failed = failed + 1
             return
         end
         Current.actors[key] = comp
         local entry = { comp = comp, gain = gain, category = category, volume = volume,
-                        set = set, track = track, target = 0, key = tag, mix = 1.0 }
+                        set = set, track = soundTrack, target = 0, key = tag, mix = 1.0 }
         Current.volumed[#Current.volumed + 1] = entry
         if fade and fade > 0 then pcall(function() comp:FadeIn(fade, 1.0, 0.0, 0) end) end
         playing = playing + 1
@@ -2452,7 +2452,7 @@ local function spawnSounds(world)
                 end)
             end
             local origin = Current.level.canvas.origin
-            if type(s.motion) == "table" then
+            if type(s.motion) == "table" or s.machine then
                 -- Out of range most of its cycle, the loop was virtualized
                 -- with Restart (2) and did not come back within the second
                 -- the beam is near (Infinity, 2026-10-08); PlayWhenSilent

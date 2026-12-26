@@ -479,6 +479,7 @@ jobs:
         run: |
           python -m unittest discover -s tools/level -p "test_ce_vehicle_[pl]*.py"
           python -m unittest discover -s tools/level -p test_ce_place_vehicles.py
+          python -m unittest discover -s tools/level -p test_vehicle_labels.py
       - name: Spawn set tests
         run: |
           python -m unittest discover -s tools/level -p test_spawn_sets.py
@@ -515,11 +516,24 @@ jobs:
         run: |
           python -m pip install --quiet numpy pillow
           python -m unittest discover -s tools/level -p test_h2_sky.py
+          python -m unittest discover -s tools/level -p test_h2_sun_cook.py
+          python -m unittest discover -s tools/level -p 'test_h2_prop*.py'
+          python -m unittest discover -s tools/level -p test_machine_parents.py
           python -m unittest discover -s tools/level -p test_upgrade_ce_map.py
+          python -m unittest discover -s tools/level -p test_h2_retained_props.py
+          python -m unittest discover -s tools/level -p test_h2_remaster.py
+          python -m unittest discover -s tools/level -p test_pack_local_map.py
+      - name: Halo 2 hinge and collision material tests
+        run: |
+          python -m unittest discover -s tools/level -p "test_h2_joint*.py"
+          python -m unittest discover -s tools/level -p test_h2_hinge_clearance.py
+          python -m unittest discover -s tools/level -p test_multi_bsp.py -k test_prop_materials -k test_merge_collision
       - name: Cladding rock material tests
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests
-        run: python -m unittest discover -s tools/level -p test_release_loss.py
+        run: |
+          python -m unittest discover -s tools/level -p test_release_loss.py
+          python -m unittest discover -s tools/level -p test_h2_spawn_migration.py
       - name: Bot repack water tests
         run: python -m unittest discover -s tools/level -p test_add_bots.py
 

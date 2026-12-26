@@ -2,6 +2,12 @@
 
     python tools/level/upgrade_ce_map.py BGL YOY [--install] [--stages ...]
     python tools/level/upgrade_ce_map.py TST --stages install --local-install
+    python tools/level/upgrade_ce_map.py ZAN --conversion <fresh> --work <new work tree>
+
+For a configured Halo 2 remaster, --conversion keeps the map's existing
+look and vehicle fixes, with the new conversion's gameplay and generated
+meshes. See h2_remaster.py for prior level and artwork inputs. Later runs
+and pack_remastered.py reuse the conversion recorded under --work.
 
 For each map named in tools/level/ce_upgrade_maps.json this does what was
 done by hand per map until 2026-10-12:
@@ -311,6 +317,39 @@ def breakable_props_guard(code, m, p):
     if not types:
         if plan.get("skip_entries") or (specs_file.exists() and read(specs_file)):
             stop("empty plan with leftover exclusions or crate tags")
+        if m.get("physics_props"):
+            return []  # A legacy remaster owns its own crates and geometry.
+
+    # A map with no loose crates can still have moving collision. Ascension's
+    # antenna would otherwise also collide at its rest pose after a remaster.
+    level = read(p["level"])
+    machines = conv / "machines" / "machines.json"
+    data = read(machines) if machines.is_file() else {}
+    if not data and level.get("gears"):
+        stop("missing machine collision manifest")
+    if not types and not data:
+        return []
+    placement = read(conv / "staging" / "placement.json")
+    entries = placement["entries"]
+    delta = read(conv / (m["sbsp"] + ".transform.json"))["delta"]
+
+    def to_ue(v):
+        return [round((x + offset) * scale, 1) for x, offset, scale in zip(v, delta, (304.8, -304.8, 304.8))]
+
+    if data:
+        placed_machines = [(o["tag"], o["pos"]) for o in level["blam"]["objects"] if o.get("group") == "machines"]
+        for i, entry in enumerate(entries):
+            machine = data.get(entry.get("asset")) if entry.get("h2_motion") else None
+            if not machine or not machine.get("collision"):
+                continue
+            owner = (machine.get("placements") or {}).get(str(i), machine)
+            item = (owner["tag"], to_ue(entry["pos"]))
+            if item not in placed_machines:
+                stop(f"no simulation machine for moving collision at placement {i}")
+            placed_machines.remove(item)
+        p["converted_machines"] = str(machines)
+
+    if not types:
         return []
     if m.get("physics_props") or Path(p["scene"]).resolve() != conv.resolve():
         stop("separate prop list or scene would replace the converted crates")
@@ -320,30 +359,43 @@ def breakable_props_guard(code, m, p):
     if m.get("mesh_container") and Path(m["mesh_container"]).resolve() != mesh.resolve():
         stop("mesh override would replace the converted prop meshes")
 
-    from h2_breakable_props import tag_base
+    from h2_breakable_props import crate_tag, tag_base
     from physics_prop_tags import prop_parts
     from gen_ce_level import add_physics_props
 
     specs = read(specs_file)
-    placement = read(conv / "staging" / "placement.json")
-    entries = placement["entries"]
     containers = [mesh]
+    actor_meshes = set()
     skipped = []
     if len(types) != len(specs):
         stop("plan and crate list disagree")
     for t, spec in zip(types, specs):
         indices = t["placements"]
-        if (not indices or spec["asset"] != t["asset"] or spec["placements"] != indices
-                or spec["mesh"].rsplit(".", 1)[-1] != t["mesh"]):
+        jointed = bool(t.get("jointed"))
+        if jointed:
+            from h2_jointed import mesh_path
+            parts = [mesh_path(code, part) for part in t["meshes"]]
+            if (not parts or not spec.get("jointed") or spec.get("meshes") != parts
+                    or len(parts) != len(set(parts)) or actor_meshes.intersection(parts)):
+                stop(f"jointed mesh list disagrees on {t['asset']}")
+            if spec.get("crate") != crate_tag(code, t["leaf"]):
+                stop(f"wrong crate tag for {t['asset']}")
+            actor_meshes.update(parts)
+        elif spec.get("jointed") or spec["mesh"].rsplit(".", 1)[-1] != t["mesh"]:
+            stop(f"plan and crate list disagree on {t['asset']}")
+        if not indices or spec["asset"] != t["asset"] or spec["placements"] != indices:
             stop(f"plan and crate list disagree on {t['asset']}")
         for i in indices:
             if not 0 <= i < len(entries) or entries[i].get("asset") != t["asset"]:
                 stop(f"placement {i} is not {t['asset']}")
+            if jointed and entries[i].get("h2_jointed") != t["jointed"]:
+                stop(f"joint data differ at placement {i}")
         skipped.extend(indices)
         death = t.get("death") or {}
         if death.get("blast") != (spec.get("h2_death") or {}).get("blast"):
             stop(f"stale damage profile for {t['asset']}")
-        tags = [f"{tag_base(code, t['leaf'])}-{part}_P" for part in prop_parts(death)]
+        parts = "PHCLSJA" if jointed else prop_parts(death)
+        tags = [f"{tag_base(code, t['leaf'])}-{part}_P" for part in parts]
         if spec.get("tags") != tags:
             stop(f"incomplete tags for {t['asset']}")
         containers.extend(conv / "machines" / tag for tag in tags)
@@ -357,39 +409,21 @@ def breakable_props_guard(code, m, p):
             if not path.is_file() or not path.stat().st_size:
                 stop(f"missing or empty {path.name}")
 
+    # These parts are drawn by the synchronized crate actor. A stale
+    # decor item would leave an upright bridge after it falls.
+    if actor_meshes:
+        for item in level.get("decor") or []:
+            part = item.get("mesh") if isinstance(item, dict) else None
+            if isinstance(part, str) and part in actor_meshes:
+                stop(f"jointed part is also static decor: {part}")
     # Reuse the converter's foot offsets, pitch, roll and canvas transform.
     # Matching by asset alone also removes scenery copies that never move.
-    delta = read(conv / (m["sbsp"] + ".transform.json"))["delta"]
-
-    def to_ue(v):
-        return [round((x + offset) * scale, 1) for x, offset, scale in zip(v, delta, (304.8, -304.8, 304.8))]
-
     expected = {"blam": {"objects": []}}
     add_physics_props(expected, read(conv / "terrain.json"), specs_file, placement, to_ue, None, delta)
-    level = read(p["level"])
     crates = {spec["crate"] for spec in specs}
     placed = [o for o in level["blam"]["objects"] if o.get("tag") in crates]
-    if placed != expected["blam"]["objects"] or level.get("dress") != expected["dress"]:
+    if placed != expected["blam"]["objects"] or level.get("dress") != expected.get("dress"):
         stop("level has missing, duplicate or stale crates or dress entries")
-    # A fresh conversion may also own moving collision. The same
-    # --sim-machines manifest must reach merge_ce_collision, or the
-    # spinning parts would also leave a solid copy at their rest pose.
-    machines = conv / "machines" / "machines.json"
-    if machines.exists():
-        data = read(machines)
-        placed_machines = [(o["tag"], o["pos"]) for o in level["blam"]["objects"] if o.get("group") == "machines"]
-        for i, entry in enumerate(entries):
-            machine = data.get(entry.get("asset")) if entry.get("h2_motion") else None
-            if not machine or not machine.get("collision"):
-                continue
-            owner = (machine.get("placements") or {}).get(str(i), machine)
-            item = (owner["tag"], to_ue(entry["pos"]))
-            if item not in placed_machines:
-                stop(f"no simulation machine for moving collision at placement {i}")
-            placed_machines.remove(item)
-        p["converted_machines"] = str(machines)
-    elif level.get("gears"):
-        stop("missing machine collision manifest")
     return skipped
 
 
@@ -1045,6 +1079,11 @@ def stage_foliage(code, m, p):
     if sea is not None:
         cmd += ["--sea", f"{sea:.1f}"]
     cmd += ["--staging", staging(p)]
+    if "foliage_max_ground_area" in m:
+        area = float(m["foliage_max_ground_area"])
+        if not math.isfinite(area) or area < 0:
+            raise ValueError("foliage_max_ground_area must be finite and nonnegative")
+        cmd += ["--max-ground-area", f"{area:g}"]
     # Cladding only within reach: no rock more than CLAD_BELOW_SPAWNS under
     # the map's lowest player spawn (its scenario's). Of the remasters only
     # Ascension's pillars and Gephyrophobia's chasm reach further down.
@@ -1219,7 +1258,7 @@ def stage_collision(code, m, p):
         command.append("--whole-glass")
         print(f"  {code}: glass breaks by the sheet, as this conversion's meshes are split")
     out = run(command)
-    if p.get("converted_props"):
+    if p.get("converted_props") or p.get("converted_machines"):
         record = prop_collision_record(p, sbsp)
         with open(os.path.join(p["work"], "prop-collision.json"), "w", encoding="utf-8") as f:
             json.dump(record, f)
@@ -1231,10 +1270,10 @@ def stage_collision(code, m, p):
 def bake_sbsp(m, p):
     """The map's BSP: the collision stage's, else the conversion's own."""
     own = os.path.join(p["work"], m["sbsp"])
-    if p.get("converted_props") and os.path.isfile(own):
+    if (p.get("converted_props") or p.get("converted_machines")) and os.path.isfile(own):
         path = Path(p["work"]) / "prop-collision.json"
         if not path.is_file() or json.loads(path.read_bytes()) != prop_collision_record(p, own):
-            sys.exit("Stale breakable prop collision. Run the collision stage again before baking")
+            sys.exit("Stale prop or machine collision. Run the collision stage again before baking")
     if m.get("authored_collision"):
         from heightfield import sha256, load_heightfield
         def canonical(path):
@@ -1384,9 +1423,7 @@ def map_cook_container(code, m, p):
     """The container of the map's own cooked packages (its textures and
     sounds, /Game/MJOLNIR/Maps/<CODE>): the conversion's, or the copy the
     cook stage refreshed beside the upgrade's work (refresh_map_cook)."""
-    conv = cooked_map_container(p["conv"], code)
-    fresh = os.path.join(p["work"], conv.name)
-    return fresh if os.path.isfile(fresh + ".utoc") else str(conv)
+    return str(cooked_map_container(p["conv"], code, refresh=p["work"]))
 
 
 def refresh_map_cook(code, m, p):
@@ -2947,9 +2984,9 @@ def stage_assemble(code, m, p):
     if m.get("redrawn") and os.path.exists(manifest):
         names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
         root = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/"
-        # The decor, and the turning parts their machines' actors wear.
+        # The decor, turning parts, and crates dressed by a fresh conversion.
         swapped = sum(swap_redrawn(item.get("materials") or [], names, root, ("Base", "Map0", "Bump"))
-                      for item in (level.get("decor") or []) + (level.get("gears") or []) if isinstance(item, dict))
+                      for group in ("decor", "gears", "dress") for item in level.get(group) or [] if isinstance(item, dict))
         print(f"  {code}: {swapped} material slot(s) on {len(names)} redrawn texture(s)")
     # `detail_fill`: a detail map for slots the game drew with a base map
     # alone (Halo 2's wheel: a stretched colour map and nothing under it).
@@ -4051,7 +4088,8 @@ def main():
     ap.add_argument("--no-masters", action="store_true", help="skip rebuilding the trial masters in the editor stage")
     ap.add_argument("--auto", action="store_true",
                     help="synthesize a remaster config from --conversion without editing ce_upgrade_maps.json")
-    ap.add_argument("--conversion", help="Stage-1 convert_ce_map.sh output folder (required with --auto)")
+    ap.add_argument("--conversion", help="Stage-1 output for --auto or an existing Halo 2 remaster. "
+                    "For multiple remasters give a parent with a folder per code")
     ap.add_argument("--landscape", help="override 3-character landscape world codename (with --auto)")
     ap.add_argument("--chunk", type=int, help="override landscape chunk ID (with --auto)")
     ap.add_argument("--lumen-chunks", type=int,
@@ -4088,7 +4126,13 @@ def main():
         bad = [c for c in a.maps if c not in config]
         if bad:
             sys.exit(f"unknown: {bad}")
-        maps = {c: config[c] for c in a.maps}
+        import h2_remaster
+        maps = {}
+        for c in a.maps:
+            source = a.conversion
+            if source and len(a.maps) > 1:
+                source = os.path.join(source, c)
+            maps[c] = h2_remaster.bind(c, config[c], a.work, source)
     if "cook" in stages and any(m.get("map_mesh_chunk") for m in maps.values()):
         if "editor" not in stages or a.no_masters:
             sys.exit("Map-owned generated meshes require editor and cook in the same run; omit --no-masters.")

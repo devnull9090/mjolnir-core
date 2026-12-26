@@ -24,7 +24,7 @@ actors (2026-11-15).
 `check <instances.json> --chunk N [--also <dir>=<utoc substring> ...]`: after
 the cook, stop unless every instance is in chunk N, reads back what the file
 says (no static permutation: ce_vehicle_materials.read_back), its folder holds
-nothing else, no master came with it (a recursive label's trap: the chunk
+nothing else, no runtime master came with it (a recursive label's trap: the chunk
 would shadow the runtime pack's shaders), and every texture it names is cooked
 there or in an `--also` container.
 """
@@ -76,6 +76,42 @@ def listing(directory, want):
     return {line.strip().split(".")[0] for line in out.splitlines()[1:]}
 
 
+def check_masters(plan, files, dependencies, dropped, chunk):
+    """A map owns its moving glow graph. A remaster can refer to that
+    graph via --also but must never ship a second copy of it."""
+    shared = set()
+    folder = plan["folder"]
+    maps = "/Game/MJOLNIR/Maps/"
+    fresh = folder.startswith(maps) and folder.endswith("/" + FOLDER)
+    # The loader recognizes Health and Charred by asset leaf. A map can
+    # therefore own this exact package while another slot uses CETrial's
+    # M_CE_PropLit, which still must not be copied into this chunk.
+    owned = folder[len("/Game/"):].rsplit("/", 1)[0] + "/Materials/M_CE_PropLit" if fresh else None
+    for entry in plan["instances"]:
+        parent = entry["parent"]
+        leaf = parent.rsplit(".", 1)[1]
+        if leaf != "M_CE_PropLit" or not parent.startswith(maps):
+            shared.add(leaf)
+            continue
+        root = parent.split("/Materials/")[0]
+        path = f"{root}/Materials/{leaf}"
+        if (not root[len(maps):].isalnum()
+                or parent != f"{path}.{leaf}" or (fresh and folder != f"{root}/{FOLDER}")):
+            sys.exit(f"wrong map for the machine glow master: {parent}")
+        if path[len("/Game/"):] not in (files if fresh else dependencies):
+            sys.exit(f"missing machine glow master: {parent}")
+        if not fresh:
+            shared.add(leaf)
+        missing = set(dropped[entry["package"]]) & {
+            "SelfIllumMap", "SelfIllumAdd", "GlowTint", "GlowEnd", "GlowDriver", "GlowWave", "GlowRange",
+            "GlowBrightness"}
+        if missing:
+            sys.exit(f"{parent} dropped glow parameters: {sorted(missing)}")
+    masters = sorted(shared & {f.rsplit("/", 1)[-1] for f in files if f != owned})
+    if masters:
+        sys.exit(f"pakchunk{chunk} took copies of the masters {masters}: the instances' label is recursive")
+
+
 def check(argv):
     ap = argparse.ArgumentParser(prog="machine_instances.py check")
     ap.add_argument("instances")
@@ -110,15 +146,14 @@ def check(argv):
     want = {e["package"].rsplit("/", 1)[1] for e in p["instances"]}
     if have != want:
         sys.exit(f"pakchunk{a.chunk}'s {tail}: missing {sorted(want - have)}, extra {sorted(have - want)}")
-    masters = sorted({e["parent"].rsplit(".", 1)[1] for e in p["instances"]} & leaves)
-    if masters:
-        sys.exit(f"pakchunk{a.chunk} took copies of the masters {masters}: the instances' label is recursive")
     # A texture an instance names is cooked where the game will find it: one
     # left out draws as the engine's default.
-    cooked = set(leaves)
+    dependencies = set()
     for also in a.also:
         directory, want_utoc = also.split("=", 1)
-        cooked |= {f.rsplit("/", 1)[-1] for f in listing(directory, want_utoc)}
+        dependencies |= listing(directory, want_utoc)
+    check_masters(p, files, dependencies, dropped, a.chunk)
+    cooked = leaves | {f.rsplit("/", 1)[-1] for f in dependencies}
     lost = sorted({t.rsplit(".", 1)[-1] for e in p["instances"] for k, t in e["textures"].items()
                    if t.startswith("/Game/MJOLNIR/") and k not in dropped[e["package"]]} - cooked)
     if lost:

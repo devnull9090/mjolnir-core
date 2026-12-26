@@ -598,6 +598,14 @@ This gain includes the level adjustment. Apply the player's volume
 once. Groups without `playback` retain the earlier mix, fixed range for
 prop sounds and unattenuated sound for doors.
 
+A 3D entry in `environment.sounds.emitters` (loop) or
+`environment.sounds.details` (intermittent cue) can also have a
+`machine` with the matching part's `class` and a socket-local `offset`
+in Unreal centimetres. Keep `pos` for loaders that only read fixed
+positions. When the mesh appears the loop attaches to its socket.
+An intermittent cue checks the listener's distance from the moving
+marker when it falls due and waits for the part if it is still loading.
+
 On a Halo 2 machine, `doors[].machines[].flares` holds decor entries whose
 `pos` is a local offset in centimetres from the machine's attachment socket.
 The loader attaches each sprite to the same socket as its part once the
@@ -632,6 +640,14 @@ On Halo 2 maps a single `oddball_spawn` has a spherical boundary of radius
 0.5 world units. Its spawn order of 40 selects a 40-second return timer
 that runs only while the loose ball is outside that boundary. Older stands
 use spawn order 0 and keep the variant's timeout regardless of distance.
+
+A Halo 2 scenario with a nonzero `spawn_zones.objective_reset_z` places
+two invisible boxes below that height. Both use spawn order 101 and
+`hide unless megalo required` on an unused team. CTF and Assault use
+`ctf_spawn_none`, and both Oddball variants use `oddball_ball`. These
+labels already have filters, leaving all 16 filter slots apportioned
+as before. Keep ordinary starts and balls at their usual spawn orders.
+Only a loose objective in the matching box has its timer cut short.
 
 A CE hill keeps CE's first 12 flags in marker order, which is tag order, and a one-flag hill is
 CE's 2 by 2 wu square. A Halo 2 hill keeps every corner. Race flags take spawn order 0 to n-1 from

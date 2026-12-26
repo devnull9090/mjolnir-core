@@ -239,11 +239,11 @@ writes the one-type script for a list without entry 20
 | The map list | `ue4ss/MJOLNIRMaps/maps.json`, generated |
 | The registration container | `Paks/pakchunk996-MJOLNIRREG_P.{utoc,ucas,pak}`, generated |
 
-Map-owned authored PBR masters also carry a shader library. Their conversion
-container therefore keeps `cook_chunk(CODE)` (TST: `pakchunk48621-MJOLNIRCOOK-TST_P`)
-instead of the legacy texture-only `pakchunk985` name. Local installation and
-archive staging read `materials.spec.json` and reject missing correctly named
-outputs; a stale 985 container cannot substitute for the authored cook.
+Map-owned PBR masters and Halo 2 sun flare masters carry shader libraries.
+Their conversion containers keep `cook_chunk(CODE)`, for example
+`pakchunk48571-MJOLNIRCOOK-TRF_P` for Turf. Local installation and archive
+staging read `materials.spec.json` to select this name. Legacy texture-only
+cooks keep the `pakchunk985` name.
 
 Before launcher 0.24.0, a container that carried a shader library kept its
 own chunk number in the name the launcher gave it (`pakchunk988-MJOLNIRHUB-…`),
