@@ -1536,10 +1536,43 @@ fn illum_tint(stem: Option<&Tag<'_>>, glow_bitmap: usize, post: Option<Struct<'_
             let freq = f32::from_le_bytes(f[0x14..0x18].try_into().ok()?);
             let period = o.f32(8) / if freq > 0.0 { freq } else { 1.0 };
             out = json!({"on": hi, "off": lo, "function": f[2], "period": period, "phase": 0.0});
+            // Keep the actual endpoints for a moving material. Black is
+            // a real colour, including on the closed end of a gate.
+            if let Some(curve) = prop_glow_curve(f, o.sid(0), o.f32(8)) {
+                if !o.sid(0).is_empty() {
+                    // Static consumers have no object state. Hold the
+                    // initial colour instead of driving this from time.
+                    out = json!({"on": curve["start"], "off": curve["start"], "function": 0, "period": 1.0, "phase": 0.0});
+                }
+                out["prop_curve"] = curve;
+            }
             break;
         }
     }
     Some(out)
+}
+
+/// Periodic two-colour functions use the first and last colour slots.
+fn prop_glow_curve(f: &[u8], input: &str, period: f32) -> Option<Value> {
+    if f.len() < 0x24 || f[0] != 3 || f[1] != 0x20 || !matches!(f[2], 2 | 6) {
+        return None;
+    }
+    let rgb = |i: usize| [f[i + 2], f[i + 1], f[i]].map(|x| x as f32 / 255.0);
+    let value = |i: usize| f32::from_le_bytes(f[i..i + 4].try_into().unwrap());
+    let (mut frequency, phase, low, high) = (value(20), value(24), value(28), value(32));
+    if input.is_empty() {
+        if period <= 0.0 || !period.is_finite() {
+            return None;
+        }
+        frequency /= period;
+    }
+    if ![frequency, phase, low, high].iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    Some(json!({
+        "start": rgb(4), "end": rgb(16), "input": input,
+        "wave": [f[2] as f32, frequency, phase], "range": [low, high],
+    }))
 }
 
 /// A bitmap's first image's values in one channel, as a histogram of 64
@@ -3162,6 +3195,28 @@ impl Gltf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_colour_wave_keeps_black_phase_and_input() {
+        let mut data = [0u8; 36];
+        data[..3].copy_from_slice(&[3, 0x20, 2]);
+        data[8..11].fill(255);
+        data[16..19].copy_from_slice(&[0, 255, 0]);
+        for (p, x) in data[20..].chunks_exact_mut(4).zip([5.5f32, 0.5, -12.0, 12.0]) {
+            p.copy_from_slice(&x.to_le_bytes());
+        }
+        let v = prop_glow_curve(&data, "open", 2.0).unwrap();
+        assert_eq!(v["input"], "open");
+        assert_eq!(v["start"], json!([0.0, 0.0, 0.0]));
+        assert_eq!(v["end"], json!([0.0, 1.0, 0.0]));
+        assert_eq!(v["wave"], json!([2.0, 5.5, 0.5]));
+        assert_eq!(v["range"], json!([-12.0, 12.0]));
+        assert_eq!(prop_glow_curve(&data, "", 2.0).unwrap()["wave"][1], 2.75);
+        assert!(prop_glow_curve(&data[..35], "", 1.0).is_none());
+        assert!(prop_glow_curve(&data, "", 0.0).is_none());
+        data[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(prop_glow_curve(&data, "open", 1.0).is_none());
+    }
 
     /// Specular where the lightmap passes write the base alpha mask: not
     /// through the env, overlay, no-specular or alpha-tested ones.

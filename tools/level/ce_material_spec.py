@@ -2531,6 +2531,10 @@ def main():
         entry["textures"] = {k: v if v.startswith("/") else f"{root}/Textures/{v}.{v}"
                              for k, v in entry["textures"].items() if v}
         runtime = {k: entry[k] for k in ("parent", "textures", "scalars", "vectors", "bounds_scale") if entry.get(k)}
+        if s.get("h2_template") and entry.get("scalars", {}).get("SelfIllumAdd"):
+            channels = (s.get("self_illum") or {}).get("channels") or []
+            if channels and channels[0].get("prop_curve"):
+                runtime["h2_glow"] = channels[0]["prop_curve"]
         materials.append(entry)
         slots.append({"name": mi, "pattern": mat["name"].lower() + "$", "material": runtime})
         if s.get("h3_wave_height") is not None:

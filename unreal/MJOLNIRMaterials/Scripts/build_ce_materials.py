@@ -5782,7 +5782,7 @@ def build_plasma(defaults):
     eal.save_loaded_asset(m)
 
 
-PROP_GLOW_CODE = r"""
+PROP_GLOW_CODE = WAVE + r"""
 // A prop's glow: its self-illumination map, brighter than CE drew it, with
 // an optional pulse (GlowPulse: depth 0..1, period seconds) and a fusion
 // look (Fusion: band count, band speed /s, band depth 0..1; FusionHaze). Energy
@@ -5790,6 +5790,17 @@ PROP_GLOW_CODE = r"""
 // flicker and spark a little, and a haze of the glow's own colour fills the
 // dark between them, as if the whole core held light behind its glass.
 if (HasSelfIllum < 0.5) return 0.0.xxx;
+if (SelfIllumAdd > 0.5)
+{
+    float3 tint = GlowTint.rgb;
+    if (GlowDriver > 0.5)
+    {
+        float drive = GlowDriver < 1.5 ? Time : (GlowDriver < 2.5 ? saturate(Health) : GlowInput);
+        float w = CE_WAVE(GlowWave.x, drive * GlowWave.y + GlowWave.z);
+        tint = lerp(tint, GlowEnd.rgb, saturate(lerp(GlowRange.x, GlowRange.y, w)));
+    }
+    return Glow.rgb * tint * GlowBrightness * (1.0 - saturate(Charred));
+}
 float pulse = 1.0 - GlowPulse.x * 0.5 * (1.0 + sin(6.2831853 * Time / max(GlowPulse.y, 0.05)));
 float3 g = Glow.rgb * GlowTint.rgb;
 // H2Glow: Halo 2's plasma illumination (tex_bump_plasma_one_channel_illum,
@@ -5813,7 +5824,7 @@ float spark = frac(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453) > 0.96 
 float3 haze = HazeColor.rgb * FusionHaze * (0.6 + 0.4 * band);
 // Charred (a destroyed prop, props.lua): the glow is out.
 return (g * band * flicker * spark + haze) * GlowBrightness * pulse * (1.0 - saturate(Charred));
-"""
+""" + WAVE_END
 
 # A destroyed prop, burnt (Charred 0..1, set by props.lua when the crate dies):
 # the colour sinks to soot with a little of the base's own pattern left in
@@ -5880,6 +5891,11 @@ def build_prop_lit(defaults):
         ("GlowPulse", g.vector("GlowPulse", (0.0, 1.0, 0.0, 0.0)), ""),
         ("Fusion", g.vector("Fusion", (3.0, 0.5, 0.0, 0.0)), ""), ("FusionHaze", g.scalar("FusionHaze", 0.0), ""),
         ("HazeColor", g.vector("HazeColor", (0.08, 0.39, 0.0, 1.0)), ""), ("Charred", charred, ""),
+        ("SelfIllumAdd", g.scalar("SelfIllumAdd", 0.0), ""),
+        ("GlowDriver", g.scalar("GlowDriver", 0.0), ""), ("GlowInput", g.scalar("GlowInput", 0.0), ""),
+        ("GlowEnd", g.vector("GlowEnd", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("GlowWave", g.vector("GlowWave", (0.0, 1.0, 0.0, 0.0)), ""),
+        ("GlowRange", g.vector("GlowRange", (0.0, 1.0, 0.0, 0.0)), ""),
         ("H2Glow", g.scalar("H2Glow", 0.0), ""), ("Health", g.scalar("Health", 1.0), ""),
         ("H2Healthy", g.vector("H2Healthy", (1.0, 0.56, 0.17, 1.0)), ""),
         ("H2Damaged", g.vector("H2Damaged", (1.0, 0.53, 0.53, 1.0)), ""),
