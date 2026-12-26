@@ -523,7 +523,9 @@ jobs:
       - name: Cladding rock material tests
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests
-        run: python -m unittest discover -s tools/level -p test_release_loss.py
+        run: |
+          python -m unittest discover -s tools/level -p test_release_loss.py
+          python -m unittest discover -s tools/level -p test_h2_spawn_migration.py
       - name: Bot repack water tests
         run: python -m unittest discover -s tools/level -p test_add_bots.py
 
