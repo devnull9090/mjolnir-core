@@ -383,7 +383,9 @@ local function listenerLocation()
     if type(env.getPlayerController) == "function" then
         local ok, loc = pcall(function()
             local pc = env.getPlayerController()
-            return pc and pc.PlayerCameraManager and pc.PlayerCameraManager:GetCameraLocation()
+            local v = pc and pc.PlayerCameraManager and pc.PlayerCameraManager:GetCameraLocation()
+            -- Copy the engine vector before passing it to Spatial.queryPoint.
+            if v then return { X = v.X, Y = v.Y, Z = v.Z } end
         end)
         if ok and loc then return loc end
     end
@@ -395,6 +397,20 @@ local function listenerLocation()
         if ok and loc then return loc end
     end
     return nil
+end
+
+-- The simulation follows the player. Rain and snow follow the camera, so
+-- a free camera can cross a roof or a portal without the player moving.
+local function detachedCamera(hasWeather)
+    if type(env.isFlycamActive) == "function" then return env.isFlycamActive() == true end
+    if not hasWeather or type(env.getPlayerController) ~= "function" then return false end
+    local ok, detached = pcall(function()
+        local pc = env.getPlayerController()
+        if not pc then return false end
+        local view, pawn = pc:GetViewTarget(), pc.Pawn
+        return view and view:IsValid() and pawn and pawn:IsValid() and view:GetAddress() ~= pawn:GetAddress()
+    end)
+    return ok and detached == true
 end
 
 --- `deps`: Log, getWorld, Current, getCamera / getPlayerController / getPawn,
@@ -433,7 +449,7 @@ function Clusters.tick()
     local nextCluster, nextBsp, masked, poly
     local usedNative = false
     if env.Spatial and type(env.Spatial.active) == "function" and env.Spatial.active() then
-        local flycam = type(env.isFlycamActive) == "function" and env.isFlycamActive() == true
+        local flycam = detachedCamera(hasWx)
         if flycam and type(env.Spatial.queryPoint) == "function" then
             local pos = listenerLocation()
             if not pos then return end
@@ -444,11 +460,11 @@ function Clusters.tick()
                 end
             end
             local okQ, cIdx, cBsp, m, p = pcall(env.Spatial.queryPoint, pos, bspMask)
-            if okQ then
+            if okQ and m ~= nil then
                 nextCluster, nextBsp, masked, poly = cIdx, cBsp, m == true, p
                 usedNative = true
             end
-        else
+        elseif not flycam then
             local okS, st = pcall(env.Spatial.state)
             if okS and type(st) == "table" then
                 nextCluster, nextBsp = st.clusterIdx, st.clusterBsp

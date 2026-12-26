@@ -22,6 +22,7 @@ return function(ui, split, env)
     function self.status()
         if opts.stock then return "LOCAL ONLY   /   UE4SS SPLITSCREENMOD IS ACTIVE" end
         if not split.managed() then return "LOCAL ONLY   /   EXTERNAL PLAYER 2" end
+        if opts.warning then return "LOCAL ONLY   /   " .. opts.warning end
         return "LOCAL ONLY   /   " .. input() .. "   /   " .. layout() .. "   /   2 PLAYERS"
     end
 
@@ -34,7 +35,8 @@ return function(ui, split, env)
         end
         local shortcut = split.active() and (removeKey and "\n\nCtrl + U   /   Remove Player 2")
             or (not split.active() and addKey and "\n\nCtrl + Y   /   Add Player 2")
-        return (opts.vertical and "P1   /   LEFT" or "P1   /   TOP")
+        return (opts.warning and opts.warning .. "\n\n" or "")
+            .. (opts.vertical and "P1   /   LEFT" or "P1   /   TOP")
             .. (opts.keyboard and "   /   Keyboard and mouse" or "   /   Controller 1")
             .. (opts.vertical and "\nP2   /   RIGHT" or "\nP2   /   BOTTOM")
             .. (opts.keyboard and "   /   Controller 1" or "   /   Controller 2")

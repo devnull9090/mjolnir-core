@@ -31,6 +31,11 @@ eq(Split.options(Json, "bad").enabled, true)
 eq(Split.options(Json, "", " ;SplitScreenMod : 1\nSplitScreenMod : 0", false).stock, false)
 eq(Split.options(Json, "", "  splitscreenMOD : 1  \r\nKeybinds : 1", false).stock, true)
 eq(Split.options(Json, "", nil, true).stock, true)
+local xbox = Split.options(Json, "", nil, false, [[Game\Meteorite\Binaries\WinGDK\ue4ss]])
+assert(xbox.warning:find("black screen", 1, true))
+eq(Split.options(Json, "", nil, false, "game/Binaries/WINGDK/ue4ss").warning, xbox.warning)
+eq(Split.options(Json, "", nil, false, [[WinGDK\Binaries\Win64\ue4ss]]).warning, nil)
+eq(choices.warning, nil)
 
 local localPlayers, worldName, signed, shaders, host = {}, "Frontend", true, false, true
 local states = {}
@@ -170,7 +175,9 @@ Menu(ui, split, env); eq(next(keys), nil)
 opts.enabled = true
 local menu = Menu(ui, split, env)
 eq(menu.inject, nil)
+opts.warning = xbox.warning
 menu.open(false)
+assert(record.spec.description:find(xbox.warning, 1, true))
 eq(record.screen.localSetup, true)
 assert(record.spec.description:find("Firefight, Create Match, then Serverless", 1, true))
 record.buttons[2].onClick(); record.buttons[3].onClick()
@@ -178,6 +185,9 @@ eq(opts.vertical, true); eq(opts.keyboard, true); eq(maps.bUseSplitscreen, false
 record.buttons[1].onClick()
 eq(opened, 0); eq(changed, 1); eq(main.active, true); eq(refreshed, 1); eq(maps.bUseSplitscreen, true)
 eq(maps.bOffsetPlayerGamepadIds, true); eq(maps.TwoPlayerSplitscreenLayout, 1)
+assert(menu.status():find(xbox.warning, 1, true))
+opts.warning = nil
+assert(menu.status():find("2 PLAYERS", 1, true))
 eq(routed, true)
 local before = beats
 split.sync(true); eq(beats, before + 1)
