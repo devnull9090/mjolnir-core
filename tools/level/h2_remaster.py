@@ -146,7 +146,7 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
     m = {k: v for k, v in recipe.items() if k not in overrides}
     # New cliffs, shells and Lumen cells travel with this map. A partial
     # rebuild must never replace the other maps' shared CETrial chunk.
-    m.update(conversion=str(conv), map_mesh_chunk=True)
+    m.update(conversion=str(conv), map_mesh_chunk=True, retain_conversion_packages=True)
     if m.get("hub"):
         # Released outdoor remasters predate the giant-map density cap.
         # Matching ground includes distant cliffs outside the playable area.

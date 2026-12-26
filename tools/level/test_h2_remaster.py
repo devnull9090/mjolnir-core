@@ -48,6 +48,7 @@ class FreshRemasterTests(unittest.TestCase):
         m = self.bind()
         self.assertEqual(m["conversion"], str(self.conv.resolve()))
         self.assertTrue(m["map_mesh_chunk"])
+        self.assertTrue(m["retain_conversion_packages"])
         self.assertEqual(m["vehicle_moves"], self.conf["vehicle_moves"])
         self.assertEqual(m["weather"], "snow")
         self.assertEqual(m["hub"], "h2-test")

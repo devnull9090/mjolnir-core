@@ -397,6 +397,29 @@ def check_generated_meshes(code, config, work, staged, map_chunk, cli):
         return results[0]
 
 
+def check_conversion_packages(code, conversion, staged, cli):
+    """Remaster geometry replaces the old mesh set. Preserve the map's other packages."""
+    root = f"Meteorite/Content/MJOLNIR/Maps/{code}/"
+    package = re.compile(re.escape(root) + r"(?!Generated/)([^\r\n]*?\.uasset)\b")
+
+    def inventory(path):
+        result = subprocess.run([str(cli), "container", "--paks", str(path.parent), str(path)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError(f"Cannot inventory {path}: {result.stderr.strip()}")
+        names = package.findall(result.stdout.replace("\\", "/"))
+        if not names or len(names) != len(set(names)):
+            raise ValueError(f"Missing or duplicate {code} packages in {path}")
+        return set(names)
+
+    required = inventory(conversion)
+    missing = required - inventory(staged)
+    if missing:
+        raise ValueError(f"{code}: remaster lost {len(missing)} conversion packages: {sorted(missing)[:5]}. "
+                         "Run the conversion and remaster in the same Unreal project")
+    return len(required)
+
+
 def snapshot_owned_cook(code, config, work, staged, cli):
     """Snapshot only after editor rebuilt map meshes and cook succeeded."""
     work, staged = Path(work), Path(staged)
@@ -413,6 +436,10 @@ def snapshot_owned_cook(code, config, work, staged, cli):
     if source_chunk <= 0:
         raise ValueError('Map cook source chunk must be positive')
     inputs = {name: digest(path) for name, path in input_files(code, config, work).items()}
+    retained = None
+    if config.get('retain_conversion_packages'):
+        retained = check_conversion_packages(code, base.with_suffix('.utoc'),
+                                             staged / f'pakchunk{source_chunk}-Windows.utoc', cli)
     meshes = check_generated_meshes(code, config, work, staged, source_chunk, cli)
     external_assets = check_external_assets(config, staged, (source_chunk, int(config['chunk'])), cli)
     landscape = {ext: digest(staged / f"pakchunk{int(config['chunk'])}-Windows.{ext}")
@@ -429,6 +456,8 @@ def snapshot_owned_cook(code, config, work, staged, cli):
     receipt = {'schema': 1, 'code': code, 'chunk': chunk, 'source_chunk': source_chunk, 'dir': dest.name,
                'inputs': inputs, 'containers': hashes, 'landscape': landscape,
                'verified_meshes': meshes, 'external_assets': external_assets}
+    if retained is not None:
+        receipt['retained_packages'] = retained
     temp = work / f'owned-cook-{token}.tmp'
     temp.write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
     temp.replace(work / 'owned-cook.json')
@@ -448,6 +477,8 @@ def verified_owned_cook(code, config, work):
     chunk = int(base.name.split('-', 1)[0].removeprefix('pakchunk'))
     if receipt.get('chunk') != chunk:
         raise ValueError('Owned cook chunk does not match conversion')
+    if config.get('retain_conversion_packages') and not receipt.get('retained_packages'):
+        raise ValueError('Owned cook lacks conversion package verification')
     if not receipt.get('verified_meshes'):
         raise ValueError('Owned cook lacks generated mesh verification')
     if (flux_bed_requires_mesh(config) and (work / 'flux_bed.json').is_file()
