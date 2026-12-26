@@ -130,7 +130,9 @@ header (palette index, name index, flags 0x04, position 0x08, yaw/pitch/roll
 the object exists only once a script creates it (halo2.dll 0x903470). 66
 placements on six maps carry it (Elongation 24, Backwash 12, Colossus 12,
 Relic 8, Zanzibar 8, Turf 2) and the scripts create 28 of them; the stage
-does not read it yet and builds them all. Device groups 0xA0 (0x28: name,
+leaves them all out and notes each in a block it reads (all but Zanzibar's
+one in the weapons) as created only by a script. Device groups
+0xA0 (0x28: name,
 initial value f32 0x20, flags u32 0x24, bit 0 can change only once:
 Zanzibar's `gate` and Relic's `shrouds`; Gemini's `lift_power` starts at 1).
 Scenery +0x5A is the multiplayer game types it
@@ -167,7 +169,9 @@ from 0.1 world units below the lowest flag to 0.8 above the highest
 **sbsp** (base 0x23C): collision materials 0x0C (0x14: old shader ref, i16
 global material index, i16 conveyor surface, shader ref at 0x0C), collision
 BSP 0x14 (0x40), clusters 0x9C (0xB0: vertex count at 0x00, geometry block
-info at 0x28), materials 0xA4 (0x20: old shader ref, shader ref at 0x08),
+info at 0x28), materials 0xA4 (0x20: old shader ref, shader ref at 0x08, i8
+breakable index at 0x1C, the number the collision surfaces of the same pane
+of glass carry),
 instanced geometry definitions 0x138 (0xC8: vertex count 0x00, geometry
 block info 0x28, bounding sphere 0x60, collision BSP 0x70), instances 0x140
 (0x58: scale, forward, left, up, position; i16 definition 0x34; name 0x50).
@@ -264,11 +268,18 @@ alpha x pixel constant 0's alpha.
 **sky**: render model 0x00, flags 0x10 (bit 0 fixed in world space, bit 2
 casts light from below, bit 5 use clear colour), render model scale 0x14,
 indoor ambient 0x24, outdoor ambient 0x34, atmospheric fog 0x48 (0x18:
-colour, maximum density 0x0C, start 0x10, opaque 0x14), lights 0x78 (0x34:
+colour, maximum density 0x0C, start 0x10, opaque 0x14; it leaves the sky
+clear), sky fog 0x58 (0x10: colour, density 0x0C; the one fog over the sky on these
+maps, halo2.dll 0x762230 and the pixel shader at 0xb62af0; Backwash 1 and
+Tombstone 0.15, absent on the other maps; the engine adds the lights' own fog
+blocks, light 0x1C and 0x24, which are empty on all 25), lights 0x78 (0x34:
 yaw 0x0C, pitch 0x10, radians, towards the sun as `(cos p cos y, cos p sin
 y, sin p)`; radiosity block 0x2C (0x28: flags (bit 0 affects exteriors, bit
 1 interiors, bit 2 direct light in the lightmaps, bit 3 indirect), colour
-0x04, power 0x10, angular diameter 0x24)), clear colour 0xA0. Every
+0x04, power 0x10, angular diameter 0x24)), rotation 0x80 (radians,
+counter-clockwise from above; it turns the model and the lights' yaw alike,
+halo2.dll 0x7ecd30, 0x7ed130 and 0x7ed3e0; 190 degrees on Headlong, 90 on
+District, 0 on the other maps), clear colour 0xA0. Every
 multiplayer map has one light; Lockout's has no radiosity flags and its
 lightmaps' incident directions (yaw 78, pitch 48 degrees over flat ground)
 match the sky model's brightness, not the light.
@@ -314,7 +325,10 @@ device part: position transition at +0xC8 stored as a rate (1 / seconds;
 a time of 0 is stored as 900), machine type u16 +0x11C (0 door, 1
 platform, 2 gear). A gear's position runs 0 to 1 over its transition time
 and starts again, from the map's load (Ascension's scenario has no
-scripts or device groups). The model's animation graph (`jmad`, hlmt
+scripts or device groups). A `ctrl` tag (controls scnr +0xB8, 0x44 bytes,
+palette +0xC0) has its type at u16 +0x11C (0 toggle, 1 on, 2 off, 3 set to
+the call value f32 +0x120; halo2.dll 0x949ea0) and its trigger at u16 +0x11E
+(0 on every control placed). The model's animation graph (`jmad`, hlmt
 +0x10): nodes 0x0C (0x20), sound refs 0x14 (0xC), animations 0x2C (0x60:
 name 0x00, type u8 0x10, node count u8 0x13, frame count i16 0x14, frame
 data dataref 0x28, static data size i16 0x36, sound events 0x48 (8 bytes:
@@ -391,8 +405,19 @@ position, bit 1 texture coordinate), its own compression info 0x1C, geometry
 block info 0x38), nodes 0x48, materials 0x60 (0x20: shader ref at 0x08). A
 compressed value is stored in -1..1 across its range (`min + (v + 1) / 2 *
 (max - min)`): Lockout's sky spans hundreds of world units from vertices
-within -1..1. BSP clusters and instanced geometry carry no ranges. **hlmt**: render model 0x00, collision model 0x08. Objects: model at
-0x34. **sky**: render model 0x00. **itmc** / **vehc**: permutations 0x00
-(0x10: weight, item reference, variant). **coll**: regions 0x1C (0x0C:
-permutations at 0x04, 0x14 each: BSPs at 0x04, 0x44 each: i16 node, then the
-collision BSP).
+within -1..1. BSP clusters and instanced geometry carry no ranges. **hlmt**:
+render model 0x00, collision model 0x08, variants 0x50 (0x38: name; 0x04
+sixteen i8, for each region of the model the entry in the variant's own
+regions or -1; those 0x14, 0x14 each: name, permutations at 0x08, 0x20 each:
+name, i8 permutation 0x04 with -1 for a hidden region, f32 weight 0x08, states
+0x0C), the model's regions 0x70 (0x10: name, i8 collision region 0x04, i8
+physics region 0x05, permutations at 0x08, 8 bytes: name, u8 flags 0x04 with
+bit 0 for never drawn at random, i8 collision permutation 0x05, i8 physics
+permutation 0x06; in the render model's order). Objects: default variant name
+0x30, model at 0x34; a scenery, biped or crate placement names its variant at
+0x34 (a machine's or control's groups are there). A name the model lacks is no
+variant (`halo2.dll` 0x735ab0), and a region its variant leaves out draws from
+the model's own permutations (0x735eb0). **sky**: render model 0x00. **itmc**
+/ **vehc**: permutations 0x00 (0x10: weight, item reference, variant).
+**coll**: regions 0x1C (0x0C: permutations at 0x04, 0x14 each: BSPs at 0x04,
+0x44 each: i16 node, then the collision BSP).

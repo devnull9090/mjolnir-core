@@ -9,20 +9,22 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let cache = Cache::open(Path::new(&a[1]), None).expect("open");
     let file = &cache.map;
+    let kinds = decorator::class_kinds(&cache).expect("decorator sets");
     let mut all = Vec::new();
     for e in file.tags.iter().filter(|e| e.group == Group::new(b"sbsp")) {
         let Some(at) = e.address.and_then(|x| file.offset(x)) else { continue };
         let root = blam_cache::h2::Struct { file, at };
         let ps = decorator::placements(&cache, root).expect("decorators");
-        let mut tally: BTreeMap<(usize, u8, usize, usize), usize> = BTreeMap::new();
+        let kind = |p: &decorator::Placement| kinds.get(p.set).and_then(|c| c.get(p.class)).copied();
+        let mut tally: BTreeMap<(usize, Option<u8>, usize, usize), usize> = BTreeMap::new();
         for p in &ps {
-            *tally.entry((p.set, p.kind, p.class, p.permutation)).or_default() += 1;
+            *tally.entry((p.set, kind(p), p.class, p.permutation)).or_default() += 1;
         }
         println!("{}: {} placement(s)", e.name, ps.len());
         for ((set, kind, class, perm), n) in &tally {
-            println!("  set {set} type {kind} class {class} permutation {perm}: {n}");
+            println!("  set {set} type {kind:?} class {class} permutation {perm}: {n}");
         }
-        all.extend(ps.iter().map(|p| serde_json::json!({"set": p.set, "type": p.kind, "class": p.class, "perm": p.permutation,
+        all.extend(ps.iter().map(|p| serde_json::json!({"set": p.set, "type": kind(p), "class": p.class, "perm": p.permutation,
             "pos": p.position, "yaw": p.yaw, "scale": p.scale, "tint_blend": p.tint_blend, "up": p.up, "tint": p.tint, "lightmap": p.lightmap})));
     }
     let scnr = cache.scenario().expect("scenario");

@@ -287,6 +287,19 @@ def ce_rotation(yaw, pitch, roll):
     return swap @ r_ce @ swap.T
 
 
+def turned_sky(prims, rot):
+    """The sky model's primitives turned about its own origin by the sky
+    entry's `rot`: a Halo 2 sky tag's rotation (Headlong's 190 degrees,
+    District's 90), its cloud banks and sun shafts with it. The entry's
+    lights hold directions already turned (mjolnir cache stage). No other
+    game's sky has one: `rot` is zero or missing, and the primitives are
+    given back as they are."""
+    if not any(rot or []):
+        return prims
+    r = ce_rotation(*rot)
+    return [{**p, "pos": p["pos"] @ r.T, "nrm": p["nrm"] @ r.T} for p in prims]
+
+
 def tangents_for(nrm):
     """Any unit tangent perpendicular to each normal, handedness +1."""
     ref = np.where(np.abs(nrm[:, 1:2]) < 0.9, np.array([[0, 1, 0]]), np.array([[1, 0, 0]]))
@@ -993,7 +1006,7 @@ def main():
             object_prims += prims
             placed += 1
         else:
-            prims = cache[path]
+            prims = turned_sky(cache[path], e.get("rot"))
             allpos = np.concatenate([p["pos"] for p in prims])
             # A CE sky is modelled around the viewer at its origin, hundreds
             # of kilometres out; it is scaled about that origin, so every

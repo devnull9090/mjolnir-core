@@ -134,16 +134,33 @@ def spread(seconds, k):
     """A respawn time spread by placement: `seconds` plus 0..RESPAWN_SPREAD-1."""
     return seconds + (k * 7) % RESPAWN_SPREAD
 
-# CE vehicles that are a model variant of a Campaign Evolved one, by CE tag:
-# the rocket Warthog would be the Warthog with its "rocket" turret
-# (warthog-model variants: default, gauss, troop, rocket, ...). Empty for now,
-# so rocket hogs spawn as chaingun hogs, as gen_bloodgulch_level.py does: the
-# rocket turret (warthog_rocket) has no Unreal actor Blueprint, so its gun was
-# invisible and its gunner vanished (playtest, 2026-10-03). The real fix points
-# its tag wrapper at the chaingun turret's Blueprint (crates/ue-asset
-# tagwrap); the mapping code below stays so the variant can come back:
-#   "vehicles/rwarthog/rwarthog": "rocket"
+# Vehicles that are a model variant of a Campaign Evolved one, by source tag
+# and the variant its vehicle collection names (staged_variant; None in CE,
+# whose rocket Warthog is a tag of its own). Empty for now, so all of them
+# spawn as the default:
+# - The rocket Warthog would be the Warthog with its "rocket" turret
+#   (warthog-model variants: default, gauss, troop, rocket, ...), but that
+#   turret (warthog_rocket) has no Unreal actor Blueprint, so its gun was
+#   invisible and its gunner vanished (playtest, 2026-10-03). Halo 2's gauss
+#   Warthog (Containment, Headlong, Terminal, Zanzibar) has the same trouble:
+#   warthog_gauss names no Blueprint either. The real fix points their tag
+#   wrappers at the chaingun turret's Blueprint (crates/ue-asset tagwrap).
+# - Halo 2's multiplayer Scorpion has a cannon of its own, and its multiplayer
+#   Wraith a mortar of its own and no side guns. This game's Scorpion and Wraith models have no
+#   such variant (the default, the destroyed ones and a Scorpion for
+#   cinematics), so nothing stands in for either.
+# The mapping code below stays so the variants can come back:
+#   ("vehicles/rwarthog/rwarthog", None): "rocket"
+#   ("objects/vehicles/warthog/warthog", "gauss"): "gauss"
 VEHICLE_VARIANTS = {}
+
+
+def staged_variant(e):
+    """The model variant a vehicle placement's collection names for it, or
+    None. Only Halo 2's vehicle collections name one: Containment's Warthogs
+    are the `gauss` variant of the tag Coagulation places as `default`."""
+    return next((p["variant"] for p in e.get("collection_permutations") or []
+                 if p.get("variant") and p.get("asset") == e.get("asset")), None)
 
 # The bake creates every placed object "at rest" (placement flag 0x20). This
 # override clears it, so an object placed above the floor falls into place
@@ -158,6 +175,20 @@ def pickup_flags(levitate):
     levitating pickup keeps the at-rest flag, which MJOLNIR Lobby reads as
     "hold it here"; every other one clears it and falls into place."""
     return {} if levitate else dict(NOT_AT_REST)
+
+
+def tilt(rot):
+    """The override that gives a placement its whole staged rotation (yaw,
+    pitch and roll, the radians and order the scenario's own field takes); {}
+    when it has no pitch or roll. `yaw` alone stands every object upright.
+    Halo 2 tilts all 65 of its floating pickups (one of Containment's battle
+    rifles floats muzzle up, pitch -42 and roll -86 degrees) and some vehicles
+    (Relic's Warthog 28 degrees from upright on its dune). The bake writes
+    `set` after the rotation it makes from `yaw`, and the match builds the
+    object's forward and up from this field."""
+    if not any(round(angle, 6) for angle in rot[1:]):
+        return {}
+    return {"object data.rotation": "({:.6f}, {:.6f}, {:.6f})".format(*rot)}
 
 
 def _norm_key(path):
@@ -321,6 +352,10 @@ def infer_vehicle_role(spec, asset="", vehicle_type=None, vehicle_types_map=None
 # 0.001 wu over the floor, which leaves the part below their origin in it.
 VEHICLE_LIFT = {"banshee": 0.3, "scorpion": 0.3}
 VEHICLE_LIFT_DEFAULT = 0.05
+# Ground this many wu under a vehicle's origin is what it stands on
+# (leans_with_ground): Relic's Warthog is 0.19 over its dune, Containment's
+# Banshees 3.1 over the floor of the shaft they span.
+VEHICLE_GROUND = 0.5
 
 # Weapons and equipment start this many wu over their CE height and fall into
 # place: created at rest at CE's height, the part of a weapon below its origin
@@ -3060,7 +3095,12 @@ def sky_and_weather(placement, staging, to_ue=None):
     (weather_roofs, given `to_ue`). Both come from ce_fog.py's
     fog.json, and the sky fog only where a cluster draws the sky: no cluster
     of Chill Out's does, so CE never shows its sky or the sky's outdoor fog
-    (its rooms take the sky's indoor fog, ce_material_spec.sky_fog)."""
+    (its rooms take the sky's indoor fog, ce_material_spec.sky_fog).
+
+    A Halo 2 sky is covered by its tag's own fog alone, the staged `sky_fog`
+    (Backwash at density 1, Tombstone at 0.15, no other map), at that
+    density. The distance fog leaves it clear however dense it is: under
+    Headlong's, density 1 from 130 world units, its painted clouds show."""
     out = {}
     try:
         with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
@@ -3069,17 +3109,33 @@ def sky_and_weather(placement, staging, to_ue=None):
         cefog = {}
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
     fog = (sky or {}).get("outdoor_fog") or {}
-    # Halo 2's atmospheric fog covers its sky too: at full density
-    # (Backwash's swamp, opaque at 20 world units) everything past the
-    # opaque distance is the fog's colour, the black sky dome included.
-    halo2_opaque = staging_source(staging) in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
+    source = staging_source(staging)
+    # A distance fog at full density: everything past its opaque distance is
+    # the fog's colour.
+    opaque = source in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
+    if source == "halo2_mcc":
+        if sky and "rot" not in sky:
+            print("WARNING: this staging has neither the sky's rotation nor its own fog; "
+                  "run `mjolnir cache stage` again")
+        own = (sky or {}).get("sky_fog") or {}
+        if own.get("color") and own.get("density", 0) > 0:
+            whole = own["density"] >= 0.99
+            # The masters fog the level's own surfaces already, so this
+            # starts past all of them, short of the sky's mesh, as the
+            # planar fog's fill does: from the opaque distance, Tombstone's
+            # would lie over its far walls a second time. Where both fogs
+            # are whole (Backwash) it starts at the opaque distance, and what
+            # wears the game's materials goes under with the ground it is on.
+            out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in own["color"]],
+                              "start": round(fog["opaque_distance"] * WU_CM, 1) if whole and opaque else H2_FOG_FILL["start"],
+                              **({} if whole else {"max_opacity": round(own["density"], 3)})}
     # Halo 3's atmosphere fogs its sky too (`fogs_sky`): what the sky
     # model leaves uncovered (below the dome's rim) is the fog's colour.
     # Not over a dome the stager coloured from the sky model's own light
     # (`sky_dome`): that is the sky as seen, atmosphere and all, and an
     # opaque fog in front of it hid it and every layer before it.
-    if (sky and fog.get("color") and fog.get("max_density", 0) > 0
-            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome") and not sky.get("h3_sky_atmosphere"))
+    elif (sky and fog.get("color") and fog.get("max_density", 0) > 0
+            and (opaque or (fog.get("fogs_sky") and not sky.get("sky_dome") and not sky.get("h3_sky_atmosphere"))
                  or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
                           "start": round(fog.get("opaque_distance", 0.0) * WU_CM, 1)}
@@ -3247,6 +3303,28 @@ def ground_rise(tris, pos, reach):
             if z is not None and z > high:
                 high = z
     return high - under
+
+
+def leans_with_ground(tris, pos, rot):
+    """Whether a vehicle's staged rotation (`rot`, CE radians) stands it
+    closer to square on the ground under its origin than upright would.
+    Halo 2 leans Burial Mounds' turrets and Relic's Warthog with their
+    slopes, and started upright the first turret stood 0.18 wu inside the
+    hill and the Warthog 0.10 inside its dune. It leans others over level
+    ground (District's Warthog 9 degrees) or a shaft (Containment's Banshees
+    32): the lift that keeps an upright vehicle clear of the floor does not
+    clear those, and a Banshee that starts in the floor is thrown."""
+    x, y, step = pos[0], pos[1], 0.05
+    near = [t for t in tris if all(min(v[i] for v in t) <= pos[i] + step and max(v[i] for v in t) >= pos[i] - step
+                                   for i in (0, 1))]
+    here, east, north = (ground_below(near, x + dx, y + dy, pos[2] + VEHICLE_GROUND)
+                         for dx, dy in ((0, 0), (step, 0), (0, step)))
+    if None in (here, east, north) or pos[2] - here > VEHICLE_GROUND:
+        return False
+    # (here - east, here - north, step) points along the ground's normal, so
+    # this is the staged up against it, and `step` is straight up against it.
+    up = [row[2] for row in ce_rotation(*rot)]
+    return up[0] * (here - east) + up[1] * (here - north) + up[2] * step > step
 
 
 def landing_nudge(tris, pos, facing):
@@ -5053,6 +5131,7 @@ def main():
         return {"type": kind, "section": section, "object_type": index}, None
 
     vehicle_sets = []
+    plain_variants = collections.Counter()
     hidden_items = 0
     ground = collision_triangles(a.staging)
     unit_meters = placement.get("world_unit_meters") or 3.048
@@ -5103,8 +5182,13 @@ def main():
                     v["tag"] = custom_tag
                 if lift:
                     v["set"].update(NOT_AT_REST)
-                if asset in VEHICLE_VARIANTS:
-                    v["set"]["permutation data.variant name"] = VEHICLE_VARIANTS[asset]
+                if source == "halo2_mcc" and tilt(e["rot"]) and leans_with_ground(ground, e["pos"], e["rot"]):
+                    v["set"].update(tilt(e["rot"]))
+                variant = staged_variant(e)
+                if (asset, variant) in VEHICLE_VARIANTS:
+                    v["set"]["permutation data.variant name"] = VEHICLE_VARIANTS[asset, variant]
+                elif variant not in (None, "default"):
+                    plain_variants[f"{asset} as the plain {kind}: nothing stands in for its {variant} variant"] += 1
                 vehicles.append(v)
                 vehicle_sets.append({"type": set_type, "team": team,
                                      "default": flags & 0xF, "allowed": (flags >> 8) & 0xF})
@@ -5200,6 +5284,11 @@ def main():
                 item["tag"] = custom_tag
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
             item["set"].update(pickup_flags(e.get("levitate")))
+            # A floating pickup stays the way it was put. One that falls
+            # turns as it lands, and its lift is worked out for an upright
+            # item, so it keeps the yaw alone.
+            if source == "halo2_mcc" and e.get("levitate"):
+                item["set"].update(tilt(e["rot"]))
             if families != all_families(halo2):
                 # Placed hidden under its set's label, as the spawn points
                 # only some game types use are: the loader adds the label's
@@ -5795,6 +5884,8 @@ def main():
         steep = max(raised)
         print(f"  {len(raised)} pickup(s) start higher on sloping ground, by up to {steep[0]:.3f} wu "
               f"({steep[1]} at {', '.join(f'{v:.1f}' for v in steep[2])})")
+    for what, n in sorted(plain_variants.items()):
+        print(f"  placed  {n:3} x {what}")
     for what, n in sorted(dropped.items()):
         print(f"  dropped {n:3} x {what}")
 

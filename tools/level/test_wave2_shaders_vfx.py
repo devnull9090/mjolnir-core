@@ -284,6 +284,17 @@ class Wave2ShadersVfxTests(unittest.TestCase):
         self.assertNotIn("fx/steam/unplaced_catalog", [e["source_name"] for e in m["emitters"]])
         self.assertEqual(m["emitters"][0]["source_name"], "fx/sparks/placed_0")
 
+    def test_vfx_null_suggestion_draws_nothing(self):
+        # Halo 2's two-way teleporter: its motes sit in a folder named
+        # waterworks, and the stager says with a null that no system is near.
+        path = "effects\\scenarios\\objects\\multi\\waterworks\\2way_teleporter\\plasma_drift"
+        placed = {"tag_class": "effe", "tag_path": path, "source_name": path, "position_cm": [1.0, 2.0, 3.0], "world_placed": True}
+        null = vfx_niagara_map.build_niagara_manifest([dict(placed, suggested_niagara=None)], filter_unplaced=True)
+        self.assertEqual(null["emitters"], [])
+        # No key, as Halo 3 stages: the words still choose.
+        words = vfx_niagara_map.build_niagara_manifest([placed], filter_unplaced=True)
+        self.assertEqual(words["templates_used"], ["NS_CE_TeleporterBeam"])
+
 
 if __name__ == "__main__":
     unittest.main()

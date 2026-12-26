@@ -93,7 +93,9 @@ pub struct Options {
     /// Keep breakable surfaces breakable ([`pack16::pack_breakable`]): each
     /// definition gets its sets, and `structure_physics` the key table and
     /// MOPP the simulation finds the panes by ([`rebuild_breakable`]).
-    /// Halo 2's glass; off for CE, whose outputs stay as they were.
+    /// For Halo 2's glass, and for any map with a breakable surface.
+    /// [`convert_own_with`] gives the glass a definition of its own first
+    /// ([`crate::glass`]).
     pub breakable: bool,
 }
 
@@ -153,6 +155,9 @@ pub struct Report {
     pub structure: StructureMopp,
     /// Scenery collision behind instances of its own ([`convert_own`]).
     pub scenery: Scenery,
+    /// Each instance the map's own glass is behind, with its surfaces
+    /// ([`crate::glass`]); not among `scenery`'s.
+    pub glass: Vec<(usize, usize)>,
     /// Breakable panes in `structure_physics`' key table ([`rebuild_breakable`]).
     pub breakable_panes: usize,
     /// Each breakable sheet (instance, set) and its world box, canvas
@@ -161,12 +166,15 @@ pub struct Report {
 }
 
 /// A breakable sheet ([`rebuild_breakable`]): one set of one instance.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct BreakableSheet {
     pub instance: u16,
     pub set: u8,
     pub min: [f32; 3],
     pub max: [f32; 3],
+    /// Its panes' polygons, one face of each: the shards of a window
+    /// interlock, so their boxes overlap and only these tell them apart.
+    pub panes: Vec<Vec<[f32; 3]>>,
 }
 
 /// Run the whole recipe. `collision` is the CE BSP in CE world coordinates.
@@ -175,22 +183,32 @@ pub fn convert(
     collision: Collision,
     opts: &Options,
 ) -> Result<(Vec<u8>, Report), Error> {
-    convert_impl(donor, collision, opts, true)
+    convert_impl(donor, collision, None, opts, true)
 }
 
+/// `for_shell` is what goes into the world shell where that is not `collision`
+/// itself: the same map with its glass still in the tables
+/// ([`crate::glass::Parted`]).
 fn convert_impl(
     donor: &[u8],
-    collision: Collision,
+    mut collision: Collision,
+    for_shell: Option<Collision>,
     opts: &Options,
     build_structure_mopp: bool,
 ) -> Result<(Vec<u8>, Report), Error> {
     check_host(donor, opts.host)?;
+    // Before the shell and its copy are cut from it, and before either is
+    // moved: they have to stay the same polygon for polygon, or the bake no
+    // longer knows the copy (`pathfinding::lower_shell_copies`).
+    if opts.breakable {
+        pack16::align_breakable(&mut collision);
+    }
     let shelled;
     let donor = match &opts.shell {
         Some(shell) => {
             shelled = transplant_shell(
                 donor,
-                collision.clone(),
+                for_shell.unwrap_or_else(|| collision.clone()),
                 opts.delta,
                 shell,
                 opts.keep_materials,
@@ -263,6 +281,7 @@ fn convert_impl(
             kd_roots,
             structure,
             scenery: Scenery::default(),
+            glass: Vec::new(),
             breakable_panes: 0,
             breakable_sheets: Vec::new(),
         },
@@ -473,6 +492,7 @@ pub fn transplant_definition(
 /// [`transplant_definition`], keeping breakable surfaces breakable when
 /// `breakable` is set: the definition's `breakable surface sets` get one
 /// zeroed 256-bit set per 256 panes (the "broken" bits the simulation flips).
+/// Numbered glass has to be lined up first ([`pack16::align_breakable`]).
 pub fn transplant_definition_with(
     donor: &[u8],
     mut collision: Collision,
@@ -1627,8 +1647,35 @@ pub fn convert_own(
     convert_own_with(donor, collision, scenery, delta, bsp_index, keep_materials, false)
 }
 
+/// Where a map's collision goes ([`lay_out`]).
+struct Layout {
+    /// Definition 0, behind the map's own instance.
+    ground: Collision,
+    /// The world shell, where that is not `ground` itself.
+    shell: Option<Collision>,
+    /// A definition and an instance each: the scenery's pieces, then the glass.
+    pieces: Vec<Collision>,
+}
+
+/// Part the glass from the rest when it is to break ([`crate::glass::part`]).
+/// Its pieces come last, so the scenery's instances keep their numbers.
+fn lay_out(collision: Collision, scenery: Vec<Collision>, breakable: bool) -> Result<Layout, Error> {
+    let parted = if breakable { crate::glass::part(&collision)? } else { None };
+    Ok(match parted {
+        Some(p) => Layout {
+            ground: p.ground,
+            shell: Some(p.shell),
+            pieces: scenery.into_iter().chain(p.glass).collect(),
+        },
+        None => Layout { ground: collision, shell: None, pieces: scenery },
+    })
+}
+
 /// [`convert_own`], keeping breakable surfaces breakable (Halo 2's glass):
-/// see [`Options::breakable`].
+/// see [`Options::breakable`]. Glass in `collision` goes behind a definition
+/// and an instance of its own, after the scenery's ([`lay_out`]). Glass in a
+/// piece of `scenery` stays there: it is out of the shell and of definition 0
+/// as it is, and shares its definition with what else is in the piece.
 pub fn convert_own_with(
     donor: &[u8],
     collision: Collision,
@@ -1668,6 +1715,9 @@ pub fn convert_own_with(
         check_walks(&seeded)?;
         &seeded[..]
     };
+    let before = scenery.len();
+    let Layout { ground, shell, pieces: scenery } = lay_out(collision, scenery, breakable)?;
+    let glass: Vec<usize> = scenery[before..].iter().map(|p| p.surfaces.len()).collect();
     let opts = Options {
         host: HOST,
         delta,
@@ -1680,14 +1730,14 @@ pub fn convert_own_with(
         keep_materials,
         breakable,
     };
-    let (file, mut report) = convert_impl(donor, collision, &opts, scenery.is_empty())?;
+    let (file, mut report) = convert_impl(donor, ground, shell, &opts, scenery.is_empty())?;
     if scenery.is_empty() {
         let (file, panes, sheets) = if breakable { rebuild_breakable(&file)? } else { (file, 0, Vec::new()) };
         report.breakable_panes = panes;
         report.breakable_sheets = sheets;
         return Ok((file, report));
     }
-    let (file, added) =
+    let (file, mut added) =
         add_scenery_instances_with(&file, scenery, HOST, delta, bsp_index, keep_materials, breakable)?;
     if let Some(b) = added.bounds {
         let t = report.bounds;
@@ -1716,6 +1766,8 @@ pub fn convert_own_with(
     report.group_code = group.groups.first().copied().unwrap_or(0);
     report.cluster_code = group.cluster.unwrap_or(0);
     report.structure = structure;
+    report.glass = added.instances.split_off(before).into_iter().zip(glass).collect();
+    added.surfaces -= report.glass.iter().map(|g| g.1).sum::<usize>();
     report.scenery = added;
     Ok((file, report))
 }
@@ -1732,9 +1784,10 @@ pub fn convert_own_with(
 pub fn rebuild_breakable(file: &[u8]) -> Result<(Vec<u8>, usize, Vec<BreakableSheet>), Error> {
     const KEYS: &str = "structure_physics.breakable surfaace key table";
     const BLOCK: &str = "structure_physics.breakable surfaces mopp code block";
-    let keys = with_tag(file, |layout, root| {
+    let (keys, polygons) = with_tag(file, |layout, root| {
         let inst = find_block(layout, file, root, INSTANCES)?;
         let mut keys: Vec<(u16, u8, u8, u32, [f32; 3], [f32; 3])> = Vec::new();
+        let mut polygons: Vec<Vec<[f32; 3]>> = Vec::new();
         for i in 0..inst.block.count as usize {
             let Some(fr) = inst.block.element(i).and_then(frame_of) else { continue };
             let base = transplant::definition(fr.3);
@@ -1774,25 +1827,30 @@ pub fn rebuild_breakable(file: &[u8]) -> Result<(Vec<u8>, usize, Vec<BreakableSh
                     None => {
                         panes.insert(id, keys.len());
                         keys.push((i as u16, id.0, id.1, s as u32, lo, hi));
+                        polygons.push(unpack16::polygon(&c, s).into_iter().map(|p| to_world(&fr, p)).collect());
                     }
                 }
             }
+            if !panes.is_empty() {
+                breaks_for_players(c.surfaces.len()).map_err(|why| Error::Other(format!("definition {}: {why}", fr.3)))?;
+            }
         }
-        Ok(keys)
+        Ok((keys, polygons))
     })?;
     if keys.is_empty() {
         return Ok((file.to_vec(), 0, Vec::new()));
     }
     let mut sheets: Vec<BreakableSheet> = Vec::new();
-    for (inst, set, _, _, lo, hi) in &keys {
+    for ((inst, set, _, _, lo, hi), polygon) in keys.iter().zip(polygons) {
         match sheets.iter_mut().find(|s| s.instance == *inst && s.set == *set) {
             Some(s) => {
                 for a in 0..3 {
                     s.min[a] = s.min[a].min(lo[a]);
                     s.max[a] = s.max[a].max(hi[a]);
                 }
+                s.panes.push(polygon);
             }
-            None => sheets.push(BreakableSheet { instance: *inst, set: *set, min: *lo, max: *hi }),
+            None => sheets.push(BreakableSheet { instance: *inst, set: *set, min: *lo, max: *hi, panes: vec![polygon] }),
         }
     }
     let mut table = Vec::with_capacity(keys.len() * 32);
@@ -1824,6 +1882,17 @@ pub fn rebuild_breakable(file: &[u8]) -> Result<(Vec<u8>, usize, Vec<BreakableSh
     )?;
     check_walks(&out)?;
     Ok((out, keys.len(), sheets))
+}
+
+/// Whether glass in a definition of `surfaces` surfaces opens to a player once
+/// broken ([`crate::glass`]). Better no map than one with invisible walls.
+fn breaks_for_players(surfaces: usize) -> Result<(), String> {
+    if surfaces > MAX_SURFACE_KEYS {
+        return Err(format!(
+            "{surfaces} surfaces with glass among them; past {MAX_SURFACE_KEYS} the simulation never tests a pane for broken, and it stays solid"
+        ));
+    }
+    Ok(())
 }
 
 /// Append a copy of the last element of the block at `path`, nested blocks
@@ -1919,7 +1988,10 @@ pub fn add_scenery_instances_with(
         "resource interface.raw_resources[0].raw_items.instanced geometries definitions";
     let mut file = file.to_vec();
     let mut report = Scenery::default();
-    for piece in pieces {
+    for mut piece in pieces {
+        if breakable {
+            pack16::align_breakable(&mut piece);
+        }
         let (f, d) = duplicate_last(&file, DEFINITIONS)?;
         let (f, i) = duplicate_last(&f, INSTANCES)?;
         let p = format!("{INSTANCES}[{i}]");
@@ -2007,6 +2079,31 @@ mod tests {
         assert!(!keep_existing_structure_key(surface_key(3, 0), &[0], &[], true));
         assert!(!keep_existing_structure_key(instance_key(7), &[0], &[7], true));
         assert!(keep_existing_structure_key(surface_key(3, 9), &[0], &[7], true));
+    }
+
+    #[test]
+    fn only_the_glass_pieces_have_glass() {
+        use crate::glass::{breaks, tests::glazed};
+        let panes = |c: &Collision| c.surfaces.iter().filter(|s| breaks(s)).count();
+        let rock = Collision { surfaces: glazed().surfaces[..1].to_vec(), ..Default::default() };
+
+        let l = lay_out(glazed(), vec![rock.clone()], true).unwrap();
+        assert_eq!((panes(&l.ground), l.pieces.iter().map(panes).collect::<Vec<_>>()), (0, vec![0, 4]));
+        let shell = l.shell.expect("a shell of its own");
+        let named = crate::split::surfaces_reached(&shell);
+        assert!(!named.is_empty() && named.iter().all(|&s| !breaks(&shell.surfaces[s])));
+
+        // Glass that is not to break stays part of the ground.
+        let l = lay_out(glazed(), vec![rock], false).unwrap();
+        assert_eq!((panes(&l.ground), l.shell.is_none(), l.pieces.len()), (4, true, 1));
+    }
+
+    /// Turf's glass definition has 8,192 surfaces, and players walk through its
+    /// broken panes; Headlong's had 8,737, and they did not.
+    #[test]
+    fn glass_past_the_key_limit_stops_the_build() {
+        assert!(breaks_for_players(MAX_SURFACE_KEYS).is_ok());
+        assert!(breaks_for_players(MAX_SURFACE_KEYS + 1).is_err());
     }
 
     /// The keys B40's start BSP ships decode as the simulation reads them:

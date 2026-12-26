@@ -172,7 +172,7 @@ def one(pack, a, defaults):
         sys.exit(f"{code}: {len(bsps)} BSPs in the map container, expected one: {bsps}")
     shipped = packages(src, stem, a.paks)
     worlds = [p for p in shipped if p.startswith("Levels/") and p.endswith(".umap")]
-    bake = [CLI, "level", "bake", bake_file, "--paks", a.paks, "--standalone", code,
+    bake = [CLI, "level", "bake", bake_file, "--paks", a.paks, "--standalone", code, "--pack-only",
             "--bsp", f"{index}={bsps[0]}", "--out-dir", os.path.join(w, "bake")]
     if len(worlds) == 1:
         world = os.path.join(w, os.path.basename(worlds[0]))

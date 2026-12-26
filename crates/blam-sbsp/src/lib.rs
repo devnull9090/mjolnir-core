@@ -12,6 +12,7 @@
 pub mod ce;
 pub mod clusters;
 pub mod convert;
+pub mod glass;
 pub mod mopp;
 pub mod navmesh;
 pub mod pack16;

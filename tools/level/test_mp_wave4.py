@@ -79,6 +79,104 @@ class WaveMp4Tests(unittest.TestCase):
             self.assertEqual(split_cnt, 6, "Both coplanar pane triangles must split into __brk0")
             self.assertTrue(out["materials"][1]["name"].endswith("__brk0"))
 
+    def test_split_breakable_glass_gives_each_shard_its_own_triangles(self):
+        # Two neighbours in one window of Headlong, shards 30 and 35: their
+        # boxes overlap, and a sliver Halo 2 never breaks lies in one of them.
+        triangles = [  # the tag's render triangles (x, z) on y = 9.6, and the shard each is of
+            (30, (-15.020105, 7.390685), (-15.292243, 8.050002), (-15.134471, 7.853516)),
+            (30, (-15.066528, 6.952842), (-15.374321, 7.971435), (-15.292243, 8.050002)),
+            (30, (-15.499999, 7.850001), (-15.465702, 7.2848015), (-15.066528, 6.952842)),
+            (35, (-15.465702, 7.2848015), (-15.499999, 7.144759), (-15.066528, 6.952842)),
+            (35, (-15.499999, 7.144759), (-15.066528, 6.952842), (-14.988585, 6.4501047)),
+            (35, (-15.447525, 6.7023106), (-15.468203, 6.515602), (-14.988585, 6.4501047)),
+            (None, (-15.499999, 7.850001), (-15.499999, 7.144759), (-15.465702, 7.2848015)),
+        ]
+        shard = {
+            30: [[(-15.5, 7.85), (-15.4625, 7.9994), (-15.3743, 7.9714)],
+                 [(-15.5, 7.85), (-15.4657, 7.2848), (-15.0665, 6.9528)],
+                 [(-15.3743, 7.9714), (-15.2922, 8.05), (-15.1345, 7.8535)],
+                 [(-15.3743, 7.9714), (-15.0665, 6.9528), (-15.0201, 7.3907)],
+                 [(-15.5, 7.85), (-15.3743, 7.9714), (-15.0665, 6.9528)],
+                 [(-15.3743, 7.9714), (-15.1345, 7.8535), (-15.0201, 7.3907)]],
+            35: [[(-15.4682, 6.5156), (-15.4475, 6.7023), (-14.9886, 6.4501), (-15.3939, 6.4501)],
+                 [(-15.5, 6.769), (-15.5, 7.1448), (-15.4657, 7.2848)],
+                 [(-15.5, 6.769), (-15.4475, 6.7023), (-14.9886, 6.4501)],
+                 [(-15.5, 6.769), (-15.4657, 7.2848), (-15.0665, 6.9528)],
+                 [(-15.5, 6.769), (-15.0665, 6.9528), (-14.9886, 6.4501)]],
+        }
+        sheets = [{"instance": 0, "set": number,
+                   "min": [min(p[0] for q in panes for p in q), 9.6, min(p[1] for q in panes for p in q)],
+                   "max": [max(p[0] for q in panes for p in q), 9.6, max(p[1] for q in panes for p in q)],
+                   "panes": [[[x, 9.6, z] for x, z in q] for q in panes]} for number, panes in shard.items()]
+        wu = 3.048
+        verts = np.array([[x * wu, z * wu, -9.6 * wu] for t in triangles for x, z in t[1:]], dtype=np.float32)
+        with tempfile.TemporaryDirectory() as td:
+            data = verts.tobytes() + np.arange(len(verts), dtype=np.uint32).tobytes()
+            with open(os.path.join(td, "scene.bin"), "wb") as f:
+                f.write(data)
+            gltf, listed = os.path.join(td, "scene.gltf"), os.path.join(td, "test.sbsp.breakables.json")
+            with open(gltf, "w", encoding="utf-8") as f:
+                json.dump({
+                    "asset": {"version": "2.0"}, "buffers": [{"uri": "scene.bin", "byteLength": len(data)}],
+                    "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": verts.nbytes},
+                                    {"buffer": 0, "byteOffset": verts.nbytes, "byteLength": 4 * len(verts)}],
+                    "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(verts), "type": "VEC3"},
+                                  {"bufferView": 1, "componentType": 5125, "count": len(verts), "type": "SCALAR"}],
+                    "materials": [{"name": "window_high_rise__reflection"}],
+                    "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+                }, f)
+            with open(listed, "w", encoding="utf-8") as f:
+                json.dump({"sheets": sheets}, f)
+            subprocess.run([sys.executable, os.path.join(HERE, "split_breakable_glass.py"), gltf, listed], check=True)
+            with open(gltf, encoding="utf-8") as f:
+                out = json.load(f)
+            with open(os.path.join(td, "scene.bin"), "rb") as f:
+                data = f.read()
+        def read(accessor, kind, width):
+            acc = out["accessors"][accessor]
+            start = out["bufferViews"][acc["bufferView"]]["byteOffset"]
+            return np.frombuffer(data, kind, acc["count"] * width, start).reshape(-1, width)
+
+        places = {t.tobytes(): i for i, t in enumerate(verts.reshape(-1, 9))}
+        got, listed = {}, {}
+        for prim in out["meshes"][0]["primitives"]:
+            brk = out["materials"][prim["material"]].get("extras", {}).get("halo", {}).get("breakable")
+            points, corners = read(prim["attributes"]["POSITION"], np.float32, 3), read(prim["indices"], np.uint32, 1)[:, 0]
+            for t in points[corners].reshape(-1, 9):
+                got[places[t.tobytes()]] = brk["set"] if brk else None
+            if brk:
+                listed[brk["set"]] = brk
+                # A slot's own vertices and no others: the mesh writer writes
+                # each slot's whole list.
+                self.assertEqual(sorted(set(corners.tolist())), list(range(len(points))))
+        self.assertEqual(got, {i: t[0] for i, t in enumerate(triangles)})
+        # The loader picks a shard by its polygons, in Unreal centimetres.
+        self.assertEqual({k: len(v["panes"]) for k, v in listed.items()}, {30: 6, 35: 5})
+        self.assertEqual(listed[35]["panes"][1],
+                         [[-4724.4, -2926.1, 2063.2], [-4724.4, -2926.1, 2177.7], [-4713.9, -2926.1, 2220.4]])
+
+    def test_a_shards_own_vertices_keep_every_attribute(self):
+        import split_breakable_glass as split
+        # Four vertices, of which an index list uses three: a byte colour
+        # without its fourth channel needs a stride, the rest do not.
+        columns = {"POSITION": (np.arange(12, dtype=np.float32).reshape(4, 3), 5126, "VEC3", {}),
+                   "TEXCOORD_0": (np.arange(8, dtype=np.uint16).reshape(4, 2), 5123, "VEC2", {"normalized": True}),
+                   "COLOR_0": (np.arange(12, dtype=np.uint8).reshape(4, 3), 5121, "VEC3", {"normalized": True})}
+        doc, bins, attributes = {"bufferViews": [], "accessors": []}, [bytearray()], {}
+        for name, (rows, component, kind, more) in columns.items():
+            view = split.append(doc, bins, rows.tobytes(), 34962)
+            doc["accessors"].append({"bufferView": view, "componentType": component, "count": 4, "type": kind, **more})
+            attributes[name] = len(doc["accessors"]) - 1
+        own, indices = split.own_vertices(doc, bins, attributes, np.array([3, 1, 0]))
+        self.assertEqual(indices.tolist(), [2, 1, 0])
+        for name, (rows, component, kind, more) in columns.items():
+            got = doc["accessors"][own[name]]
+            np.testing.assert_array_equal(split.accessor(doc, bins, own[name]), rows[[0, 1, 3]])
+            self.assertEqual({k: got[k] for k in ("componentType", "count", "type", *more)},
+                             {"componentType": component, "count": 3, "type": kind, **more})
+        self.assertEqual(doc["bufferViews"][-1]["byteStride"], 4)
+        self.assertEqual(doc["accessors"][own["POSITION"]]["max"], [9.0, 10.0, 11.0])
+
     def test_h2_breakable_props_accepts_scen_and_resolves_tag_path_sounds(self):
         entry = {
             "tag_class": "scen",

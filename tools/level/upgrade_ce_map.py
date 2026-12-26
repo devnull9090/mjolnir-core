@@ -243,6 +243,8 @@ def moved_level(path, moves, extra=None, groups=None, bots=None, gone=None):
             v["pos"] = [float(c) for c in (move["pos"] if isinstance(move, dict) else move)]
             if isinstance(move, dict) and "yaw" in move:
                 v["yaw"] = float(move["yaw"])
+                # The staged tilt carries the old yaw, and would win over it.
+                v["set"].pop("object data.rotation", None)
             found.add(label)
     missing = set(moves) - found
     if missing:
@@ -293,6 +295,20 @@ def breakable_props_guard(code, m):
     if os.path.exists(plan) and json.load(open(plan, encoding="utf-8")).get("types"):
         sys.exit(f"{code}: {m['conversion']} made breakable props ({plan}); upgrade_ce_map.py does not take "
                  "them over yet, so they would stay solid and unseen (#497)")
+
+
+def whole_glass(level):
+    """Whether the conversion's level hides its breakable glass by whole
+    sheets: its `breakables` list no `panes`, as conversions wrote them before
+    Halo 2's shards broke one at a time (split_breakable_glass.py). Its meshes
+    are split that way too, so the rebuilt collision has to break the same
+    sheets: a shard alone would hide its whole window and leave the rest of it
+    solid. (Zanzibar ships from such a conversion.)"""
+    if not os.path.isfile(level):
+        return False
+    with open(level, encoding="utf-8") as f:
+        decor = json.load(f).get("decor") or []
+    return any("panes" not in sheet for item in decor for sheet in item.get("breakables") or [])
 
 
 def physics_props(m):
@@ -1087,6 +1103,9 @@ def stage_collision(code, m, p):
     command=[mjolnir, "level", "collision", os.path.abspath(scene), "--out", os.path.abspath(sbsp), "--own-bsp", "--bsp-index", "0", "--paks", PAKS]
     if m.get("authored_collision"):
         command += ["--receipt",os.path.abspath(os.path.join(p["work"],"native-collision-receipt.json"))]
+    if whole_glass(p.get("level") or ""):
+        command.append("--whole-glass")
+        print(f"  {code}: glass breaks by the sheet, as this conversion's meshes are split")
     out = run(command)
     placed = [l.strip() for l in out.splitlines() if l.strip().startswith("scenery")]
     print(f"  {code}: {made[:150]}")

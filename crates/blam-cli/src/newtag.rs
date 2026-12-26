@@ -206,10 +206,7 @@ pub fn run(a: NewTagArgs) -> Result<()> {
     let entries = by_group
         .get(resolved.group.as_str())
         .with_context(|| format!("unknown group {:?}", resolved.group))?;
-    let donor_entry = entries
-        .iter()
-        .find(|e| e.path.contains(&resolved.from))
-        .copied()
+    let donor_entry = index::find_path(entries, &resolved.from)
         .with_context(|| format!("no {} tag matching {:?}", resolved.group, resolved.from))?;
     let usmap = crate::embedded_usmap()?;
 
@@ -232,8 +229,7 @@ pub fn run(a: NewTagArgs) -> Result<()> {
         };
         let from = by_group
             .get(group)
-            .and_then(|es| es.iter().find(|e| e.path.contains(tag)))
-            .copied()
+            .and_then(|es| index::find_path(es, tag))
             .with_context(|| format!("no {group} tag matching {tag:?}"))?;
         let bytes = idx.read(from, None, &a.src.oodle_roots())?;
         let count = {

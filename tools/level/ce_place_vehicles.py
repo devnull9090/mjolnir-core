@@ -116,6 +116,8 @@ def apply_plan(vehicles, sets, rows, flags, plan, surfaces):
             if ground is None:
                 sys.exit(f"no ground under flag {move['flag']}")
             vehicle.update(placed(flag, ground))
+            # A staged tilt holds the old yaw, and the bake writes it last.
+            vehicle["set"] = {k: v for k, v in vehicle["set"].items() if k != "object data.rotation"}
             if "tag" in move:
                 vehicle["tag"] = move["tag"]
             if "label" in move:

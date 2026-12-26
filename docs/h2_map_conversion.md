@@ -177,10 +177,17 @@ units and axes, so every later step reads them unchanged:
   (`<stem>__mp.png`) and each prop placement carries its object's colour
   permutations (obje +0xAC) as `change_colors`, Halo 2's weights (shares:
   the truck's off-white 0.4, red 0.2, tan 0.2) summed into CE's running
-  cut-offs, so tools/level/merge_ce_scene.py draws one per placement into
-  the object lighting page as it does for CE scenery; a placement's own
-  colours (active bits at +0x38, ARGB at +0x3C) win. Read without the mask,
-  every truck drew its untinted off-white base.
+  cut-offs and drawn by the object's position as Halo 2 draws them
+  (`halo2.dll` 0x8da380), so tools/level/merge_ce_scene.py puts that one
+  into the object lighting page as it does for CE scenery; a placement's own
+  colours (active bits at +0x38, ARGB at +0x3C; scenery, bipeds and crates
+  only, a control has its device flags there) win. A permutation that names
+  a variant (+0x1C) is only drawn for an object in that variant: Turf's
+  eight bins have one each for blue, yellow and orange, and all stand in
+  blue. The two ends of a permutation mix by hue, the short way round
+  (0x69a410): Headlong's and District's crates between yellow and blue come
+  out green, where a red-green-blue mix made them grey. Read without the
+  mask, every truck drew its untinted off-white base.
   Self-illumination (`tex_bump_illum` and its kin) is a pass of its own,
   `default_self_illumination`: saturate(glow map x pass constant 1),
   added over the lit surface, not lit with it (Turf's light fixtures are
@@ -261,19 +268,32 @@ units and axes, so every later step reads them unchanged:
   at CE's usual power, 0.2 (at 1, Ascension's lit the player and weapons
   3.8 times too bright). Lockout's light lit nothing (its radiosity flags are
   clear; the sky model lit the lightmaps), so its sun comes from the
-  lightmaps' incident directions, as for a CE map without one. An
-  atmospheric fog at full density (Backwash's swamp, opaque at 20 world
-  units) also gives the level `sky_fog`, so everything past the opaque
-  distance, the black sky dome included, is the fog's colour
-  (gen_ce_level.py `sky_and_weather`; Backwash's sky drew black above the
-  fog). That rule is wrong in general: Halo 2's distance fog does not cover
-  the sky. A separate colour and density in the sky tag (0x58) does, and
-  only Backwash (density 1, its fog's own colour) and Tombstone (0.15) have
-  one. Headlong has none, so its painted sky is hidden behind a flat brown
-  in our conversion. The sky tag also has a rotation (0x80, radians) that
-  turns the sky model and the sun together: 190 degrees on Headlong, 90 on
-  District, 0 elsewhere. It is not read yet, so on those two maps the sun
-  and its shadows come from the wrong side.
+  lightmaps' incident directions, as for a CE map without one. The
+  atmospheric fog does not cover the sky, however dense it is. A separate
+  colour and density in the sky tag (0x58) does, staged as the sky entry's
+  `sky_fog`, and only Backwash (density 1) and Tombstone (0.15) have one,
+  both in their atmospheric fog's own colour. `gen_ce_level.py`
+  (`sky_and_weather`) writes the level's `sky_fog` from that alone.
+  Backwash's starts at its fog's opaque distance, 20 world units, so
+  everything past it, the black sky dome included, is the fog's colour.
+  Tombstone's covers the sky at an opacity of 0.15 (`max_opacity`) and
+  starts 1.5 km out, past every wall, since the masters fog the walls
+  already. Not yet seen in game: Unreal's real-time sky light takes a height
+  fog in too, and Headlong's old one tinted the weapon in hand orange, so
+  check a weapon and a vehicle outdoors before Tombstone's pack ships. Headlong has none: its painted clouds and sun shafts show over a
+  fog of density 1 from 130 world units (until 2026-12-24 any fog that dense
+  gave the level a `sky_fog`, and its whole sky was a flat brown). The one
+  height fog Headlong keeps is the fill under its harbour's plane (see
+  Planar fog), which is opaque below the horizon and gone by two degrees
+  over it. The sky tag also has a rotation (0x80, radians,
+  counter-clockwise from above) that turns the sky model and its lights
+  together: 190 degrees on Headlong, 90 on District, 0 elsewhere. The stage
+  writes each light's yaw already turned, so the sun, the sun mask and the
+  lightmap's sun levels follow with nothing to add, and the angle itself as
+  the sky entry's `rot`, by which `merge_ce_scene.py` turns the sky's mesh.
+  Rays traced along the staged sun from the open ground agree with the
+  shadows baked into the lightmaps: Headlong's correlate at 0.73 (0.13
+  without the turn), District's at 0.85 (0.42).
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,
@@ -283,6 +303,22 @@ units and axes, so every later step reads them unchanged:
   staged beside them (`starting_equipment`). What the level generator does
   with both is in [ce_map_conversion.md](ce_map_conversion.md), "Pickups by
   game type" and "Starting equipment".
+  Halo 2 tilts every pickup that floats (65 on 20 maps, most of them muzzle
+  up), so they carry the staged yaw, pitch and roll into the baked
+  placement's own rotation field (`tilt` in gen_ce_level.py), which the match
+  builds the object's forward and up from. A pickup that falls keeps its yaw
+  alone: 206 of the 1,132 lean more than 5 degrees in Halo 2, but they turn
+  as they land, and the height they start at (`ITEM_LIFT`, `ground_rise`) is
+  worked out for an upright item. A vehicle falls into place too, so it is
+  tilted only where that stands it closer to square on the ground under it
+  (`leans_with_ground`): Relic's Warthog (28 degrees) and Burial Mounds' two
+  tilted turrets (10 and 3), which started inside their slopes upright. It
+  clears the Warthog, and leaves the steeper turret 0.08 wu inside its hill
+  where it was 0.18. The
+  other eleven that lean do so over level ground or a shaft, by 32 degrees
+  (Containment's Banshees), 9 (District's Warthog) or under 3, and stay
+  upright: tilted, the Banshees would start 0.1 wu inside the floor. The
+  other games' vehicles still keep their yaw alone.
   Netgame flags take CE's names where CE has the thing (`CtfFlag`,
   `OddballSpawn`, `HillFlag` with its hill index, `TeleportFrom`/`TeleportTo`
   paired by identifier); assault, territories and headhunter keep names the
@@ -313,7 +349,29 @@ units and axes, so every later step reads them unchanged:
   without it. A prop with both keeps its
   collision model, which is what projectiles hit in Halo 2. Game-type props
   (the CTF and territory flag bases) are left out: the level's own CTF
-  stands replace them.
+  stands replace them. So is every placement marked as not placed
+  automatically (flags +0x04 bit 0): Halo 2 starts the map without the
+  object, lift and all, until a script creates it. That is 63 props on six
+  maps: Elongation's 24 crates, Colossus's 12 dropped gas containers,
+  Backwash's nine resupply capsules and two short vents, Relic's five pods,
+  crate and shield gate, two of Turf's crates, and on Zanzibar three coils,
+  a battle rifle, an energy sword, an Elite and a Master Chief. The scripts
+  of Elongation and Colossus do create theirs (16 and 12); that is not
+  converted, so those crates and containers never appear.
+  A prop wears its variant (`crate::h2::variant`): the one its placement
+  names, else its object's default, else its model's first. The variant
+  picks one permutation for each region of the model, or hides the region,
+  for what is drawn and for its collision alike. On MCC's maps that changes
+  what is drawn of 13 props: the nine teleporters placed as a `receiver`
+  (Ascension 1, Coagulation, Containment, Waterworks and Gemini 2 each) get
+  their one ring and their own plasma, and Colossus's four empty gas
+  containers lose the gas. No prop's collision changes, and no door or other
+  machine does. A model whose parts are not every region's first ones is
+  staged as `<name>__<variant>__<class>.gltf` (its collision as
+  `<name>__<variant>.json`), so every other file keeps its name. Where Halo
+  2 draws a region at random each game (Zanzibar's pillars pick their core
+  from two), the heaviest choice, the first of equals, always stands, and
+  the stage notes it.
 - **Planar fog.** A BSP's fog plane (Ascension's cloud deck, Lockout's
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
@@ -483,7 +541,8 @@ units and axes, so every later step reads them unchanged:
   15 vitality), takes the props out of the merged meshes and builds their
   meshes; the level loader (props.lua) dresses each crate as the prop placed
   nearest where it first appears, so every type shares one crate actor
-  class. Zanzibar: 11 types over 55 placements. A dying prop plays our
+  class. Zanzibar: 11 types over 55 placements (52 from its next
+  conversion: three of the coils wait for a script). A dying prop plays our
   fuel-rod explosion and fire, a plasma scorch and Halo 2's own death sound
   (`sound\visual_effects\fusion_coil_destroyed`, 13 variants; this game's
   Wwise events cannot be posted from a mod), and stays, burnt. A coil's
@@ -499,9 +558,9 @@ units and axes, so every later step reads them unchanged:
   cooks). A prop is one when its tags say Halo 2 moves it and kills it: a
   crate with one rigid body, no constraints, vitality, and an instant
   response with flags & 0x81 and an effect. No map is named; on the 25
-  multiplayer maps that is 12 maps (10 of them plain conversions, see
-  below), from Lockout's 14 power modules to
-  Waterworks' 39 fusion coils. Each placement leaves the static collision
+  multiplayer maps that is 11 maps (9 of them plain conversions, see below;
+  Colossus was a twelfth until the containers its script makes were left
+  out), from Lockout's 14 power modules to Waterworks' 39 fusion coils. Each placement leaves the static collision
   (merge_ce_collision.py `--extra` skip_entries) and the merged meshes
   (remove_placed_props.py, after the material spec has its slots), its type's
   mesh is built into the map's mesh container in the prop's own space, its
@@ -516,7 +575,7 @@ units and axes, so every later step reads them unchanged:
   moves but never kills (District's 100-odd packing crates, Beaver Creek's
   rocks) stays static, as before.
 
-  This is the plain conversion's. Two of the 12 maps ship as remasters
+  This is the plain conversion's. Two of the 11 maps ship as remasters
   through `upgrade_ce_map.py`, which does not take a conversion's breakable
   props over: Zanzibar keeps its hand-made `physics_props` (every crate
   Halo 2 moves) on an older conversion, and Containment's expelled cores stay
@@ -562,7 +621,8 @@ units and axes, so every later step reads them unchanged:
   The other eight plain maps with such props, converted with this and
   checked on PC 1 (2026-12-01; Slayer solo, every crate compared with its
   placement, one prop shot from the nearest player start or pickup):
-  Colossus's 6 crates and District's 4 rest on their placements, and most
+  Colossus's 6 crates (its full gas containers; a new conversion has none, as
+  they wait for a script) and District's 4 rest on their placements, and most
   others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
   Turf's two pallets, two coils each on Headlong and Waterworks, one on
   Tombstone, and Foundation's coil 71 onto its stack. Some leave their spot
@@ -581,9 +641,10 @@ units and axes, so every later step reads them unchanged:
   Ivory Tower, Tombstone, Foundation, Headlong and Colossus, for the marker
   reason above (#526). With #529's markers installed, a coil on Foundation
   set off its neighbour and a frag at the player's feet hurt.
-  Colossus's six full gas containers stand in two stacks of three at one
+  Colossus's six full gas containers stood in two stacks of three at one
   point each (three empty ones share the points), above the ceiling and out
-  of reach.
+  of reach: its script drops them from there, and since the stage leaves
+  such placements out a new conversion has none of the twelve.
 
   A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
@@ -593,7 +654,15 @@ units and axes, so every later step reads them unchanged:
   node: keyframe codec 6, four turning and ten sliding nodes named by the
   three node bit fields that end the frame data, their frame info in node
   order (read last node first the gate's doors stayed shut while its bars
-  slid across), sliding keys offsets added to the default translation.
+  slid across), sliding keys offsets added to the default translation and
+  rotation keys turns added to the default rotation (default * key; every
+  machine animation in MCC is an overlay, type 1 at +0x10). A node with no
+  rotation key keeps its default. The key was read as the whole rotation
+  until 2026-12: right for Zanzibar's gate, whose turning nodes rest
+  unturned, but Gemini's door leaves came out 120 degrees off, Triplicate's
+  eastbound train 180, Backwash's monitor 99 and Dune's collapsing
+  teleporters 60 to 180. Each part moves from its rest pose (`anchor`), the
+  pose its mesh and its collision are modelled in.
   A vertex's node is its rigid-boned vertex's index byte through the
   section's node map (resource locator 0x68), staged as `_NODE`.
   h2_physics_props.py splits the door into a mesh a node (doors.json). The
@@ -705,11 +774,26 @@ units and axes, so every later step reads them unchanged:
   parts kept from the first came back as bare grid (fixed 2026-11-15).
 
   The keypad gets B40's switch panel; machines and switch share one device
-  group (`zan_group0`, Halo 2's position group 0, baked into the
-  scenario), so a player pressing the keypad opens the gate, collision and
-  all, for everyone in the match. The install stage installs every
+  group (`gate`, Halo 2's position group 0 under its own name, baked into
+  the scenario), so a player pressing the keypad opens the gate, collision
+  and all, for everyone in the match. The install stage installs every
   machine's containers (machine_containers.py).
-  `device_group_set none zan_group0 1` opens it from the console.
+  `device_group_set none gate 1` opens it from the console. The group
+  starts at Halo 2's value and keeps its flags, staged on each machine and
+  control as `device_groups`: Zanzibar's `gate` and Relic's `shrouds` may
+  change only once (bit 0), so the gate, once open, stays open and the
+  keypad takes no second press; Gemini's `lift_power` starts at 1. A level
+  built before this named the group `zan_group0`, with neither, beside an
+  unused `gate` that had both.
+
+  What a press does is the Halo 2 control tag's own (type 0x11C, trigger
+  0x11E, call value 0x120, staged as `h2_device.control`): Zanzibar's
+  keypad is a toggle, Containment's two gate switches and Relic's one only
+  turn on. A press with Containment's gate open does nothing, and the gate
+  shuts by itself after its 75 s. A map has one switch tag for each kind it
+  places (`control`, then `control1`); no Halo 2 map places two kinds.
+  Every control was built as a toggle before this, and Containment's
+  published pack still has that tag.
 
   **Every machine that moves in parts is staged the same way**, whatever
   its type. Staging tries a one-node gear first (`gear_turn`); any other
@@ -740,9 +824,13 @@ units and axes, so every later step reads them unchanged:
     once, nearest first;
   - a machine tag is built once and placed per placement (Triplicate's
     three garage gates);
-  - Halo 2's position group number is the device group
-    (`<code>_group<n>`), shared by every machine and control of that number
-    (Containment's gate and its switch), each control placed once.
+  - Halo 2's position group is the device group, under Halo 2's name for
+    it (`<code>_group<n>` for a group with none, or with a name
+    another group of the map has taken), shared by every machine
+    and control of that number (Containment's gate and its switch), each
+    control placed once. A power group (device +0x34) goes along the same
+    way: only Gemini's high lift has one, `lift_power`, which is its
+    position group too.
 
   A fresh conversion (`convert_ce_map.sh`) does the same as the upgrade
   pipeline: after `level collision`, `h2_door_machines.py <staging> <CODE>
@@ -759,9 +847,9 @@ units and axes, so every later step reads them unchanged:
   seven placements, 20 machines, 18 part meshes, all bound and attached;
   a garage gate rolled up when the player was teleported into its 5 wu
   radius. Halo 1 conversions (Chill Out) and Halo 2 maps without such
-  machines (Lockout) merge byte-identically. The published Containment,
-  Gemini, Waterworks, Backwash and Foundation will gain their machines the
-  next time they are converted.
+  machines (Lockout) merge byte-identically. The published Gemini,
+  Waterworks, Backwash and Foundation will gain their machines the next time
+  they are converted.
 
   A moving part is lit by Unreal (prop_lit.py's M_CE_PropLit, both
   pipelines): lit by the light baked where it was placed, Triplicate's
@@ -859,8 +947,21 @@ units and axes, so every later step reads them unchanged:
   found in the game: every battle rifle became an assault rifle (a weapon
   Halo 2's multiplayer does not have), the Brute plasma rifle and sentinel
   beam plasma rifles, battle rifle and SMG ammo assault rifle ammo, and
-  shotgun and needler ammo were dropped. The Gauss Warthog still spawns as
-  the chaingun one (the vehicle variant is staged, not used).
+  shotgun and needler ammo were dropped.
+- **Vehicle variants.** A vehicle collection names a model variant
+  (`collection_permutations[].variant`): the gauss Warthog is the `gauss`
+  variant of the same tag as the chaingun one, `default`. Five placements on
+  Containment, Headlong, Terminal and Zanzibar are gauss Warthogs, two on
+  Containment the `multiplayer` Scorpion (a cannon of its own) and three on
+  Terminal and Waterworks the `multiplayer` Wraith (a mortar of its own, and
+  none of the default's two side guns). `VEHICLE_VARIANTS` in gen_ce_level.py maps a vehicle and variant
+  to this game's, and is empty, so all ten spawn as the plain vehicle and the
+  generator says so. This game's Warthog model does have a `gauss` variant,
+  but its turret's tag names no actor Blueprint, where the chaingun turret's
+  does: like the rocket turret (playtest, 2026-10-03) it would be an unseen
+  gun with a gunner who vanishes. Its Scorpion and Wraith models have no
+  variant like Halo 2's: the default, the destroyed ones and a Scorpion for
+  cinematics.
 
 ## Specular
 
@@ -933,10 +1034,11 @@ no tag carries the finished geometry, so the decode was read from there):
 - tint and lightmap colours, two light directions.
 
 On Zanzibar, Turf and Beaver Creek the decoded placements lie on the BSP's
-surface (median 0.1 units). The 20 maps with decorators hold 38,600:
-31,000 models, 6,300 floating decals and 1,300 camera-facing sprites
-(Zanzibar's, all). A group's own type byte disagrees with its class's on
-Turf, so the class's (`DECR` class +0x04) decides.
+surface (median 0.1 units). A group names its set (+0x00) and its class in
+that set (+0x01, equal to the class bits of every placement on all 20 maps).
+It carries no type: the class does (`DECR` class +0x04). The 20 maps with
+decorators hold 38,606: 8,843 models, 3,872 floating decals and 25,891
+axis-rotating sprites.
 
 DXT1 bitmaps decode with their one-bit alpha (a three-colour block's
 index 3 is transparent black, as D3D samples it). Read opaque, the debris
@@ -974,9 +1076,7 @@ group and shader (`models/<set>__decals<group>_<shader>.gltf`, at the
 quads' centre): `decorator_decal_paint` alpha blended,
 `decorator_decal_paint_multiply` (stains, blast scorches) multiplying the
 frame by the map where its alpha covers, baked into an alpha blend as the
-overlay's is. Turf's 322 (posters, rubble, stains) draw in game. A group's
-own type byte calls Turf's posters and rubble models; their class and
-their decal vertices say decals.
+overlay's is. Turf's 322 (posters, rubble, stains) draw in game.
 
 The axis-rotating sprites (grass: Coagulation's 14,362, Relic's, Beaver
 Creek's, Containment's) are stored the same way, in the block's sprite
@@ -995,10 +1095,14 @@ centimetres, the way from the vertex to its base point on the axis
 `_BILLBOARD` in the staged mesh, converted by merge_ce_scene.py, written by
 mesh_rewrite as channels 2 and 3 when a mesh has them. A runtime pack
 without the master draws the cards unturned (the level loader falls back
-to `M_CE_EnvironmentMaskedTwoSided`). A group
-draws from the sprite buffer when its block has one and its type says
-quad, or it has no decal buffer. Zanzibar's "screen-facing quads" (group
-type 3) are `foliage_earth` models by their class, and are placed as models.
+to `M_CE_EnvironmentMaskedTwoSided`). A block
+may hold both buffers, and the group's class type says which is its own: 3
+to 5 the sprite vertices, 1 and 2 the decal ones. Our reader took the class
+index for the type until 2026-12-24, so on six maps the grass that shares a
+block with decals was read from the decal vertices, 2,069 cards missing or
+drawn as another group's quad: Beaver Creek 862, Uplift 476, Warlock 366,
+Terminal 208, Relic 82, District 75. Staging notes how many of a map's
+models and quads it placed and how many it skipped (none on any map).
 
 merge_ce_scene.py merges every decorator primitive of a material into
 one: each glTF primitive becomes a section of the terrain mesh, drawn in
@@ -1013,30 +1117,118 @@ slower state (the game thread on its V-Cache cores, by the 9 ms baseline;
 docs/performance.md, "Reading the numbers"); a control in the faster state
 read 7.80 ms.
 
+## Effects
+
+109 effects stand on the objects of the 25 maps (the object's attachments,
++0x94): lift steam, waterfall spray, drips, the teleporters' motes, fire,
+sparks and light volumes. Staging writes each one's place to
+`placement.json` (`vfx_descriptors`, `world_placed`), and
+tools/level/vfx_niagara_map.py puts one of the game's own Niagara systems
+there. No published level has any yet.
+
+An effect (`effe`) holds its locations at +0x0C, its events at +0x14 (0x38),
+an event's particle systems at +0x30 (0x38: the particle, emitters +0x30)
+and an emitter's numbers as functions (0xB8: movement +0x00, speed +0x28,
+size +0x48, tint +0x58). `crates/blam-cache/src/h2/effect.rs` chooses the
+system from those and from how the particle's shader template blends, never
+from the path: the two-way teleporters' effect sits in a folder named
+`waterworks`, and words made it a waterfall. A light volume's group is
+spelled `MGS2`, in capitals.
+
+| System | Chosen when | Effects |
+|---|---|---|
+| `NS_CE_Waterfall` | pale blended sprites thrown out, growing, falling back | 10: Sanctuary's falls 6, Ivory Tower's fountains 2, the feet of Warlock's streams 2 |
+| `NS_CE_Steam` | the same, not falling | 16: `hvac_steam` 10, Warlock's `air_jet` 4, `steam_slow_small` 2 |
+| `NS_CE_Sparks` | small additive sprites, thrown fast, falling | 2: Relic's and Elongation's `spark_iceblue`, in their blue |
+
+The rest get a null and are not drawn, since none of the systems is near
+them: 28 teleporters' motes, 11 drips, Warlock's 2 streams, 11 lifts and
+antigravity effects, Containment's 6 cores, Turf's 4 bins, 2 glow bugs,
+Relic's smoke, Elongation's fire, Burial Mounds' meteors, Midship's debris
+and the 5 light volume beams (Relic's watchtower, Terminal's headlights). Terminal's other 8 are the trains' kill effects, which hold
+damage and no particles. Staging notes each map's.
+
 ## Breakable glass
 
 Halo 2's glass (Turf's stairwell doors) is solid until shot, meleed or hit
 hard, then breaks and lets players through, as in Halo 2.
 
-- **Collision.** `mjolnir level collision` (Halo 2 sources only) makes the
-  glass breakable surfaces of the sim's own kind
-  (`blam_sbsp::convert::rebuild_breakable`): each polygon is a pane (its
-  front and back), each connected sheet a set, closed at its edges so the
-  sim's flood fill never reads a missing surface. `brittle_glass` takes the
-  `brittle_glass_reinforced` material: plain `globals\glass` breaks at any
-  touch, so walking into it broke it.
+- **Collision.** `mjolnir level collision` makes the glass breakable surfaces
+  of the sim's own kind (`blam_sbsp::convert::rebuild_breakable`): each
+  polygon is a pane (its front and back), and a set is what one break clears.
+  Halo 2 cuts a window into shards that go one at a time, and numbers them (a
+  collision surface's breakable index): each number is a set, whichever
+  planes it lies in, so Ivory Tower has 19, Headlong 38, Tombstone 25,
+  District 98, Zanzibar 27 and Beaver Creek 4. Instanced glass has no number
+  (Turf 6, Terminal 32): there each connected sheet in one plane is a set.
+  Sets are closed at their edges, so the sim's flood fill never reads a
+  missing surface: a pane with one face is given the other, and an edge that
+  is still open stops the build. The shell and its copy in definition 0 are
+  cut from the same first corners, or the bake would not know the copy and
+  lower it (`lower_shell_copies`); the builder warns when they differ. A
+  set's number is one byte: a map with more than 256 shards would go back to
+  whole sheets.
+  `cargo run -p blam-sbsp --example breakable_check -- <map.sbsp>` walks a
+  built pack as a break does and fails on a missing surface, on a pane a
+  break would leave standing, on glass in a definition too big to open, and
+  on a second copy of a pane anywhere a shot can meet it. `brittle_glass`
+  takes the `brittle_glass_reinforced` material: plain `globals\glass` breaks
+  at any touch, so walking into it broke it.
+- **A definition of its own.** Glass that is part of Halo 2's structure BSP
+  (Headlong, District, Ivory Tower, Tombstone, Zanzibar, Beaver Creek) goes
+  behind an instance after the scenery's, out of definition 0 and out of what
+  the world shell's tree names (`blam_sbsp::glass`). Left where Halo 2 has it,
+  it failed twice in game:
+  - Broken glass still stopped players on Headlong and District. Movement
+    tests a pane for broken by its surface key, and the simulation takes an
+    instance apart into those only when its definition has at most 8,192
+    surfaces; definition 0 had 8,737 and 17,001. The build now stops when a
+    definition with glass has more.
+  - Shots passed glass without breaking it, by the side they came from. The
+    shell held a second copy of every pane, one that cannot break; a shot
+    meets the shell first, and rounding decided which copy took it.
+
+  The game's own glass is laid out this way: the panes in small definitions,
+  none in the shell. The shell keeps the glass in its tables, unnamed, so the
+  pathfinding built from them does not change. Glass that comes as an
+  instance in Halo 2 (Turf, Terminal) stays in its scenery piece, which is
+  neither and is kept to 8,192 surfaces. Any other map with a breakable
+  surface is laid out the same way (Halo 1's Prisoner, Coldsnap): those two
+  have not been rebuilt and tried in game yet. A BSP too big for the 16-bit
+  tables gives up its glass whole before it is cut up (`split::shed`).
 - **Drawing.** The sheets go beside the BSP (`<map>.sbsp.breakables.json`,
   world units); `tools/level/split_breakable_glass.py` moves each sheet's
   transparent triangles into mesh slots of their own, and the level entry
-  lists them (`breakables`: sheet, box in cm, slots). The level loader
-  hooks the game's break effect (`BP_BaseBreakableSurfaceEffect_C:Spawn`,
-  which names the point it broke at): the sheet there loses its slots
-  (`M_CE_Hidden`) and throws glass chips (`NS_Impact_Glass_Lrg` without its crack decal, over a 3 x 3
-  grid). A sheet stays broken until the map loads again.
-- Not done: the break's sound (the game's `HaloAudioSound` has no script
-  call to play it). Glass in the structure BSP itself (Headlong, District)
-  is built breakable too, not yet tried in game. Halo 2 breaks one pane at a
-  time where we clear every touching pane in the same plane.
+  lists them (`breakables`: sheet, box in cm, slots). Shards interlock, so
+  their boxes overlap: a numbered sheet also lists its polygons (`panes`, in
+  cm), and takes only the triangles that lie on them. That is two slots
+  a shard, its glass and its reflection: 196 on District, 38 on Ivory Tower.
+  Each slot has vertices of its own, as the mesh writer writes a slot's whole
+  list.
+  The glass Halo 2 leaves in the frame stays drawn, and stays solid.
+  The level loader hooks the game's break effect
+  (`BP_BaseBreakableSurfaceEffect_C:Spawn`, which names the point it broke
+  at): the sheet there, by its polygons if it has them
+  (`Scripts/glass.lua`), loses its slots (`M_CE_Hidden`) and throws glass
+  chips (`NS_Impact_Glass_Lrg` without its crack decal, over a 3 x 3 grid,
+  fewer on a small shard or in a big blast). A sheet stays broken until the
+  map loads again.
+- **Remasters.** `upgrade_ce_map.py` builds the collision again but keeps the
+  conversion's meshes. Where those are split by whole sheets (Zanzibar's
+  shipped conversion), it builds the collision by the same sheets
+  (`level collision --whole-glass`); shards need the map converted again,
+  which waits on its breakable props (`breakable_props_guard`, above).
+- Not done: the break's sound (the game's `HaloAudioSound` has no script call
+  to play it). On District, `--whole-glass` makes sheets that a break clears
+  only in part, some by a third (`breakable_check`); its shards are sound. The
+  loader ignores a break named more than 30 cm off the glass; by the
+  simulation's code (HaloSimulation 0x25a030) a break always names a point on
+  it. A blast breaks every pane within 1.3 wu, but the simulation then clears
+  the rest of one set a tick and forgets the blast after about 0.15 s
+  (0x679d54, 0x266e50), so one that reaches more than about ten shards may
+  leave parts of some solid after the loader has hidden them. Worked out from
+  the code, not seen in game: try a grenade at District's largest window
+  before its pack ships.
 
 ## How the open items were closed
 
@@ -1056,8 +1248,7 @@ hard, then breaks and lets players through, as in Halo 2.
 ## Not yet done
 
 - Only BSP 0 is converted (every multiplayer map has one).
-- Placed object models take each region's first permutation at its most
-  detailed level.
+- Placed object models are staged at their most detailed level only.
 - Specular's colour blends by the view (N.V) where Halo 2's blends by the
   light (N.L), and alpha-tested templates other than `tex_alpha_test` have
   none (see Specular).
@@ -1087,6 +1278,12 @@ hard, then breaks and lets players through, as in Halo 2.
   and the map's 985/986 containers): `--install` also copies this project's
   material cook over chunk 988, which on a box with the hub's runtime
   replaces the runtime's masters.
+- 81 of the 109 effects on objects draw nothing (see Effects), 8 of them
+  because they hold no particles. Most of the rest need one sprite system
+  fed with the tag's own bitmap, rate, life, speed, size, tint and alpha;
+  the light volumes and the effects whose particles are models (`PRTM`:
+  Midship's debris, Turf's bins) need more than that. The three systems used
+  are also the game's own, at their own sizes, not the tag's.
 - All 24 multiplayer maps stage; Lockout, Ascension and Zanzibar have been
   converted end to end and started.
 

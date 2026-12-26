@@ -232,6 +232,25 @@ class CollisionHullCacheTest(unittest.TestCase):
                     run.assert_not_called()
 
 
+class WholeGlassTest(unittest.TestCase):
+    def test_collision_breaks_the_sheets_the_conversions_level_hides(self):
+        # Zanzibar's first sheet as its shipped conversion lists it, and as one
+        # split by Halo 2's shards does.
+        sheet = {"sheet": 0, "instance": 0, "set": 0, "min": [-1615.4, 6979.9, 1554.5], "max": [-1615.4, 7284.7, 1920.2], "slots": [20, 21]}
+        shard = {**sheet, "panes": [[[0, 0, 0], [0, 0, 10], [10, 0, 0]]]}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = {key: str(root) for key in ("work", "foliage", "scene", "conv")}
+            paths["level"] = str(root / "zanzibar.level.json")
+            for sheets, whole in ((None, False), ([], False), ([shard], False), ([sheet], True)):
+                decor = [{"id": "zanzibar_terrain"}, {"id": "zanzibar_terrain_1", "breakables": sheets}]
+                Path(paths["level"]).write_text(json.dumps({"decor": decor}))
+                with self.subTest(sheets=sheets), patch.object(upgrade, "run", return_value="fixture") as run, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    upgrade.stage_collision("ZAN", {"sbsp": "zanzibar.sbsp"}, paths)
+                    self.assertEqual("--whole-glass" in run.call_args_list[-1].args[0], whole)
+
+
 class LandscapeSpacingTest(unittest.TestCase):
     def test_large_map_forwards_centimetre_spacing_with_component_count(self):
         config = {"shaders": ["ground"], "landscape": "LPW", "components": 16, "quad": 200}
@@ -916,6 +935,25 @@ class TeleporterTeamTest(unittest.TestCase):
             # A channel the map does not have stops the build.
             with self.assertRaises(SystemExit):
                 upgrade.moved_level(str(base), {}, gone=["bravo"])
+
+
+class VehicleMovesTest(unittest.TestCase):
+    def test_a_vehicle_turned_by_hand_loses_the_staged_tilt(self):
+        # Relic's Warthog: the tilt holds the old yaw and the bake writes it
+        # last, so it would undo the new one. A move alone keeps it.
+        label, rotation = "multiplayer data.megalo label", "object data.rotation"
+        for move, kept in (([100.0, 0.0, 0.0], True), ({"pos": [100.0, 0.0, 0.0], "yaw": 90}, False)):
+            with self.subTest(move=move), tempfile.TemporaryDirectory() as folder:
+                base = Path(folder) / "map.level.json"
+                base.write_text(json.dumps({"blam": {"objects": [], "vehicles": [
+                    {"type": "warthog", "pos": [0.0, 0.0, 0.0], "yaw": 179.1,
+                     "set": {label: "ce_warthog_1", rotation: "(-3.126635, 0.460701, 0.178598)"}}]}}),
+                    encoding="utf-8")
+                moved = json.loads(Path(upgrade.moved_level(str(base), {"ce_warthog_1": move})).read_text(encoding="utf-8"))
+                warthog, = moved["blam"]["vehicles"]
+                self.assertEqual(warthog["pos"], [100.0, 0.0, 0.0])
+                self.assertEqual(rotation in warthog["set"], kept)
+                self.assertEqual(warthog["yaw"], 179.1 if kept else 90.0)
 
 
 class ObjectivesTest(unittest.TestCase):

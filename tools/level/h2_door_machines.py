@@ -130,6 +130,35 @@ def placement_flags(entry):
     return out
 
 
+def control_sets(control):
+    """--set arguments that make a control tag do what Halo 2's does (the
+    staged `h2_device.control`): type 0 toggles its group, 1 only turns it
+    on, 2 only off, 3 sets it to the call value; the simulation's `type` has
+    the same four in the same order. Containment's gate switches are type 1:
+    a press with the gate open does nothing, and the gate shuts by itself.
+    None for a staging without it (Halo 3's): the donor's, a toggle."""
+    kind = (control.get("h2_device") or {}).get("control")
+    if not kind:
+        return []
+    return ["--set", f"type={int(kind['type'])}", "--set", f"triggers when={int(kind['trigger'])}",
+            "--set", f"call value={float(kind['call_value']):g}"]
+
+
+def group_name(device, key, code, cache):
+    """The simulation's device group for a device's `key` group (position or
+    power), by its number in the scenario: Halo 2's own name where the staging gives
+    it (Zanzibar's `gate`), which gen_ce_level.py also knows it by, so the
+    level has the group once and a script naming it moves these machines.
+    Without a name (Halo 3's staging), or with one another group of the map
+    took, `<code>_group<n>`."""
+    number = device.get(f"{key}_group", -1)
+    names = cache.setdefault("group_names", {})
+    if number not in names:
+        name = str(device.get(f"{key}_group_name") or "").strip()[:31]
+        names[number] = name if name and name not in names.values() else f"{code.lower()}_group{number}"
+    return names[number]
+
+
 def rest_matrices(door):
     """Object-space matrices of every node at the render model's rest pose,
     where the scene's part meshes are drawn (merge_ce_scene.py --doors)."""
@@ -187,11 +216,10 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
                       if f.endswith(".model_animation_graph")), "rb").read()
     built = []
     # Where each part moves from. A door staged with `"anchor": "rest"`
-    # (Halo 3's, whose animations overlay the rest pose: Bunkerworld's
-    # tunnel doors are modelled open and close at position 0) moves from
-    # the rest pose its mesh is drawn in. Halo 2's move from frame 0, as
-    # they always have: Triplicate's train cars rest turned half round from
-    # their first frame.
+    # (Halo 2's and Halo 3's, whose animations are added to the rest pose:
+    # Bunkerworld's tunnel doors are modelled open and close at position 0,
+    # Terminal's garage gate starts 0.3 degrees from its rest pose) moves from
+    # the rest pose its mesh is drawn in; any other from frame 0.
     rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
     parts = moving_parts(door, frames, rests)
     for k, (n, bsp) in enumerate(parts):
@@ -310,9 +338,8 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
 
     # Halo 2's position group (device 0x36): every machine and control of
     # one number moves together (Containment's gate and its switch share 0),
-    # so it is one device group of the simulation's, named for the number.
+    # so it is one device group of the simulation's (`group_name`).
     grp = (entry.get("h2_device") or {}).get("position_group", -1)
-    group = f"{code.lower()}_group{grp}"
     # Each placed machine's own machine tag (its shared animation, collision,
     # physics and model under it) names an actor of its own: the elevator
     # Blueprint wearing the placement's part (`write_actors`), so Unreal
@@ -320,7 +347,34 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
     placed = cache.setdefault("placed", {})
     pa = placed.get(asset, 0)
     placed[asset] = pa + 1
-    machines, objects = [], []
+    machines, objects, groups = [], [], []
+
+    def join(obj, owner):
+        """Put a placement in its staging entry's device groups, and each
+        group on the map once."""
+        dev = owner.get("h2_device") or {}
+        for key in ("position", "power"):
+            # A power group is carried where the staging names it, which only
+            # Halo 2's does: Gemini's high lift takes its power and its
+            # position from one group, `lift_power`, which starts at 1.
+            if dev.get(f"{key}_group", -1) < 0 or (key == "power" and not dev.get("power_group_name")):
+                continue
+            name = group_name(dev, key, code, cache)
+            obj[f"{key}_group"] = name
+            if name in cache.setdefault("groups", set()):
+                continue
+            cache["groups"].add(name)
+            # The scenario's own starting value and flags, as staged (`device_groups`,
+            # Halo 3's `h3_device_groups`): Zanzibar's gate and Bunkerworld's base
+            # groups change only once, flag bit 0, so they stay open.
+            own = (owner.get("h3_device_groups") or owner.get("device_groups") or {}).get(key)
+            if own is None and dev.get(f"{key}_group_name"):
+                sys.exit(f"{asset}: its {key} group {name!r} has no starting value; this staging is older than "
+                         "the reader, so run `mjolnir cache stage` again")
+            own = own or {}
+            groups.append({"name": name, "initial_value": float(own.get("initial") or 0.0),
+                           "flags": int(own.get("flags") or 0)})
+
     for t in tags:
         at_cm = ue(pos + rz @ np.array(t["origin"]))
         index = cache.setdefault("actors", 0)
@@ -345,44 +399,41 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
                          "travel_cm": ue(rz @ np.array(t["root"][-1][1])),
                          "containers": t["containers"] + [m_name, f"pakchunk987-MJOLNIRACT-{code}"]})
         obj = {"tag": m_tag, "group": "machines", "pos": at_cm, "rot": rot_ue}
-        # A device group only where Halo 2 gives the machine a position group
-        # (a control or a script moves it); a gear, or a door that opens by
-        # itself, has none.
-        if grp >= 0:
-            obj["position_group"] = group
+        # A device group only where Halo 2 gives the machine one (a position
+        # group: a control or a script moves it); a gear, or a door that opens
+        # by itself, has none.
+        join(obj, entry)
         obj["set"] = placement_flags(entry)
         objects.append(obj)
-    groups = []
-    if machines and grp >= 0 and group not in cache.setdefault("groups", set()):
-        cache["groups"].add(group)
-        # The scenario's own group when the staging names it (`h3_device_groups`
-        # or Reach/Gen4 `device_groups`: Bunkerworld's base groups change only once,
-        # flag bit 0, so its shutters stay open); else Halo 2's default.
-        own = (entry.get("h3_device_groups") or entry.get("device_groups") or {}).get("position") or {}
-        groups.append({"name": group, "initial_value": float(own.get("initial") or 0.0),
-                       "flags": int(own.get("flags") or 0)})
     # Its controls: each control of the same position group becomes B40's
-    # switch panel (one tag a map), placed once however many machines share
-    # the group. `control` is the first, for the loader (its press sound,
-    # its panel hidden).
+    # switch panel, placed once however many machines share the group: one
+    # tag for each kind of press on the map (`control_sets`), the first
+    # `control`, then `control1`. `control` is the first control, for the
+    # loader (its press sound, its panel hidden), with every container its
+    # group's controls need, for the packs.
     control = None
-    ck = f"pakchunk986-MJOLNIRMACH-{code}-GK"
-    tag = f"objects\\mjolnir\\{code.lower()}\\control"
     for ctl in (c for c in controls if grp >= 0 and (c.get("h2_device") or {}).get("position_group") == grp):
         if not machines:
             break
-        if "control" not in cache:
+        sets, made = control_sets(ctl), cache.setdefault("control_tags", {})
+        if tuple(sets) not in made:
+            n = len(made) or ""
+            tag, ck = f"objects\\mjolnir\\{code.lower()}\\control{n}", f"pakchunk986-MJOLNIRMACH-{code}-GK{n}"
             subprocess.run([mjolnir, "new-tag", "--group", "device_control", "--from", CONTROL_DONOR, "--to", tag,
-                            "--set", "action string=activate_device", "--out-dir", out, "--name", ck],
+                            "--set", "action string=activate_device", *sets, "--out-dir", out, "--name", ck],
                            check=True, capture_output=True, text=True)
-            cache["control"] = True
+            made[tuple(sets)] = (tag, ck)
+        tag, ck = made[tuple(sets)]
         at = [round(c, 1) for c in ue(np.array(ctl["pos"], dtype=float) + np.array(delta, dtype=float))]
-        control = control or {"tag": tag, "containers": [ck], "at_cm": at}
+        control = control or {"tag": tag, "containers": [], "at_cm": at}
+        if ck not in control["containers"]:
+            control["containers"].append(ck)
         if tuple(at) not in cache.setdefault("placed_controls", set()):
             cache["placed_controls"].add(tuple(at))
-            objects.append({"tag": tag, "group": "controls", "pos": at,
-                            "rot": _ue_frotator_from_halo(ctl.get("rot") or [0.0, 0.0, 0.0]),
-                            "position_group": group})
+            obj = {"tag": tag, "group": "controls", "pos": at,
+                   "rot": _ue_frotator_from_halo(ctl.get("rot") or [0.0, 0.0, 0.0])}
+            join(obj, ctl)
+            objects.append(obj)
     return {"machines": machines, "control": control, "blam": {"objects": objects, "device_groups": groups}}
 
 

@@ -242,6 +242,11 @@ def build_niagara_manifest(
     seen: set[tuple[str, int, int, int]] = set()
     limit = max(1, int(max_emitters))
     for i, desc in enumerate(descriptors):
+        # A null says that no system comes near the effect (blam-cache h2
+        # effect.rs reads its emitters). The other games always name one, or
+        # leave the key out and go by the words above.
+        if isinstance(desc, dict) and desc.get("suggested_niagara", "") is None:
+            continue
         mapped = map_vfx_descriptor(desc, i)
         if isinstance(desc, dict) and (desc.get("world_placed") is False or (filter_unplaced and _is_unplaced_origin(desc, mapped["position_cm"]))):
             continue

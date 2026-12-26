@@ -740,10 +740,7 @@ fn data(a: DataArgs) -> Result<()> {
         .get(a.group.as_str())
         .with_context(|| format!("unknown group {:?}", a.group))?;
     let entry = match &a.tag {
-        Some(want) => entries
-            .iter()
-            .find(|e| e.path.contains(want))
-            .copied()
+        Some(want) => index::find_path(entries, want)
             .with_context(|| format!("no {} tag matching {want:?}", a.group))?,
         None => entries[0],
     };
@@ -1197,10 +1194,7 @@ fn pack(a: PackArgs) -> Result<()> {
         .get(a.group.as_str())
         .with_context(|| format!("unknown group {:?}", a.group))?;
     let entry = match &a.tag {
-        Some(want) => entries
-            .iter()
-            .find(|e| e.path.contains(want))
-            .copied()
+        Some(want) => index::find_path(entries, want)
             .with_context(|| format!("no {} tag matching {want:?}", a.group))?,
         None => entries[0],
     };
@@ -1506,10 +1500,7 @@ fn poke(a: PokeArgs) -> Result<()> {
         .get(a.group.as_str())
         .with_context(|| format!("unknown group {:?}", a.group))?;
     let entry = match &a.tag {
-        Some(want) => entries
-            .iter()
-            .find(|e| e.path.contains(want))
-            .copied()
+        Some(want) => index::find_path(entries, want)
             .with_context(|| format!("no {} tag matching {want:?}", a.group))?,
         None => entries[0],
     };
@@ -1691,10 +1682,7 @@ fn set(a: SetArgs) -> Result<()> {
         .get(a.group.as_str())
         .with_context(|| format!("unknown group {:?}", a.group))?;
     let entry = match &a.tag {
-        Some(want) => entries
-            .iter()
-            .find(|e| e.path.contains(want))
-            .copied()
+        Some(want) => index::find_path(entries, want)
             .with_context(|| format!("no {} tag matching {want:?}", a.group))?,
         None => entries[0],
     };
@@ -1938,10 +1926,7 @@ fn values(a: ValuesArgs) -> Result<()> {
         .get(a.group.as_str())
         .with_context(|| format!("unknown group {:?}", a.group))?;
     let entry = match &a.tag {
-        Some(want) => entries
-            .iter()
-            .find(|e| e.path.contains(want))
-            .copied()
+        Some(want) => index::find_path(entries, want)
             .with_context(|| format!("no {} tag matching {want:?}", a.group))?,
         None => entries[0],
     };
