@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- Reproduce with Chrome headless: --window-size=1200,630 --hide-scrollbars
+ --allow-file-access-from-files --screenshot=<absolute-output.png>
+ file:///<repo>/blog/featured/weekly-update-7.html
+ Encode the PNG to JPEG at quality 90. Uses two existing pictures: the podium after a
+ test match of bots (hub/public/docs-images/podium.jpg) and Snow Gulch's hub cover
+ (hub/public/blog-images/weekly-update-7/snow-gulch.jpg), in system fonts. -->
+<html lang="en"><meta charset="utf-8"><title>Weekly update 7: featured image</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:1200px;height:630px;overflow:hidden;background:#070d13;font-family:Bahnschrift,"Segoe UI",sans-serif;color:#f1f7fb}
+.shot{position:absolute;left:560px;width:640px;overflow:hidden;background-repeat:no-repeat}
+.podium{top:0;height:336px;background-image:url(../../hub/public/docs-images/podium.jpg);background-size:950px auto;background-position:-155px -101px}
+.snow{top:342px;height:288px;background-image:url(../../hub/public/blog-images/weekly-update-7/snow-gulch.jpg);background-size:760px auto;background-position:-60px -88px}
+.fade{position:absolute;left:560px;top:0;width:110px;height:630px;background:linear-gradient(90deg,#070d13,#070d1300)}
+.cap{position:absolute;right:16px;bottom:12px;font-size:12px;letter-spacing:2px;padding:5px 9px;border-radius:3px;background:#070d13cc;color:#d9f4f8}
+.text{position:absolute;left:52px;top:44px;width:520px}.brand{font-size:16px;letter-spacing:4px;color:#e6c26a}
+.tag{margin-top:64px;font-size:14px;letter-spacing:3px;color:#9de6f0}h1{font-size:68px;line-height:1.02;letter-spacing:-2px;margin:16px 0 24px;font-weight:800}h1 span{color:#9de6f0}
+.sub{font-size:23px;line-height:1.45;color:#d4e1e9}.footer{position:absolute;left:52px;bottom:36px;font-size:12px;letter-spacing:1.8px;color:#a5bdcd}
+</style><body>
+<div class="shot podium"><div class="cap">THE PODIUM</div></div>
+<div class="shot snow"><div class="cap">SNOW GULCH</div></div>
+<div class="fade"></div>
+<div class="text"><div class="brand">MJOLNIR / WEEKLY UPDATE 7</div><div class="tag">MULTIPLAYER ON CU5</div>
+<h1>TAKE THE<br><span>PODIUM.</span></h1><div class="sub">Halo 3's jump height.<br>Blood Gulch at Christmas.<br>Playtest Saturday, 6 PM MST.</div></div>
+<div class="footer">MJOLNIRCORE.COM/BLOG</div></body></html>
