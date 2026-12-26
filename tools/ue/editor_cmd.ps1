@@ -20,6 +20,12 @@ $log = Join-Path $project ("Saved_" + [IO.Path]::GetFileNameWithoutExtension($Sc
 $exe = "C:\Program Files\Epic Games\UE_5.5\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 # Grass-map baking requires a real RHI. Ordinary authoring remains headless.
 $renderArgs = if ($AllowRendering) { " -AllowCommandletRendering" } else { "" }
+# UE decodes a new SoundWave in the project's default format before the
+# importer switches it to ADPCM. Commandlets don't load decoders by default.
+$waveImport = [IO.Path]::GetFileName($Script) -in @(
+    "build_ce_sounds.py", "apply_pwr_ambience.py", "build_warfare_voice.py"
+)
+if ($waveImport) { $renderArgs += " -AllowCommandletAudio" }
 # The stock renderer cannot execute Halo's fork buffer layouts. GPU-only bake
 # passes opt out; ordinary authoring and all shipping cook invocations keep them.
 if ($StockRenderer) { $renderArgs += " -DisablePlugins=MjolnirForkLayouts" }
@@ -48,10 +54,9 @@ try {
     "editor exit $($p.ExitCode), log $log"
     Select-String -Path $log -Pattern "fork shaders:|fork layouts:|MJOLNIR|Error:|LogPython: Error" | Select-Object -First 30 | ForEach-Object { $_.Line }
     if ($p.ExitCode -ne 0) {
-        # A handled engine ensure ends the commandlet with 1 although the
-        # script ran to its end: every Halo 2 sound import ensures on
-        # "Decoder for AudioFormat 'BINKA' not found" and still imports its
-        # waves (2026-12-01). The script's own success line decides then.
+        # Sound imports must finish cleanly, even when Python reached its
+        # last line. Preserve the handled-ensure policy for other scripts.
+        if ($waveImport) { throw "Sound import failed ($($p.ExitCode)); see $log" }
         $done = Select-String -Path $log -Pattern "Python script executed successfully" -Quiet
         $ensure = Select-String -Path $log -Pattern "Handled ensure" -Quiet
         $pyError = Select-String -Path $log -Pattern "LogPython: Error" -Quiet
