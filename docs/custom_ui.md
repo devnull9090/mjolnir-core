@@ -1,8 +1,8 @@
 # Custom UI: our own Widget Blueprints in the game
 
 MJOLNIR's screens (the lobby, map select, FIND GAMES, game settings,
-post-game, map download and Armory screens, and the HUD's chat, kill feed and
-scoreboard) are real Widget Blueprints, cooked in our Unreal project and
+post-game, map download and Armory screens, and the HUD's chat, kill feed,
+scoreboard and podium) are real Widget Blueprints, cooked in our Unreal project and
 loaded by the game from a container of ours
 (`unreal/MJOLNIRMaterials/Scripts/build_mjolnir_ui.py`). They don't have to
 be buttons injected into the shipped screens; `mods/MJOLNIRLobby` falls back
@@ -26,9 +26,9 @@ is stock UE 5.5. Cooked packages store properties unversioned, by position,
 so a class whose property layout differs in the fork reads garbage. That is
 why a stock cook of scene components, static meshes or materials is misread
 ([ue_mesh_write.md](ue_mesh_write.md), [re/fork_renderer.md](re/fork_renderer.md)).
-`tools/ue/cook.ps1` now re-encodes each staged container's materials (and,
-with `-Classes`, other classes such as `StaticMesh`) in the game's layout by
-property name (`mjolnir ue retarget --rewrite`, `crates/ue-asset/src/retarget.rs`).
+`tools/ue/cook.ps1` now re-encodes each staged container's materials and
+static meshes (`-Classes` names others) in the game's layout by property name
+(`mjolnir ue retarget --rewrite`, `crates/ue-asset/src/retarget.rs`).
 The widget classes listed as identical below need none of it.
 
 Comparing the fork's layouts (`defs/ue/Meteorite-2607-CU3.usmap`) with stock
@@ -102,12 +102,21 @@ The graphs it places use only engine functions (`Conv_StringToText`,
     -Package="C:\mjb\MjolnirUIBuilderBuild" -TargetPlatforms=Win64 -Rocket
 Copy-Item C:\mjb\MjolnirUIBuilderBuild\Binaries unreal\MJOLNIRMaterials\Plugins\MjolnirUIBuilder -Recurse -Force
 
+powershell -File tools/ue/editor_cmd.ps1 -Script Scripts/build_podium_stage.py   # once, and after a change to it
 powershell -File tools/ue/editor_cmd.ps1 -Script Scripts/build_mjolnir_ui.py
 powershell -File tools/ue/cook.ps1     # also writes pakchunk984-Windows
 ```
 
-`PAL_MJOLNIR_UI` puts `/Game/MJOLNIR/UI` in chunk 984. Install the staged
-`pakchunk984-Windows.{utoc,ucas,pak}` as `pakchunk984-MJOLNIRUI-Windows.*`.
+Every Unreal Engine on a PC shares one cache server (Zen), and an engine of
+another version restarts it. When another one is at work, first set
+`$env:MJ_DDC = "InstalledNoZenLocalFallback"`: these commands then leave the
+server alone.
+
+`PAL_MJOLNIR_UI` puts `/Game/MJOLNIR/UI` in chunk 984. The CE runtime pack
+carries the staged `pakchunk984-Windows` as `pakchunk984-MJOLNIRUI-Windows`.
+To try a cook, install it with `mjolnir dev install --name MJOLNIRUI`
+([chunk_numbering.md](chunk_numbering.md)): a copy put into Paks by hand loses
+to the launcher's.
 
 The MJOLNIR CORE emblem at the top right of every menu screen
 (`screen_header`) is `Art/Brand/Logo.png`, made from the hub's own logo by
@@ -136,8 +145,9 @@ beside the CE runtime's monitor fix, without touching chunk 984.
 
 Before installing, list the container:
 `find_files <StagedBuilds Paks dir> MJOLNIR/UI EngineFonts`. It must hold our
-widgets only. The engine assets a widget imports (Roboto) cook into chunk 0,
-which we don't ship, so the import resolves to the game's own copy.
+widgets, their pictures and [the podium's set](#the-podiums-set) only. The
+engine assets a widget imports (Roboto) cook into chunk 0, which we don't ship,
+so the import resolves to the game's own copy.
 
 ## Driving it from Lua
 
@@ -279,3 +289,56 @@ screen, `StageBack` is black.
   previews. `CellImage<i>Size:SetWidthOverride(142)` makes it 16:9.
 - The lock, the check and `Clear` are drawn by `build_mjolnir_ui.py` itself
   (`armory_icons`) and imported under `/Game/MJOLNIR/UI/Armory`.
+
+## The podium's overlay
+
+`WBP_MJOLNIRPodium` ([multiplayer_postgame.md](multiplayer_postgame.md)) is
+layout only. The set and the Spartans are in the world behind it, and
+MJOLNIRHud's `Scripts/podium.lua` fills it, moves its parts and fades it. Its
+pictures come from `python tools/ue/draw_podium_art.py` (`Art/Podium/*.png`,
+imported as `T_MJPodiumUI_*`).
+
+| Part | Widgets |
+| --- | --- |
+| Whole screen | `Fade`, black, over everything, for as long as the camera has the picture black. `Root` is the rest |
+| Brand | `BrandLogo`, `BrandTitle`, `BrandSub`, `BrandKind` (the map), on `BrandPanel`; `BrandPanelWide` takes its place on a screen wider than 16:9 |
+| Header | `Over`, `Title`, `Sub`; `Chip` with `ChipText`, collapsed when empty |
+| Nameplates | `Plate1` in the middle, `Plate2` left, `Plate3` right, each with `Place<i>`, `Avatar<i>`, `Tag<i>`, `Name<i>`. Collapse the ones without a player: the others stay |
+| Footer | `Skip` with `SkipKey` and `SkipText`, `Votes`; `Count` and `CountBar`; `Scores` with `ScoresKey` |
+
+- `TitleFrame`, `ChipBack`, `PlateArt<i>` and `Line<i>` are drawn in white and
+  take a color. The light on them (`TitleFrameHot`, `LineHot<i>`) is a picture
+  of its own and stays white.
+- The plates stand under the figures because both keep their size with the
+  screen's height. A shape narrower than 16:9 shrinks both.
+- **On a wider screen the game keeps every widget within 16:9**, in the middle,
+  and cuts off what reaches past it, while the view behind fills the screen
+  (21:9 and 32:9 windows, 2026-12-24). So the camera does the fades to black,
+  `Fade` only comes in once the picture is black, and `BrandPanelWide` ends in
+  a fade where `BrandPanel` would be cut.
+- A text that is too long is drawn smaller, never cut. Slate then rounds each
+  letter to whole pixels, which can make the line a tenth wider than its box,
+  so a plate's boxes end short of its edge.
+- `CountBar` is our only `ProgressBar`. Set all the brushes of its style: the
+  engine's own point at textures the game does not have.
+
+## The podium's set
+
+The deck, the space behind it, the sun's glare and the band behind the figures
+are four meshes in `/Game/MJOLNIR/UI/Podium`, in the same container.
+MJOLNIRHud's `Scripts/podium_stage.lua` stands them high above the map, with
+the lamps and the camera.
+
+- `python assets/podium/make.py` makes them: the planet and the ring rendered
+  in Blender, the picture of space put together from them, and the deck worked
+  out as plain geometry with its shading baked in. `Scripts/build_podium_stage.py`
+  brings them into Unreal with their materials. Run it before
+  `build_mjolnir_ui.py`, whose label puts everything under `/Game/MJOLNIR/UI`
+  into chunk 984.
+- `assets/podium/preview.py` shows the stage in Blender as the game will, with
+  the same material arithmetic.
+- The picture of space, the glare, the band and the light on the deck's floor
+  are in the materials, divided by the camera's exposure: they look as drawn
+  whatever it is. Only the figures and the railings follow it.
+- The meshes are cooked like everything of ours, and need the retarget: an
+  Unreal mesh in the stock layout is misread by the game.

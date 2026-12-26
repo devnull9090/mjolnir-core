@@ -66,9 +66,11 @@ pub struct GameInfo {
 /// Launcher settings that persist between sessions
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct LauncherSettings {
-    // "steam" is the old default. "steam_protected" explicitly opts back
-    // into the store launcher on CU5, even when we know the EXE.
-    pub launch_method: String, // "steam" | "steam_protected" | "gamepass" | "exe"
+    /// Which copy of the game to start: "steam", "gamepass", or "exe" with
+    /// `custom_exe_path`. Older launchers also wrote "steam_protected" and
+    /// "exe" without a path; both read as "steam". A store that is not on
+    /// this PC gives way to the one that is (`find_game_install`).
+    pub launch_method: String,
     pub custom_exe_path: Option<String>,
     /// Where the game is, when the player says so rather than the probes.
     ///
@@ -265,11 +267,14 @@ const STEAM_APP_ID: &str = "2806050";
 /// The binaries folder inside an install root: whichever store layout is
 /// present, or the Steam one when neither exists yet so that an error names a
 /// real path rather than none.
+///
+/// The folder that holds the game wins over one that merely exists, so an
+/// empty `Win64` left in an Xbox app install does not hide its `WinGDK`.
 pub(crate) fn binaries_dir(root: &Path) -> PathBuf {
-    BINARIES_DIRS
-        .iter()
-        .map(|d| root.join(d))
-        .find(|d| d.is_dir())
+    let dirs = || BINARIES_DIRS.iter().map(|d| root.join(d));
+    dirs()
+        .find(|d| find_game_exe_in_bin(d).is_some())
+        .or_else(|| dirs().find(|d| d.is_dir()))
         .unwrap_or_else(|| root.join(BINARIES_DIRS[0]))
 }
 
@@ -347,6 +352,22 @@ fn platform_for(path: &Path) -> String {
     }
 }
 
+/// Whether the copy at `root` is the Xbox app's build, whatever its folder is
+/// called: only that store ships `WinGDK` binaries.
+fn is_xbox_build(root: &Path) -> bool {
+    let bin = binaries_dir(root);
+    bin.is_dir() && bin.ends_with("WinGDK")
+}
+
+/// The storefront of an install, from what is in it before what it is called.
+fn platform_of(root: &Path) -> String {
+    if is_xbox_build(root) {
+        "gamepass".to_string()
+    } else {
+        platform_for(root)
+    }
+}
+
 /// The manual location and where it was configured, if there is one.
 fn manual_install() -> Option<(String, &'static str)> {
     let saved = load_settings()
@@ -363,6 +384,16 @@ fn manual_install() -> Option<(String, &'static str)> {
     Some((from_env, install_source::ENV))
 }
 
+impl LauncherSettings {
+    /// The hand-picked EXE, when that is what the player launches.
+    fn custom_exe(&self) -> Option<&str> {
+        self.custom_exe_path
+            .as_deref()
+            .map(|path| path.trim().trim_matches('"'))
+            .filter(|path| self.launch_method == "exe" && !path.is_empty())
+    }
+}
+
 /// Find HCE install and return (path, platform)
 pub(crate) fn find_game_install() -> Option<(PathBuf, String)> {
     // A manual location wins outright, and deliberately does not fall back to
@@ -371,100 +402,167 @@ pub(crate) fn find_game_install() -> Option<(PathBuf, String)> {
     // the location as missing and letting them fix it.
     if let Some((path, _)) = manual_install() {
         let root = resolve_install_root(&path)?;
-        let platform = platform_for(&root);
+        let platform = platform_of(&root);
         return Some((root, platform));
     }
 
-    // Check Steam locations first
-    let steam_dirs = vec![
+    // A hand-picked EXE names the copy that will start, so that is the copy
+    // to put mods in and to check.
+    let settings = load_settings();
+    if let Some(root) = settings.custom_exe().and_then(resolve_install_root) {
+        let platform = platform_of(&root);
+        return Some((root, platform));
+    }
+
+    choose_install(settings.launch_method == "gamepass", find_steam_install, find_xbox_install)
+}
+
+/// The chosen store's copy. The other store's is used when the chosen one is
+/// not here, or is only the folder an uninstall left behind.
+fn choose_install(
+    prefer_xbox: bool,
+    steam: impl Fn() -> Option<PathBuf>,
+    xbox: impl Fn() -> Option<PathBuf>,
+) -> Option<(PathBuf, String)> {
+    let find = |is_xbox: bool| {
+        if is_xbox {
+            xbox().map(|root| (root, "gamepass".to_string()))
+        } else {
+            steam().map(|root| (root, "steam".to_string()))
+        }
+    };
+    let first = find(prefer_xbox);
+    if first.as_ref().is_some_and(|(root, _)| has_game_exe(root)) {
+        return first;
+    }
+    let second = find(!prefer_xbox);
+    if second.as_ref().is_some_and(|(root, _)| has_game_exe(root)) {
+        return second;
+    }
+    first.or(second)
+}
+
+fn has_game_exe(root: &Path) -> bool {
+    find_game_exe_in_bin(&binaries_dir(root)).is_some()
+}
+
+/// The first folder that holds the game, else the first that looks like an
+/// install. Uninstalling the game leaves modded folders behind, so a folder
+/// with the right name is not proof that the game is in it.
+fn pick_install(candidates: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    let mut leftover = None;
+    for root in candidates {
+        if has_game_exe(&root) {
+            return Some(root);
+        }
+        if leftover.is_none() && is_install_root(&root) {
+            leftover = Some(root);
+        }
+    }
+    leftover
+}
+
+fn find_steam_install() -> Option<PathBuf> {
+    let usual = [
         r"C:\Program Files (x86)\Steam\steamapps\common\Halo Campaign Evolved",
         r"C:\Program Files\Steam\steamapps\common\Halo Campaign Evolved",
         r"D:\SteamLibrary\steamapps\common\Halo Campaign Evolved",
         r"E:\SteamLibrary\steamapps\common\Halo Campaign Evolved",
-    ];
-
-    for dir in steam_dirs {
-        let path = PathBuf::from(dir);
-        if path.exists() {
-            return Some((path, "steam".to_string()));
-        }
-    }
+    ]
+    .into_iter()
+    .map(PathBuf::from);
 
     // Every Steam library, from libraryfolders.vdf in Steam's own folder (the
-    // registry knows where Steam is, which need not be Program Files).
-    let mut steam_roots: Vec<PathBuf> = steam_install_dir().into_iter().collect();
-    steam_roots.push(PathBuf::from(r"C:\Program Files (x86)\Steam"));
-    for root in steam_roots {
-        let vdf_path = root.join("steamapps").join("libraryfolders.vdf");
-        if let Ok(content) = fs::read_to_string(&vdf_path) {
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with("\"path\"") {
-                    if let Some(path_str) = trimmed.split('"').nth(3) {
-                        let candidate =
-                            PathBuf::from(path_str).join("steamapps/common/Halo Campaign Evolved");
-                        if candidate.exists() {
-                            return Some((candidate, "steam".to_string()));
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // registry knows where Steam is, which need not be Program Files). Only
+    // read when the usual places do not have the game.
+    let libraries = std::iter::once_with(|| {
+        steam_install_dir()
+            .into_iter()
+            .chain([PathBuf::from(r"C:\Program Files (x86)\Steam")])
+            .filter_map(|steam| fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).ok())
+            .flat_map(|vdf| steam_libraries(&vdf))
+            .map(|library| library.join("steamapps/common/Halo Campaign Evolved"))
+            .collect::<Vec<_>>()
+    })
+    .flatten();
 
-    // Check Xbox app / Game Pass locations. Older Xbox app versions install
-    // under `XboxGames`, newer ones under `Xbox Games`; the game sits inside
-    // `Content` in either, which is the root everything else hangs off.
-    let drives = ["C", "D", "E", "F", "G"];
-    for drive in &drives {
-        for library in ["XboxGames", "Xbox Games"] {
-            for name in GAME_DIRS {
-                let game_dir = PathBuf::from(format!("{drive}:\\{library}\\{name}"));
-                if let Some(root) = xbox_install_root(&game_dir) {
-                    return Some((root, "gamepass".to_string()));
-                }
-            }
-        }
-    }
-
-    // Check WindowsApps (legacy, restricted)
-    let windows_apps = r"C:\Program Files\WindowsApps";
-    if Path::new(windows_apps).exists() {
-        if let Ok(entries) = fs::read_dir(windows_apps) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.contains("HaloCampaignEvolved") || name.contains("Meteorite") {
-                    return Some((entry.path(), "gamepass".to_string()));
-                }
-            }
-        }
-    }
-
-    None
+    pick_install(usual.chain(libraries))
 }
 
-/// Where Steam is installed, from the registry (`HKCU\Software\Valve\Steam`,
-/// `SteamPath`). Read through `reg.exe` rather than a registry crate.
-fn steam_install_dir() -> Option<PathBuf> {
+/// The library folders named in a `libraryfolders.vdf`.
+fn steam_libraries(vdf: &str) -> Vec<PathBuf> {
+    vdf.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("\"path\""))
+        .filter_map(|line| line.split('"').nth(3))
+        .map(|path| PathBuf::from(path.replace("\\\\", "\\")))
+        .collect()
+}
+
+fn find_xbox_install() -> Option<PathBuf> {
+    // Older Xbox app versions install under `XboxGames`, newer ones under
+    // `Xbox Games`; the game sits inside `Content` in either, which is the
+    // root everything else hangs off.
+    let usual = ["C", "D", "E", "F", "G"].into_iter().flat_map(|drive| {
+        ["XboxGames", "Xbox Games"].into_iter().flat_map(move |library| {
+            GAME_DIRS
+                .iter()
+                .filter_map(move |name| xbox_install_root(Path::new(&format!("{drive}:\\{library}\\{name}"))))
+        })
+    });
+    // The Xbox app lets the player name the library and use any drive.
+    // Windows knows where the package is wherever that was.
+    pick_install(usual.chain(std::iter::once_with(registered_xbox_install).flatten()))
+}
+
+/// The Xbox app install as Windows has it registered for this user.
+fn registered_xbox_install() -> Option<PathBuf> {
+    const PACKAGES: &str = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let name = XBOX_APP_ID.split('_').next()?;
+    let keys = reg_query(&[PACKAGES, "/k", "/f", name])?;
+    keys.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("HKEY_") && line.contains(name))
+        .filter_map(|key| path_from_reg(&reg_query(&[key, "/v", "PackageRootFolder"])?))
+        // The registered folder is a link under WindowsApps, where nothing
+        // can be written beside it. Use the real folder it points at.
+        .filter_map(|link| fs::canonicalize(link).ok())
+        .map(|real| {
+            let text = real.to_string_lossy().into_owned();
+            text.strip_prefix(r"\\?\").map(PathBuf::from).unwrap_or(real)
+        })
+        .find(|root| is_install_root(root))
+}
+
+/// `reg query`'s output, without a console window.
+fn reg_query(args: &[&str]) -> Option<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = std::process::Command::new("reg")
-            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
+            .arg("query")
+            .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()?;
-        steam_path_from_reg(&String::from_utf8_lossy(&out.stdout))
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
     }
     #[cfg(not(windows))]
     {
+        let _ = args;
         None
     }
 }
 
+/// Where Steam is installed, from the registry (`HKCU\Software\Valve\Steam`,
+/// `SteamPath`). Read through `reg.exe` rather than a registry crate.
+fn steam_install_dir() -> Option<PathBuf> {
+    path_from_reg(&reg_query(&[r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])?)
+}
+
 /// `SteamPath    REG_SZ    c:/program files (x86)/steam` → that folder.
-fn steam_path_from_reg(output: &str) -> Option<PathBuf> {
+fn path_from_reg(output: &str) -> Option<PathBuf> {
     output.lines().find_map(|line| {
         let (_, value) = line.split_once("REG_SZ")?;
         let value = value.trim();
@@ -1087,12 +1185,11 @@ fn load_settings() -> LauncherSettings {
 
 #[tauri::command]
 async fn get_settings() -> Result<LauncherSettings, String> {
-    tauri::async_runtime::spawn_blocking(|| LaunchContext::detect().settings)
+    tauri::async_runtime::spawn_blocking(load_settings)
         .await
         .map_err(|e| format!("Task join error: {e}"))
 }
 
-#[tauri::command]
 fn save_settings(settings: LauncherSettings) -> Result<(), String> {
     let path = settings_path();
     if let Some(parent) = path.parent() {
@@ -1101,6 +1198,82 @@ fn save_settings(settings: LauncherSettings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// What the Launch settings page shows: the copies on this PC and the one the
+/// next launch starts.
+#[derive(Debug, Serialize)]
+struct LaunchOptions {
+    steam: Option<String>,
+    gamepass: Option<String>,
+    /// "steam" | "gamepass" | "exe", or none when no copy was found.
+    active: Option<&'static str>,
+    custom_exe: Option<String>,
+    /// The folder was set by hand in Installation, so only that copy counts.
+    folder_set: bool,
+    /// Starts with `-noeac` because mods are in the folder.
+    modded: bool,
+    /// Why the next launch would fail, when that is already known.
+    problem: Option<String>,
+}
+
+fn launch_options() -> LaunchOptions {
+    let launch = LaunchContext::detect();
+    let folder_set = manual_install().is_some();
+    let found = launch.install.as_ref();
+    let is_xbox = found.is_some_and(|(_, platform)| platform == "gamepass");
+    let show = |root: PathBuf| root.to_string_lossy().into_owned();
+    let (steam, gamepass) = if folder_set {
+        let root = found.map(|(root, _)| show(root.clone()));
+        if is_xbox { (None, root) } else { (root, None) }
+    } else {
+        // A folder an uninstall left behind is not a copy to offer.
+        let game = |root: Option<PathBuf>| root.filter(|r| has_game_exe(r)).map(show);
+        (game(find_steam_install()), game(find_xbox_install()))
+    };
+    let custom_exe = launch.settings.custom_exe().map(str::to_string);
+    let active = if custom_exe.is_some() {
+        Some("exe")
+    } else {
+        found.map(|_| if is_xbox { "gamepass" } else { "steam" })
+    };
+    LaunchOptions {
+        steam,
+        gamepass,
+        active,
+        folder_set,
+        modded: launch.prepare_mods(),
+        problem: direct_exe(custom_exe.as_deref(), found.map(|(root, _)| root.as_path())).err(),
+        custom_exe,
+    }
+}
+
+#[tauri::command]
+async fn get_launch_options() -> Result<LaunchOptions, String> {
+    tauri::async_runtime::spawn_blocking(launch_options)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
+/// Choose the store to launch, or a specific EXE. Saves only that choice.
+#[tauri::command]
+async fn set_launch_method(method: String, exe: Option<String>) -> Result<LaunchOptions, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match method.as_str() {
+            "steam" | "gamepass" => {}
+            "exe" => {
+                direct_exe(Some(exe.as_deref().unwrap_or_default()), None)?;
+            }
+            _ => return Err(format!("Unknown launch method: {method}")),
+        }
+        let mut settings = load_settings();
+        settings.custom_exe_path = exe.filter(|_| method == "exe");
+        settings.launch_method = method;
+        save_settings(settings)?;
+        Ok(launch_options())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 /// Save the console choice on its own and write it to UE4SS straight away, so
@@ -1293,16 +1466,25 @@ fn is_protected_launcher_exe(exe: &Path) -> bool {
         .is_some_and(|n| n.eq_ignore_ascii_case("start_protected_game.exe"))
 }
 
-/// Resolve the old Steam default against the current install, including
-/// locations chosen after first run. Never save an auto-detected EXE path:
-/// the next launch may point at a different copy of the game.
+/// How the next launch goes. The saved store picks the copy of the game; what
+/// is in that copy's folder picks how it starts:
+///
+/// * **Mods in the folder:** the game's own exe with `-noeac`, on either
+///   store. Easy Anti-Cheat never runs over mod files.
+/// * **No mods, or mods set aside:** the store's protected start.
+///
+/// A hand-picked EXE always starts with `-noeac`, and so does a copy outside
+/// any store until its mods are set aside: the store would start its own copy
+/// instead. `launch_method` here is the
+/// resolved one ("exe" for any `-noeac` start of the exe), and is not saved.
 struct LaunchContext {
     settings: LauncherSettings,
     install: Option<(PathBuf, String)>,
     status: eac::EacStatus,
-    /// The Xbox app's CU5 build with mods installed: started inside its
-    /// package with `-noeac` (docs/game_pass.md), because the Xbox app's own
-    /// start runs `start_protected_game.exe` and so Easy Anti-Cheat.
+    /// The Xbox app's build, started inside its package with `-noeac`
+    /// (docs/game_pass.md): the Xbox app's own start runs
+    /// `start_protected_game.exe` and so Easy Anti-Cheat, and the exe does not
+    /// run outside its package.
     in_package: Option<PathBuf>,
 }
 
@@ -1313,57 +1495,35 @@ impl LaunchContext {
 
     fn new(mut settings: LauncherSettings, install: Option<(PathBuf, String)>) -> Self {
         let status = match &install {
-            Some((root, platform)) => {
-                let status = eac::detect_eac_status(root);
-                let steam_build = platform != "gamepass"
-                    && (root.join(BINARIES_DIRS[0]).is_dir()
-                        || (platform == "steam" && !root.join(BINARIES_DIRS[1]).is_dir()));
-                if status.eac_present && steam_build {
-                    if status.mods_set_aside() {
-                        // Home's Set Aside is an explicit request for protected play.
-                        if settings.launch_method == "exe" && settings.custom_exe_path.is_none() {
-                            settings.launch_method = "steam".into();
-                        }
-                    } else if settings.launch_method == "steam" {
-                        settings.launch_method = "exe".into();
-                        // An inactive custom path belongs to a previous EXE selection.
-                        settings.custom_exe_path = None;
-                    }
-                }
-                let xbox_build = platform == "gamepass" && root.join(BINARIES_DIRS[1]).is_dir();
-                if status.eac_present && xbox_build {
-                    if status.safe_for_online {
-                        // No mods in the folder (or Set Aside): protected play
-                        // through the Xbox app's own start.
-                        let auto_exe = settings.launch_method == "exe" && settings.custom_exe_path.is_none();
-                        if settings.launch_method == "steam" || auto_exe {
-                            settings.launch_method = "gamepass".into();
-                        }
-                    } else if settings.launch_method != "exe" || settings.custom_exe_path.is_none() {
-                        // Mods are in place: never through the Xbox app (it starts
-                        // Easy Anti-Cheat), and never the WinGDK exe by itself
-                        // (a packaged exe only runs inside its package).
-                        settings.launch_method = "exe".into();
-                        settings.custom_exe_path = None;
-                    }
-                }
-                status
-            }
+            Some((root, _)) => eac::detect_eac_status(root),
             None => eac::EacStatus {
                 safe_for_online: true,
                 ..Default::default()
             },
         };
-        let in_package = match &install {
-            Some((root, platform))
-                if platform == "gamepass"
-                    && status.eac_present
-                    && settings.launch_method == "exe"
-                    && settings.custom_exe_path.is_none() =>
-            {
-                Some(root.clone())
+        let xbox_root = install.as_ref().filter(|(_, platform)| platform == "gamepass").map(|(root, _)| root.clone());
+        let in_package = if let Some(exe) = settings.custom_exe() {
+            resolve_install_root(exe).filter(|root| is_xbox_build(root))
+        } else {
+            settings.custom_exe_path = None;
+            if install.is_some() {
+                let modded = status.eac_present && !status.safe_for_online;
+                // Before CU5 a store start also takes mods; an old "launch the
+                // EXE" choice is kept there, except for the Xbox app's exe.
+                let old_exe = !status.eac_present && settings.launch_method == "exe" && xbox_root.is_none();
+                let loose = status.eac_present
+                    && !status.mods_set_aside()
+                    && install.as_ref().is_some_and(|(_, platform)| platform == "manual");
+                settings.launch_method = if modded || old_exe || loose {
+                    "exe"
+                } else if xbox_root.is_some() {
+                    "gamepass"
+                } else {
+                    "steam"
+                }
+                .into();
             }
-            _ => None,
+            xbox_root.filter(|_| settings.launch_method == "exe")
         };
         Self { settings, install, status, in_package }
     }
@@ -1392,11 +1552,11 @@ impl LaunchContext {
     ) -> Result<std::process::Command, String> {
         use std::process::Command;
         let root = self.install.as_ref().map(|(root, _)| root.as_path());
-        if let Some(root) = &self.in_package {
-            return package_command(root);
-        }
         if self.direct() {
-            let exe = direct_exe(self.settings.custom_exe_path.as_deref(), root)?;
+            let exe = direct_exe(self.settings.custom_exe(), root)?;
+            if let Some(root) = &self.in_package {
+                return package_command(root);
+            }
             let platform = self.install.as_ref().map_or("unknown", |(_, p)| p.as_str());
             let mut cmd = Command::new(&exe);
             cmd.current_dir(exe.parent().unwrap_or(&exe)).arg("-noeac");
@@ -1409,8 +1569,8 @@ impl LaunchContext {
         }
 
         let method = self.settings.launch_method.as_str();
-        if root.is_none() && method == "steam_protected" {
-            return Err("Set the game location in Settings so MJOLNIR can check for mods before protected play.".into());
+        if root.is_none() && matches!(method, "steam_protected" | "gamepass") {
+            return Err("Halo: Campaign Evolved was not found on this PC. Choose its folder in Launcher settings → Installation.".into());
         }
         eac::check_launch_safety(&self.status, method)?;
         if method == "gamepass" {
@@ -1444,7 +1604,8 @@ fn package_command(root: &Path) -> Result<std::process::Command, String> {
     let exe = find_game_exe_in_bin(&binaries_dir(root)).ok_or("The Xbox app's game exe was not found.")?;
     let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
     let script = format!(
-        "Invoke-CommandInDesktopPackage -PackageFamilyName {} -AppId {} -Command {} -Args '-noeac'",
+        "try {{ Invoke-CommandInDesktopPackage -PackageFamilyName {} -AppId {} -Command {} -Args '-noeac' -ErrorAction Stop }} \
+         catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}",
         quote(family),
         quote(app),
         quote(&exe.to_string_lossy()),
@@ -1459,29 +1620,109 @@ fn package_command(root: &Path) -> Result<std::process::Command, String> {
     Ok(cmd)
 }
 
-/// The first in-package start on a PC can stop after the Xbox app's own
-/// identity repair (its splash shows, then closes, and no game starts). One
-/// more start then runs the game. Waits off the launcher's threads.
-fn retry_package_start(root: PathBuf) {
-    std::thread::spawn(move || {
-        for _ in 0..45 {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            if game_running() {
-                return;
+/// Run [`package_command`] and say why if Windows refuses it. PowerShell exits
+/// as soon as the game is started, not when it closes. Its errors go to a file
+/// rather than a pipe, which the game could inherit and hold open.
+fn run_package_command(mut command: std::process::Command) -> Result<(), String> {
+    let log = std::env::temp_dir().join(format!("mjolnir-package-start-{}.txt", std::process::id()));
+    let file = fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let mut child = command
+        .stderr(file)
+        .spawn()
+        .map_err(|e| format!("Failed to start the Xbox app's copy of the game: {e}"))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break Ok(()),
+            Ok(Some(_)) => {
+                let bytes = fs::read(&log).unwrap_or_default();
+                let why = String::from_utf8_lossy(&bytes).trim().to_string();
+                break Err(format!("Windows could not start the Xbox app's copy of the game. {why}"));
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            // Normally done in a second. Stuck means Windows is showing an
+            // error of its own, so do not leave it to pile up on a retry.
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break if game_running() {
+                    Ok(())
+                } else {
+                    Err("Windows did not start the Xbox app's copy of the game in time. Open the Xbox app, check the game there, then try again.".into())
+                };
             }
         }
+    };
+    let _ = fs::remove_file(&log);
+    result
+}
+
+/// The Xbox app's sign-in helper. When it is needed the game's exe shows for a
+/// few seconds, starts this and closes.
+const XBOX_IDENTITY_HELPER: &str = "gamelaunchhelper.exe";
+
+/// The first in-package start on a PC can stop after the Xbox app's own
+/// identity repair, with no game started. One more start then runs the game.
+/// Waits off the launcher's threads.
+fn retry_package_start(root: PathBuf) {
+    std::thread::spawn(move || {
+        const EVERY: u64 = 2;
+        let looks = std::iter::repeat_with(|| {
+            std::thread::sleep(std::time::Duration::from_secs(EVERY));
+            (game_running(), images_running(&[XBOX_IDENTITY_HELPER.to_string()]))
+        });
+        // The helper can wait on the player, so allow ten minutes.
+        if !package_start_needs_retry(looks.take(300)) {
+            return;
+        }
         eprintln!("xbox app: the game did not start; starting it again");
-        if let Ok(mut cmd) = package_command(&root) {
-            let _ = cmd.spawn();
+        if let Err(e) = package_command(&root).and_then(run_package_command) {
+            eprintln!("xbox app: {e}");
         }
     });
+}
+
+/// Whether to start the game again, from what is running every two seconds as
+/// (game, identity helper). Again once the helper has closed and left no game,
+/// or when neither showed up in 90 seconds. Never while the helper is open, and
+/// never for a game that ran without it: the player closed that one.
+fn package_start_needs_retry(looks: impl Iterator<Item = (bool, bool)>) -> bool {
+    let (mut helped, mut game_for, mut idle_for) = (false, 0, 0);
+    for (game, helper) in looks {
+        helped |= helper;
+        if helper {
+            (game_for, idle_for) = (0, 0);
+        } else if game {
+            game_for += 1;
+            idle_for = 0;
+            // Before the helper, the exe can live 20 seconds and still close
+            // for it. After it, the game that stays up is the real one.
+            if game_for >= if helped { 10 } else { 45 } {
+                return false;
+            }
+        } else {
+            idle_for += 1;
+            if helped && idle_for >= 3 {
+                return true;
+            }
+            if !helped && game_for > 0 && idle_for >= 5 {
+                return false;
+            }
+            if idle_for >= 45 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn direct_exe(custom: Option<&str>, root: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(path) = custom {
         let exe = PathBuf::from(path.trim().trim_matches('"'));
         if is_protected_launcher_exe(&exe) {
-            return Err("Choose HaloCampaignEvolved.exe for mods. For protected play, select Steam or Game Pass in Settings.".into());
+            return Err("Choose HaloCampaignEvolved.exe instead. For protected play, stop using a specific EXE and set aside your mods.".into());
         }
         if !exe.is_file() {
             return Err(format!("Executable not found: {}", exe.display()));
@@ -1498,7 +1739,14 @@ fn direct_exe(custom: Option<&str>, root: Option<&Path>) -> Result<PathBuf, Stri
             return Ok(exe);
         }
     }
-    Err("No game executable found. Please set the EXE path in Settings.".into())
+    Err(match root {
+        Some(root) => format!(
+            "HaloCampaignEvolved.exe is not in {}. Repair the game in Steam or the Xbox app, or choose another \
+             folder in Launcher settings → Installation.",
+            root.display()
+        ),
+        None => "Halo: Campaign Evolved was not found on this PC. Choose its folder in Launcher settings → Installation.".into(),
+    })
 }
 
 fn direct_exe_needs_steam_env(exe: &Path, platform: &str) -> bool {
@@ -1574,20 +1822,23 @@ fn start_game() -> Result<(), String> {
         if let Err(e) = apply_intro(settings) {
             eprintln!("skip intro: {e}");
         }
-
-        // Mods moved aside for this session (unsupported.rs) go back when the
-        // game exits.
-        if !unsupported::status().is_empty() {
-            unsupported::restore_after_game();
-        }
     }
 
+    // Mods moved aside for this session (unsupported.rs) go back when the game
+    // exits. They may have been the only ones, which makes this a protected
+    // start.
+    if !unsupported::status().is_empty() {
+        unsupported::restore_after_game();
+    }
+
+    if let Some(root) = launch.in_package.clone() {
+        run_package_command(command)?;
+        retry_package_start(root);
+        return Ok(());
+    }
     command.spawn().map_err(|e| {
         format!("Failed to launch {}: {e}", command.get_program().to_string_lossy())
     })?;
-    if let Some(root) = launch.in_package.clone() {
-        retry_package_start(root);
-    }
     Ok(())
 }
 
@@ -1631,6 +1882,10 @@ fn tasklist_lists(output: &str, names: &[String]) -> bool {
 /// Whether the game is running, from one `tasklist` (hidden: no console
 /// flashes up over the launcher). False when it cannot tell.
 pub(crate) fn game_running() -> bool {
+    images_running(&game_image_names(&load_settings()))
+}
+
+fn images_running(names: &[String]) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1642,13 +1897,11 @@ pub(crate) fn game_running() -> bool {
         else {
             return false;
         };
-        tasklist_lists(
-            &String::from_utf8_lossy(&out.stdout),
-            &game_image_names(&load_settings()),
-        )
+        tasklist_lists(&String::from_utf8_lossy(&out.stdout), names)
     }
     #[cfg(not(windows))]
     {
+        let _ = names;
         false
     }
 }
@@ -2785,10 +3038,11 @@ pub fn run() {
             toggle_mod,
             launch_game,
             get_settings,
+            get_launch_options,
+            set_launch_method,
             game_settings::get_game_settings,
             game_settings::save_game_settings,
             game_settings::restore_game_settings,
-            save_settings,
             set_ue4ss_console,
             set_skip_intro,
             set_keep_shader_cache,
@@ -3252,8 +3506,8 @@ mod tests {
     #[test]
     fn steams_folder_reads_off_reg_query_output() {
         let out = "\r\nHKEY_CURRENT_USER\\Software\\Valve\\Steam\r\n    SteamPath    REG_SZ    d:/games/steam\r\n";
-        assert_eq!(steam_path_from_reg(out), Some(PathBuf::from("d:/games/steam")));
-        assert_eq!(steam_path_from_reg("ERROR: The system was unable to find"), None);
+        assert_eq!(path_from_reg(out), Some(PathBuf::from("d:/games/steam")));
+        assert_eq!(path_from_reg("ERROR: The system was unable to find"), None);
     }
 
     #[test]
@@ -3533,6 +3787,7 @@ mod tests {
         assert_eq!(cmd.get_args().last().unwrap(), "steam://run/2806050//-noeac/");
 
         fs::write(root.join("Meteorite/Content/Paks/pakchunk600-Windows.ucas"), b"").unwrap();
+        // Clean, but Steam would start its own copy rather than this one.
         let cu5 = LaunchContext::new(Default::default(), install.clone());
         assert!(cu5.direct() && cu5.prepare_mods());
         assert_steam_exe(&cu5.command(|| Ok(())).unwrap(), &bin.join("Meteorite-Win64-Shipping.exe"));
@@ -3552,10 +3807,155 @@ mod tests {
         assert!(!clean.direct() && !clean.prepare_mods());
         let cmd = clean.command(|| panic!()).unwrap();
         assert_eq!(cmd.get_args().last().unwrap(), "steam://rungameid/2806050");
-        fs::write(binaries_dir(&root).join("dwmapi.dll"), b"mod").unwrap();
-        let blocked = LaunchContext::new(settings, install);
-        assert!(blocked.command(|| panic!()).unwrap_err().contains("Set Aside"));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Whatever was saved, the copy that was checked is the copy that starts,
+    /// and Easy Anti-Cheat starts exactly when that copy has no mods.
+    #[test]
+    fn mods_decide_the_anti_cheat_and_the_install_decides_the_store() {
+        let steam = fake_install("matrix-steam");
+        let xbox = fake_xbox_install("matrix-xbox");
+        for root in [&steam, &xbox] {
+            fs::write(root.join("start_protected_game.exe"), b"protected").unwrap();
+        }
+        let line = |cmd: std::process::Command| {
+            let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            format!("{} {}", cmd.get_program().to_string_lossy(), args.join(" "))
+        };
+        for modded in [false, true] {
+            if modded {
+                for root in [&steam, &xbox] {
+                    fs::write(binaries_dir(root).join("dwmapi.dll"), b"mod").unwrap();
+                }
+            }
+            for method in ["steam", "steam_protected", "gamepass", "exe"] {
+                for (root, platform) in [(&steam, "steam"), (&xbox, "gamepass")] {
+                    let settings = LauncherSettings { launch_method: method.into(), ..Default::default() };
+                    let launch = LaunchContext::new(settings, Some((root.clone(), platform.into())));
+                    assert_eq!((launch.direct(), launch.prepare_mods()), (modded, modded));
+                    let cmd = line(launch.command(|| Ok(())).unwrap());
+                    let expected = match (platform, modded) {
+                        ("steam", false) => "steam://rungameid/2806050",
+                        ("steam", true) => "Meteorite-Win64-Shipping.exe -noeac",
+                        (_, false) => "shell:AppsFolder",
+                        (_, true) => "Invoke-CommandInDesktopPackage",
+                    };
+                    assert!(cmd.contains(expected), "{method} {platform} modded={modded}: {cmd}");
+                    assert_eq!(cmd.contains("-noeac"), modded, "{cmd}");
+                }
+            }
+        }
+        fs::remove_dir_all(steam.parent().unwrap()).unwrap();
+        fs::remove_dir_all(xbox.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_chosen_store_is_used_unless_only_the_other_has_the_game() {
+        let steam = fake_install("choose-steam");
+        let xbox = fake_xbox_install("choose-xbox");
+        let pick = |prefer_xbox, s: Option<&PathBuf>, x: Option<&PathBuf>| {
+            choose_install(prefer_xbox, || s.cloned(), || x.cloned()).map(|(_, platform)| platform)
+        };
+        assert_eq!(pick(false, Some(&steam), Some(&xbox)).as_deref(), Some("steam"));
+        assert_eq!(pick(true, Some(&steam), Some(&xbox)).as_deref(), Some("gamepass"));
+        assert_eq!(pick(false, None, Some(&xbox)).as_deref(), Some("gamepass"));
+        assert_eq!(pick(true, Some(&steam), None).as_deref(), Some("steam"));
+        assert_eq!(pick(true, None, None), None);
+
+        // Uninstalled from Steam, with the mod folders left behind.
+        fs::remove_file(steam.join("Meteorite/Binaries/Win64/Meteorite-Win64-Shipping.exe")).unwrap();
+        assert_eq!(pick(false, Some(&steam), Some(&xbox)).as_deref(), Some("gamepass"));
+        assert_eq!(pick(false, Some(&steam), None).as_deref(), Some("steam"));
+        assert_eq!(pick_install([steam.clone(), xbox.clone()].into_iter()), Some(xbox.clone()));
+        fs::remove_dir_all(steam.parent().unwrap()).unwrap();
+        fs::remove_dir_all(xbox.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    /// A library folder with a name of its own says nothing about the store,
+    /// and the packaged exe does not run when it is started directly.
+    #[test]
+    fn an_xbox_copy_is_known_by_its_files_and_never_started_bare() {
+        let root = fake_xbox_install("own-library");
+        assert_eq!(platform_for(&root), "manual");
+        assert_eq!(platform_of(&root), "gamepass");
+        // An empty Win64 folder does not hide the real one.
+        fs::create_dir_all(root.join("Meteorite/Binaries/Win64")).unwrap();
+        assert_eq!(platform_of(&root), "gamepass");
+
+        let exe = binaries_dir(&root).join(GAME_EXE);
+        let settings = LauncherSettings {
+            launch_method: "exe".into(),
+            custom_exe_path: Some(format!("\"{}\"", exe.display())),
+            ..Default::default()
+        };
+        let launch = LaunchContext::new(settings, None);
+        assert_eq!(launch.command(|| panic!()).unwrap().get_program(), "powershell.exe");
+        fs::remove_dir_all(root.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn steam_libraries_are_read_from_the_vdf() {
+        let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"F:\\\\Games\\\\Steam\"\n\t}\n}";
+        assert_eq!(steam_libraries(vdf), [PathBuf::from(r"F:\Games\Steam")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_package_start_says_why() {
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-Command", "[Console]::Error.WriteLine('Access is denied.'); exit 1"]);
+        assert!(run_package_command(cmd).unwrap_err().contains("Access is denied."));
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-Command", "exit 0"]);
+        assert_eq!(run_package_command(cmd), Ok(()));
+    }
+
+    #[test]
+    fn the_xbox_start_is_retried_only_after_its_sign_in_helper() {
+        let retry = |parts: &[((bool, bool), usize)]| {
+            package_start_needs_retry(parts.iter().flat_map(|(look, n)| std::iter::repeat_n(*look, *n)))
+        };
+        let (none, game, helper, both) = ((false, false), (true, false), (false, true), (true, true));
+        // The game shows, fetches the helper and closes (seen 2026-12-22).
+        assert!(retry(&[(none, 1), (both, 2), (helper, 15), (none, 5)]));
+        assert!(retry(&[(game, 1), (helper, 15), (none, 5)]));
+        // It lived 20 seconds first (seen 2026-12-25).
+        assert!(retry(&[(game, 12), (helper, 5), (none, 5)]));
+        assert!(retry(&[(none, 45)]));
+        // Still waiting on the player.
+        assert!(!retry(&[(both, 2), (helper, 298)]));
+        // Running, with or without the helper first; or closed by the player.
+        assert!(!retry(&[(none, 3), (game, 60)]));
+        assert!(!retry(&[(both, 2), (helper, 10), (none, 1), (game, 20)]));
+        assert!(!retry(&[(none, 2), (game, 4), (none, 60)]));
+    }
+
+    /// Starts the real game the way Launch Game does. Close it afterwards.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "starts the Xbox app's copy of the game"]
+    fn starts_the_real_xbox_copy_without_eac() {
+        assert!(!game_running(), "the game is already running");
+        let root = find_xbox_install().expect("Xbox app install");
+        run_package_command(package_command(&root).unwrap()).unwrap();
+        let started = (0..45).any(|_| {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            game_running()
+        });
+        assert!(started, "the game did not appear");
+    }
+
+    /// Read-only smoke test against the real installs. Nothing is started.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the Xbox app's copy of the game"]
+    fn installed_xbox_copy_is_found_through_windows() {
+        let registered = registered_xbox_install().expect("registered package");
+        assert!(has_game_exe(&registered) && is_xbox_build(&registered), "{}", registered.display());
+        assert!(!registered.to_string_lossy().contains("WindowsApps"), "{}", registered.display());
+        assert_eq!(find_xbox_install(), Some(registered));
+        println!("{:#?}", launch_options());
     }
 
     #[test]
@@ -3567,9 +3967,6 @@ mod tests {
         let store = LaunchContext::new(settings.clone(), install.clone());
         assert!(!store.direct() && !store.prepare_mods());
         assert_eq!(store.command(|| panic!()).unwrap().get_program(), "explorer.exe");
-        let manual = LaunchContext::new(Default::default(), Some((root.clone(), "manual".into())));
-        assert!(!manual.direct());
-
         // With mods in the folder, every choice but a hand-picked EXE starts
         // the exe inside its package with -noeac, never through Steam.
         fs::write(binaries_dir(&root).join("dwmapi.dll"), b"mod").unwrap();
@@ -3580,8 +3977,8 @@ mod tests {
             let cmd = modded.command(|| panic!()).unwrap();
             assert_eq!(cmd.get_program(), "powershell.exe");
             let script = cmd.get_args().last().unwrap().to_string_lossy().into_owned();
-            assert!(script.starts_with("Invoke-CommandInDesktopPackage -PackageFamilyName "), "{script}");
-            assert!(script.contains("WinGDK") && script.ends_with("-Args '-noeac'"), "{script}");
+            assert!(script.contains("Invoke-CommandInDesktopPackage -PackageFamilyName "), "{script}");
+            assert!(script.contains("WinGDK") && script.contains("-Args '-noeac'"), "{script}");
             assert_eq!(cmd.get_envs().count(), 0);
         }
         fs::remove_file(binaries_dir(&root).join("dwmapi.dll")).unwrap();

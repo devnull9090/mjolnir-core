@@ -6,7 +6,7 @@
 //! Only the game's own containers are read, so what is installed beside them
 //! never reaches a generated file.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -59,6 +59,9 @@ pub enum CustomizationCommand {
     /// The model variants no table offers, with the numbers they go by in
     /// MJOLNIR matches, for the Armory.
     Extras(ExtrasArgs),
+    /// The parts of the Spartan's model behind each armor number a player can
+    /// have, for the HUD's victory podium.
+    ArmorParts(ArmorPartsArgs),
     /// Check a look document against the game, and print the numbers it
     /// comes to. Ownership is the game's to answer and is not checked.
     Check(CheckArgs),
@@ -128,6 +131,15 @@ pub struct ExtrasArgs {
 }
 
 #[derive(Args)]
+pub struct ArmorPartsArgs {
+    #[command(flatten)]
+    pub game: Game,
+    /// The file to write.
+    #[arg(long, default_value = "mods/MJOLNIRHud/Scripts/armor_parts.lua")]
+    pub out: PathBuf,
+}
+
+#[derive(Args)]
 pub struct CheckArgs {
     #[command(flatten)]
     pub game: Game,
@@ -178,6 +190,13 @@ pub fn run(a: CustomizationArgs) -> Result<()> {
             let (text, count) = extras_text(&read(&a.game)?);
             write(&a.out, &text)?;
             eprintln!("{count} variants no table offers");
+        }
+        CustomizationCommand::ArmorParts(a) => {
+            let input = input(&a.game)?;
+            let catalog = model::build(&input).map_err(|e| anyhow!(e))?;
+            let (text, count) = armor_parts_text(&input, &catalog)?;
+            write(&a.out, &text)?;
+            eprintln!("{count} armor numbers");
         }
         CustomizationCommand::Check(a) => check(a)?,
     }
@@ -776,6 +795,11 @@ fn decode(bytes: &[u8]) -> String {
 }
 
 fn read(game: &Game) -> Result<model::Catalog> {
+    model::build(&input(game)?).map_err(|e| anyhow!(e))
+}
+
+/// Everything the catalog is joined from.
+fn input(game: &Game) -> Result<model::Input> {
     let mut r = Reader::open(game)?;
     let (pkg, edit) = r.asset(GLOBALS, |c| {
         c == "BlamPlayerModelCustomizationGlobalsTagDataAsset"
@@ -841,14 +865,13 @@ fn read(game: &Game) -> Result<model::Catalog> {
     let object_names = (categories.iter())
         .map(|(_, v)| (string(&v["SubcategoryType"]), r.text(&v["Name"])))
         .collect();
-    model::build(&model::Input {
+    Ok(model::Input {
         objects,
         areas,
         lookup,
         colors,
         object_names,
     })
-    .map_err(|e| anyhow!(e))
 }
 
 // ------------------------------------------------------------------ output
@@ -1020,9 +1043,82 @@ fn extras_text(c: &model::Catalog) -> (String, usize) {
     (text + "}\n", count)
 }
 
+/// `armor_parts.lua`, and how many numbers it holds: what a player's armor
+/// number puts on the Spartan's model. A number is one of the game's own
+/// selections or, counted down from 127, the place of a variant in the model
+/// (HELMET_SPARE_CODE in native/map_registry/helmet_core.h).
+fn armor_parts_text(input: &model::Input, c: &model::Catalog) -> Result<(String, usize)> {
+    let (from, object) = (input.objects.iter().zip(&c.objects))
+        .find(|(_, o)| !o.is_weapon)
+        .context("the game dresses no Spartan")?;
+    let default = object.pieces.iter().find(|p| p.selection.is_none());
+    let default = default.and_then(|p| p.code).context("no default armor")?;
+    let mut rows: BTreeMap<usize, String> = BTreeMap::new();
+    for p in object.pieces.iter().chain(&object.extras) {
+        let tag = &p.row.tag;
+        let number = p.code.with_context(|| format!("{tag} has no number"))?;
+        // A color names two parts and no variant. One without a helmet of its
+        // own goes on over the variant of the set it is a color of.
+        let base = match &p.color {
+            Some(color) if p.row.per_area && p.head.is_none() => object.piece(&color.set),
+            _ => Some(p),
+        };
+        let variant = base.map(|b| &b.row.variant).filter(|v| !v.is_empty());
+        ensure!(
+            variant.is_some() || p.head.is_some(),
+            "{tag} has no helmet, and no variant with one"
+        );
+        let part = |name: &str, on: Option<&String>| on.map(|on| format!("{name} = \"{on}\""));
+        let fields = [
+            part("variant", variant),
+            part("body", p.body.as_ref()),
+            part("head", p.head.as_ref()),
+        ];
+        let fields = fields.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let mixes = if p.mixable() { ", mixes = true" } else { "" };
+        rows.insert(number, format!("{fields}{mixes}"));
+        if p.row.per_area {
+            continue;
+        }
+        // What a variant puts on by itself has its name: wardrobe.lua, which
+        // asks for the variant first, counts on it.
+        for on in [&p.body, &p.head].into_iter().flatten() {
+            ensure!(
+                on.eq_ignore_ascii_case(&p.row.variant),
+                "{tag}: the variant {} puts {on} on",
+                p.row.variant
+            );
+        }
+        let at = (from.variants.iter()).position(|v| v.name.eq_ignore_ascii_case(&p.row.variant));
+        let spare = at.and_then(|at| 127usize.checked_sub(at));
+        let spare = spare.filter(|n| *n >= from.selections.len());
+        ensure!(
+            p.selection.is_some() || spare == Some(number),
+            "{tag} is {number}, and by its place in the model {spare:?}"
+        );
+        if let Some(spare) = spare {
+            rows.entry(spare).or_insert(fields);
+        }
+    }
+    let mut text = format!(
+        "-- Generated: mjolnir customization armor-parts. What the Spartan's model wears\n\
+         -- for each armor number a player can have (mjolnir_helmet_get,\n\
+         -- native/map_registry/helmet_exports.md): the game's own selections, and from\n\
+         -- 127 down the model's variants. The names are as Wardrobe.wear takes them. Body\n\
+         -- and helmet are one piece where there is no `head`; `mixes` says the helmet can\n\
+         -- go on another set, and another set's on this one. `default` is the number of a\n\
+         -- player who chose none.\n\
+         return {{\n    default = {default},\n"
+    );
+    for (number, fields) in &rows {
+        text += &format!("    [{number}] = {{ {fields} }},\n");
+    }
+    Ok((text + "}\n", rows.len()))
+}
+
 /// Tag to name and package, for every piece and weapon with a known name.
-fn hub_names(c: &model::Catalog) -> std::collections::BTreeMap<String, Value> {
-    let mut out = std::collections::BTreeMap::new();
+fn hub_names(c: &model::Catalog) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
     for o in &c.objects {
         let mut put = |tag: &str, name: &model::Text, package: &str| {
             if let Some(name) = &name.english {
@@ -1285,6 +1381,153 @@ mod tests {
         ] {
             assert_eq!(extra_name(variant), name);
         }
+    }
+
+    /// A Spartan with a default, a set in one piece, one with a helmet of its
+    /// own, a color of each, and a variant no table offers.
+    fn spartan() -> model::Input {
+        const TAG: &str = "Blam.Customization.Trooper";
+        let region = |name: &str, permutations: &[&str]| model::Region {
+            name: name.into(),
+            permutations: (permutations.iter())
+                .map(|p| {
+                    let mesh = model::Mesh {
+                        asset: format!("/Game/{name}/{p}.{p}"),
+                        class: String::new(),
+                        materials: vec![],
+                        attach: None,
+                        overlay: false,
+                    };
+                    let skeletal = vec![mesh];
+                    (
+                        p.to_string(),
+                        model::Parts {
+                            skeletal,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let variant = |name: &str| model::Variant {
+            name: name.into(),
+            regions: vec![("body".into(), name.into()), ("head".into(), name.into())],
+        };
+        let set = |leaf: &str, variant: &str| model::Row {
+            tag: format!("{TAG}.{leaf}"),
+            variant: variant.into(),
+            ..Default::default()
+        };
+        // The helmet and the chest are the first and the fourth area.
+        let color = |leaf: &str, area: &str| {
+            let mut row = set(leaf, "");
+            row.per_area = true;
+            (row.areas[0], row.areas[3]) = (area.into(), area.into());
+            row
+        };
+        let selection = |name: &str, area: Option<usize>| {
+            let mut areas = [None; 7];
+            (areas[0], areas[3]) = (area, area);
+            model::Selection {
+                name: name.into(),
+                per_area: area.is_some(),
+                areas,
+            }
+        };
+        let entry = |name: &str, region: &str| model::AreaEntry {
+            name: name.into(),
+            bits: vec![(region.into(), format!("{name}_001"))],
+        };
+        let mut areas: [Vec<model::AreaEntry>; 7] = Default::default();
+        areas[0] = vec![entry("red", "head"), entry("old_red", "head")];
+        areas[3] = vec![entry("red", "body"), entry("old_red", "body")];
+        let of = |skin: &str, set: &str| model::Color {
+            set: format!("{TAG}.{set}"),
+            skin: format!("{TAG}.{skin}"),
+            ..Default::default()
+        };
+        model::Input {
+            objects: vec![model::ObjectInput {
+                rows: vec![
+                    set("Default", "default"),
+                    set("Old_001", "old_001"),
+                    set("Set_001", "set_001"),
+                    color("Red_001", "red"),
+                    color("OldRed_001", "old_red"),
+                ],
+                selections: vec![
+                    selection("old_001", None),
+                    selection("set_001", None),
+                    selection("red", Some(0)),
+                    selection("old_red", Some(1)),
+                ],
+                variants: ["default", "old_001", "set_001", "stone_001"]
+                    .map(variant)
+                    .to_vec(),
+                regions: vec![
+                    region(
+                        "body",
+                        &[
+                            "default",
+                            "old_001",
+                            "Set_001",
+                            "Red_001",
+                            "old_red_001",
+                            "stone_001",
+                        ],
+                    ),
+                    region("head", &["default", "Set_001", "Red_001", "stone_001"]),
+                ],
+                ..Default::default()
+            }],
+            areas,
+            lookup: ["Old_001", "Set_001", "Red_001", "OldRed_001"]
+                .iter()
+                .enumerate()
+                .map(|(i, leaf)| (format!("{TAG}.{leaf}"), 0, i))
+                .collect(),
+            colors: vec![of("Red_001", "Default"), of("OldRed_001", "Old_001")],
+            object_names: vec![],
+        }
+    }
+
+    #[test]
+    fn every_armor_number_has_its_parts() {
+        let text = |input: &model::Input| {
+            let catalog = model::build(input).unwrap();
+            let mask = u128::from_str_radix(&helmet_mask(&catalog).unwrap().0, 16).unwrap();
+            armor_parts_text(input, &catalog).map(|(text, count)| (text, count, mask))
+        };
+        let (lua, count, mask) = text(&spartan()).unwrap();
+        let rows = lua.split_once("return {\n").unwrap().1;
+        assert_eq!(
+            rows,
+            r#"    default = 127,
+    [0] = { variant = "old_001", body = "old_001" },
+    [1] = { variant = "set_001", body = "Set_001", head = "Set_001", mixes = true },
+    [2] = { body = "Red_001", head = "Red_001", mixes = true },
+    [3] = { variant = "old_001", body = "old_red_001" },
+    [124] = { variant = "stone_001", body = "stone_001", head = "stone_001", mixes = true },
+    [125] = { variant = "set_001", body = "Set_001", head = "Set_001" },
+    [126] = { variant = "old_001", body = "old_001" },
+    [127] = { variant = "default", body = "default", head = "default", mixes = true },
+}
+"#
+        );
+        assert_eq!(count, 8);
+        assert_eq!(mask, 1 << 1 | 1 << 2 | 1 << 124 | 1 << 127, "the same sets");
+
+        // A color in one piece needs the variant of its set.
+        let mut lone = spartan();
+        lone.colors.pop();
+        assert!(text(&lone).unwrap_err().to_string().contains("OldRed_001"));
+        // And a variant's parts have its name.
+        let mut odd = spartan();
+        odd.objects[0].variants[2].regions[1].1 = "red_001".into();
+        assert!(text(&odd)
+            .unwrap_err()
+            .to_string()
+            .contains("set_001 puts Red_001"));
     }
 
     #[test]

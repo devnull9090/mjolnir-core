@@ -25,6 +25,8 @@ export const KNOWN_SCOPES = [
   "lobbies:write",
   // Sharing, editing and liking looks (looks.ts).
   "looks:write",
+  // The caller's own bio and links (profiles.ts).
+  "profile:write",
 ] as const;
 const MAX_KEYS_PER_USER = 20;
 const MAX_SIGNING_KEYS_PER_USER = 10;

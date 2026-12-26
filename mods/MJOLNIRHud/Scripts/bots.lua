@@ -456,10 +456,22 @@ function Bots.seatOf(actor)
     return nil
 end
 
+--- The bot seat whose body an actor is, or was while that body lies there: a
+--- death's report can name a bot that died first.
+function Bots.ownerOf(actor)
+    local seat = Bots.seatOf(actor)
+    if seat or not state or not actor then return seat end
+    local at = address(actor)
+    -- A player may have it by now: the next scan sees it was in the pool.
+    if not at or state.isPlayer(at) then return nil end
+    seat = state.retired[at]
+    return type(seat) == "number" and seat or nil
+end
+
 --- Off the floor until the respawn time has passed, as a player is. Its
 --- body stays an actor of the pool's until a placement takes it again.
 local function bury(s, now)
-    if s.addr then state.retired[s.addr] = true end
+    if s.addr then state.retired[s.addr] = s.index end
     s.status, s.addr, s.actor, s.deadAt = "dead", nil, nil, nil
     s.nextAt = now + Bots.RESPAWN_SECONDS
 end

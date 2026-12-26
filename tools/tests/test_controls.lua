@@ -186,6 +186,19 @@ tick()
 assert(map.open and chat.controls.used, "held shortcut toggles once")
 held.Gamepad_DPad_Up = nil
 tick()
+match.over = {}
+tick()
+assert(chat.controls.used, "still held as the match ends")
+held.Gamepad_Special_Left = nil
+tick()
+held.Gamepad_Special_Left = true
+tick()
+assert(not chat.controls.used, "View is the scoreboard again on the podium")
+held.Gamepad_DPad_Up = true
+tick()
+assert(map.open and not chat.controls.used, "and the shortcuts are over")
+held.Gamepad_DPad_Up, match.over = nil, nil
+tick()
 held.Gamepad_DPad_Down = true
 tick()
 assert(map.zoom == 2)

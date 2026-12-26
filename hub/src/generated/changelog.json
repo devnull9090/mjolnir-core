@@ -41,6 +41,226 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.32.1",
+      "tag": "launcher-v0.32.1",
+      "title": "Maps install again on the Xbox app's copy",
+      "date": "2026-12-25",
+      "summary": "Installing and updating maps works again on the Xbox app (Game Pass) version of the game, and choosing between Steam and the Xbox app is simpler.",
+      "body": "### Fixed\n\n- **Maps would not install on the Xbox app's copy.** Installing or updating a map or the map runtime stopped with \"Registering maps: … MissionDescription: Text is not a kind this encoder models\". If you saw that, update the launcher and install again.\n- The launcher now also asks Windows where the Xbox app's copy is, instead of only looking in the usual folders.\n- The first start of the Xbox app's copy could close by itself after its sign-in window. The launcher now starts the game again when that happens.\n- If Windows refuses to start the Xbox app's copy, the launcher says why.\n\n### Changed\n\n- **Launcher settings → Launch now asks which copy you play: Steam or Game Pass.** It shows where each one was found and saves your choice at once. You can still pick a specific EXE.\n- The launcher works out how to start the game. With mods installed, it starts without Easy Anti-Cheat, as mods need. With no mods installed, it starts through Steam or the Xbox app with Easy Anti-Cheat on.\n- Mods are installed into the copy you choose. If you switch, install your script mods again for the other copy.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Maps would not install on the Xbox app's copy. Installing or updating a map or the map runtime stopped with \"Registering maps: … MissionDescription: Text is not a kind this encoder models\". If you saw that, update the launcher and install again.",
+            "The launcher now also asks Windows where the Xbox app's copy is, instead of only looking in the usual folders.",
+            "The first start of the Xbox app's copy could close by itself after its sign-in window. The launcher now starts the game again when that happens.",
+            "If Windows refuses to start the Xbox app's copy, the launcher says why."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Launcher settings → Launch now asks which copy you play: Steam or Game Pass. It shows where each one was found and saves your choice at once. You can still pick a specific EXE.",
+            "The launcher works out how to start the game. With mods installed, it starts without Easy Anti-Cheat, as mods need. With no mods installed, it starts through Steam or the Xbox app with Easy Anti-Cheat on.",
+            "Mods are installed into the copy you choose. If you switch, install your script mods again for the other copy."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.32.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.32.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.32.1"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.32.0",
+      "tag": "launcher-v0.32.0",
+      "title": "A bio and social links on your profile",
+      "date": "2026-12-25",
+      "summary": "Add a short bio and your social links to your profile from the launcher, and films you play or share from the launcher now keep their match's settings.",
+      "body": "### Added\n\n- **Edit your profile in the launcher.** Open your account menu, choose **Your profile**, then **Edit profile**. You can write a bio of up to 300 characters and link YouTube, Twitch, X, TikTok, Instagram, Bluesky and GitHub. The same form is on your profile at mjolnircore.com.\n- Type an account name or paste the profile's address. Links open in your browser.\n- **Report profile** on another player's profile, if a bio or link breaks the rules.\n\n### Fixed\n\n- **Films in the game's current format keep their match's settings.** Playing or sharing one from the launcher now carries the game type and host settings saved with it. Playing them back needs MJOLNIRTheater 0.5.0 or later. Films recorded before that version have no saved settings and play as before.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Edit your profile in the launcher. Open your account menu, choose Your profile, then Edit profile. You can write a bio of up to 300 characters and link YouTube, Twitch, X, TikTok, Instagram, Bluesky and GitHub. The same form is on your profile at mjolnircore.com.",
+            "Type an account name or paste the profile's address. Links open in your browser.",
+            "Report profile on another player's profile, if a bio or link breaks the rules."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Films in the game's current format keep their match's settings. Playing or sharing one from the launcher now carries the game type and host settings saved with it. Playing them back needs MJOLNIRTheater 0.5.0 or later. Films recorded before that version have no saved settings and play as before."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.32.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.32.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.32.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.86.0",
+      "tag": "mods-v0.86.0",
+      "title": "The best three stand on a podium",
+      "date": "2026-12-25",
+      "summary": "Matches now end with the best three players on a podium in space, in their own armor. Update CE runtime to 1.39.0 in the launcher to see it.",
+      "body": "### Added\n\n- **The podium.** For five seconds after a match, its best three players stand on a deck in space under who won, in their own armor. Each has a nameplate with their picture, their name and what they did.\n- **Go on early.** Press Enter, Space, or A on a controller. When everyone has, the vote comes at once.\n\n### Changed\n\n- While the podium is up, the final standings are on Tab (View on a controller).\n- With the podium, you no longer see everyone respawn when a match ends by score or time.\n- The game's own VICTORY or DEFEAT no longer comes up in our matches. It had no word for a draw. Missions and Firefight keep it.\n- END GAME in the host menu now closes the menus by itself.\n\n### Known issues\n\n- With an older version on the host, a match ends with the final standings, as before. If that host uses END GAME, they only show for a moment.\n- Forge and Theater have no podium.\n\n### Goes with this update\n\n- CE runtime 1.39.0 has the podium itself. Without it a match ends with the final standings. It also gives assists their own column on the scoreboard and on the post-game screen. Update it from the launcher.\n\n### Mod versions\n\nHUD 0.41.0, Lobby 0.55.1, Armory 0.1.1",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "The podium. For five seconds after a match, its best three players stand on a deck in space under who won, in their own armor. Each has a nameplate with their picture, their name and what they did.",
+            "Go on early. Press Enter, Space, or A on a controller. When everyone has, the vote comes at once."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "While the podium is up, the final standings are on Tab (View on a controller).",
+            "With the podium, you no longer see everyone respawn when a match ends by score or time.",
+            "The game's own VICTORY or DEFEAT no longer comes up in our matches. It had no word for a draw. Missions and Firefight keep it.",
+            "END GAME in the host menu now closes the menus by itself."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "With an older version on the host, a match ends with the final standings, as before. If that host uses END GAME, they only show for a moment.",
+            "Forge and Theater have no podium."
+          ]
+        },
+        {
+          "heading": "Goes with this update",
+          "items": [
+            "CE runtime 1.39.0 has the podium itself. Without it a match ends with the final standings. It also gives assists their own column on the scoreboard and on the post-game screen. Update it from the launcher."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.86.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.86.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.86.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.85.0",
+      "tag": "mods-v0.85.0",
+      "title": "Your medals and \"killed by\", as Firefight shows them",
+      "date": "2026-12-25",
+      "summary": "Matches show your medals and who killed you on the game's own HUD, as in Firefight, with the map's name under the motion tracker. The host needs this update too.",
+      "body": "### Added\n\n- **Killed by.** When someone kills you, Firefight's own panel shows who it was, the weapon, and how much of your health and shield they took. If somebody else hurt you more, it names them too. It closes when you are back in the game.\n- **The map's name**, under the motion tracker.\n- **The winner's picture**, left of their name in the final standings of a game without teams. It is their Discord picture, so bots and players without one have none.\n\n### Changed\n\n- **Your medals come up in the game's own medal row**, with its art, names and sounds. The big text in the middle of the screen is gone. It stays in split screen, and for two Infection medals the game has no picture for.\n- Some medals have another name there: the game's \"First Strike\" is our First Blood. The kill feed, the scoreboard and the website keep our names.\n\n### Fixed\n\n- If you joined a match and earned a medal such as EMP Assist or Lifesaver on a bot, it came up twice and counted twice. It now comes once.\n\n### Known issues\n\n- With an older version on the host, nobody in the match sees who killed them.\n- On a PC that joined, a bot can show as \"Spartan\" for a moment before its name appears. A second bot, under \"MOST DAMAGE\", stays \"Spartan\".\n\n### Mod versions\n\nHUD 0.40.0, Lobby 0.55.0",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Killed by. When someone kills you, Firefight's own panel shows who it was, the weapon, and how much of your health and shield they took. If somebody else hurt you more, it names them too. It closes when you are back in the game.",
+            "The map's name, under the motion tracker.",
+            "The winner's picture, left of their name in the final standings of a game without teams. It is their Discord picture, so bots and players without one have none."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Your medals come up in the game's own medal row, with its art, names and sounds. The big text in the middle of the screen is gone. It stays in split screen, and for two Infection medals the game has no picture for.",
+            "Some medals have another name there: the game's \"First Strike\" is our First Blood. The kill feed, the scoreboard and the website keep our names."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "If you joined a match and earned a medal such as EMP Assist or Lifesaver on a bot, it came up twice and counted twice. It now comes once."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "With an older version on the host, nobody in the match sees who killed them.",
+            "On a PC that joined, a bot can show as \"Spartan\" for a moment before its name appears. A second bot, under \"MOST DAMAGE\", stays \"Spartan\"."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.85.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.85.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.85.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.84.0",
+      "tag": "mods-v0.84.0",
+      "title": "Jump as high as in Halo 3",
+      "date": "2026-12-25",
+      "summary": "Players now jump as high as in Halo 3, and the host can switch back to the original jump. Films of a match you joined late save the right settings.",
+      "body": "### Added\n\n- **JUMP HEIGHT**, on the PLAYERS page of GAME SETTINGS. HALO 3 is the default: 3.6 m, where the game's own jump is 2.1 m. ORIGINAL puts the game's own jump back. Campaign is not changed.\n\n### Fixed\n\n- If you joined as a match started, or while it ran, your own film of it could save the wrong settings. The host now tells every player what the match runs.\n- A host with custom vehicles and a chosen starting weapon could fail to list their game.\n\n### Known issues\n\n- The higher jump may reach roofs and ledges that some maps never closed off. If a map plays badly with it, set JUMP HEIGHT to ORIGINAL, and tell us which map.\n- Films recorded before this update play with the original jump, as they were played.\n\n### Goes with this update\n\n- CE runtime 1.38.0 changes two rifles to match earlier Halo games. The battle rifle takes four bursts to the head to kill, not three. The needle rifle takes seven head shots, not two. This applies in campaign and Firefight too. Update it from the launcher: everyone in a match should have the same version.\n\n### Mod versions\n\nLevelLoader 0.32.0, Lobby 0.54.0, Theater 0.5.1",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "JUMP HEIGHT, on the PLAYERS page of GAME SETTINGS. HALO 3 is the default: 3.6 m, where the game's own jump is 2.1 m. ORIGINAL puts the game's own jump back. Campaign is not changed."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "If you joined as a match started, or while it ran, your own film of it could save the wrong settings. The host now tells every player what the match runs.",
+            "A host with custom vehicles and a chosen starting weapon could fail to list their game."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "The higher jump may reach roofs and ledges that some maps never closed off. If a map plays badly with it, set JUMP HEIGHT to ORIGINAL, and tell us which map.",
+            "Films recorded before this update play with the original jump, as they were played."
+          ]
+        },
+        {
+          "heading": "Goes with this update",
+          "items": [
+            "CE runtime 1.38.0 changes two rifles to match earlier Halo games. The battle rifle takes four bursts to the head to kill, not three. The needle rifle takes seven head shots, not two. This applies in campaign and Firefight too. Update it from the launcher: everyone in a match should have the same version."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.84.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.84.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.84.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.83.0",
+      "tag": "mods-v0.83.0",
+      "title": "Theater films play back with the settings their match had",
+      "date": "2026-12-25",
+      "summary": "A saved film now replays with its own match's game type and host settings, such as the starting weapon and SPRINT, instead of the map's own rules.",
+      "body": "### Added\n\n- **A film keeps its match's settings.** The host and every player save the game type and the host's settings beside their film. Theater uses those when the film plays, whatever the lobby is set to now.\n- **A note when a film was made on another runtime version.** Theater shows both versions under the film's date. The film still plays, with the tuning you have installed.\n- Films you share from Theater carry the settings with them, so others see the match as it was.\n\n### Known issues\n\n- Films recorded before this update have no saved settings. They play as they did before.\n- If you join by invite as a match starts or while it runs, your own film of it can carry the wrong settings. The match itself is not affected. A fix is planned for the next update.\n- Films in the game's current format that you play or share from the launcher do not carry the settings yet. That needs the next launcher release.\n\n### Mod versions\n\nTheater 0.5.0, LevelLoader 0.31.0, Lobby 0.53.2",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "A film keeps its match's settings. The host and every player save the game type and the host's settings beside their film. Theater uses those when the film plays, whatever the lobby is set to now.",
+            "A note when a film was made on another runtime version. Theater shows both versions under the film's date. The film still plays, with the tuning you have installed.",
+            "Films you share from Theater carry the settings with them, so others see the match as it was."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Films recorded before this update have no saved settings. They play as they did before.",
+            "If you join by invite as a match starts or while it runs, your own film of it can carry the wrong settings. The match itself is not affected. A fix is planned for the next update.",
+            "Films in the game's current format that you play or share from the launcher do not carry the settings yet. That needs the next launcher release."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.83.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.83.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.83.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.31.1",
       "tag": "launcher-v0.31.1",
       "title": "Map updates write only what changed",

@@ -190,6 +190,7 @@ local record = nil       -- the host's { lines, seen, dirty, nextWrite, startedA
 local hinted = false
 local dirty = true
 local rowState = {}      -- row -> what it shows now (draw)
+local lift = { to = 0, now = 0, at = 0 } -- how far the lines and the box stand above their place (Chat.raise)
 
 local function valid(o)
     local ok, v = pcall(function() return o and o:IsValid() end)
@@ -264,8 +265,27 @@ local function ensureWidget()
     face(W.ChatChannel, "Oxanium", "Bold", 160)
     face(W.ChatHint, "Oxanium", "Bold", 160)
     dirty = true
+    lift.now = 0
     ctx.log("chat widget up")
     return W
+end
+
+--- Room under the lines for the game's medals and their names, which come up
+--- between them and the kill feed (Scripts/native_medals.lua): `units` of the
+--- widget's 1440.
+function Chat.raise(units)
+    lift.to = units
+end
+
+--- The lines and the box glide to where Chat.raise has them, most of the way
+--- in a fifth of a second. Their stack has no name of its own on the widget.
+local function glide(t)
+    local step = math.min(t - lift.at, 0.1)
+    lift.at = t
+    if lift.now == lift.to or not valid(W) then return end
+    local left = (lift.to - lift.now) * math.exp(-14 * step)
+    lift.now = math.abs(left) < 0.5 and lift.to or lift.to - left
+    pcall(function() W.ChatPanel:GetParent():SetRenderTranslation({ X = 0, Y = -lift.now }) end)
 end
 
 local function draw(t)
@@ -771,6 +791,7 @@ end
 
 --- Each frame.
 function Chat.frame(t)
+    glide(t)
     if Chat.controls and (open or rules.open) and valid(W) then
         if gameUI or ctx.hidden() then
             if rules.open then notNow() else close() end
@@ -834,6 +855,7 @@ function Chat.finish()
     if Chat.controls then Chat.controls.reset() end
     gameUI = false
     W, rowState = nil, {}
+    lift.to, lift.now = 0, 0
     dirty = true
 end
 
@@ -842,6 +864,9 @@ end
 function Chat.inputActive()
     return open ~= nil or rules.open == true or gameUI == true or (Chat.controls and Chat.controls.busy()) or false
 end
+
+--- Whether the game's pause menu is up.
+function Chat.menuOpen() return gameUI == true end
 
 --------------------------------------------------------------------------------
 -- Keys

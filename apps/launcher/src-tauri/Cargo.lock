@@ -2573,12 +2573,14 @@ dependencies = [
 name = "mjolnir-film"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "ue-iostore",
 ]
 
 [[package]]
 name = "mjolnir-launcher"
-version = "0.31.1"
+version = "0.32.1"
 dependencies = [
  "blam-megalo",
  "blam-pack",

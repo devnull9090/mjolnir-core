@@ -6,8 +6,9 @@
  * API remains the contract for everyone else.
  */
 import type { D1Database } from "@cloudflare/workers-types";
-import type { Media, Mod, Release, ReleaseChanges, UserProfile } from "@mjolnir/hub-kit";
+import type { Media, Mod, Release, ReleaseChanges, ProfileAbout, UserProfile } from "@mjolnir/hub-kit";
 
+import { profileLinks } from "../../kit/profile";
 import { CARD_COLUMNS, OWNER_COLUMNS, avatarUrl, modFromRow } from "./schemas";
 import { ForgePackSchema } from "./forge";
 
@@ -322,7 +323,7 @@ const PROFILE_STATS_SQL = `
       WHERE subject_id = ?1 AND status <> 'dismissed') AS player_reports
 `;
 
-interface ProfileUserRow {
+interface ProfileUserRow extends ProfileAboutRow {
   id: string;
   discord_id: string;
   discord_username: string;
@@ -331,6 +332,16 @@ interface ProfileUserRow {
   role: "user" | "moderator" | "admin";
   trust_level: number;
   created_at: string;
+}
+
+/** The columns behind ProfileAbout (migration 0036). */
+export interface ProfileAboutRow {
+  bio: string | null;
+  links: string | null;
+}
+
+export function profileAbout(row: ProfileAboutRow): ProfileAbout {
+  return { bio: row.bio, links: profileLinks(JSON.parse(row.links ?? "{}")) };
 }
 
 /**
@@ -344,7 +355,7 @@ export async function getUserProfile(db: D1Database, id: string): Promise<UserPr
   const user = await db
     .prepare(
       `SELECT id, discord_id, discord_username, discord_avatar, display_name,
-              role, trust_level, created_at
+              role, trust_level, created_at, bio, links
        FROM users WHERE id = ?1 AND banned_at IS NULL`,
     )
     .bind(id)
@@ -375,6 +386,7 @@ export async function getUserProfile(db: D1Database, id: string): Promise<UserPr
       role: user.role,
       trust_level: user.trust_level,
       created_at: user.created_at,
+      ...profileAbout(user),
     },
     // A fresh account has no rows behind any of these; D1 still answers the
     // aggregate query, so the fallback is only for a read that failed.

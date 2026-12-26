@@ -1059,6 +1059,7 @@ end)
 Live.memberMods = {}       -- host: [name] = { verdict, at }
 Live.memberSeen = {}       -- host: [name] = os.time() first seen this session
 Live.toldHost = {}         -- host: [name] = the verdict this host last told them
+Live.toldRules = {}        -- host: [controller] = times it was told what this match runs
 local MODS_SILENT_GRACE = 90      -- seconds a member may send no verdict
 local MODS_UNCHECKED_GRACE = 240  -- seconds a member may stay "unchecked"
 
@@ -5601,6 +5602,8 @@ openHostMenu = function()
         { label = "END GAME", description = "End the match now. Everyone sees the results and votes on the next game.",
             onClick = function()
                 closeHostMenu()
+                -- The podium (MJOLNIRHud) would be behind the pause menu.
+                if UI.pauseTools then UI.pauseTools.resume("END GAME") end
                 native_("mjolnir_sim_end_game")
             end },
         { label = "RETURN TO LOBBY", description = "Take everyone back to the lobby to change the map or game type.",
@@ -5727,6 +5730,31 @@ local function hookPauseMenu()
     if pauseHooked then log("pause menu: hooked") end
 end
 
+--- The host: what this match runs, to each player in it. One who came in
+--- during the countdown or the match had no "starting" message, and saved
+--- their film with the settings of an earlier game. The loader's own note of
+--- this machine's match is what goes out (match_stamp.lua). By controller,
+--- so a player who drops out and comes back hears it again, and for their
+--- first minute: a late joiner's loader clears the note as it switches to
+--- the match, which can come after the first message.
+Live.RULES_TIMES = 12
+function Live.tellRules(players)
+    local code, mode, line
+    if not inFrontend() then
+        code, mode, line = (readFile(LOADER_DIR .. "\\match_stamp.txt") or ""):match("^([^\t\r\n]+)\t([^\t\r\n]+)\t([^\r\n]*)")
+    end
+    local told = {}
+    for _, p in ipairs(code and players or {}) do
+        local ok, key = pcall(function() return tostring(p.pc:GetAddress()) end)
+        if ok then
+            local n = Live.toldRules[key] or 0
+            if n < Live.RULES_TIMES and Net.toClient(p.pc, "rules", code, mode, line) then n = n + 1 end
+            told[key] = n
+        end
+    end
+    Live.toldRules = told
+end
+
 --- Each 5 s on the host: send banned names back, and open the lobby after
 --- RETURN TO LOBBY once the frontend's main menu is up.
 local function watchHost()
@@ -5755,6 +5783,7 @@ local function watchHost()
                     Live.toldHost[p.name] = mine
                 end
             end
+            Live.tellRules(players)
         end)
         UI.reportSlow("host watch", started)
         ExecuteInGameThreadWithDelay(5000, poll)
@@ -6055,6 +6084,16 @@ local function initialize()
     end)
     -- The host's own verdict. A host with mods sends its guests home; a guest
     -- of an older host hears nothing and stays.
+    -- The match this player is in, as the host runs it (Live.tellRules):
+    -- mjolnir_theater.dll saves it with the film in place of this machine's
+    -- own note, and the loader clears it as the next match starts.
+    Net.on("rules", function(f)
+        if Net.isHost() or inFrontend() or not (f[1] and f[2] and f[3]) then return end
+        local out = io.open(LOADER_DIR .. "\\match_stamp_host.txt", "wb")
+        if not out then return end
+        out:write(f[1], "\t", f[2], "\t", f[3], "\n")
+        out:close()
+    end)
     Net.on("hostcheck", function(f)
         if Net.isHost() or not Outdated.verdictHasMods(f[1]) then return end
         -- Once per leave: the host repeats itself only when its verdict changes.

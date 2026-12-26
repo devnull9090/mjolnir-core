@@ -103,6 +103,8 @@ enum {
     SCAN_VIEW_SET_MODE,
     SCAN_VIEW_KILL,
     SCAN_MV_BUILD,
+    SCAN_DEATH_GATE,
+    SCAN_DEATH_RECORD,
     SCAN_COUNT
 };
 static void scans_start(void);
@@ -3522,6 +3524,7 @@ static void jip_watch_tick(void);
 static void seats_tick(void);
 static void client_teams_tick(void);
 static void tracker_teams_tick(void);
+static void death_report_tick(void);
 static void lobby_team_tick(void);
 static void list_teams_tick(void);
 
@@ -3546,6 +3549,12 @@ static void __fastcall hook_main_tick(void) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         static int said;
         if (!said++) fireteam_log("teams: the client and tracker team fixes faulted (%08lx)", GetExceptionCode());
+    }
+    __try {
+        death_report_tick();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        static int said;
+        if (!said++) fireteam_log("deaths: the report to the HUD faulted (%08lx)", GetExceptionCode());
     }
     if (teams_pending || teams_installed || team_wanted_count) {
         __try {
@@ -8408,6 +8417,7 @@ static void sound_trace_arm(void) {
    second install. */
 #include "forge_doors_runtime.h"
 #include "levitate_runtime.h"
+#include "death_report_runtime.h"
 #include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"
@@ -8870,6 +8880,8 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_SIM(SCAN_VIEW_SET_MODE, "view mode setter", VIEW_SET_MODE, NULL),
     SCAN_SIM(SCAN_VIEW_KILL, "view kill", VIEW_KILL, NULL),
     SCAN_SIM(SCAN_MV_BUILD, "variant build from the scenario", MV_BUILD, MV_BUILD_MASK),
+    SCAN_SIM(SCAN_DEATH_GATE, "death report's mode test", DEATH_GATE, NULL),
+    SCAN_SIM(SCAN_DEATH_RECORD, "attacker record", DEATH_RECORD, DEATH_RECORD_MASK),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE

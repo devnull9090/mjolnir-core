@@ -136,7 +136,7 @@ test("protected play actions require intent, list appears only on request", asyn
   await button(page, "Restore Mods").click();
   await expect(page.getByText(/Restored 2462 items/)).toBeVisible();
   await button(page, "Launch method").click();
-  await expect(page.getByText("Launch EXE directly", {exact:true})).toBeVisible();
+  await expect(page.getByRole("radio", {name:/Steam/})).toBeVisible();
 });
 
 test("search by shortcut or topic with keyboard navigation", async ({page}) => {
@@ -569,10 +569,67 @@ test("a sign-in from before shared looks stays signed in and says so once", asyn
   expect(await calls(page, "hub_sign_out")).toHaveLength(0);
 });
 
+const editProfile = async (page: Page) => {
+  await page.getByRole("button", { name: "devnull" }).click();
+  await page.getByRole("menuitem", { name: "Your profile" }).click();
+  await button(page, "Add a bio and links").click();
+};
+
+test("your bio and links are edited on your own profile", async ({page}) => {
+  await open(page, "quiet");
+  await editProfile(page);
+  await page.getByLabel("Bio").fill("Custom maps and late nights.\nSay hi in the lobby.");
+  // A pasted address becomes the handle; one from another site is refused.
+  await page.getByLabel("YouTube").fill("https://www.youtube.com/@devnullplays/videos");
+  await page.getByLabel("TikTok").fill("https://evil.example/@devnull");
+  await button(page, "Save").click();
+  await expect(page.getByText(/That is not the address of a TikTok profile/)).toBeVisible();
+  await expect(page.getByLabel("TikTok")).toBeFocused();
+  await expect(page.getByLabel("YouTube")).toHaveValue("devnullplays");
+  const saves = async () =>
+    (await calls(page, "hub_api")).map((c) => c.args as { method: string; body: unknown }).filter((a) => a.method === "PATCH");
+  expect(await saves()).toHaveLength(0);
+
+  await page.getByLabel("TikTok").fill("@devnull");
+  await snapshot(page, "profile-edit");
+  await button(page, "Save").click();
+  await expect(page.getByText("Say hi in the lobby.")).toBeVisible();
+  expect((await saves())[0].body).toEqual({
+    bio: "Custom maps and late nights.\nSay hi in the lobby.", links: { youtube: "devnullplays", tiktok: "devnull" },
+  });
+  await snapshot(page, "profile");
+
+  // Opens in the browser: an anchor would navigate the launcher itself.
+  await expect(page.getByRole("link", { name: /YouTube/ })).toHaveCount(0);
+  await button(page, "YouTube: @devnullplays").click();
+  await expect.poll(async () => JSON.stringify(await calls(page, "plugin:opener|open_url"))).toContain("https://www.youtube.com/@devnullplays");
+
+  await button(page, "Edit profile").click();
+  await page.getByLabel("TikTok").fill("");
+  await button(page, "Save").click();
+  await expect(button(page, "Edit profile")).toBeFocused();
+  await expect(page.getByText("Say hi in the lobby.")).toBeVisible();
+  // The bio was not touched, so it is not sent.
+  expect((await saves())[1].body).toEqual({ links: { tiktok: null } });
+  await expect(button(page, "TikTok: @devnull")).toHaveCount(0);
+  await expect(button(page, "YouTube: @devnullplays")).toBeVisible();
+});
+
+test("a sign-in that cannot edit a profile offers a new one and keeps the draft", async ({page}) => {
+  await open(page, "oldkey&quiet");
+  await editProfile(page);
+  await page.getByLabel("Bio").fill("Still here");
+  await button(page, "Save").click();
+  await expect(page.getByText("Your sign-in cannot edit your profile. Sign in again, then save.")).toBeVisible();
+  await button(page, "Sign in again").click();
+  await expect(page.getByRole("dialog", { name: "Sign in to the hub" })).toBeVisible();
+  await expect(page.getByLabel("Bio")).toHaveValue("Still here");
+});
+
 test("launcher preferences, setup and diagnostics are reachable", async ({page}) => {
   await open(page);
   await nav(page, "Launcher settings").click();
-  await expect(page.getByRole("radio", {name:/Launch EXE directly/})).toBeChecked();
+  await expect(page.getByRole("radio", {name:/Steam/})).toBeChecked();
   const shaders = page.getByRole("switch", {name:"Keep shaders between launches"});
   await expect(shaders).toBeChecked();
   await shaders.click();
@@ -585,5 +642,37 @@ test("launcher preferences, setup and diagnostics are reachable", async ({page})
   await button(page, "About").click();
   await page.getByText("Font and icon licenses").click();
   await expect(page.getByText("Lucide", {exact:true})).toBeVisible();
-  expect(await calls(page, "save_settings")).toHaveLength(0);
+  expect(await calls(page, "set_launch_method")).toHaveLength(0);
+});
+
+test("choosing a store or an EXE saves at once and says how the game starts", async ({page}) => {
+  await open(page);
+  await nav(page, "Launcher settings").click();
+  const steam = page.getByRole("radio", {name:/Steam/});
+  const gamepass = page.getByRole("radio", {name:/Game Pass/});
+  await expect(steam).toBeChecked();
+  await expect(page.getByText(/starts this copy with Easy Anti-Cheat off/)).toBeVisible();
+  await snapshot(page, "Launch method");
+  await gamepass.click();
+  await expect(gamepass).toBeChecked();
+  expect((await calls(page, "set_launch_method"))[0].args).toEqual({ method: "gamepass", exe: null });
+  await page.getByText("Use a specific EXE").click();
+  await button(page, "Browse…").click();
+  await expect(page.getByText("D:\\Builds\\HaloCampaignEvolved.exe")).toBeVisible();
+  await expect(gamepass).not.toBeChecked();
+  expect((await calls(page, "set_launch_method"))[1].args).toEqual({ method: "exe", exe: "D:\\Builds\\HaloCampaignEvolved.exe" });
+  await steam.click();
+  await expect(steam).toBeChecked();
+});
+
+test("a store without the game cannot be chosen, and no game leads to the folder", async ({page}) => {
+  await open(page, "xboxOnly");
+  await nav(page, "Launcher settings").click();
+  await expect(page.getByRole("radio", {name:/Steam/})).toBeDisabled();
+  await expect(page.getByRole("radio", {name:/Game Pass/})).toBeChecked();
+  await open(page, "noGame");
+  await nav(page, "Launcher settings").click();
+  await expect(page.getByText("Halo: Campaign Evolved was not found on this PC.")).toBeVisible();
+  await button(page, "Choose game folder").click();
+  await expect(page.getByText("Install folder", {exact:true})).toBeVisible();
 });

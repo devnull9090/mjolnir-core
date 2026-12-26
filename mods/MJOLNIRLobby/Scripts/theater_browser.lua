@@ -204,10 +204,20 @@ function M.parseFilmsJson(raw)
                 bookmarks = tonumber(f.bookmarks) or 0,
                 replay_id = tostring(f.replay_id or ""),
                 replay_url = tostring(f.replay_url or ""),
+                runtime = tostring(f.runtime or ""),
+                installed_runtime = tostring(doc.runtime or ""),
             }
         end
     end
     return out
+end
+
+--- A film recorded with another CE runtime pack may play differently: that
+--- pack holds the weapon tuning. nil when it matches or is not known.
+function M.runtimeNote(film)
+    local was, is = film.runtime or "", film.installed_runtime or ""
+    if was == "" or is == "" or was == is then return nil end
+    return string.format("RUNTIME %s, YOU HAVE %s: MAY PLAY DIFFERENTLY", was, is)
 end
 
 function M.formatDuration(ms)
@@ -570,7 +580,8 @@ function M.create(deps)
         local mode = string.upper(tostring(film.game_type ~= "" and film.game_type or "MULTIPLAYER"))
         setText(s.DetailMode, string.format("%s  /  %d HZ", mode, tonumber(film.tick_rate) or 60))
         setText(s.DetailTitle, title)
-        setText(s.DetailRecorded, M.formatRecorded(film.recorded))
+        local note = M.runtimeNote(film)
+        setText(s.DetailRecorded, M.formatRecorded(film.recorded) .. (note and "\n" .. note or ""))
 
         if deps.showCover and film.map_code ~= "" then
             pcall(deps.showCover, s, film.map_code, "DetailCover")

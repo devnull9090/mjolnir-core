@@ -2,15 +2,13 @@ import { cache } from "react";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-// Module imports, not the barrel: this page renders on the server, and the
+// Module import, not the barrel: this page renders on the server, and the
 // barrel would drag the kit's React context into a Server Component graph.
-// ProfileSummary is hook-free for exactly this reason.
-import { ProfileSummary } from "@mjolnir/hub-kit/ui/ProfileSummary";
 import { formatCount } from "@mjolnir/hub-kit/ui/format";
 
 import { Package } from "lucide-react";
 
-import { ModCard } from "../../components/HubKit";
+import { ModCard, ProfileHead } from "../../components/HubKit";
 import { EmptyState, PageShell, SectionHeading } from "../../components/ui";
 import { LookCard } from "../../looks/_components/LookCard";
 import { listLooks } from "@/lib/api/looks";
@@ -33,8 +31,8 @@ import { PlayerRecordView } from "../../players/_components/PlayerRecordView";
  * never lists *which* mods they downloaded — nobody publishes their library
  * by signing in — and no API route serves that either.
  *
- * The head and the figures come from <ProfileSummary>, which the launcher
- * renders too. Only the mods grid is this page's own, because a card here is
+ * The head and the figures come from the kit's <EditableProfile>, which the launcher
+ * renders too, and where the owner edits their bio and links. Only the mods grid is this page's own, because a card here is
  * a link and a card in the launcher opens an install pane.
  */
 const loadProfile = cache((id: string) => {
@@ -108,7 +106,7 @@ export default async function UserProfilePage({
 
   return (
     <PageShell width="6xl">
-      <ProfileSummary profile={profile} />
+      <ProfileHead profile={profile} />
 
       {totals.matches > 0 ? (
         <section aria-label="Multiplayer" className="mt-12">

@@ -83,6 +83,37 @@ local function relayout(state, t)
     end
 end
 
+--- How far the whole feed stands above its place (Feed.lift).
+local function raised(state, t)
+    local l = state.lifted
+    if not l then return 0 end
+    return l.from + (l.to - l.from) * ease((t - l.at) / Feed.MOVE)
+end
+
+--- Past the lines there is room for, the oldest still up starts to leave.
+local function trim(state, t)
+    local up = 0
+    for i = #state.entries, 1, -1 do
+        local o = state.entries[i]
+        if t < o.leaveAt then
+            up = up + 1
+            if up > (state.room or Feed.VISIBLE) then
+                o.leaveAt = t
+                o.exit = Feed.FAST_EXIT
+            end
+        end
+    end
+end
+
+--- Moves the feed up by `units` for what the game shows under it, or back down
+--- (0). Its top stays about where it is, so it has room for fewer lines.
+function Feed.lift(state, units, t)
+    if units == (state.lifted and state.lifted.to or 0) then return end
+    state.lifted = { from = raised(state, t), to = units, at = t }
+    state.room = math.max(1, Feed.VISIBLE - math.floor(units / (Feed.STEP * (state.scale or 1)) + 0.5))
+    trim(state, t)
+end
+
 local function release(state, index)
     local e = table.remove(state.entries, index)
     state.free[#state.free + 1] = e.row
@@ -98,18 +129,7 @@ function Feed.push(state, e, t)
     e.row = table.remove(state.free, 1)
     e.fresh = true
     state.entries[#state.entries + 1] = e
-    -- Past VISIBLE lines on screen, the oldest still up starts to leave.
-    local up = 0
-    for i = #state.entries, 1, -1 do
-        local o = state.entries[i]
-        if t < o.leaveAt then
-            up = up + 1
-            if up > Feed.VISIBLE then
-                o.leaveAt = t
-                o.exit = Feed.FAST_EXIT
-            end
-        end
-    end
+    trim(state, t)
     relayout(state, t)
     return e
 end
@@ -147,7 +167,7 @@ end
 
 --- Whether anything is moving: entering, rising, flashing or leaving.
 function Feed.busy(state, t)
-    if #state.hide > 0 then return true end
+    if #state.hide > 0 or (state.lifted and t - state.lifted.at < Feed.MOVE) then return true end
     for _, e in ipairs(state.entries) do
         if e.fresh or t - e.at < Feed.FLASH or (e.moveAt and t - e.moveAt < Feed.MOVE) or t >= e.leaveAt then
             return true
@@ -315,6 +335,7 @@ function Feed.draw(state, w, t, Icons)
         if not taken then call(w["FeedEdge" .. row], "SetVisibility", COLLAPSED) end
     end
     state.hide = {}
+    local up = raised(state, t)
     for _, e in ipairs(state.entries) do
         local edge = w["FeedEdge" .. e.row]
         if e.fresh then
@@ -328,6 +349,7 @@ function Feed.draw(state, w, t, Icons)
         end
         local x, y, alpha, flash = Feed.pose(e, t)
         if state.scale then y = y * state.scale end
+        y = y - up
         local d = e.drawn
         if not d or math.abs(d.x - x) > 0.05 or math.abs(d.y - y) > 0.05 then
             call(edge, "SetRenderTranslation", { X = x, Y = y })

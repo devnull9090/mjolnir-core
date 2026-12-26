@@ -97,9 +97,9 @@ pub enum FilmBuild {
 impl FilmBuild {
     fn installed() -> Option<Self> {
         let paks = hub::paks_dir().ok()?;
-        if hub::is_cu5_or_newer(&paks) || paks.join("pakchunk600-WinGDK.ucas").is_file() {
+        if hub::is_cu5_or_newer(&paks) {
             Some(Self::CU5)
-        } else if paks.join("pakchunk0-Windows.ucas").is_file() {
+        } else if hub::has_game_chunk(&paks, 0) {
             Some(Self::CU4)
         } else {
             None
@@ -428,7 +428,7 @@ pub fn install_replay_bytes(
     // bookmarks just because both players used the same filename.
     let url = replay_url(&hub::hub_api(), &meta.id);
     let taken = |name: &str| {
-        ["", ".bookmarks.json", ".uploaded.json"]
+        ["", ".bookmarks.json", ".uploaded.json", ".match.json"]
             .iter()
             .any(|ext| fs::symlink_metadata(films_dir.join(format!("{name}{ext}"))).is_ok())
     };

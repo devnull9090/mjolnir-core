@@ -1,10 +1,11 @@
 // Test-only Vite entry. No Tauri filesystem, network, or process commands are run.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { profileLinks, type ProfileAbout, type ProfileLinksPatch } from "@mjolnir/hub-kit";
 
 const params = new URLSearchParams(location.search);
 const calls: { cmd: string; args: unknown }[] = [];
 Object.assign(window, { calls });
-const account = { id: "pilot", username: "devnull", display_name: "devnull", avatar_url: null };
+const account = { id: "pilot", username: "devnull", display_name: "devnull", avatar_url: null, role: "user", created_at: "2026-08-14 10:00:00" };
 const signedIn = !params.has("signedout");
 const running = params.has("running");
 const installed = !params.has("missing");
@@ -57,7 +58,22 @@ let needsMultiplayer = params.has("coreOnly");
 let repaired = false;
 let needsArmory = params.has("noArmory");
 let look = params.get("look");
+let about: ProfileAbout = { bio: null, links: [] };
+const stats = { mods_published: 0, downloads_received: 0, views_received: 0, ratings_received: 0, rating_mean: null,
+  mods_downloaded: 4, ratings_given: 0, comments_posted: 0, media_contributed: 0, player_reports: 0 };
 let oldKey = params.has("oldkey");
+
+let launchMethod = params.has("xboxOnly") ? "gamepass" : "steam";
+let customExe: string | null = null;
+const launchOptions = () => {
+  const none = params.has("noGame");
+  return {
+    steam: none || params.has("xboxOnly") ? null : "C:\\Games\\Halo",
+    gamepass: none || params.has("steamOnly") ? null : "C:\\XboxGames\\Halo- Campaign Evolved\\Content",
+    active: none ? null : launchMethod, custom_exe: customExe, folder_set: false, modded: !aside,
+    problem: none ? "Halo: Campaign Evolved was not found on this PC." : null,
+  };
+};
 
 mockWindows("main");
 mockIPC(async (cmd, raw) => {
@@ -66,7 +82,13 @@ mockIPC(async (cmd, raw) => {
   switch (cmd) {
     case "plugin:app|version": return "0.30.2";
     case "hub_state": return library;
-    case "get_settings": return { launch_method: "exe", show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true, custom_exe_path: null, install_path: null };
+    case "get_settings": return { show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true };
+    case "get_launch_options": return launchOptions();
+    case "set_launch_method":
+      launchMethod = args.method;
+      customExe = args.exe ?? null;
+      return launchOptions();
+    case "plugin:dialog|open": return "D:\\Builds\\HaloCampaignEvolved.exe";
     case "get_build_info": return { launcher_version: "0.30.2", game_found: installed, install_source: "auto",
       install_path: "C:\\Games\\Halo", ue4ss_installed: true, mods_count: 3, mods_path: "C:\\Games\\Halo\\Mods" };
     case "hub_check_updates": return params.has("updates") ? entries.slice(0, 2).map((m) => ({
@@ -136,9 +158,17 @@ mockIPC(async (cmd, raw) => {
     case "hub_api": {
       if (params.has("offline")) throw Error("Offline");
       const path = args.path.split("?")[0];
+      if (args.method === "PATCH" && path === "/account/profile") {
+        if (params.has("oldkey")) return { status: 403, body: { error: "insufficient_scope", message: "Needs profile:write." } };
+        const patch = args.body as unknown as { bio?: string | null; links: ProfileLinksPatch };
+        const handles = Object.fromEntries(about.links.map((l) => [l.platform, l.handle]));
+        about = { bio: patch.bio === undefined ? about.bio : patch.bio, links: profileLinks({ ...handles, ...patch.links }) };
+        return { status: 200, body: about };
+      }
       if (path === "/auth/me" && !signedIn) return { status: 401, body: {} };
       const api: Record<string, unknown> = {
-        "/auth/me": { ...account }, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
+        "/auth/me": { ...account },
+        ["/users/" + account.id]: { user: { ...account, trust_level: 0, ...about }, stats, mods: [] }, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
         "/matches": { matches: [] }, "/matches/replays": { replays: [publicFilm], next: null },
       };
       return path in api ? { status: 200, body: api[path] } : { status: 404, body: { error: "Unknown test path" } };

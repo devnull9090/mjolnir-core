@@ -482,12 +482,18 @@ fn mounts(state: &HubState) -> Result<Vec<Mount>, String> {
     mount_plan(state)
 }
 
+/// Whether the game shipped chunk `n` in `paks`. Steam names its containers
+/// `pakchunk<n>-Windows`, the Xbox app `pakchunk<n>-WinGDK`.
+pub(crate) fn has_game_chunk(paks: &Path, n: u32) -> bool {
+    ["Windows", "WinGDK"].iter().any(|platform| paks.join(format!("pakchunk{n}-{platform}.ucas")).is_file())
+}
+
 /// True when `paks` belongs to Halo: Campaign Evolved CU5 or newer, which
 /// shipped the Firefight chunk (`pakchunk600`) and redesigned `WBP_MainMenu`
 /// (adding Firefight, Theater, Profile, and the shader-preloading progress
 /// bar while removing `RemixButton`).
 pub(crate) fn is_cu5_or_newer(paks: &Path) -> bool {
-    paks.join("pakchunk600-Windows.ucas").is_file()
+    has_game_chunk(paks, 600)
 }
 
 /// CU4's `pakchunk985-MJOLNIRMENU` (from `mjolnir-ce-runtime <= 1.32.x`)
@@ -2649,7 +2655,7 @@ pub fn check_conflicts() -> Result<serde_json::Value, String> {
 // The key is stored in the launcher's config directory and only ever leaves
 // this process as an Authorization header — see `api` above. It carries
 // mods:read, ratings:write, comments:write and lobbies:write, and
-// looks:write where the hub has shared looks; it cannot publish a mod.
+// looks:write and profile:write where the hub has them; it cannot publish a mod.
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct HubUser {

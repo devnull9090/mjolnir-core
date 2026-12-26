@@ -299,4 +299,35 @@ eq(left.Translation.X, -960); eq(right.Translation.X, -480)
 rightHud.gone = false
 Hud.firefight(engine, first, "SUR_B30")
 eq(left.Translation.X, -960); eq(right.Translation.Y, -1080)
+
+-- In our matches the game's VICTORY or DEFEAT stays off every HUD it makes:
+-- once each, as soon as the HUD is on the screen with its parts.
+local touched = {}
+local function outro(name, there, shown)
+    local w = { there = there, shown = shown, IsValid = function(self) return self.there end,
+        IsInViewport = function(self) assert(self.there, "a HUD that is gone") return self.shown end }
+    w.WBP_MatchOutro = { SetRenderOpacity = function(_, o) touched[#touched + 1] = name .. " " .. o end }
+    Hud.remember(w)
+    return w
+end
+local function hushed()
+    touched = {}
+    Hud.hush()
+    return table.concat(touched, ", ")
+end
+-- The two HUDs above have no such part: one error each, which main.lua
+-- catches, and no more.
+eq(pcall(Hud.hush), false); eq(pcall(Hud.hush), false); eq(pcall(Hud.hush), true)
+outro("first", true, true)
+eq(hushed(), "first 0"); eq(hushed(), "", "not again")
+local later = outro("later", true, false)
+eq(hushed(), "", "it is still being made")
+later.shown = true
+eq(hushed(), "later 0")
+-- Two at once, as with two players; and one that went before anyone looked,
+-- as a mission's does.
+outro("left", true, true) outro("right", true, true)
+eq(hushed(), "right 0, left 0"); eq(hushed(), "")
+outro("gone", false, true) outro("new", true, true)
+eq(hushed(), "new 0"); eq(hushed(), "")
 print("Local split screen: " .. checks .. " checks passed")

@@ -629,7 +629,14 @@ mod tests {
 
     #[test]
     fn sync_on_cu5_writes_menu_list_and_removes_stale_registration_without_failing() {
-        let dir = std::env::temp_dir().join(format!("mjolnir-cu5-reg-{}", std::process::id()));
+        // Steam and the Xbox app name the same chunk differently.
+        for platform in ["Windows", "WinGDK"] {
+            cu5_sync(platform);
+        }
+    }
+
+    fn cu5_sync(platform: &str) {
+        let dir = std::env::temp_dir().join(format!("mjolnir-cu5-reg-{platform}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let paks = dir.join("Meteorite/Content/Paks");
         let map_data = dir.join("map_data/BGL");
@@ -642,7 +649,7 @@ mod tests {
         .unwrap();
         fs::write(map_data.join("level.json"), br#"{"title":"Blood Gulch"}"#).unwrap();
         // CU5 marker chunk.
-        fs::write(paks.join("pakchunk600-Windows.ucas"), b"cu5").unwrap();
+        fs::write(paks.join(format!("pakchunk600-{platform}.ucas")), b"cu5").unwrap();
 
         let layout = Layout::for_paks(&paks);
         fs::create_dir_all(&layout.maps).unwrap();

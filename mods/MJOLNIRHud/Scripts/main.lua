@@ -3,8 +3,8 @@
 -- The multiplayer HUD for the classic CE maps MJOLNIRLevelLoader runs under
 -- the simulation's Megalo engine: a kill feed, the respawn countdown, a
 -- persistent match score, a scoreboard while Tab (or the gamepad's View
--- button) is held, and name tags
--- over teammates only (none in free for all).
+-- button) is held, name tags over teammates only (none in free for all), and
+-- the best three on a podium when the match ends.
 --
 -- The widgets are MJOLNIR's own, cooked into pakchunk984-MJOLNIRUI
 -- (unreal/MJOLNIRMaterials/Scripts/build_mjolnir_ui.py, docs/custom_ui.md):
@@ -53,6 +53,7 @@ local Bench = dofile(MOD_DIR .. "\\Scripts\\bench.lua")
 local Chat = dofile(MOD_DIR .. "\\Scripts\\chat.lua")
 local TacticalMap = dofile(MOD_DIR .. "\\Scripts\\tactical_map.lua")
 local Tactical
+local Podium    -- the match's best three, at its end (set up at the end of this file)
 local Bots = dofile(MOD_DIR .. "\\Scripts\\bots.lua")
 local Bipeds = dofile(MOD_DIR .. "\\Scripts\\bipeds.lua")
 local Split = dofile(MOD_DIR .. "\\Scripts\\split_hud.lua")
@@ -70,7 +71,7 @@ local function Log(msg)
 end
 local retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({
     "WBP_MJOLNIRKillFeed", "WBP_MJOLNIRScoreboard", "WBP_MJOLNIRChat", "WBP_MJOLNIRTacticalMap",
-    "WBP_MJOLNIRWarfareZones",
+    "WBP_MJOLNIRWarfareZones", "WBP_MJOLNIRPodium",
 }, Log)
 -- Every biped actor from here on, before any map makes its pools: the bots and
 -- findBipeds read them without walking the object array (Scripts/bipeds.lua).
@@ -85,6 +86,18 @@ local PlayerRoster = Roster.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. 
 local MedalBook = Medals.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
     package and package.loadlib, Log)
 Relay.isMedal = MedalBook.known
+-- Over a lobby bot, a client's own copy of a medal names nobody and the host's
+-- the bot's seat. For a medal that counts either way the two are one.
+Relay.victim = function(inc)
+    return Bots.isBot(inc.effect) and MedalBook.victimless(inc.name) and -1 or inc.effect
+end
+-- The local player's medals come up in the game's own row, not in a callout
+-- of ours: awarded there by the game, or handed to it (Scripts/native_medals.lua).
+MedalBook.native = dofile(MOD_DIR .. "\\Scripts\\native_medals.lua").new({
+    log = Log, row = Icons.medalRow, ours = MedalBook.known, bot = function(actor) return Bots.seatOf(actor) end,
+})
+-- The parts of the game's own HUD that our matches use as Firefight does.
+local GameHud = { place = dofile(MOD_DIR .. "\\Scripts\\map_line.lua") }
 local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
     package and package.loadlib, Log)
 
@@ -102,7 +115,8 @@ local INCIDENT_EVENT = "/Game/Blueprints/BPC_MeteoriteIncidentHandlerComponent.B
 
 local POLL_MS = 100
 --- The end of a match: the final standings stay up this long before the host
---- takes the fireteam back to the lobby (docs/multiplayer_postgame.md).
+--- takes the fireteam back to the lobby (docs/multiplayer_postgame.md). Where
+--- the podium stands in for them it has its own length (Scripts/podium.lua).
 local FINAL_SECONDS = 7
 -- CU5's Game Over line lasts 1.25 seconds. Leave room for the guest's
 -- incident and HUD poll before seamless travel stops playback on both PCs.
@@ -410,13 +424,14 @@ end
 --- blocking load waits out the map's own loads in flight. In the menu, with
 --- nothing loading, it took 3 ms. The menu gets PRELOAD_SETTLE seconds for its
 --- own loads first. A class not loaded here loads with its widget, as before.
+--- The podium's stage follows, a piece a poll.
 local PRELOAD = { "WBP_MJOLNIRKillFeed", "WBP_MJOLNIRScoreboard", "WBP_MJOLNIRChat", "WBP_MJOLNIRWarfareZones",
-    "WBP_MJOLNIRTacticalMap" }
+    "WBP_MJOLNIRTacticalMap", "WBP_MJOLNIRPodium" }
 local PRELOAD_SETTLE = 5
 local Preload = { done = 0, loaded = 0, menuSince = nil }
 
 local function preloadClasses(code)
-    if Preload.done > #PRELOAD then return end
+    if Preload.over then return end
     if code ~= "FRONTEND" then
         Preload.menuSince = nil
         return
@@ -424,8 +439,15 @@ local function preloadClasses(code)
     Preload.menuSince = Preload.menuSince or now()
     if now() - Preload.menuSince < PRELOAD_SETTLE then return end
     Preload.done = Preload.done + 1
-    if Preload.done > #PRELOAD then
+    if Preload.done == #PRELOAD + 1 then
         Markers.preload()
+        return
+    elseif Preload.done > #PRELOAD then
+        local started = os.clock()
+        local more, trouble = Podium.preload()
+        Preload.over, Preload.trouble = not more, trouble
+        Preload.stage = (Preload.stage or 0) + (os.clock() - started)
+        if Preload.over then Log(string.format("podium: %s, %.0f ms", Podium.state(), Preload.stage * 1000)) end
         return
     end
     local name = PRELOAD[Preload.done]
@@ -532,10 +554,9 @@ end
 --- every 2 s while no Spartan had been seen. That is still the way, once a
 --- match, if the watch could not be armed.
 local PLAYER_BIPEDS = { "BP_SpartansBipedActor_C", "BP_EliteBipedActor_C" }
-local BIPED_CHECK_EVERY = 0.5
-local BIPED_FIND_EVERY = 2
 
 local function findBipeds()
+    local CHECK_EVERY, FIND_EVERY = 0.5, 2
     local mode = Match and Match.mode
     if not mode then return end
     -- The markers need where each player is all the time; a team game's board
@@ -546,7 +567,7 @@ local function findBipeds()
     if not (where or mode.teams) then return end
     local t = now()
     if t < (Match.nextBipedCheck or 0) then return end
-    Match.nextBipedCheck = t + BIPED_CHECK_EVERY
+    Match.nextBipedCheck = t + CHECK_EVERY
     if t < (Match.nextBipedFind or 0) then return end
     local missing = false
     for index, p in pairs(Match.players) do
@@ -559,7 +580,7 @@ local function findBipeds()
         end
     end
     if not missing then return end
-    Match.nextBipedFind = t + BIPED_FIND_EVERY
+    Match.nextBipedFind = t + FIND_EVERY
     if not Bipeds.armed() and not Match.bipedsFound then
         Match.bipedsFound = true
         for _, class in ipairs(PLAYER_BIPEDS) do Bipeds.scan(class) end
@@ -856,16 +877,24 @@ end
 
 --- Draw only. The session token keeps a personal award and a nearby
 --- player multikill from upgrading one another. Credit stays in settle.
+--- The local player's awards are in the game's own row, or go to it, the
+--- best last: the row keeps the order they came in. Our callout in the
+--- middle is for what that row cannot show (split screen, no art).
 function MedalBook.announce(awards, personal)
     local counts, t = {}, now()
-    for _, a in ipairs(awards) do
+    local native = {}
+    for n = #awards, 1, -1 do
+        local a = awards[n]
+        native[n] = a.show ~= Medals.HIDDEN and MedalBook.native.show(a.name, a.cause, a.effect)
+    end
+    for n, a in ipairs(awards) do
         local colour = FEED[a.colour] or FEED.medal
         if type(a.cause) == "number" and a.cause >= 0 then
             local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
             if not rank or not MedalBook.mergeMultikill(a, rank, t, personal) then
                 local callout
                 local view = Split.view(Match, LOCAL_PLAYER, a.cause)
-                if a.show ~= Medals.HIDDEN and view and (counts[view] or 0) < 3 then
+                if a.show ~= Medals.HIDDEN and not native[n] and view and (counts[view] or 0) < 3 then
                     callout = { title = string.upper(a.title), medal = a.name, glyph = a.glyph, color = colour }
                     counts[view] = (counts[view] or 0) + 1
                     Anim.callout(view.anim, callout, t)
@@ -882,6 +911,32 @@ function MedalBook.announce(awards, personal)
     end
 end
 
+--- The game's own "KILLED BY" panel, for each player on this PC.
+GameHud.deaths = dofile(MOD_DIR .. "\\Scripts\\native_deaths.lua").new({
+    log = Log,
+    view = function(hud)
+        if not Match or Match.over or Match.warfareEnd or Match.leaving then return nil end
+        local guest = Match.second and Split.controller(Engine)
+        return guest and guest.MyHUD:GetAddress() == hud:GetAddress() and Match.second or Match
+    end,
+    hidden = MedalBook.native.hidden,
+    body = function(actor)
+        local seat = Bots.ownerOf(actor) or controllerOf(actor)
+        if seat then return seat end
+        -- A dead player's body has nobody in control. On a joined PC only its
+        -- own players' are known for certain: another's may be from long ago
+        -- (findBipeds), and the game gives a body to someone else afterwards.
+        for index, p in pairs(Match.players) do
+            local sure = Match.host or Split.view(Match, LOCAL_PLAYER, index)
+            if sure and p.biped and p.biped:GetAddress() == actor:GetAddress() then return index end
+        end
+    end,
+    name = function(seat)
+        local name, p = nameOf(seat), Match.players[seat]
+        return (p.display or p.name) and short(name) or nil
+    end,
+})
+
 HANDLERS.death = function(inc)
     local victim = inc.effect
     if type(victim) ~= "number" or victim < 0 then return end
@@ -895,6 +950,7 @@ HANDLERS.death = function(inc)
         view.respawnTicks = 0
         view.diedAt = inc.at
         view.lastRespawnTick = nil
+        GameHud.deaths.heard(view, inc.cause)
     end
     boardDirty = true
 end
@@ -954,7 +1010,13 @@ end
 HANDLERS.player_spawn = function(inc)
     local view = Split.view(Match, LOCAL_PLAYER, inc.cause)
     if view then view.dead = false end
-    if type(inc.cause) == "number" and inc.cause >= 0 then stats(inc.cause).dead = false end
+    -- A client can miss its own copy of a spawn. The host's brings no body, and
+    -- the one from the last life may be somebody else's by now (KILLED BY).
+    if view and inc.relayed then stats(inc.cause).biped = nil end
+    if type(inc.cause) == "number" and inc.cause >= 0 then
+        local p = stats(inc.cause)
+        p.dead, p.unseen = false, nil
+    end
     if inc.cause == LOCAL_PLAYER and not Match.clockEnd then
         clockFrom((Match.mode.timeLimit or 0) * 60 + CLOCK_LAG, inc.at)
     end
@@ -1022,16 +1084,18 @@ HANDLERS.player_rejoined = HANDLERS.player_joined
 --- The end of the match. MJOLNIR's variants give a match one round of 31,
 --- so the first `round_over` is the end (the game would reset the round in
 --- place). `game_over` comes from a variant of one round, whose end the game
---- would follow with its own return to the menu. The host travels promptly
---- after the last relay. Every machine freezes its tallies, shows the final
---- standings and writes them for the post-game screen; the host then takes
---- the fireteam back to the lobby with a seamless travel.
-local function finishMatch(how)
+--- would follow with its own return to the menu. Every machine freezes its
+--- tallies, writes them for the post-game screen and shows the podium, or the
+--- final standings where there is none. Then the host takes the fireteam back
+--- to the lobby with a seamless travel.
+--- `at` is when it was, if that is known better than now.
+local function finishMatch(how, at)
     if Match.over then return end
+    at = at or now()
     -- The incident can beat the next 500 ms native publication. Give the
     -- final authoritative score a short presentation-only grace period.
     if Match.mode.family == "warfare" and not Match.warfareEnd and not Match.leaving then
-        Match.warfareEnd = { how = how, at = now() + 1.5 }
+        Match.warfareEnd = { how = how, since = at, at = now() + 1.5 }
         return
     end
     refreshNames()
@@ -1050,7 +1114,12 @@ local function finishMatch(how)
         and snapshot.sites[1].owner == 3 and snapshot.sites[2].owner == 3 and snapshot.sites[3].owner == 3 then
         Match.winnerTitle = "THE COVENANT WIN"
     end
-    Match.over = { at = now(), winner = Scoreboard.winner(Match) }
+    -- `userId`: whose picture goes beside the title, kept now, as the seat can
+    -- go to someone else while the standings are up. `native`: when the game
+    -- itself ended the match, and so when it will leave.
+    local winner, champion = Scoreboard.winner(Match)
+    Match.over = { at = now(), winner = winner, userId = champion and champion.userId,
+        native = how == "game over" and (Match.warfareEnd and Match.warfareEnd.since or at) or nil }
     -- The match's id, which the post-game screen's reports cite: the host's
     -- own record's, or the one the host told this client.
     Match.logId = MatchLog.currentId() or Match.logId
@@ -1076,8 +1145,9 @@ local function finishMatch(how)
         Log("hold_match.txt: staying in the finished match")
     elseif Match.host then
         local delay = how == "game over" and GAME_OVER_SECONDS or FINAL_SECONDS
-        Match.travelAt = math.max(now() + delay, Match.announcerUntil or 0)
+        Match.travelAt = math.min(math.max(now() + delay, Match.announcerUntil or 0), Podium.latest(Match))
     end
+    Podium.begin(Match)
     boardDirty = true
 end
 
@@ -1100,7 +1170,7 @@ local function botScoreReached()
     end
     return false
 end
-HANDLERS.game_over = function() finishMatch("game over") end
+HANDLERS.game_over = function(inc) finishMatch("game over", inc.at) end
 
 --- Why players left (Scripts/leave.lua): this match's record.
 local function leaveState()
@@ -1175,6 +1245,7 @@ local function hookIncidents()
     incidentHooked = pcall(function()
         RegisterHook(INCIDENT_EVENT, function(_, incident)
             if #Queue >= 64 then
+                MedalBook.native.incident()
                 if Match and Match.pve then Match.pve.dropped = Match.pve.dropped + 1 end
                 return
             end
@@ -1191,6 +1262,7 @@ local function hookIncidents()
                 pcall(function() entry.modifier = i.DamageReportingInfo.Modifier end)
                 pcall(function() entry.biped = i.CauseObjectActor end)
                 pcall(function() entry.victimBiped = i.EffectObjectActor end)
+                MedalBook.native.incident(entry.name, entry.cause, entry.effect, entry.victimBiped)
                 pcall(function() entry.damage = i.DamageReportingInfo.Type.TagName:ToString() end)
                 if Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
                     pcall(Pve.capture, Match.pve, entry, LOCAL_PLAYER, Bipeds)
@@ -1480,6 +1552,7 @@ end
 
 local function relayed(text)
     if WarfareJump.heard and WarfareJump.heard(text) then return end
+    if Podium.heard(text) then return end
     local teams = Relay.decodeTeams(text)
     if teams then
         -- Only the host sends these; never take one there.
@@ -1843,6 +1916,28 @@ function ScoreStrip.clock(view, widget)
     setVisible(widget.MatchClock, shown)
 end
 
+--- The winner's hub avatar, left of their name in the final standings. It
+--- takes the accent line at the top of the board, which no longer shows: made
+--- a square level with the title, and the padding under it gives its height
+--- back, so that nothing else moves.
+function BoardPin.face(userId)
+    local tex = HubNames.avatar(userId, playerController())
+    if not tex then return end
+    local frame, picture, title = Board.BoardTopRule, Board.BoardTopRuleInk, Board.Title
+    -- A board from another UI container may have no such line.
+    if not (frame:IsValid() and picture:IsValid() and frame.Slot:IsValid() and title.Slot:IsValid()) then return end
+    picture:SetBrushFromTexture(tex)
+    if frame:GetVisibility() == VISIBLE then return end
+    local size, gap, top = 64, 18, 55
+    picture:SetBrushColor({ R = 1, G = 1, B = 1, A = 1 })
+    frame:SetWidthOverride(size)
+    frame:SetHeightOverride(size)
+    frame.Slot:SetHorizontalAlignment(1) -- left
+    frame.Slot:SetPadding({ Left = 0, Top = top, Right = 0, Bottom = -(top + size) })
+    title.Slot:SetPadding({ Left = size + gap, Top = 0, Right = 0, Bottom = 0 })
+    frame:SetVisibility(VISIBLE)
+end
+
 local function drawBoard()
     if not (Board and Board:IsValid()) then return end
     local mode = Match.mode
@@ -1852,6 +1947,7 @@ local function drawBoard()
         setText(Board.Title, string.upper(PlayerText.display(Match.over.winner)))
         setText(Board.Subtitle, mode.title .. "   /   " .. string.upper(Match.title or Match.code))
         setText(Board.BoardHint, "RETURNING TO THE LOBBY")
+        pcall(BoardPin.face, Match.over.userId)
     else
         setText(Board.Title, mode.title)
         if Chat.controls then setText(Board.BoardHint, Chat.controls.hint(Match, BoardPin.guest)) end
@@ -2081,6 +2177,10 @@ local function hookMatchLog()
             end
             if okM and Chat.heardSay(self:get(), text) then return end
             if okM and WarfareJump.take and WarfareJump.take(text) then return end
+            if okM and (text == Podium.HERE or text == Podium.SKIP) then
+                pcall(function() Podium.said(self:get().PlayerState:GetPlayerId(), text == Podium.SKIP) end)
+                return
+            end
             -- A fireteam player asking for the bots' names (Relay.BOTS_ASK).
             if okM and text == Relay.BOTS_ASK then
                 local asker = self:get()
@@ -2328,6 +2428,7 @@ local function startMatch(running, world)
     if mod then pcall(mod.SetSharedVariable, mod, "MJOLNIR.postgame", "") end
     -- Nothing the DLL held from the last match (it outlives a Lua reload).
     MedalBook.reset()
+    MedalBook.native.reset()
     Match = {
         code = running.code,
         variant = running.variant,
@@ -2581,11 +2682,13 @@ local function ensureFrameHook()
         -- Before the gate below, which may pass only a client's controller on a host.
         if Match then pcall(function() Markers.frame(Match, ctx:get(), t) end) end
         if WarfareSites.frame then pcall(WarfareSites.frame, t) end
+        if Podium.busy() then pcall(Podium.view, ctx) end
         if t - FrameHook.last < 0.004 or FrameHook.errors >= 10 then return end
         FrameHook.last = t
         if Match then pcall(BoardPin.sample, t) end
         local okA, err = pcall(animate, t)
         if okA and Match then okA, err = pcall(Chat.frame, t) end
+        pcall(Podium.frame, t)
         if not okA then
             FrameHook.errors = FrameHook.errors + 1
             if FrameHook.errors == 10 then Log("frame animation off after repeated errors: " .. tostring(err)) end
@@ -2598,6 +2701,8 @@ local function ensureFrameHook()
 end
 
 local function endMatch()
+    -- The game's medal row went with its world: the replay below only counts.
+    MedalBook.native.reset()
     -- Travel can beat a guest's next poll. Only an explicit end belongs
     -- in the report. Replay the final scores with the saved seat data,
     -- never actors from the departing world or the new menu's roster.
@@ -2614,6 +2719,7 @@ local function endMatch()
         end
     end
     if Tactical then Tactical.close(true) end
+    Podium.forget()
     local okChat, errChat = pcall(Chat.finish)
     if not okChat then Log("chat: " .. tostring(errChat)) end
     if Match and MatchLog.recording() then
@@ -2669,7 +2775,7 @@ local function demoTick()
                 if s[2] == "medal" then
                     feedPush({ medal = s[7], glyph = s[5], glyphColor = FEED[s[6]], lead = lead, leadColor = leadColor,
                         leadAvatar = leadAvatar, tail = s[4], tailColor = FEED[s[6]], accent = FEED[s[6]], you = you })
-                    if you then
+                    if you and not MedalBook.native.show(s[7], LOCAL_PLAYER) then
                         Anim.callout(Match.anim, { title = string.upper(s[4]), medal = s[7],
                             glyph = s[5], color = FEED[s[6]] }, t)
                     end
@@ -2829,7 +2935,9 @@ local function tick()
         -- The last world's bipeds are gone; campaign missions make hundreds.
         pcall(Bipeds.prune)
         local running = runningMatch()
-        if Match then endMatch() end
+        -- Again without a match: the podium has something to put back that
+        -- takes a player, and there may have been none as its map went.
+        if Match then endMatch() else Podium.forget() end
         if running and code == running.code then startMatch(running, code) end
     elseif not Match and code and now() >= nextRunningCheck then
         -- A player who joins a match under way is in its world before the
@@ -2852,12 +2960,15 @@ local function tick()
         return
     end
     hookIncidents()
+    if incidentHooked then MedalBook.native.arm(SetupBudget.take) end
     Steps.mark("incident hook")
     armTagWatch()
     Steps.mark("name tag watch")
     ensureWidgets()
+    pcall(Split.hush)
     Steps.mark("widgets")
     ensureFrameHook()
+    if incidentHooked then GameHud.deaths.arm(SetupBudget.take) end
     Steps.mark("frame hook")
     refreshLocalPlayer()
     Match.host = isHostWorld(pc)
@@ -2903,6 +3014,9 @@ local function tick()
     if now() >= nextRosterRefresh then
         nextRosterRefresh = now() + 1
         refreshNames()
+        -- The map's name under the game's motion tracker, in each player's HUD.
+        local place = Match.title ~= "" and Match.title or Match.code
+        for _, owner in ipairs({ pc, guest }) do GameHud.place.fill(owner, place) end
         boardDirty = true
         Steps.mark("names")
     end
@@ -2952,13 +3066,18 @@ local function tick()
         ScoreStrip.clock(second, second.widget)
     end
     Steps.mark("respawn and clock")
-    local held = boardHeld(pc) or Match.over ~= nil
+    -- Everything of the match's end is known by now. While there is a podium
+    -- the final standings wait: they are on Tab, as in the match.
+    Podium.tick(now())
+    Steps.mark("podium")
+    local held = boardHeld(pc) or Match.over ~= nil and not Podium.busy()
     local guestHeld = not held and guest ~= nil and boardHeld(guest) or false
     if guestHeld ~= BoardPin.guest then BoardPin.guest, boardDirty = guestHeld, true end
     held = held or guestHeld
     if Match.travelAt and now() >= Match.travelAt then
         Match.travelAt = nil
-        Log("final standings shown: taking the fireteam back to the lobby")
+        Podium.travel()
+        Log("the match is over: taking the fireteam back to the lobby")
         pcall(function()
             StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(world, LOBBY_TRAVEL, pc)
         end)
@@ -2969,20 +3088,27 @@ local function tick()
             boardDirty = true
             Match.boardOpenAt = now()
         end
-        setVisible(Board, held and not HudHidden)
+        setVisible(Board, held and (not HudHidden or Podium.up()))
     end
     ScoreStrip.visibility(Match, Feed)
     if second then ScoreStrip.visibility(second, second.widget) end
-    -- The game's HUD hidden (MJOLNIRFlyCam's F7): ours goes with it, and
-    -- comes back as it was.
+    -- The game's HUD hidden (MJOLNIRFlyCam's F7, the podium): ours goes with
+    -- it, and comes back as it was. The podium keeps the board and the chat.
     local hidden = not hudShown(pc)
     if hidden ~= HudHidden then
         HudHidden = hidden
         if Feed and Feed:IsValid() then setVisible(Feed, not hidden) end
         if second and second.widget and second.widget:IsValid() then setVisible(second.widget, not hidden) end
-        if Board and Board:IsValid() then setVisible(Board, boardShown and not hidden) end
+        if Board and Board:IsValid() then setVisible(Board, boardShown and (not hidden or Podium.up())) end
         sweepTags(true)
+        Markers.follow(Match, now(), pc, hidden, LOCAL_PLAYER, code, guest)
     end
+    MedalBook.native.tick(pc, presencePlayerKnown and not second and not Match.over and LOCAL_PLAYER or nil, hidden)
+    Chat.raise(MedalBook.native.room())
+    -- Each player's death panel, and their feed clear of it.
+    local tall = Split.height(second and second.aspect or 16 / 9)
+    Rows.lift(Match.feed, GameHud.deaths.tick(pc, Match, Match.over, tall), now())
+    if second then Rows.lift(second.feed, GameHud.deaths.tick(guest, second, Match.over, tall), now()) end
     Steps.mark("board state")
     if boardDirty then
         boardDirty = false
@@ -2995,6 +3121,7 @@ local function tick()
     -- HUD still moves (at its rate) if the hook never armed.
     animate(now())
     pcall(Chat.frame, now())
+    pcall(Podium.frame, now())
     Steps.mark("animate")
 end
 
@@ -3260,7 +3387,7 @@ Chat.init({
     controllers = Relay.controllers,
     matchId = function() return MatchLog.currentId() or (Match and Match.logId) end,
     queue = MatchLog.queue,
-    hidden = function() return HudHidden end,
+    hidden = function() return HudHidden and not Podium.up() end,
     bench = Bench.chat,
     setBots = setBots,
     pve = function(arg) return Pve.command(Match, arg, LOCAL_PLAYER, presencePlayerKnown) end,
@@ -3330,6 +3457,99 @@ do
         Log("warfare: zone " .. letter .. " " .. tostring(loser or "neutral") .. " -> " .. tostring(taker or "neutral"))
     end
 end
+
+-- The podium (Scripts/podium.lua), its stage (Scripts/podium_stage.lua) and the
+-- armor each player chose (Scripts/spartan_looks.lua), as MJOLNIRLevelLoader
+-- notes and paints it. In a function of its own: the main chunk is at Lua's
+-- 200 locals.
+Podium = (function()
+    local Stage = dofile(MOD_DIR .. "\\Scripts\\podium_stage.lua")
+    local okPaint, paint = pcall(dofile, LOADER_DIR .. "\\Scripts\\armor_paint.lua")
+    if not okPaint then paint = nil end
+    local looks = dofile(MOD_DIR .. "\\Scripts\\spartan_looks.lua").new({
+        dll = LOADER_DIR .. "\\native\\mjolnir_map_registry.dll", loadlib = package and package.loadlib,
+        numbers = dofile(MOD_DIR .. "\\Scripts\\armor_parts.lua"), log = Log,
+    })
+    -- The loader's team armor and its colors (teams.lua), for a bot and for
+    -- anyone whose own armor is not known here.
+    local UNIFORM = { Red = "#9b0000", Blue = "#193f9b" }
+    local function uniform(team)
+        if not (paint and UNIFORM[team]) then return looks.default end
+        return { variant = "og_001", body = "og_001", paint = paint.pack(UNIFORM[team]), key = "team " .. team }
+    end
+    --- Whether this machine has seen a player with a body in this match.
+    --- Until then their seat still has the armor of whoever sat there before.
+    local function played(p)
+        if p.biped or not p.unseen and p.rawKills + p.deaths + p.assists > 0 then return true end
+        for _, class in ipairs(PLAYER_BIPEDS) do
+            for _, actor in pairs(Bipeds.of(class)) do
+                if controllerOf(actor) == p.index then return true end
+            end
+        end
+        return false
+    end
+    local function each(fn)
+        for _, pc in ipairs(Relay.controllers()) do pcall(fn, pc) end
+    end
+    local Module = dofile(MOD_DIR .. "\\Scripts\\podium.lua")
+    local podium = Module.new({
+        stage = Stage.new({ wardrobe = dofile(MOD_DIR .. "\\Scripts\\wardrobe.lua"), paint = paint, log = Log }),
+        available = Stage.available,
+        create = function() return createWidget(UI_ROOT .. "WBP_MJOLNIRPodium.WBP_MJOLNIRPodium_C", 41) end,
+        font = Icons.font,
+        display = PlayerText.display,
+        avatar = function(p) return avatarOf(p.index) end,
+        look = function(p)
+            local own = not p.bot and played(p) and looks.of(p.index)
+            return own or uniform(Match.mode.teams and Scoreboard.team(p.team) or nil)
+        end,
+        color = function(team) return TEAM_COLORS[Scoreboard.team(team) or ""] end,
+        score = score, winner = Scoreboard.winner, totals = Scoreboard.totals,
+        controller = playerController,
+        guest = function() return Match and Match.second and Split.controller(Engine) end,
+        hudShown = function() return hudShown(playerController()) end,
+        blocked = Chat.inputActive, menu = Chat.menuOpen,
+        pad = function() return Chat.controls and Chat.controls.pad end,
+        others = function()
+            local ids = {}
+            each(function(pc) ids[#ids + 1] = pc.PlayerState:GetPlayerId() end)
+            return ids
+        end,
+        say = function(text)
+            local pc = playerController()
+            if pc then pcall(function() pc:ServerExecRPC(text) end) end
+        end,
+        tell = function(text)
+            local kind = FName("MJOLNIR")
+            each(function(pc) pc:ClientMessage(text, kind, 0) end)
+        end,
+        now = now, log = Log,
+    })
+    podium.HERE, podium.SKIP, podium.latest, podium.preload = Module.HERE, Module.SKIP, Module.latest, Stage.preload
+    function podium.state()
+        if not Stage.available() then return "no stage in this runtime pack" end
+        if Preload.trouble then return "the stage did not load in the menu: " .. Preload.trouble end
+        return Preload.over and "stage loaded in the menu" or "the menu had no time to load the stage"
+    end
+    return podium
+end)()
+
+--- `mjolnir_podium`: the podium as the match stands, on this machine alone,
+--- and back to the match.
+pcall(RegisterConsoleCommandHandler, "mjolnir_podium", function(_, _, ar)
+    local on = Match and not Match.over
+    if on then
+        ExecuteInGameThread(function()
+            if Match and not Podium.begin(Match, true) then
+                Log("no podium now (Forge, Theater, the HUD is off, or one is up): " .. Podium.state())
+            end
+        end)
+    end
+    pcall(function()
+        ar:Log(on and "MJOLNIR HUD: the podium, as the match stands" or "MJOLNIR HUD: start a MJOLNIR match to see its podium")
+    end)
+    return true
+end)
 
 Log("Module loaded.")
 ExecuteInGameThreadWithDelay(5000, poll)

@@ -255,15 +255,16 @@ there (its biped reports the side too, so kills of it read right).
 **Slayer's score ignores bots.** Its kill trigger counts kills of players, so
 the round never ended on bot kills. With bots playing, the host's HUD ends the
 match itself when anyone (bot or player) reaches the score to win, the way the
-game's own `round_over` does: final standings, then the post-game screen. A
-fireteam client gets no `round_over`; it follows the host's travel.
+game's own `round_over` does: [the podium](multiplayer_postgame.md#the-podium),
+then the post-game screen. The host relays that `round_over` to its fireteam.
 
 **AI are not players.** Their incidents carry player index -1 and the AI
 biped's actor: a player who kills a bot raises `Kill` (no `death`), or
 `kill_betrayal` and no `Kill` when the bot is on their side; a bot that kills
 a player raises the player's `death` (no `Kill`). The HUD gives bot `k`
 the seat 100 + k (the match log records only seats 0-15, so bots never reach
-the hub) and translates -1 to the seat by actor, then counts both ways (a
+the hub, which keeps a player's kills on them apart: match_stats.md, "Bot
+kills") and translates -1 to the seat by actor, then counts both ways (a
 `kill_betrayal` of a bot as a kill: -1 in Team Slayer).
 
 **A bot killed by a bot raises nothing**: no `Kill`, no `death`, only kill

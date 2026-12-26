@@ -2,6 +2,7 @@
 """gen_ce_level's netgame equipment: the game types that place a pickup, the
 sets they share with the spawn points, respawn times and the starting kits.
 Run from tools/level: python -m unittest test_netgame_items."""
+import json
 import os
 import struct
 import tempfile
@@ -9,6 +10,7 @@ import unittest
 
 import add_netgame
 import build_weapon_respawn
+import build_weapon_tuning
 import ce_starting_equipment
 import gen_ce_level as g
 
@@ -258,6 +260,40 @@ class WeaponRespawn(unittest.TestCase):
         self.assertEqual(build_weapon_respawn.plain("weapon (1)"), "weapon")
         self.assertEqual(build_weapon_respawn.plain("starts on disturbance (1)"), "starts on disturbance")
         self.assertEqual(build_weapon_respawn.plain("30"), "30")
+
+
+class WeaponTuning(unittest.TestCase):
+    ENTRY = {"name": "gun", "group": "damage_effect", "tag": "a/gun", "fields": {
+        "flags": {"shipped": "0x2002", "tuned": "0x1002002"}, "damage": {"shipped": "18", "tuned": "6"}}}
+
+    def test_flags_compare_by_their_word(self):
+        self.assertTrue(build_weapon_tuning.same("one | two (0x2002)", "0x2002"))
+        self.assertFalse(build_weapon_tuning.same("one | two (0x2002)", "0x1002002"))
+        self.assertFalse(build_weapon_tuning.same(None, "18"))
+
+    def test_a_changed_game_tag_is_named(self):
+        self.assertEqual(build_weapon_tuning.differences(self.ENTRY, {"flags": "x (0x2002)", "damage": "18"}, "shipped"), [])
+        wrong = build_weapon_tuning.differences(self.ENTRY, {"flags": "x (0x2002)", "damage": "12"}, "shipped")
+        self.assertEqual(len(wrong), 1)
+        self.assertIn("damage", wrong[0])
+
+    def test_only_the_named_tag_is_taken(self):
+        self.assertTrue(build_weapon_tuning.is_tag("../Content/Tags/a/gun-damage_effect.ubulk", self.ENTRY))
+        self.assertFalse(build_weapon_tuning.is_tag("../Content/Tags/a/gun_super-damage_effect.ubulk", self.ENTRY))
+
+    def test_every_field_is_set(self):
+        cmd = build_weapon_tuning.pack_command(self.ENTRY, "out")
+        self.assertIn("flags=0x1002002", cmd)
+        self.assertIn("damage=6", cmd)
+        self.assertIn("pakchunk990-MJOLNIRTUNE-gun_P", cmd)
+
+    def test_the_table_changes_every_field_it_names(self):
+        with open(build_weapon_tuning.TABLE, encoding="utf-8") as stream:
+            table = json.load(stream)["tags"]
+        self.assertEqual(len({t["name"] for t in table}), len(table))
+        for entry in table:
+            for field in entry["fields"].values():
+                self.assertNotEqual(field["shipped"], field["tuned"])
 
 
 class Splice(unittest.TestCase):

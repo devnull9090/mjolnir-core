@@ -11,7 +11,7 @@
  * name and avatar and sends you back here.
  */
 import Link from "next/link";
-import { KeyRound, RefreshCw, UserRound } from "lucide-react";
+import { KeyRound, Pencil, RefreshCw, UserRound } from "lucide-react";
 
 import { useHub } from "../components/HubKit";
 import { PageShell } from "../components/ui";
@@ -74,6 +74,10 @@ export default function AccountPage() {
             one. Games you start after that show it.
           </p>
 
+          <Link href={`/users/${user.id}`} className="mb-3 flex items-center gap-2 text-sm text-gold hover:underline">
+            <Pencil className="w-4 h-4" />
+            Edit your bio and links on your profile
+          </Link>
           <Link href="/account/keys" className="inline-flex items-center gap-2 text-sm text-gold hover:underline">
             <KeyRound className="w-4 h-4" />
             API keys and signing keys

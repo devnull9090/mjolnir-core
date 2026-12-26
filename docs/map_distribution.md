@@ -192,13 +192,14 @@ as of mods 0.46.1). It holds everything converted maps share. `tools/level/build
 | `pakchunk990-MJOLNIRCTFMESH_P` | the CE flag mesh (`/Game/MJOLNIR/CTF/SM_CE_Flag`) |
 | `pakchunk990-MJOLNIRFLAG_P`, `-FLAGB_P`, `-STAND_P`, `-MOTL_P` | the red and blue CTF flag weapons (model variants `default` and `blue`, which the loader colours them by), their stand, and the object-type-list override that adds them as entries 18 and 20 |
 | `pakchunk994-MJOLNIRSPAWN_P`, `993-MJOLNIRTELES_P`, `992-MJOLNIRTELER_P`, `991-MJOLNIRTELE2_P` | the spawn point and the teleporter sender, receiver and 2-way |
+| `pakchunk990-MJOLNIRTUNE-<name>_P` | weapon tuning (`defs/tuning/weapons.json`), overrides of the game's own tags. Campaign and Firefight load them too |
 | `pakchunk990-MJOLNIRHPACK_P`, `-HPSPOT_P`, `-HPMESH_P` | the health pack, its spawn spot and its mesh |
 | `pakchunk990-MJOLNIRSPARTAN_P` | the Spartan model with its body material on the body damage section (shipped on the head section, every bullet hit was a headshot) |
 | `pakchunk990-MJOLNIRFLUX_P` | Fluid Flux's infinite sea (`NS_InfiniteSurfaceMesh`) with fixed bounds 10 km tall: the shipped ones are 50 m round Z 0, and a sea far below it (Yoyorast's, -256 m) was culled whole when the top of the view was level. Byte offsets, so it is rebuilt for every game update |
 | `pakchunk980-MJOLNIRFORGEUI-Windows` | the Forge HUD and its glyphs; MJOLNIRForge shows its text panel without it |
 | `pakchunk990-MJOLNIRFORGEMON_P` | Forge's monitor, the editor model the simulation creates; MJOLNIRLobby offers FORGE only with it installed |
 | `pakchunk995-MJOLNIRBOT-<kind>-<level>_P` (15) | the bots' characters, which every map with bots requires (from 1.16.0; [bots.md](bots.md)) |
-| `pakchunk984-MJOLNIRUI-Windows` | the multiplayer screens and HUD widgets ([custom_ui.md](custom_ui.md)) |
+| `pakchunk984-MJOLNIRUI-Windows` | the multiplayer screens and HUD widgets, and the podium's set with its shader library ([custom_ui.md](custom_ui.md)) |
 | `pakchunk981-MJOLNIRH2-Windows` | the Halo 2 masters (`/Game/MJOLNIR/H2`, `Scripts/build_h2_materials.py`): `M_H2_PlasmaAlpha`, which converted Halo 2 maps' plasma draws with ([h2_map_conversion.md](h2_map_conversion.md)) |
 | `pakchunk966-MJOLNIRKOTH-Windows` | King's hill materials ([koth_visuals.md](koth_visuals.md)) and the CTF flag's cloth master (`/Game/MJOLNIR/Cloth/M_CE_FlagCloth`, `Scripts/build_flag_cloth.py`), with their shader library: the GPU waves the cloth from the material's Time, so the loader moves nothing per frame. Without it, the loader moves the cloth's strips from Lua |
 | `pakchunk985-MJOLNIRMENU_P` | the main menu with its own MULTIPLAYER button ([multiplayer_menu.md](multiplayer_menu.md)). It replaces the shipped menu, so it is rebuilt for every game update |

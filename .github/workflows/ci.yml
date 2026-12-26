@@ -77,6 +77,7 @@ jobs:
           lua5.4 tools/tests/test_mod_settings.lua
           lua5.4 tools/tests/test_theater_hud.lua
           lua5.4 tools/tests/test_theater_browser.lua
+          lua5.4 tools/tests/test_match_stamp.lua
           lua5.4 tools/tests/test_launcher_replay.lua
           lua5.4 tools/tests/test_player_card.lua
           lua5.4 tools/tests/test_map_progress.lua
@@ -98,6 +99,9 @@ jobs:
           lua5.4 tools/tests/test_match_report.lua
           lua5.4 tools/tests/test_live_scoreboard.lua
           lua5.4 tools/tests/test_standings.lua
+          lua5.4 tools/tests/test_spartan_looks.lua
+          lua5.4 tools/tests/test_podium.lua
+          lua5.4 tools/tests/test_podium_stage.lua
           lua5.4 tools/tests/test_bipeds.lua
           lua5.4 tools/tests/test_bots_scan.lua
           lua5.4 tools/tests/test_sound_mixer.lua
@@ -116,6 +120,7 @@ jobs:
           lua5.4 tools/tests/test_armory_catalog.lua
           lua5.4 tools/tests/test_armory_ownership.lua
           lua5.4 tools/tests/test_armory_stage.lua
+          lua5.4 tools/tests/test_armory_wardrobe.lua
           lua5.4 tools/tests/test_armory_hub.lua
           lua5.4 tools/tests/test_armory_screen.lua
           lua5.4 tools/tests/test_armory_api.lua
@@ -326,6 +331,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-levitate.ps1
 
+      - name: Test the death report (a player's death reaches the game's "Killed by" panel in a match)
+        shell: pwsh
+        run: .\native\lobby\test-death-report.ps1
+
       - name: Test look pictures (made from an export, sent to a hub of our own)
         shell: pwsh
         run: .\native\lobby\test-looks.ps1
@@ -356,6 +365,9 @@ jobs:
 
       - name: Test in-game Theater with synthetic raw and archived films
         run: python native/theater/test_archives.py
+
+      - name: Test the film stamp exports
+        run: cargo test --locked -p mjolnir-film --features native
 
       - name: Test native mod settings header
         shell: pwsh
