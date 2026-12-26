@@ -85,17 +85,54 @@ class JointTags(unittest.TestCase):
 
     def test_damage_loosens_the_named_joint_without_destroying_the_crate(self):
         rig = assembly()
+        rig["materials"][0]["section"] = 0
         _, sets = model(rig, "crate")
         self.assertIn("animation=jmad:crate", sets)
         self.assertIn("damage info.maximum vitality=20", sets)
         self.assertIn("damage info.indirect damage section=#0", sets)
-        self.assertIn("model materials[0].damage section=none", sets)
+        self.assertIn("model materials[0].damage section=#0", sets)
         self.assertIn("damage info.damage constraints[0].physics model constraint name=" + NODE_NAMES[1], sets)
         response = "damage info.damage sections[0].instant responses[0]"
         self.assertIn(response + ".constraint damage type=loosen entire group", sets)
         self.assertIn(response + ".constraint/group name=" + NODE_NAMES[1], sets)
         self.assertIn(response + ".flags=none", sets)
         self.assertIn(response + ".damage effect.transition damage effect=none", sets)
+
+    def test_indirect_only_steel_latch_can_still_release_after_rifle_hits(self):
+        rig = assembly()
+        args, values = model(rig, "crate")
+        fields = dict(f.split("=", 1) for f in values)
+        responses = "damage info.damage sections[0].instant responses"
+        self.assertIn(responses + "=" + ",".join(["2"] * 16), args)
+        self.assertEqual(float(fields["damage info.maximum vitality"]), 16 * 20)
+        self.assertEqual(fields["damage info.indirect material name"], "hard_metal_thin")
+        for prefix in ("model materials[0]", "materials old[0]"):
+            self.assertEqual(fields[prefix + ".material name"], "hard_metal_thin")
+            self.assertEqual(fields[prefix + ".global material name"], "energy_shield_solid")
+            self.assertEqual(fields[prefix + ".damage section"], "#0")
+        for i in range(16):
+            r = f"{responses}[{i}]"
+            self.assertEqual(fields[r + ".flags"], "can refire")
+            self.assertEqual(fields[r + ".custom response behavior"], "plays if labels differ")
+            self.assertEqual(fields[r + ".custom response label"], "bullet")
+            self.assertEqual(float(fields[r + ".damage threshold"]), 1 - (i + 1) / 16)
+            self.assertEqual(float(fields[r + ".total damage threshold"]), 1 / 16)
+            self.assertEqual(fields[r + ".constraint damage type"], "loosen entire group")
+            for block in ("region_transitions", "response damage transfers", "seat eject"):
+                self.assertIn(f"{r}.{block}=", args)
+        self.assertEqual(rig, assembly())
+
+    def test_other_materials_and_release_thresholds_are_unmodified(self):
+        for field, value in (("game_material", "wood"), ("threshold", 0.25), ("section", 0)):
+            rig = assembly()
+            if field == "threshold":
+                rig["release"][field] = value
+            else:
+                rig["materials"][0][field] = value
+            _, values = model(rig, "crate")
+            self.assertFalse(any("custom response" in k or "energy_shield" in k for k in values))
+            self.assertIn("damage info.maximum vitality=20", values)
+            self.assertIn("model materials[0].damage section=" + ("#0" if field == "section" else "none"), values)
 
     def test_world_anchor_and_a_second_quiet_joint_do_not_share_a_weld(self):
         rig = assembly()

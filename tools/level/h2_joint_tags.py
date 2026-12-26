@@ -296,6 +296,21 @@ def crate_fields(rig):
     return [arg for field in fields for arg in ("--set", field)]
 
 
+def _indirect_release(d, materials):
+    """A latch with no shootable surface still responds to melee and splash.
+
+    The target counts a melee hit as direct. Keep contact and indirect
+    damage on the original metal, route direct hits to the damage section,
+    and filter the bullet label on its responses. A failed label test can
+    consume a threshold, so retain further opportunities at the original
+    damage interval. The section has a finite response budget.
+    """
+    return (d["section_count"] == 1 and d["section"] == d["indirect"] == 0
+            and d["fraction"] == 1 and d["threshold"] == 0 and not d["region"]
+            and len(materials) == 1 and materials[0]["section"] == -1
+            and materials[0]["game_material"] == "hard_metal_thin")
+
+
 def model(rig, tag):
     validate(rig)
     d = rig["release"]
@@ -310,6 +325,8 @@ def model(rig, tag):
                     for p in parts)):
         d = {**d, "section": 0, "indirect": 0, "section_count": 1}
         mats = [{**m, "section": 0 if m["section"] == 1 else -1} for m in mats]
+    indirect_only = _indirect_release(d, mats)
+    steps = 16 if indirect_only else 1
     s = "damage info.damage sections"
     c = "damage info.damage constraints"
     args = ["--graft", f"{s}=model:ghost-model:{s}",
@@ -320,7 +337,7 @@ def model(rig, tag):
     sets = [f"physics_model=phmo:{tag}", f"collision model=coll:{tag}", f"skeleton model=skel:{tag}",
             f"animation=jmad:{tag}",
             f"runtime bounding radius={radius(rig)}", "runtime bounding offset=(0,0,0)",
-            f"damage info.maximum vitality={d['vitality']}", "damage info.flags=none",
+            f"damage info.maximum vitality={d['vitality'] * steps}", "damage info.flags=none",
             f"damage info.indirect damage section={_index(d['indirect'])}"]
     for i, part in enumerate(parts):
         p = f"runtime regions[{i}]"
@@ -328,10 +345,12 @@ def model(rig, tag):
                      f"{p}.permutations[0].name=default", f"{p}.permutations[0].collision permutation index=0",
                      f"{p}.permutations[0].physics permutation index=0"])
     for i, mat in enumerate(mats):
+        damage_material = "energy_shield_solid" if indirect_only else mat["game_material"]
+        section = 0 if indirect_only else mat["section"]
         for block in ("model materials", "materials old"):
             p = f"{block}[{i}]"
-            sets.extend([f"{p}.material name={mat['game_material']}", f"{p}.global material name={mat['game_material']}",
-                         f"{p}.damage section={_index(mat['section'])}", f"{p}.runtime collision material index={i}",
+            sets.extend([f"{p}.material name={mat['game_material']}", f"{p}.global material name={damage_material}",
+                         f"{p}.damage section={_index(section)}", f"{p}.runtime collision material index={i}",
                          f"{p}.runtime damager material index={i}"])
     name = _joint_name(d["joint"])
     sets.extend([f"{c}[0].physics model constraint name={name}", f"{c}[0].damage constraint name={name}",
@@ -341,18 +360,26 @@ def model(rig, tag):
         p = f"{s}[{i}]"
         live = i == d["section"]
         args.extend(["--keep", p + ".recharge fractions=", "--keep", p + ".section damage transfers=",
-                     "--keep", p + ".instant responses=" + ("2" if live else "")])
+                     "--keep", p + ".instant responses=" + (",".join(["2"] * steps) if live else "")])
         sets.extend([f"{p}.name={REGION_NAMES[i]}", f"{p}.flags=none",
                      f"{p}.vitality percentage={d['fraction'] if live else 0}",
                      f"{p}.stun time=0", f"{p}.recharge time=0"])
-    r = f"{s}[{d['section']}].instant responses[0]"
-    args.extend(["--keep", r + ".response damage transfers=", "--keep", r + ".seat eject=",
-                 "--keep", r + ".region_transitions=" + ("0" if d["region"] else "")])
-    sets.extend([f"{r}.damage threshold={d['threshold']}", f"{r}.flags=none",
-                 f"{r}.transition effect (generic)=none", f"{r}.transition effect (specific)=none",
-                 f"{r}.generic effect marker=", f"{r}.specific effect marker=",
-                 f"{r}.damage effect.transition damage effect=none", f"{r}.constraint/group name={name}",
-                 f"{r}.constraint damage type=loosen entire group"])
+    for n in range(steps):
+        r = f"{s}[{d['section']}].instant responses[{n}]"
+        args.extend(["--keep", r + ".response damage transfers=", "--keep", r + ".seat eject=",
+                     "--keep", r + ".region_transitions=" + ("0" if d["region"] else "")])
+        threshold = 1 - (n + 1) / steps if indirect_only else d["threshold"]
+        flags = "can refire" if indirect_only else "none"
+        sets.extend([f"{r}.damage threshold={threshold}", f"{r}.flags={flags}",
+                     f"{r}.transition effect (generic)=none", f"{r}.transition effect (specific)=none",
+                     f"{r}.generic effect marker=", f"{r}.specific effect marker=",
+                     f"{r}.damage effect.transition damage effect=none", f"{r}.constraint/group name={name}",
+                     f"{r}.constraint damage type=loosen entire group"])
+        if indirect_only:
+            sets.extend([f"{r}.custom response behavior=plays if labels differ",
+                         f"{r}.custom response label=bullet", f"{r}.total damage threshold={1 / steps}"])
+    if indirect_only:
+        sets.append(f"damage info.indirect material name={mats[0]['game_material']}")
     if d["region"]:
         i = next(i for i, part in enumerate(parts) if part["region"] == d["region"])
         # The support has no broken geometry. In the default variant
