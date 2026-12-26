@@ -109,6 +109,16 @@ def machine_sets(kind, seconds):
     elif kind.get("type") == DOOR:
         sets += ["--set", "type=0", "--set", f"door open time={float(kind.get('door_open_time') or 0.0):.3f}",
                  "--set", f"device.automatic activation radius={float(kind.get('automatic_radius') or 0.0):.3f}"]
+        # The source and destination both store compiled rates. Copy the
+        # acceleration directly, even though the field is named "time".
+        # Older staging and other games leave the donor fields alone.
+        for key, field in (("position_acceleration", "position acceleration time"),
+                           ("depowered_speed", "depowered position transition time"),
+                           ("depowered_acceleration", "depowered position acceleration time"),
+                           ("delay_seconds", "delay time")):
+            value = kind.get(key)
+            if value is not None and np.isfinite(value) and value >= 0:
+                sets += ["--set", f"device.{field}={value}"]
     return sets
 
 

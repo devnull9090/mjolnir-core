@@ -835,6 +835,22 @@ fn placements<'c>(
                                 "automatic_radius": r.f32(0x118),
                             },
                         });
+                        // Compiled device tags store rates, despite the time
+                        // labels in the destination. The wait is in seconds.
+                        if r.u16(0x11C) == 0 {
+                            let machine = &mut entry["h2_door"]["machine"];
+                            for (key, offset) in [
+                                ("position_acceleration", 0xCC),
+                                ("depowered_speed", 0xD0),
+                                ("depowered_acceleration", 0xD4),
+                                ("delay_seconds", 0x10C),
+                            ] {
+                                let value = r.f32(offset);
+                                if value.is_finite() && value >= 0.0 {
+                                    machine[key] = json!(value);
+                                }
+                            }
+                        }
                         let bsps = door_bsps(cache, &object, &look, dir, &mut notes)?;
                         entry["h2_door"]["collision"] =
                             json!(bsps.iter().map(|(n, p)| json!({"node": n, "bsp": p})).collect::<Vec<_>>());
@@ -2672,7 +2688,32 @@ mod tests {
             assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["object_name"].as_str().is_some()));
             assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["h2_device"]["position_group_name"].as_str().is_some()));
             assert_eq!(presses(&cnt_p), [1, 1]);
+            let doors: Vec<_> = cnt_p["entries"].as_array().unwrap().iter()
+                .filter_map(|e| e.get("h2_door")).collect();
+            assert_eq!(doors.len(), 4);
+            assert!(doors.iter().all(|d| d["machine"]["position_acceleration"] == 1.0
+                && d["machine"]["delay_seconds"] == 0.0));
             let _ = std::fs::remove_dir_all(&t2);
+        }
+
+        if dir.join("gemini.map").exists() {
+            let (tmp, p, _) = stage_tmp("gemini.map", "gem_doors");
+            let mut count = 0;
+            for d in p["entries"].as_array().unwrap().iter().filter_map(|e| e.get("h2_door")) {
+                let machine = &d["machine"];
+                if machine["type"] == 0 {
+                    assert_eq!(d["seconds"], 0.25);
+                    assert_eq!(machine["position_acceleration"], 4.0);
+                    assert_eq!(machine["depowered_speed"], 0.0);
+                    assert_eq!(machine["depowered_acceleration"], 900.0);
+                    assert_eq!(machine["delay_seconds"], 0.5);
+                    count += 1;
+                } else {
+                    assert!(machine.get("position_acceleration").is_none());
+                }
+            }
+            assert_eq!(count, 6);
+            let _ = std::fs::remove_dir_all(&tmp);
         }
 
         // 3. Lockout: weather ('snow_fallling', 5 outdoor clusters), 10 weather polyhedra, portals, and snde.
