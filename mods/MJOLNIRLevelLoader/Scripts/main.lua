@@ -7315,6 +7315,7 @@ local function watch()
         if not (level and type(level.dress) == "table" and #level.dress > 0) then return end
         if not Current.props then
             Current.props = dofile(MOD_DIR .. "\\Scripts\\props.lua").new({
+                eventSound = dofile(MOD_DIR .. "\\Scripts\\event_sound.lua"),
                 Log = Log, resolveMesh = resolveMesh, findObject = findObject, applyMaterials = applyMaterials,
                 hideAllBut = hideAllBut, getWorld = getWorld, Current = Current, gameVolume = gameVolume,
                 getBlamObjects = Teams.getBlamObjects, MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
@@ -7334,6 +7335,7 @@ local function watch()
         if not (level and type(level.doors) == "table" and #level.doors > 0) then return nil end
         if not Current.doors then
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
+                eventSound = dofile(MOD_DIR .. "\\Scripts\\event_sound.lua"),
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
                 getBlamObjects = Teams.getBlamObjects, spawnDecorItem = spawnDecorItem,

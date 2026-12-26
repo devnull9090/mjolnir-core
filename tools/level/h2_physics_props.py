@@ -38,6 +38,8 @@ import struct
 import subprocess
 import sys
 
+from h2_sound_events import event_group, prop_waves
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WU = 3.048
 # One crate actor class for every prop type: props.lua dresses each crate by
@@ -104,16 +106,15 @@ def static_extras(fresh_dir, conv_placement, code, out, cli=None):
     import merge_ce_scene as mcs
     fresh = json.load(open(os.path.join(fresh_dir, "placement.json"), encoding="utf-8"))
     shaders = json.load(open(os.path.join(fresh_dir, "materials.json"), encoding="utf-8"))
-    sounds = json.load(open(os.path.join(fresh_dir, "sounds_out", "sounds.json"), encoding="utf-8")).get("sounds", {})
+    with open(os.path.join(fresh_dir, "sounds_out", "sounds.json"), encoding="utf-8") as src:
+        manifest = json.load(src)
     have = {(e.get("asset"), tuple(round(v, 2) for v in e.get("pos") or [])) for e in conv_placement["entries"]}
     jobs, mats, tex, ids, doors, moving = [], [], {}, [], [], []
     machine_cache = {}  # h2_door_machines: each Halo 2 tag's machine tags, built once
     T_ = lambda f: f"/Game/MJOLNIR/Maps/{code}/Textures/T_{f[:-4]}.T_{f[:-4]}"
 
     def waves(sid):
-        snd = sounds.get(sid) or {}
-        return [f"/Game/MJOLNIR/Maps/{code}/Sounds/{os.path.splitext(f)[0]}.{os.path.splitext(f)[0]}"
-                for f in snd.get("files") or []], snd.get("gain", 1.0)
+        return event_group(manifest, [sid], f"/Game/MJOLNIR/Maps/{code}/Sounds", door=True)
 
     def material(name):
         sh = shaders.get(name) or {}
@@ -222,16 +223,13 @@ def static_extras(fresh_dir, conv_placement, code, out, cli=None):
         entry = {"asset": e["asset"], "seconds": door["seconds"], "parts": part_list, "sounds": {},
                  "at_cm": [round(v * 304.8, 1) for v in (e["pos"][0], -e["pos"][1], e["pos"][2])]}
         for key, sid in (door.get("sounds") or {}).items():
-            w, gn = waves(sid)
-            if w:
-                entry["sounds"][key] = {"paths": w, "gain": round(gn, 3)}
+            if group := waves(sid):
+                entry["sounds"][key] = group
         if ctl:
             entry["control_cm"] = [round(v * 304.8, 1) for v in (ctl["pos"][0], -ctl["pos"][1], ctl["pos"][2])]
             ps = (ctl.get("h2_device") or {}).get("press_sound")
-            if ps:
-                w, gn = waves(ps)
-                if w:
-                    entry["sounds"]["press"] = {"paths": w, "gain": round(gn, 3)}
+            if ps and (group := waves(ps)):
+                entry["sounds"]["press"] = group
         # Its collision and its opening in the simulation (h2_door_machines):
         # the machines slide with the door, the control opens it for every
         # player, the loader poses these meshes from the machines.
@@ -280,7 +278,8 @@ def main():
             sys.exit("the staging has no h2_physics fields: restage it, or pass --h2-staging")
         fresh = json.load(open(os.path.join(a.h2_staging, "placement.json"), encoding="utf-8"))
         print(f"  {merge_h2_fields(placement, fresh)} h2 field(s) merged from {a.h2_staging}")
-    sounds = json.load(open(os.path.join(fresh_dir, "sounds_out", "sounds.json"), encoding="utf-8")).get("sounds", {})
+    with open(os.path.join(fresh_dir, "sounds_out", "sounds.json"), encoding="utf-8") as src:
+        manifest = json.load(src)
 
     types = {}
     for e in placement["entries"]:
@@ -340,15 +339,9 @@ def main():
                 "tags": [f"pakchunk996-MJOLNIRPROP-{leaf}-{p}_P" for p in "PHC"]}
         if death:
             fx = json.loads(json.dumps(DEATH_FX))
-            waves, gain = [], 1.0
-            for sid in death.get("sounds") or []:
-                s = sounds.get(sid) or {}
-                gain = s.get("gain", gain)
-                for f in s.get("files") or []:
-                    stem = os.path.splitext(f)[0]
-                    waves.append(f"/Game/MJOLNIR/Maps/{code}/Sounds/{stem}.{stem}")
+            waves = prop_waves(manifest, death.get("sounds") or [], code)
             if waves:
-                fx["waves"] = {"paths": waves, "gain": round(gain, 3)}
+                fx["waves"] = waves
             spec["death_fx"] = fx
             spec["h2_death"] = {"effect": death["effect"], "damage_effect": death.get("damage_effect"),
                                 "decals": death.get("decals")}
