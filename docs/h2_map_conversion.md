@@ -403,7 +403,15 @@ units and axes, so every later step reads them unchanged:
 
   Props are
   scenery and crates (`bloc`), staged with their
-  render and collision models. A prop with no collision model collides in
+  render and collision models. For fixed props, each collision face picks
+  the model material at its index. Staging resolves that material through
+  the global palette and writes one `surface_materials` entry for each
+  triangle cut from the face. A truck can have metal bodywork, glass
+  windows and rubber tires. The merge uses the asset name only for
+  triangles without a material, including older stagings and physics-only
+  props. Rebuild from a new staging to change impact materials.
+
+  A prop with no collision model collides in
   Halo 2 by its physics model's solid shapes alone (the boxes, polyhedra
   and pills whose material is not a phantom's): Burial Mounds' and
   Elongation's and Gemini's invisible boxes, Zanzibar's beach bushes. The
