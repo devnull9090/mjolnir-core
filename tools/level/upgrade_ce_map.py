@@ -283,18 +283,118 @@ from prop_lit import (PLAIN_GLOW_BRIGHTNESS, PROP_FUSION, PROP_GLOW, PROP_GLOW_P
                       PROP_LIT, PROP_OVERLAY, prop_lit)
 
 
-def breakable_props_guard(code, m):
-    """Stop on a conversion that made breakable props (convert_ce_map.sh,
-    h2_breakable_props.py: its `props/plan.json` lists types). Their copies
-    are gone from that conversion's merged meshes and its level places their
-    crates, but this pipeline re-merges the collision with its own skip list
-    and builds its own level, so the props would stand invisible and solid
-    with no crate. Upgrading such a conversion has to take its props over
-    first (#497)."""
-    plan = os.path.join(m["conversion"], "props", "plan.json")
-    if os.path.exists(plan) and json.load(open(plan, encoding="utf-8")).get("types"):
-        sys.exit(f"{code}: {m['conversion']} made breakable props ({plan}); upgrade_ce_map.py does not take "
-                 "them over yet, so they would stay solid and unseen (#497)")
+def breakable_props_guard(code, m, p):
+    """Return the conversion's exact static-collision exclusions only if
+    the level still places and dresses the corresponding simulation crates.
+    An old conversion with a separate physics_props list keeps its own path.
+    """
+    conv = Path(p["conv"])
+    props = conv / "props"
+
+    def stop(reason):
+        sys.exit(f"{code}: incompatible breakable props in {conv}: {reason}. "
+                 "Use the level, staging, meshes and tags from the same conversion")
+
+    def read(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError) as exc:
+            stop(f"{path}: {exc}")
+
+    plan_file = props / "plan.json"
+    specs_file = props / "physics_props.json"
+    if not plan_file.is_file() and not specs_file.is_file():
+        return []
+    plan = read(plan_file)
+    types = plan.get("types") or []
+    if not types:
+        if plan.get("skip_entries") or (specs_file.exists() and read(specs_file)):
+            stop("empty plan with leftover exclusions or crate tags")
+        return []
+    if m.get("physics_props") or Path(p["scene"]).resolve() != conv.resolve():
+        stop("separate prop list or scene would replace the converted crates")
+    if not (m.get("conversion_containers") or m.get("map_mesh_chunk")):
+        stop("enable conversion_containers to include the prop meshes")
+    mesh = conv / f"pakchunk986-MJOLNIRMESH-{code}_P"
+    if m.get("mesh_container") and Path(m["mesh_container"]).resolve() != mesh.resolve():
+        stop("mesh override would replace the converted prop meshes")
+
+    from h2_breakable_props import tag_base
+    from gen_ce_level import add_physics_props
+
+    specs = read(specs_file)
+    placement = read(conv / "staging" / "placement.json")
+    entries = placement["entries"]
+    containers = [mesh]
+    skipped = []
+    if len(types) != len(specs):
+        stop("plan and crate list disagree")
+    for t, spec in zip(types, specs):
+        indices = t["placements"]
+        if (not indices or spec["asset"] != t["asset"] or spec["placements"] != indices
+                or spec["mesh"].rsplit(".", 1)[-1] != t["mesh"]):
+            stop(f"plan and crate list disagree on {t['asset']}")
+        for i in indices:
+            if not 0 <= i < len(entries) or entries[i].get("asset") != t["asset"]:
+                stop(f"placement {i} is not {t['asset']}")
+        skipped.extend(indices)
+        tags = [f"{tag_base(code, t['leaf'])}-{part}_P" for part in "PHC"]
+        if spec.get("tags") != tags:
+            stop(f"incomplete tags for {t['asset']}")
+        containers.extend(conv / "machines" / tag for tag in tags)
+    skipped.sort()
+    if (len(set(skipped)) != len(skipped) or skipped != sorted(plan["skip_entries"])
+            or skipped != sorted(read(props / "collision.json")["skip_entries"])):
+        stop("placement indices do not match the collision exclusions")
+    for base in containers:
+        for ext in (".utoc", ".ucas"):
+            path = base.with_suffix(ext)
+            if not path.is_file() or not path.stat().st_size:
+                stop(f"missing or empty {path.name}")
+
+    # Reuse the converter's foot offsets, pitch, roll and canvas transform.
+    # Matching by asset alone also removes scenery copies that never move.
+    delta = read(conv / (m["sbsp"] + ".transform.json"))["delta"]
+
+    def to_ue(v):
+        return [round((x + offset) * scale, 1) for x, offset, scale in zip(v, delta, (304.8, -304.8, 304.8))]
+
+    expected = {"blam": {"objects": []}}
+    add_physics_props(expected, read(conv / "terrain.json"), specs_file, placement, to_ue, None, delta)
+    level = read(p["level"])
+    crates = {spec["crate"] for spec in specs}
+    placed = [o for o in level["blam"]["objects"] if o.get("tag") in crates]
+    if placed != expected["blam"]["objects"] or level.get("dress") != expected["dress"]:
+        stop("level has missing, duplicate or stale crates or dress entries")
+    # A fresh conversion may also own moving collision. The same
+    # --sim-machines manifest must reach merge_ce_collision, or the
+    # spinning parts would also leave a solid copy at their rest pose.
+    machines = conv / "machines" / "machines.json"
+    if machines.exists():
+        data = read(machines)
+        placed_machines = [(o["tag"], o["pos"]) for o in level["blam"]["objects"] if o.get("group") == "machines"]
+        for i, entry in enumerate(entries):
+            machine = data.get(entry.get("asset")) if entry.get("h2_motion") else None
+            if not machine or not machine.get("collision"):
+                continue
+            owner = (machine.get("placements") or {}).get(str(i), machine)
+            item = (owner["tag"], to_ue(entry["pos"]))
+            if item not in placed_machines:
+                stop(f"no simulation machine for moving collision at placement {i}")
+            placed_machines.remove(item)
+        p["converted_machines"] = str(machines)
+    elif level.get("gears"):
+        stop("missing machine collision manifest")
+    return skipped
+
+
+def prop_collision_record(p, sbsp):
+    """Tie a remaster's rebuilt collision to its staging and exclusions."""
+    from heightfield import sha256
+    return {"skip_entries": p["converted_props"], "sbsp_sha256": sha256(sbsp),
+            "machines_sha256": sha256(p["converted_machines"]) if p.get("converted_machines") else None,
+            "placement_sha256": sha256(os.path.join(staging(p), "placement.json"))}
 
 
 def whole_glass(level):
@@ -457,9 +557,11 @@ def paths(code, m, work):
         level = moved_level(level, m.get("vehicle_moves") or {}, objects, groups, map_bots(m),
                             m.get("remove_teleporters"))
         script_beside(level)
-    return {"conv": conv, "scene": scene, "work": w, "land": os.path.join(w, "land"),
-            "foliage": os.path.join(w, "foliage"), "bake": os.path.join(w, "bake"),
-            "level": level, "out_level": os.path.join(w, "level.json")}
+    result = {"conv": conv, "scene": scene, "work": w, "land": os.path.join(w, "land"),
+              "foliage": os.path.join(w, "foliage"), "bake": os.path.join(w, "bake"),
+              "level": level, "out_level": os.path.join(w, "level.json")}
+    result["converted_props"] = breakable_props_guard(code, m, result)
+    return result
 
 
 def indoor_landscape(code, m, p):
@@ -1094,12 +1196,18 @@ def stage_collision(code, m, p):
         made+=f"; authored terrain {count} triangle(s)"
     # A physics prop collides as its crate: its own collision leaves the level.
     props = [n for prop in physics_props(m) for n, _e in prop_placements(m, prop["asset"])]
+    props.extend(p.get("converted_props", []))
     if props:
-        e = json.load(open(extra, encoding="utf-8"))
+        with open(extra, encoding="utf-8") as f:
+            e = json.load(f)
         e["skip_entries"] = sorted(set(e.get("skip_entries") or []) | set(props))
-        json.dump(e, open(extra, "w", encoding="utf-8"))
+        with open(extra, "w", encoding="utf-8") as f:
+            json.dump(e, f)
         made += f"; {len(props)} physics prop(s) left to their crates"
-    run([sys.executable, os.path.join(HERE, "merge_ce_collision.py"), staging(p), scene, "--extra", extra])
+    merge = [sys.executable, os.path.join(HERE, "merge_ce_collision.py"), staging(p), scene, "--extra", extra]
+    if p.get("converted_machines"):
+        merge += ["--sim-machines", p["converted_machines"]]
+    run(merge)
     command=[mjolnir, "level", "collision", os.path.abspath(scene), "--out", os.path.abspath(sbsp), "--own-bsp", "--bsp-index", "0", "--paks", PAKS]
     if m.get("authored_collision"):
         command += ["--receipt",os.path.abspath(os.path.join(p["work"],"native-collision-receipt.json"))]
@@ -1107,6 +1215,10 @@ def stage_collision(code, m, p):
         command.append("--whole-glass")
         print(f"  {code}: glass breaks by the sheet, as this conversion's meshes are split")
     out = run(command)
+    if p.get("converted_props"):
+        record = prop_collision_record(p, sbsp)
+        with open(os.path.join(p["work"], "prop-collision.json"), "w", encoding="utf-8") as f:
+            json.dump(record, f)
     placed = [l.strip() for l in out.splitlines() if l.strip().startswith("scenery")]
     print(f"  {code}: {made[:150]}")
     print(f"  {code}: {(placed[-1] if placed else '')[:150]}")
@@ -1115,6 +1227,10 @@ def stage_collision(code, m, p):
 def bake_sbsp(m, p):
     """The map's BSP: the collision stage's, else the conversion's own."""
     own = os.path.join(p["work"], m["sbsp"])
+    if p.get("converted_props") and os.path.isfile(own):
+        path = Path(p["work"]) / "prop-collision.json"
+        if not path.is_file() or json.loads(path.read_bytes()) != prop_collision_record(p, own):
+            sys.exit("Stale breakable prop collision. Run the collision stage again before baking")
     if m.get("authored_collision"):
         from heightfield import sha256, load_heightfield
         def canonical(path):
@@ -3969,8 +4085,6 @@ def main():
         if bad:
             sys.exit(f"unknown: {bad}")
         maps = {c: config[c] for c in a.maps}
-    for c, m in maps.items():
-        breakable_props_guard(c, m)
     if "cook" in stages and any(m.get("map_mesh_chunk") for m in maps.values()):
         if "editor" not in stages or a.no_masters:
             sys.exit("Map-owned generated meshes require editor and cook in the same run; omit --no-masters.")
