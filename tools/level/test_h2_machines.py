@@ -144,6 +144,35 @@ class Slabs(unittest.TestCase):
             xs = [p[0] for p in top_corners(s)]
             self.assertTrue(max(xs) <= 1.0 + 1e-6 or min(xs) >= 2.0 - 1e-6)
 
+    def test_rotor_grid_stops_at_the_two_axial_faces(self):
+        # Force the fallback grid. Its untrimmed outer edge intrudes
+        # into the path of a nearby swinging deck even after a full turn.
+        for k in range(3):
+            axis = [0, 0, 0]
+            axis[k] = -1
+            hi = [0.55, 0.55, 0.55]
+            tris = closed_box([0, 0, 0], hi)
+            ordinary = h2_machines.slabs(tris, limit=1)
+            rotor = h2_machines.slabs(tris, limit=1, rotation_axis=axis)
+            self.assertEqual(len(rotor), 1)
+            self.assertNotIn("axes", rotor[0])
+            self.assertGreater(ordinary[0]["center"][k] + ordinary[0]["half"][k], hi[k])
+            self.assertAlmostEqual(rotor[0]["center"][k] - rotor[0]["half"][k], 0)
+            self.assertAlmostEqual(rotor[0]["center"][k] + rotor[0]["half"][k], hi[k])
+            for i in range(3):
+                if i != k:
+                    for field in ("center", "half"):
+                        self.assertEqual(ordinary[0][field][i], rotor[0][field][i])
+
+    def test_rotor_clip_leaves_slabs_flat_meshes_and_oblique_axes_alone(self):
+        tris = closed_box([0, 0, 0], [0.55, 0.55, 0.55])
+        self.assertEqual(h2_machines.slabs(tris), h2_machines.slabs(tris, rotation_axis=[0, 1, 0]))
+        self.assertEqual(h2_machines.slabs(tris, limit=1),
+                         h2_machines.slabs(tris, limit=1, rotation_axis=[0.6, 0, 0.8]))
+        panel = [0, 0, 0, 0.55, 0, 0, 0.55, 0, 0.55]
+        self.assertEqual(h2_machines.slabs(panel, limit=1),
+                         h2_machines.slabs(panel, limit=1, rotation_axis=[0, 1, 0]))
+
     def test_turned_boxes_set_their_rotation_and_bounds(self):
         r = math.sqrt(0.5)
         box = {"center": [0.0, 0.0, 0.0], "half": [1.0, 0.1, 0.1], "axes": [[r, r, 0.0], [-r, r, 0.0], [0.0, 0.0, 1.0]]}
