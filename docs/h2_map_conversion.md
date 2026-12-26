@@ -144,18 +144,26 @@ units and axes, so every later step reads them unchanged:
   was stretched six times along the trunk.
 - **Decals.** The scenario's decals (Zanzibar's 40 caution, safety and
   warning signs, the CAUTION over the beach gate) go to the placement's
-  `decals` with their bitmap, radius and the bitmap's aspect.
-  tools/level/gen_ce_level.py lays each as a quad on the nearest surface
-  within 3 m, by true distance over every triangle whose bounds come that
-  close (by centre, the flywheel room's sign missed its big wall triangle
-  and went onto a slanted face, tilted and half buried), its longer side twice the
-  radius, drawn with the transparent alpha master over the cooked bitmap;
-  tools/level/ce_material_spec.py cooks the bitmaps with the map's. By
-  layer: lit alpha blend (0, 1) as it is; multiply (3) and double multiply
-  (2: bullet holes, scorches, Desolation's and Warlock's team emblems) with
-  the multiply baked into an alpha-blended copy (`<stem>__mul<gain>.png`,
-  as the overlays, times the bitmap's alpha); max (4) and add (5) on the
-  additive master. Drawn as plain alpha, the rust decals were orange blobs
+  `decals` with the picture, world-unit dimensions and projection.
+  The signed yaw and pitch bytes cover half a turn and a quarter turn
+  in each direction respectively. The horizontal axis of a sign follows
+  that direction projected onto its surface. Width is twice the radius.
+  Preserving the aspect changes the height, so a tall team emblem keeps
+  its full width. The BSP stores the start of each cast a tenth of a
+  world unit back from the scenario point. Its exact coordinates seed
+  the turn for stains, the choice of picture and the radius within the
+  tag's bounds. If there is no matching BSP record, use the scenario
+  point and direction to reconstruct that start.
+  For sprites, stage just the chosen rectangle. The generator sizes it
+  by its pixel dimensions, the tag's scale and the chosen radius, and
+  positions it by its registration point. Rebuild the textures as well
+  as the level for these maps. Older stages keep their original sizing.
+  tools/level/gen_ce_level.py uses the closest point on triangles
+  within 3 m. Measuring from triangle centres put the flywheel room's
+  sign on a different, sloping wall. Lit alpha layers (0, 1) keep the
+  bitmap unchanged. Multiply (3) and double multiply (2) bake the
+  product into an alpha-blended copy (`<stem>__mul<gain>.png`) with
+  the bitmap's own alpha. Max (4) and add (5) use the additive master. Drawn as plain alpha, the rust decals were orange blobs
   and the emblems solid bars. Glass (`one_alpha_env`) becomes CE's glass shader: the base
   map tinted by the albedo and facing tints, blended by its alpha, unlit, and
   the environment cube map reflected through the specular mask with the
@@ -678,6 +686,15 @@ units and axes, so every later step reads them unchanged:
   the mesh on that axis. The two push-down decks come to rest on their
   opposite ledges, slightly below horizontal. Keep the authored hinge
   limits so each deck can reach its ledge.
+
+  A thin steel latch with one indirect damage section and no projectile
+  target needs a separate check. The new game counts melee as a direct
+  hit. Its damage tag uses a resistant material and filters the bullet
+  label at each release threshold. It keeps 16 thresholds spaced by the
+  source vitality because a filtered hit can consume a threshold. Check
+  melee both on an untouched deck and after rifle fire. This finite set
+  of responses has been tested through a full magazine. It does not
+  guarantee immunity to arbitrary sustained fire or other damage labels.
 
   For a remaster, `upgrade_ce_map.py` can use a fresh conversion's
   breakable props. Keep its level, staging, `props`, terrain list, machine

@@ -9,6 +9,7 @@
 pub mod cache;
 pub mod cinematic;
 pub mod collision;
+mod decal;
 pub mod decorator;
 pub mod door;
 pub mod effect;
