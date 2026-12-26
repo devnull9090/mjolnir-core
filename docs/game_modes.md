@@ -724,8 +724,10 @@ maps counted, 46 offer both, with 4 to 14 hills. Nightfall has one stray
   carries `hill_moved` to clients, untested on two PCs; a player joining mid-match
   shows hill 1 until the next spawn, when `checkpoint_reached` resends the live hill. MJOLNIRHud draws the boundary in the world.
 - **Oddball's ball** is the flag tag (type 18) drawn as the skull, always made at
-  the first spawn the label loop reaches: other spawns are unused. There is no
-  marker for a loose or carried ball, so a player finds it by eye.
+  the first spawn the label loop reaches. The Halo 2 converter keeps only
+  the first ball stand. Its sphere clears the loose-ball timer within
+  half a world unit. The ball resets after 40 seconds away, with the
+  default 30 seconds on older stands. Section 3.6 covers the HUD marker.
 
 Tested on PC 1, Prisoner, private, bots off, 2026-11-04 (the table says what was
 seen):

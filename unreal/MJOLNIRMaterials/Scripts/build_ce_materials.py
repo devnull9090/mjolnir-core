@@ -3660,6 +3660,62 @@ def build_flare(defaults):
     eal.save_loaded_asset(m)
 
 
+# A sky light is a direction. Project it separately in each player's
+# viewport. Every reflection samples visibility at the light, including
+# those on the other side of the screen centre.
+H2_SUN_PROJECTION = r"""
+float ahead = dot(Source, View.ViewForward);
+float2 ray = float2(dot(Source, View.ViewRight), dot(Source, View.ViewUp)) / max(ahead, 0.0001);
+float2 sunUV = 0.5 + ray * float2(0.5 * View.ViewToClip[0][0], -0.5 * View.ViewToClip[1][1]);
+"""
+
+H2_SUN_OFFSET = H2_SUN_PROJECTION + r"""
+if (ahead <= 0.0 || any(sunUV < 0.0) || any(sunUV > 1.0))
+    return ToCamera - 1000.0 * View.ViewForward;
+float2 sprite = ray * Shape.z + (UV - 0.5) * float2(2.0, -2.0) * Shape.xy;
+return ToCamera + 1000.0 * (View.ViewForward + sprite.x * View.ViewRight + sprite.y * View.ViewUp);
+"""
+
+
+def build_h2_sun_flare(defaults):
+    m = fresh(ROOT, "M_H2_SunFlare", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    m.set_editor_property("use_translucency_vertex_fog", False)
+    m.set_editor_property("disable_depth_test", True)
+    g = Graph(m)
+    # Subtract positions before the custom node to retain world precision.
+    delta = g.node(unreal.MaterialExpressionSubtract, x=-1700)
+    link(g.node(unreal.MaterialExpressionCameraPositionWS, x=-2000), "", delta, "A")
+    link(g.node(unreal.MaterialExpressionWorldPosition, x=-2000), "", delta, "B")
+    source = g.vector("SourceDirection", (0.0, 0.0, 1.0, 0.0))
+    uv = g.uv(0)
+    offset = g.custom(H2_SUN_OFFSET, [
+        ("ToCamera", delta, ""), ("Source", source, ""), ("UV", uv, ""),
+        ("Shape", g.vector("FlareShape", (1.0, 1.0, 1.0, 0.0)), ""),
+    ], description="Project a reflection along the sun axis")
+    if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, offset, ""):
+        raise RuntimeError("sun flare: cannot connect world position offset")
+    at = g.custom(H2_SUN_PROJECTION + "return saturate(sunUV);", [("Source", source, "")],
+                  output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="Sun in this viewport")
+    depth = g.node(unreal.MaterialExpressionSceneDepth, x=-400,
+                   input_mode=unreal.MaterialSceneAttributeInputMode.COORDINATES)
+    link(at, "", depth, "")
+    tex = g.texture("Flare", defaults["T_CE_White"], uv)
+    # Converted skies start 3 km out. A nearer opaque surface at the
+    # source hides the entire chain, even over a clear patch of sky.
+    linear = g.custom("float3 frame = max(0.0, Picture.rgb * Tint * Brightness) * step(100000.0, Depth);\n"
+                      "float DisplayGain = 1, Exposure = 1;\n" + SRGB_TO_LINEAR,
+                      [("Picture", tex, ""), ("Tint", g.vector("Tint"), ""),
+                       ("Brightness", g.scalar("Brightness", 1.0), ""), ("Depth", depth, "")],
+                      description="Visible sun reflection in display colour")
+    mel.connect_material_property(g.to_screen(linear), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
 # What chunk 988 (the CE runtime pack's container) holds: the masters and the
 # shared textures (CE), the event sounds (Sounds), and maps converted before
 # per-map chunks (Levels). Each is labelled on its own: a label at
@@ -6373,6 +6429,7 @@ else:
     for two_sided in (False, True):
         build_glass(defaults, two_sided)
     build_flare(defaults)
+    build_h2_sun_flare(defaults)
     build_plasma(defaults)
     build_light_volume(defaults)
     build_h3_particle(defaults)
