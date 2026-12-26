@@ -117,6 +117,28 @@ def _write_collision(staging, bsp_idx, triangles, materials):
 
 
 class MultiBspPipelineTests(unittest.TestCase):
+    def test_prop_materials_stay_with_source_triangles_across_degenerate_faces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_collision(tmp, 0, [], [])
+            tri = [0, 0, 0, 1, 0, 0, 0, 1, 0]
+            prop = {"triangles": tri + [0] * 9 + tri * 3,
+                    "surface_materials": ["hard_metal_thin", "brittle", "tough_inorganic_rubber", None],
+                    "surface_flags": [0, 0, 4, 0, 0]}
+            placement = {"entries": [{"kind": "scenery", "asset": "panel_truck", "pos": [0, 0, 0],
+                                      "collision": "prop.json"}]}
+            for name, doc in [("materials", {}), ("placement", placement), ("prop", prop)]:
+                with open(os.path.join(tmp, name + ".json"), "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+            out = os.path.join(tmp, "collision_scene.json")
+            subprocess.run([sys.executable, os.path.join(HERE, "merge_ce_collision.py"), tmp, out],
+                           capture_output=True, check=True)
+            meta, _, arrays = merge_ce_collision.load_collision_arrays(tmp, out)
+            surfaces = arrays["surfaces"]
+            self.assertEqual([s[2] for s in surfaces], [1, 5, 1, 1])
+            # A missing or null name alone falls back to the asset name ("pane").
+            self.assertEqual([meta["materials"][s[4]]["game_material"] for s in surfaces],
+                             ["hard_metal_thin", "tough_inorganic_rubber", "brittle_glass", "brittle_glass"])
+
     def test_merge_scene_respects_initial_zone_set_and_disambiguates_lightmaps(self):
         with tempfile.TemporaryDirectory() as tmp:
             tex_dir = os.path.join(tmp, "textures")

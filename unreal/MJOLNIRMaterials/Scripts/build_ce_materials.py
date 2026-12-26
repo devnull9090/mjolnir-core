@@ -3677,8 +3677,8 @@ return ToCamera + 1000.0 * (View.ViewForward + sprite.x * View.ViewRight + sprit
 """
 
 
-def build_h2_sun_flare(defaults):
-    m = fresh(ROOT, "M_H2_SunFlare", unreal.Material, unreal.MaterialFactoryNew())
+def build_h2_sun_flare(default_texture, folder=ROOT):
+    m = fresh(folder, "M_H2_SunFlare", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
     m.set_editor_property("two_sided", True)
@@ -3703,7 +3703,7 @@ def build_h2_sun_flare(defaults):
     depth = g.node(unreal.MaterialExpressionSceneDepth, x=-400,
                    input_mode=unreal.MaterialSceneAttributeInputMode.COORDINATES)
     link(at, "", depth, "")
-    tex = g.texture("Flare", defaults["T_CE_White"], uv)
+    tex = g.texture("Flare", default_texture, uv)
     # Converted skies start 3 km out. A nearer opaque surface at the
     # source hides the entire chain, even over a clear patch of sky.
     linear = g.custom("float3 frame = max(0.0, Picture.rgb * Tint * Brightness) * step(100000.0, Depth);\n"
@@ -6452,7 +6452,7 @@ else:
     for two_sided in (False, True):
         build_glass(defaults, two_sided)
     build_flare(defaults)
-    build_h2_sun_flare(defaults)
+    build_h2_sun_flare(defaults["T_CE_White"])
     build_plasma(defaults)
     build_light_volume(defaults)
     build_h3_particle(defaults)

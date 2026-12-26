@@ -205,6 +205,23 @@ def asset_name(prefix, stem):
     return re.sub(r"_(\d+)$", r"_n\1", name)
 
 
+def h2_sun_reflections(placement):
+    """The sky light pictures used by both the level and its material cook."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None) or {}
+    transmission = 1.0 - min(1.0, max(0.0, (sky.get("sky_fog") or {}).get("density", 0.0)))
+    if not transmission:
+        return
+    for light in sky.get("lights") or []:
+        flare = light.get("lens_flare") or {}
+        for part in flare.get("reflections", []):
+            if not part.get("bitmap") or not part.get("scale_by_distance"):
+                continue
+            radius = part["radius"][-1]
+            brightness = part["brightness"][-1] * transmission
+            if radius > 0 and brightness > 0:
+                yield light, flare, part, radius, brightness
+
+
 def cook_chunk(code):
     """The cook chunk of a map's own packages: one per code, never 988 (the
     masters and their shader library) or a shipped chunk."""
@@ -2574,6 +2591,14 @@ def main():
     out_doc = {"root": root, "chunk": cook_chunk(code) if code else None,
                "authored_surfaces": authored,
                "textures": list(textures.values()), "materials": materials, "slots": slots}
+    if code and source == "halo2_mcc":
+        for _, _, part, _, _ in h2_sun_reflections(placement_doc):
+            image = asset_name("T_", os.path.splitext(part["bitmap"])[0])
+            if image not in textures:
+                raise ValueError(f"Missing sun flare texture: {part['bitmap']}")
+            # The first picture is the map master's texture default. Each
+            # reflection overrides it with its own picture in the level.
+            out_doc.setdefault("h2_sun_flare", image)
     if h3_sky_env:
         out_doc["h3_sky_env"] = h3_sky_env
     if render_mode != "classic" or enable_pbr:

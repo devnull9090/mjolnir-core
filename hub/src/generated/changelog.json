@@ -39,6 +39,36 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.87.1",
+      "tag": "mods-v0.87.1",
+      "title": "Safer returns to the lobby and support for rebuilt Halo 2 maps",
+      "date": "2026-12-26",
+      "summary": "The level loader stops delayed water work when you leave a map. It also supports breakable glass, local weather, sound zones and moving machinery in rebuilt Halo 2 packs.",
+      "body": "### Fixed\n\n- Leaving a map while its river or coast was loading could crash the game. The loader now checks that the same world is still running before it finishes the water setup.\n- The Xbox app version warns you when a second local player may get a black screen in multiplayer. If that happens, return to the menu and remove Player 2. The underlying Xbox app issue is still open.\n\n### Changed\n\n- Rebuilt Halo 2 maps can hide individual panes as they break, shelter players from rain and snow indoors, and fade ambient sounds as players cross between rooms.\n- Lights and sounds can follow moving parts. Machines can play sounds at the point in their motion when they happen.\n- The King of the Hill display can show the scoring boundary of rebuilt Halo 2 hills.\n\nUpdate the code mods before installing a rebuilt pack. Existing maps keep their current layout until their own updates arrive.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Leaving a map while its river or coast was loading could crash the game. The loader now checks that the same world is still running before it finishes the water setup.",
+            "The Xbox app version warns you when a second local player may get a black screen in multiplayer. If that happens, return to the menu and remove Player 2. The underlying Xbox app issue is still open."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Rebuilt Halo 2 maps can hide individual panes as they break, shelter players from rain and snow indoors, and fade ambient sounds as players cross between rooms.",
+            "Lights and sounds can follow moving parts. Machines can play sounds at the point in their motion when they happen.",
+            "The King of the Hill display can show the scoring boundary of rebuilt Halo 2 hills."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.87.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.87.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.87.1"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.32.1",
