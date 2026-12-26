@@ -640,14 +640,24 @@ units and axes, so every later step reads them unchanged:
   moves but never kills (District's 100-odd packing crates, Beaver Creek's
   rocks) stays static, as before.
 
-  This is the plain conversion's. Two of the 11 maps ship as remasters
-  through `upgrade_ce_map.py`, which does not take a conversion's breakable
-  props over: Zanzibar keeps its hand-made `physics_props` (every crate
-  Halo 2 moves) on an older conversion, and Containment's expelled cores stay
-  static. The upgrade stops on a conversion whose `props/plan.json` lists
-  types (`breakable_props_guard`): it re-merges the collision with its own
-  skip list and builds its own level, so the props would stand invisible
-  and solid with no crate.
+  For a remaster, `upgrade_ce_map.py` can use a fresh conversion's
+  breakable props. Keep its level, staging, `props`, terrain list, machine
+  tags and mesh container together. Enable `conversion_containers` and
+  remove overrides that would replace the converted meshes or crates.
+  The upgrade checks the plan against the placed simulation crates,
+  the loader's `dress` list and each required container. When rebuilding
+  collision it excludes the exact placement indices the conversion
+  replaced, alongside any scenery replaced by the remaster. The conversion's
+  machine manifest keeps a turning part out of static collision only if
+  its simulation machine handles collision. A later
+  bake checks the rebuilt BSP, the staging and the same indices against
+  `prop-collision.json`. Rerun the collision stage after a new conversion.
+
+  The older Zanzibar remaster uses a separate scene and a hand-built
+  `physics_props` list that includes additional movable crates. Keep that
+  workflow on its original conversion until its other props and scenery
+  can move over together. A fresh conversion with a second prop list
+  still stops the upgrade.
 
   The crate's origin is the prop's foot, whatever the model's: a power
   module's origin is its middle, so its crate stands 0.41 wu lower than the
