@@ -2,6 +2,10 @@
 
     python tools/level/release_loss.py <old.mjolnir> <new.mjolnir>
 
+For a migration from legacy Halo 2 start labels, add --h2-conversion DIR
+to compare the candidate against the completed conversion's MCC placement,
+spawn zones and BSP transform. Leave it off to see the raw label losses.
+
 A rebuild starts from a conversion, and a map's later work may have gone into
 its published pack alone: its King, Oddball and Race placements, its scripted
 devices, a custom vehicle. Such a rebuild packs without them and nothing says
@@ -33,6 +37,7 @@ is named. The kinds:
 Nothing here is a map's name or a tag's: whatever the old release holds is
 what the new one is asked for. Exits 1 when something is lost.
 """
+import argparse
 import json
 import re
 import sys
@@ -115,13 +120,22 @@ def kinds(names, level):
     return out
 
 
-def lost(old_names, old_level, new_names, new_level):
+def lost(old_names, old_level, new_names, new_level, *, h2_conversion=None):
     """What the new release has none of and the old one has, as phrases."""
     old, new = kinds(old_names, old_level), kinds(new_names, new_level)
     # A label with no objects left is one loss, not one per team it stood on.
     gone = {k for k in old if k not in new}
     gone = {k for k in gone if not (k[0] == "team" and ("label", k[1]) in gone)}
-    return sorted(old[k] for k in gone)
+    errors = []
+    if h2_conversion is not None:
+        from h2_spawn_migration import migration
+
+        try:
+            gone -= migration(h2_conversion, old_level, new_level, new_names)
+        except (OSError, KeyError, TypeError, ValueError, IndexError, ArithmeticError) as exc:
+            # Keep the original losses as well as the reason the proof failed.
+            errors.append(f"Halo 2 spawn migration failed: {exc}")
+    return errors + sorted(old[k] for k in gone)
 
 
 def pack(path):
@@ -131,13 +145,18 @@ def pack(path):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    missing = lost(*pack(sys.argv[1]), *pack(sys.argv[2]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("old")
+    parser.add_argument("new")
+    parser.add_argument("--h2-conversion", metavar="DIR", help="verify a migration to Halo 2 spawn zones")
+    args = parser.parse_args()
+    missing = lost(*pack(args.old), *pack(args.new), h2_conversion=args.h2_conversion)
     for line in missing:
         print(f"lost: {line}")
     if missing:
         sys.exit(1)
+    if args.h2_conversion:
+        print("verified Halo 2 player starts and zone scores")
     print("nothing lost")
 
 
