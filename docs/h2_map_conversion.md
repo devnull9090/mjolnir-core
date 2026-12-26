@@ -983,10 +983,17 @@ units and axes, so every later step reads them unchanged:
   origin), and the one-shots a turning machine's animation raises
   (Ascension's 12 antenna cues, at their frames). Opus packets go into an
   Ogg Opus file as they are, which the editor imports (Ascension's
-  `antenna1` came in at its tag's 2.240 s); ADPCM is decoded to WAV. A
-  sound's playback gain (dB) and random pitch bounds (cents) become the
-  entry's `gain` and `pitch` (Ascension's humming light plays 5 semitones
-  down); a loop's distance bounds come from its `lsnd` (most loop samples
+  `antenna1` came in at its tag's 2.240 s). ADPCM is decoded to WAV.
+  The stage applies each permutation's signed gain to its decoded samples
+  before joining them. Foundation's fan uses two levels in one loop.
+  Opus uses the stream header's gain. A joined Opus loop with different
+  gains would use the first one with a warning. None of the 25 maps
+  needs that fallback.
+  The entry's `pitch` adds the scale's adjustment at scale 1 to the
+  midpoint of the playback bounds in cents, then converts to a rate.
+  Elongation's 100 belt emitters play their hum at half speed (-1200
+  cents). Ascension's humming light plays 5 semitones down.
+  A loop's distance bounds come from its `lsnd` (most loop samples
   carry none) unless the sound scenery overrides them. Halo 2 adds its
   sound class's gain to the sound's own (halo2.dll 0x6e5bd0: the class's
   upper gain bound and the sound's scale bound at scale 1), so the entry's

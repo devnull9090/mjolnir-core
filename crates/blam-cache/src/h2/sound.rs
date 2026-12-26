@@ -19,7 +19,7 @@
 //!   minimum and maximum distance 0x00 and 0x04 in world units, gain dB
 //!   0x10, random pitch bounds i16 x 2 in cents 0x18), pitch ranges 0x28
 //!   (0x0C: first permutation i16 0x08, count i16 0x0A), permutations 0x30
-//!   (0x10: per language {u32 PCM bytes, i16 first chunk, i16 chunk count}
+//!   (0x10: signed dB byte at 0x04, per language {u32 PCM bytes, i16 first chunk, i16 chunk count}
 //!   at 0x08) and permutation chunks 0x60 (one block per language, 0x10
 //!   each: i32 offset in the .dat, u32 size in the low 24 bits).
 //! - The .dat: `sounds_remastered.dat` for a remastered-only sound,
@@ -33,7 +33,8 @@
 //!   bound (0x24) plus the scale's upper, by the scale the sound is played
 //!   at (0x76ec60, mode 1); a loop nothing drives plays at scale 1, the
 //!   upper end. The scale is the gestalt's block 0x10 (0x14 each: gain
-//!   modifier bounds dB 0x00 and 0x04) at the `snd!`'s i8 0x0B. The class
+//!   modifier bounds dB 0x00 and 0x04, pitch bounds i16 cents 0x08 and
+//!   0x0A) at the `snd!`'s i8 0x0B. The class
 //!   also caps how many of one sound play at once (i16 0x00, "max sounds
 //!   per tag"; 4 for the ambient and device classes).
 //! - Opus (48 kHz): a chunk is `[i16 length][packet]` repeated, the last
@@ -134,11 +135,15 @@ fn opus_samples(packet: &[u8]) -> u64 {
 /// comment headers, then the packets, at most 255 lacing values a page,
 /// each page's granule position the samples decoded through it.
 pub fn ogg_opus(packets: &[Vec<u8>], channels: u8, serial: u32) -> Vec<u8> {
+    ogg_opus_with_gain(packets, channels, serial, 0)
+}
+
+fn ogg_opus_with_gain(packets: &[Vec<u8>], channels: u8, serial: u32, gain_db: i8) -> Vec<u8> {
     let mut head = b"OpusHead".to_vec();
     head.extend([1, channels]);
     head.extend(0u16.to_le_bytes()); // pre-skip: the tag's lengths count every sample
     head.extend(48_000u32.to_le_bytes());
-    head.extend(0i16.to_le_bytes());
+    head.extend((i16::from(gain_db) * 256).to_le_bytes()); // signed Q8.8 dB
     head.push(0); // mapping family 0: mono or stereo
     let mut tags = b"OpusTags".to_vec();
     tags.extend(7u32.to_le_bytes());
@@ -252,8 +257,28 @@ fn wav(pcm: &[i16], rate: u32, channels: u16) -> Vec<u8> {
 
 /// One permutation's samples as read: Opus packets, or PCM.
 enum Samples {
-    Opus(Vec<Vec<u8>>),
+    Opus(Vec<Vec<u8>>, i8),
     Pcm(Vec<i16>),
+}
+
+/// The unmodulated end of a sound's scale. The index is a signed byte
+/// and -1 means no adjustment, even if the gestalt has other scales.
+fn sound_scale(gestalt: Struct<'_>, index: i8) -> (f32, f32) {
+    usize::try_from(index)
+        .ok()
+        .and_then(|i| gestalt.block(0x10, 0x14).get(i))
+        .map_or((0.0, 0.0), |s| (s.f32(0x04), f32::from(s.i16(0x0A))))
+}
+
+/// Apply the signed gain before joining a loop. Adjacent permutations
+/// can have different gains, including within the same pitch range.
+fn adjust_pcm(samples: &mut [i16], gain_db: i8) {
+    if gain_db != 0 {
+        let gain = linear(f32::from(gain_db));
+        for sample in samples {
+            *sample = (f32::from(*sample) * gain).round() as i16;
+        }
+    }
 }
 
 /// The map's sound as it is staged: every `snd!` asked for written once,
@@ -366,7 +391,8 @@ impl<'c> Sounds<'c> {
         }
         // The class's gain and the sound's own scale bound, at scale 1.
         let (max_instances, class_db) = self.classes.get(class).copied().unwrap_or((0, 0.0));
-        let scale_db = usize::try_from(root.u8(0x0B) as i8).ok().and_then(|i| g.block(0x10, 0x14).get(i)).map_or(0.0, |s| s.f32(0x04));
+        let (scale_db, scale_pitch) = sound_scale(g, root.u8(0x0B) as i8);
+        cents += scale_pitch;
         let class_gain_db = class_db + scale_db;
         let dat = self.dats.join(if flags & REMASTERED_ONLY != 0 {
             "sounds_remastered.dat"
@@ -384,7 +410,9 @@ impl<'c> Sounds<'c> {
             let Some(range) = ranges.get(r) else { continue };
             let p0 = range.i16(0x08).max(0) as usize;
             for p in p0..p0 + range.i16(0x0A).max(0) as usize {
-                let Some(language) = perms.get(p).and_then(|perm| perm.block(0x08, 8).get(0)) else { continue };
+                let Some(perm) = perms.get(p) else { continue };
+                let Some(language) = perm.block(0x08, 8).get(0) else { continue };
+                let permutation_db = perm.u8(0x04) as i8;
                 let (c0, n) = (language.i16(0x04).max(0) as usize, language.i16(0x06).max(0) as usize);
                 let mut packets = Vec::new();
                 let mut pcm = Vec::new();
@@ -411,7 +439,12 @@ impl<'c> Sounds<'c> {
                         }
                     }
                 }
-                read.push(if compression == 5 { Samples::Opus(packets) } else { Samples::Pcm(pcm) });
+                if compression == 5 {
+                    read.push(Samples::Opus(packets, permutation_db));
+                } else {
+                    adjust_pcm(&mut pcm, permutation_db);
+                    read.push(Samples::Pcm(pcm));
+                }
             }
         }
         if read.is_empty() {
@@ -426,19 +459,24 @@ impl<'c> Sounds<'c> {
         let name = safe(&path);
         let serial = name.bytes().fold(0x4D4A_4F4Cu32, |h, b| h.rotate_left(5) ^ b as u32);
         let ext = if compression == 5 { "opus" } else { "wav" };
-        let write = |file: &str, samples: &[&Samples]| -> std::io::Result<()> {
+        let mut write = |file: &str, samples: &[&Samples]| -> std::io::Result<()> {
             let bytes = match samples.first() {
-                Some(Samples::Opus(_)) => {
+                Some(Samples::Opus(_, gain)) => {
+                    // One Opus stream has one output gain. None of the
+                    // multiplayer maps mix gains within a joined Opus loop.
+                    if samples.iter().any(|s| matches!(s, Samples::Opus(_, other) if other != gain)) {
+                        self.notes.push(format!("{path}: joined Opus loop has mixed gains, using its first gain"));
+                    }
                     let all: Vec<Vec<u8>> = samples
                         .iter()
-                        .flat_map(|s| match s { Samples::Opus(p) => p.clone(), Samples::Pcm(_) => Vec::new() })
+                        .flat_map(|s| match s { Samples::Opus(p, _) => p.clone(), Samples::Pcm(_) => Vec::new() })
                         .collect();
-                    ogg_opus(&all, channels as u8, serial)
+                    ogg_opus_with_gain(&all, channels as u8, serial, *gain)
                 }
                 _ => {
                     let all: Vec<i16> = samples
                         .iter()
-                        .flat_map(|s| match s { Samples::Pcm(p) => p.clone(), Samples::Opus(_) => Vec::new() })
+                        .flat_map(|s| match s { Samples::Pcm(p) => p.clone(), Samples::Opus(_, _) => Vec::new() })
                         .collect();
                     wav(&all, rate, channels)
                 }
@@ -690,6 +728,35 @@ impl<'c> Sounds<'c> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_scale_uses_upper_bounds_and_signed_cents() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (id, root) = map.tag(b"ugh!", "sounds", 0x68);
+        let scale = map.block(root + 0x10, 2, 0x14) + 0x14;
+        map.put(scale + 4, &(-3f32).to_le_bytes());
+        map.put(scale + 8, &200i16.to_le_bytes());
+        map.put(scale + 10, &(-1200i16).to_le_bytes());
+        let cache = map.open();
+        let gestalt = cache.tag(&cache.map, id).unwrap().root;
+        assert_eq!(sound_scale(gestalt, -1), (0.0, 0.0));
+        assert_eq!(sound_scale(gestalt, 2), (0.0, 0.0));
+        let (db, cents) = sound_scale(gestalt, 1);
+        assert_eq!((db, 2f32.powf(cents / 1200.0)), (-3.0, 0.5));
+    }
+
+    #[test]
+    fn permutation_gain_is_signed_and_local_to_each_sample_block() {
+        let mut pcm = [16_000, -16_000, 1_000, -1_000, i16::MAX, i16::MIN];
+        adjust_pcm(&mut pcm[..2], -6);
+        adjust_pcm(&mut pcm[2..4], 0);
+        adjust_pcm(&mut pcm[4..], 6);
+        assert_eq!(pcm, [8019, -8019, 1000, -1000, i16::MAX, i16::MIN]);
+        let packets = vec![vec![0xE8, 0, 0]];
+        let ogg = ogg_opus_with_gain(&packets, 1, 11, -9);
+        assert_eq!(&ogg[28 + 16..28 + 18], &(-9i16 * 256).to_le_bytes());
+        assert!(ogg.ends_with(&packets[0]));
+    }
 
     /// The page CRC of RFC 3533 (an empty page's known value) and an Ogg
     /// Opus file's shape: two header pages, then the audio with its
