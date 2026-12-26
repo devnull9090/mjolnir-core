@@ -15,7 +15,7 @@
 --- their materials (the parts' `materials`, the level's material lists); the
 --- door's control (B40's switch panel at Halo 2's keypad) has its components
 --- hidden; and Halo 2's door sounds play as a door starts and finishes
---- opening. The simulation plays a device's sounds through Wwise events our
+--- opening and closing. The simulation plays a device's sounds through Wwise events our
 --- converted sounds do not have, so one machine is watched, at 4 Hz while
 --- the door stands and 10 Hz while it moves: two bound calls a look.
 --- Whether `actor` belongs to the world named `worldName` (a world's
@@ -74,18 +74,7 @@ function Doors.new(d)
 
     --- Play one of a sound group's waves at `at`; whether it played.
     local function sound(group, at)
-        if type(group) ~= "table" or type(group.paths) ~= "table" or #group.paths == 0 or not at then return false end
-        local world = d.getWorld()
-        self.statics = self.statics or d.findObject("/Script/Engine.Default__GameplayStatics")
-        local statics = self.statics
-        local wave = d.resolveMesh(group.paths[math.random(#group.paths)])
-        local volume = (tonumber(group.gain) or 1.0) * (d.gameVolume and d.gameVolume("ambient") or 1.0)
-            * (d.Current.mix and d.Current.mix.factor(group.source or group.paths[1]) or 1.0)
-        if not (world and statics and wave) or volume <= 0 then return false end
-        return (pcall(function()
-            statics:SpawnSoundAtLocation(world, wave, { X = at[1], Y = at[2], Z = at[3] },
-                { Pitch = 0, Yaw = 0, Roll = 0 }, math.min(1.0, volume * 3.0), 1.0, 0.0, nil, nil, true)
-        end))
+        return at and d.eventSound(d, "ambient", group, { X = at[1], Y = at[2], Z = at[3] }) or false
     end
 
     --- The door's control: B40's switch panel stands at Halo 2's keypad (the
@@ -329,6 +318,8 @@ function Doors.new(d)
                 end
                 if door.started and door.last < 0.98 and s >= 0.98 then
                     d.Log("door: open (opened sound " .. tostring(sound(snd.opened, door.spec.at_cm)) .. ")")
+                elseif door.started and door.last > 0.02 and s <= 0.02 and snd.closed and snd.closed.playback then
+                    d.Log("door: closed (closed sound " .. tostring(sound(snd.closed, door.spec.at_cm)) .. ")")
                 end
                 local moving = math.abs(s - door.last) > 0.0005
                 door.started, door.last = true, s

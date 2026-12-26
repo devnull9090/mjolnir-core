@@ -1004,6 +1004,16 @@ units and axes, so every later step reads them unchanged:
   gain scale and get a 7 dB ambient lift. Older stages keep their 10 dB
   lift. The final balance still needs a listening comparison with MCC.
 
+  Prop deaths, doors and their switches use the selected sound's
+  distance bounds, pitch and gain, with the same lift as ambient sounds.
+  A fusion coil stays at full level for 8 world units and fades to zero
+  at 120. A pallet uses 2 and 10. The gate and switch on Zanzibar use
+  10 and 50. When a door has an end-of-close sound, the loader plays it
+  once as the moving part reaches its closed position. These are spatial
+  sounds at each object. The fade between the two distances is still
+  linear. Rebuild the event groups and update the loader together.
+  Remasters must regenerate their physics props and door list too.
+
   A background loop belongs to BSP clusters. The loader takes the
   smallest cluster box containing the camera or the nearest one. It
   fades each track to the room's level, interpolated between the two
