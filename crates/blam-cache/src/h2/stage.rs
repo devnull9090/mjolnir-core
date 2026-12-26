@@ -1097,6 +1097,8 @@ fn placements<'c>(
                 "team": f.i16(0x12), "identifier": f.i16(0x14), "weapon_group": 0,
             });
             match t {
+                // Low three bits select multi, one-sided and neutral play.
+                0..=3 => v["variant_mask"] = json!(f.u16(0x16)),
                 // Teleporters pair source and destination by identifier.
                 7 | 8 => v["channel"] = json!(f.i16(0x14)),
                 // A hill is the ring of flags of one type, 11 hill 0 to 18 hill 7;
@@ -2641,6 +2643,15 @@ mod tests {
         // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), and no
         // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
+        let flags = zan_p["netgame_flags"].as_array().unwrap();
+        for team in 0..=1 {
+            for kind in [2, 3] {
+                assert!(flags.iter().any(|f| f["h2_type"] == kind && f["team"] == team
+                    && f["identifier"] == 0 && f["variant_mask"].as_u64().unwrap() & 2 != 0));
+            }
+        }
+        assert!(flags.iter().any(|f| f["h2_type"] == 2 && f["team"] == 8
+            && f["variant_mask"].as_u64().unwrap() & 4 != 0));
         let zones = &zan_p["spawn_zones"];
         assert!(zones["objective_reset_z"].as_f64().unwrap() < 0.0);
         assert_eq!(zones["initial"].as_array().unwrap().len(), 7);

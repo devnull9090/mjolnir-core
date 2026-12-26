@@ -302,6 +302,17 @@ local function onPickup(grip, now, pc)
     end
 end
 
+--- Only a carrier needs a different target. On a base with two posts
+--- lead them to the nearer one. The objective's colour is the defender.
+local function nearestPost(posts, at)
+    local best, distance
+    for _, post in ipairs(posts or {}) do
+        local d = (at.X - post.x)^2 + (at.Y - post.y)^2 + (at.Z - post.z)^2
+        if not distance or d < distance then best, distance = post, d end
+    end
+    return best
+end
+
 --- One match's markers. Scripts/hill.lua gives the drawing. `side` is Assault's:
 --- { seconds = a side's length, host = whether this machine is the host }.
 function FlagMark.new(Hill, side, grip, carrierByUnit)
@@ -375,7 +386,15 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
                     locateCarrier(flag, carrierByUnit)
                     inside, metres, _, level = Hill.bearing(flag, at, 0)
                 end
-                if flag and at and not (inside or flag.mine) then
+                local carrying = flag and (flag.mine or (grip and grip.carrying))
+                local goal = carrying and at and side and side.posts and nearestPost(side.posts[team], at)
+                if goal then
+                    local _, distance, _, elevation = Hill.bearing(goal, at, 0)
+                    local words = Hill.Waypoint and Hill.Waypoint.label(distance, elevation) or ""
+                    field.track(nil)
+                    field.mark(pc, { x = goal.x, y = goal.y, z = goal.z + HEIGHT_CM },
+                        team, "Ctf", "PLANT " .. words, now)
+                elseif flag and at and not (inside or flag.mine) then
                     markObjective(Hill, field, pc, flag, team, "Ctf", metres, level, now)
                 else
                     field.track(nil)

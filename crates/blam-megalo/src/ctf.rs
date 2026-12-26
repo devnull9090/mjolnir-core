@@ -20,7 +20,10 @@
 //! stand makes it, the attackers carry it to their own stand, and a capture or
 //! the end of a side's clock swaps the sides. A sim round would swap them too,
 //! but MJOLNIR ends a match at the first `round_over`, so the script keeps the
-//! defender in a global number and the match stays one round.
+//! defender in a global number and the match stays one round. On maps with
+//! Assault points the same flag spawns on the attackers' pickup and scores
+//! at either of the defender's posts. Its colour, permissions and link to
+//! the defender's stand stay the same.
 //!
 //! A trigger stops at its first failed condition (`0x423a70`), so each
 //! branch is a subroutine of its own; and a label loop leaves its last
@@ -82,6 +85,11 @@ const STAND: u8 = object::global(1);
 const HOME_FLAG: u8 = object::global(2);
 const FLAG: u8 = object::global(3);
 const CARRIER: u8 = player::global(0);
+// Assault only. Stands remain the fallback on every older map.
+const PICKUP: u8 = object::global(4);
+const GOAL: u8 = object::global(5);
+const ALTERNATE: u8 = object::global(6);
+const TARGET: u8 = object::global(7);
 
 // object.number[] on a flag.
 const AWAY: u8 = 0;
@@ -172,6 +180,49 @@ fn reset_flag(items: &mut Vec<Item>) {
     items.push(Item::Do(Action::DeleteObject(Object::Ref(FLAG))));
 }
 
+/// Only look up points when making a new objective. The converter parks
+/// them with unused starts to avoid consuming any more vehicle filters.
+/// Teams never spawn there. Orders 110/111 are pickups, 112/113 the first
+/// posts and 114/115 the optional second posts, in red/blue pairs.
+fn assault_points(b: &mut Builder, defender: i16) -> Vec<Item> {
+    let label = b.label("ctf_spawn_none");
+    let mut items = vec![
+        set(obj(PICKUP), obj(STAND)),
+        set(obj(GOAL), obj(object::NONE)),
+        set(obj(ALTERNATE), obj(object::NONE)),
+    ];
+    let attacker = 1 - defender;
+    for (slot, order) in [(PICKUP, 110 + attacker), (GOAL, 112 + defender), (ALTERNATE, 114 + defender)] {
+        let point = b.sub(
+            TriggerKind::EachObjectWithLabel(label),
+            vec![
+                eq(Var::Number(Number::SpawnSequence(object::CURRENT)), constant(order)),
+                set(obj(slot), obj(object::CURRENT)),
+            ],
+        );
+        items.push(Item::Do(Action::CallTrigger(point)));
+    }
+    items
+}
+
+/// Supply a single boundary to the existing scoring path. Even overlapping
+/// posts can score and swap sides only once.
+fn assault_target(b: &mut Builder) -> Vec<Item> {
+    let mut select = vec![set(obj(TARGET), obj(object::CURRENT))];
+    for slot in [GOAL, ALTERNATE] {
+        let mut items = vec![compare(obj(slot), obj(object::NONE), Compare::NotEqual)];
+        if slot == ALTERNATE {
+            items.push(Item::If(ConditionKind::InBoundary {
+                object: Object::PlayerBiped(CARRIER),
+                shape: Object::Ref(slot),
+            }));
+        }
+        items.push(set(obj(TARGET), obj(slot)));
+        select.push(Item::Do(Action::CallTrigger(b.sub(TriggerKind::Do, items))));
+    }
+    select
+}
+
 impl Variant {
     pub fn ctf(c: Ctf) -> Variant {
         assert!(
@@ -186,7 +237,7 @@ impl Variant {
             vars: Variables {
                 global_numbers: if c.assault.is_some() { 3 } else { 0 },
                 global_players: 1,
-                global_objects: 4,
+                global_objects: if c.assault.is_some() { 8 } else { 4 },
                 object_numbers: 4,
                 object_objects: 1,
                 ..Variables::default()
@@ -234,9 +285,15 @@ impl Variant {
             Var::Team(Team::PlayerOwner(CARRIER)),
         ));
         score.extend(marker(c.debug, 105));
+        let target = if c.assault.is_some() {
+            score.extend(assault_target(&mut b));
+            TARGET
+        } else {
+            object::CURRENT
+        };
         score.push(Item::If(ConditionKind::InBoundary {
             object: Object::PlayerBiped(CARRIER),
-            shape: Object::Ref(object::CURRENT),
+            shape: Object::Ref(target),
         }));
         score.extend(marker(c.debug, 106));
         if c.assault.is_none() {
@@ -432,11 +489,14 @@ impl Variant {
         // current stand, `NEW_FLAG`, is linked to it both ways, takes its
         // owner team, can be picked up by the enemy only, shows everyone a
         // waypoint, and gets its team index.
+        // A point lookup walks another label. Preserve the stand separately
+        // so neither the spawn nor its owner depends on the last marker.
+        let owner = if c.assault.is_some() { STAND } else { object::CURRENT };
         let create = |object_type: u16| {
             Item::Do(Action::CreateObject {
                 object_type: Some(object_type),
                 out: Object::Ref(NEW_FLAG),
-                at: Object::Ref(object::CURRENT),
+                at: Object::Ref(if c.assault.is_some() { PICKUP } else { object::CURRENT }),
                 label: Some(FLAGS),
                 flags: NEVER_GARBAGE_COLLECT,
                 offset: [0, 0, 2],
@@ -444,11 +504,11 @@ impl Variant {
             })
         };
         let setup = vec![
-            set(link(object::CURRENT), obj(NEW_FLAG)),
-            set(link(NEW_FLAG), obj(object::CURRENT)),
+            set(link(owner), obj(NEW_FLAG)),
+            set(link(NEW_FLAG), obj(owner)),
             set(
                 Var::Team(Team::ObjectOwner(NEW_FLAG)),
-                Var::Team(Team::ObjectOwner(object::CURRENT)),
+                Var::Team(Team::ObjectOwner(owner)),
             ),
             Item::Do(Action::SetPickupPermissions {
                 object: Object::Ref(NEW_FLAG),
@@ -489,6 +549,8 @@ impl Variant {
                     )];
                     if c.assault.is_some() {
                         items.push(eq(global(DEFENDER), constant(i16::from(team))));
+                        items.push(set(obj(STAND), obj(object::CURRENT)));
+                        items.extend(assault_points(&mut b, i16::from(team)));
                     }
                     items.push(create(object_type));
                     b.sub(TriggerKind::Do, items)
@@ -759,6 +821,49 @@ mod tests {
                 2,
                 "the stand's team, then the defender"
             );
+        }
+    }
+
+    #[test]
+    fn assault_uses_the_attackers_pickup_and_both_defending_posts() {
+        let v = Variant::read(&assault().write().unwrap()).unwrap();
+        assert_eq!(v.filters.len(), 5);
+        assert_eq!(v.vars.global_objects, 8);
+        let mut result = Vec::new();
+        for t in 0..v.triggers.len() as u16 {
+            let ops = actions(&v, t);
+            let Some(Action::CreateObject { at, object_type, .. }) = ops.last() else { continue };
+            assert_eq!(*at, Object::Ref(PICKUP));
+            let defender = if *object_type == Some(18) { 0 } else { 1 };
+            // Old levels have no matching points, so use the stand until
+            // a pickup is found and no custom post until one is found.
+            for (op, (slot, source)) in ops.iter().zip([
+                (STAND, object::CURRENT), (PICKUP, STAND),
+                (GOAL, object::NONE), (ALTERNATE, object::NONE),
+            ]) {
+                assert_eq!(*op, Action::ModifyVariable { a: obj(slot), b: obj(source), op: Op::Set });
+            }
+            let orders = [(PICKUP, 111 - defender), (GOAL, 112 + defender), (ALTERNATE, 114 + defender)];
+            assert_eq!(ops.len(), 8);
+            for (op, (slot, order)) in ops[4..7].iter().zip(orders) {
+                let Action::CallTrigger(id) = op else { panic!("missing point lookup") };
+                let TriggerKind::EachObjectWithLabel(i) = v.triggers[*id as usize].kind else { panic!("label") };
+                assert_eq!(v.strings[v.filters[i as usize].label as usize], "ctf_spawn_none");
+                assert_eq!(conditions(&v, *id)[0].kind, ConditionKind::Compare {
+                    a: Var::Number(Number::SpawnSequence(object::CURRENT)),
+                    b: constant(order), op: Compare::Equal,
+                });
+                assert_eq!(actions(&v, *id), [Action::ModifyVariable {
+                    a: obj(slot), b: obj(object::CURRENT), op: Op::Set,
+                }]);
+            }
+            result.push(defender);
+        }
+        assert_eq!(result, [0, 1]);
+        for target in [TARGET, ALTERNATE] {
+            assert!(v.conditions.iter().any(|c| c.kind == ConditionKind::InBoundary {
+                object: Object::PlayerBiped(CARRIER), shape: Object::Ref(target),
+            }));
         }
     }
 

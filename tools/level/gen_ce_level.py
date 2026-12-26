@@ -31,7 +31,8 @@ import struct
 import sys
 
 from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
-                           h2_fall_markers, hill_flags_for, objective_objects, race_list, write_hills)
+                           h2_assault_points, h2_fall_markers, hill_flags_for,
+                           objective_objects, race_list, write_hills)
 from import_skinned_anims import build_skinned_plan
 from vfx_niagara_map import build_niagara_manifest
 
@@ -5730,6 +5731,10 @@ def main():
     if not ctf:
         flag_stands = []
 
+    points, assault, used = [], {}, []
+    if source == "halo2_mcc" and ctf:
+        points, assault, used = h2_assault_points(
+            placement["netgame_flags"], to_ue, yaw_ue, HIDE_UNLESS_REQUIRED)
     markers = []
     for f in placement["netgame_flags"]:
         kind = tag_map["markers"].get(f["type"])
@@ -5739,11 +5744,12 @@ def main():
             if source == "halo2_mcc" and kind == "hill" and "identifier" in f:
                 marker["identifier"] = f["identifier"]
             markers.append(marker)
-        else:
+        elif f not in used:
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
         markers, hill_flags_for(source), halo2=source == "halo2_mcc")
     if source == "halo2_mcc":
+        objectives.extend(points)
         reset_z = (placement.get("spawn_zones") or {}).get("objective_reset_z")
         objectives.extend(h2_fall_markers(reset_z, world_bounds, delta[2], HIDE_UNLESS_REQUIRED))
 
@@ -5944,6 +5950,7 @@ def main():
         level["ctf"], _ = ctf_section([(CTF_TEAMS_UE[f["team"]], to_ue(f["pos"]), yaw_ue(f["facing"]))
                                        for f in placement["netgame_flags"]
                                        if f["type"] == "CtfFlag" and f["team"] in CTF_TEAMS])
+        level["ctf"].update(assault)
     if health_spots:
         level["health_pack"] = dict(HEALTH_PACK_MESH, materials=[ce_model_material("healthpack.png")])
     if vehicle_sets:

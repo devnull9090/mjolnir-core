@@ -93,6 +93,15 @@ function Teams.standTeam(team)
     return NUMBERED[team]
 end
 
+--- An Assault objective still wears the defender's colour, even when
+--- the map puts its home at the attacking team's pickup.
+function Teams.standsForMode(ctf, mode)
+    if string.lower(tostring(mode)) == "assault" and type(ctf.assault_stands) == "table" then
+        return ctf.assault_stands
+    end
+    return ctf.stands
+end
+
 --- The stand of `team` (the level's `ctf.stands`) within `radius` cm of `at`
 --- ({ X, Y, Z } as Unreal gives a location, or { x, y, z }), or nil. Only the
 --- flag's own stand counts: a red flag dropped by the blue stand is not home.
@@ -842,7 +851,8 @@ local function placeFlag(entry, ctf)
     if entry.fp or not (comp and comp:IsValid()) then return end
     local stand = nil
     if not Flags.away[entry.team] and not attached(entry.actor) then
-        stand = Teams.homeStand(ctf.stands, entry.team, entry.actor:K2_GetActorLocation(), Teams.PIN_CM)
+        local homes = Teams.standsForMode(ctf, env.variant())
+        stand = Teams.homeStand(homes, entry.team, entry.actor:K2_GetActorLocation(), Teams.PIN_CM)
     end
     if stand and entry.home ~= stand then
         pin(entry, ctf.flag, stand)

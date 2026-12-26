@@ -346,8 +346,16 @@ units and axes, so every later step reads them unchanged:
   other games' vehicles still keep their yaw alone.
   Netgame flags take CE's names where CE has the thing (`CtfFlag`,
   `OddballSpawn`, `HillFlag` with its hill index, `TeleportFrom`/`TeleportTo`
-  paired by identifier); assault, territories and headhunter keep names the
-  tag map leaves out. Single-ball Oddball places only the first ball flag
+  paired by identifier). Territories and headhunter keep names the tag map
+  leaves out. One-sided Assault reads the scenario flags directly. Attackers
+  take the objective at their own pickup and score at either defending post.
+  The 25 maps supply 49 one-sided pickups and 51 posts, including both red
+  sites on Ivory Tower. Red on Relic only has a multi-bomb pickup, so when
+  the sides swap it uses the red flag position. The HUD directs a carrier
+  to the nearest valid post. A new conversion and updated Assault rules,
+  loader and HUD are needed together. Older maps keep their flag stands.
+
+  Single-ball Oddball places only the first ball flag
   in scenario order. All the other flags stay in the level's markers.
   In Oddball and Team Oddball a loose ball returns after 40 seconds
   continuously outside the stand's half-world-unit sphere. Holding it or

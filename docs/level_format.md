@@ -624,6 +624,18 @@ On Halo 2 maps a single `oddball_spawn` has a spherical boundary of radius
 that runs only while the loose ball is outside that boundary. Older stands
 use spawn order 0 and keep the variant's timeout regardless of distance.
 
+One-sided Assault on Halo 2 adds hidden `ctf_spawn_none` cylinders.
+Orders 110 and 111 mark red and blue pickups. Orders 112 and 113 mark
+the first red and blue goals and 114 and 115 a second goal if present.
+The variant picks the attacking team's pickup and the defending team's
+goals. The loader uses `ctf.assault_stands` to pin the objective at home.
+Each entry has `pos`, `yaw` and `team` keyed by the objective's colour,
+which is the defending team. The HUD reads `ctf.assault_red` and
+`ctf.assault_blue` by defending team. Each array lists that team's
+plant sites as `[x, y, z, radius]` in Unreal centimetres. The simulation
+reads the cylinders in the scenario. The original flag stands remain
+in place for ordinary CTF and for maps without these fields.
+
 A Halo 2 scenario with a nonzero `spawn_zones.objective_reset_z` places
 two invisible boxes below that height. Both use spawn order 101 and
 `hide unless megalo required` on an unused team. CTF and Assault use
