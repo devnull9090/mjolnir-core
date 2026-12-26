@@ -459,6 +459,9 @@ PY_LM_PAGES
   # One material per glTF material, i.e. per (shader, lightmap page).
   # Opt-in dual-path UE5 controls (default: classic, zero regression).
   mat_ue5_args=()
+  if [ "$source_game" = "halo2_mcc" ] && [ "$breakable" = "1" ]; then
+    mat_ue5_args+=(--prop-plan "$out/props/plan.json")
+  fi
   [ "$render_mode" != "classic" ] && mat_ue5_args+=(--render-mode "$render_mode")
   [ "${UE5_PBR:-0}" = "1" ] && mat_ue5_args+=(--pbr)
   surface_args=()

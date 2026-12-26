@@ -2,7 +2,7 @@
 """Describe a staged CE map's materials for the Unreal project to build.
 
     ce_material_spec.py <staging dir> <map name> <spec.json> [scene.gltf ...] [--code CODE]
-                        [--bake DIR] [--lightmaps DIR]
+                        [--bake DIR] [--lightmaps DIR] [--prop-plan FILE]
                         [--surface-library JSON] [--authored-extra-gltf FILE]
 
 With --lightmaps, a lightmap page is taken from that directory (`mjolnir
@@ -1940,8 +1940,43 @@ def unlit_bump(s):
     return bool(bump.get("map_owned")) and not s.get("shader_flags", 0) & 1 and not shiny
 
 
+def register_prop_glow(spec, machine_names, prop_plan=None):
+    """Only moving slots can use the extra graph. A static object page
+    can share its shader name with a prop, but keeps its baked parent."""
+    from prop_lit import uses_additive_glow
+
+    patterns = {name.lower() + "$" for name in machine_names}
+    if prop_plan:
+        with open(prop_plan, encoding="utf-8") as f:
+            types = json.load(f)["types"]
+        for prop in types:
+            for mesh in prop.get("meshes") or [prop]:
+                with open(mesh["gltf"], encoding="utf-8") as f:
+                    patterns.update(m["name"].lower() + "$" for m in json.load(f)["materials"])
+    root = spec["root"]
+    textures = {t["name"] for t in spec["textures"]}
+    images = set()
+    for slot in spec["slots"]:
+        material = slot["material"]
+        if slot["pattern"] not in patterns or not uses_additive_glow(material):
+            continue
+        path = material["textures"]["SelfIllumMap"]
+        image = path.rsplit(".", 1)[-1]
+        if image not in textures or path != f"{root}/Textures/{image}.{image}":
+            raise ValueError(f"Missing map-owned prop glow texture: {path}")
+        images.add(image)
+        material["h2_prop_glow"] = f"{root}/Materials/M_CE_PropLit.M_CE_PropLit"
+    if images:
+        spec["h2_prop_glow"] = sorted(images)
+
+
 def main():
     args = sys.argv[1:]
+    prop_plan = None
+    if "--prop-plan" in args:
+        i = args.index("--prop-plan")
+        prop_plan = args[i + 1]
+        del args[i:i + 2]
     render_mode = "classic"
     if "--render-mode" in args:
         i = args.index("--render-mode")
@@ -1993,6 +2028,7 @@ def main():
     # The materials of every mesh, each once, in mesh then slot order.
     gltf = {"materials": []}
     seen_names = set()
+    machine_names = set()
     boxes = {}
     for scene in scenes:
         parts, mesh_box = gltf_boxes(scene)
@@ -2007,6 +2043,8 @@ def main():
                     pass
         with open(scene, encoding="utf-8") as _fh:
             scene_mats = json.load(_fh)["materials"]
+        if any(os.path.isfile(os.path.splitext(scene)[0] + suffix) for suffix in (".motion.json", ".door.json")):
+            machine_names.update(m["name"] for m in scene_mats)
         for m in scene_mats:
             m = dict(m)
             raw_name = m["name"]
@@ -2592,6 +2630,7 @@ def main():
                "authored_surfaces": authored,
                "textures": list(textures.values()), "materials": materials, "slots": slots}
     if code and source == "halo2_mcc":
+        register_prop_glow(out_doc, machine_names, prop_plan)
         for _, _, part, _, _ in h2_sun_reflections(placement_doc):
             image = asset_name("T_", os.path.splitext(part["bitmap"])[0])
             if image not in textures:

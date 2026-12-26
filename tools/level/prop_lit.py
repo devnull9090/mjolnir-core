@@ -22,12 +22,29 @@ PROP_FUSION = [3.0, 0.45, 0.6, 0.0]
 PLAIN_GLOW_BRIGHTNESS = 30.0
 
 
+def uses_additive_glow(mat):
+    """A coloured moving light, excluding plasma masks, overlays and plain screens."""
+    source = mat.get("scalars") or {}
+    textures = mat.get("textures") or {}
+    return (str(mat.get("parent", "")).endswith("/M_CE_Environment.M_CE_Environment")
+            and "__overlay." not in str(textures.get("Map0", ""))
+            and source.get("HasSelfIllum", 0) > 0.5 and "SelfIllumMap" in textures
+            and source.get("PlainGlow", 0) <= 0.5 and source.get("SelfIllumAdd", 0) > 0.5
+            and not source.get("H3Hdr"))
+
+
 def additive_glow(mat, prop, scalars, vectors):
     """A coloured glow map is multiplied by its tint. Older parents
     still use GlowTint, without the animated inputs."""
     src = mat.get("vectors") or {}
-    scalars.update(GlowBrightness=14.0, GlowDarken=0.0, FusionHaze=0.0, SelfIllumAdd=1.0)
+    scalars.update(GlowBrightness=14.0, GlowDarken=0.0)
     vectors["GlowTint"] = src.get("SelfOn0", [1.0, 1.0, 1.0, 1.0])
+    if not mat.get("h2_prop_glow"):
+        # A remaster built from an older conversion has only the shared
+        # M_CE_PropLit. Keep its known tint and leave new parameters out.
+        scalars["FusionHaze"] = 0.0
+        return
+    scalars["SelfIllumAdd"] = 1.0
     curve = mat.get("h2_glow")
     if not curve:
         return
@@ -90,11 +107,11 @@ def prop_lit(mat, prop):
         scalars.update(GlowBrightness=PLAIN_GLOW_BRIGHTNESS, GlowDarken=0.0, FusionHaze=0.0)
         vectors.update(GlowTint=on, GlowPulse=[0.0, 1.0, 0.0, 0.0], Fusion=[3.0, 0.5, 0.0, 0.0])
     elif scalars.get("HasSelfIllum", 0) > 0.5 and "SelfIllumMap" in textures:
-        source = mat.get("scalars") or {}
-        if source.get("SelfIllumAdd", 0) > 0.5 and not source.get("H3Hdr"):
+        if uses_additive_glow(mat):
             additive_glow(mat, prop, scalars, vectors)
             scalars.update(prop.get("look") or {})
-            return {"parent": PROP_LIT, "textures": textures, "scalars": scalars, "vectors": vectors}
+            return {"parent": mat.get("h2_prop_glow") or PROP_LIT,
+                    "textures": textures, "scalars": scalars, "vectors": vectors}
         scalars.update(PROP_GLOW)
         vectors["GlowPulse"] = PROP_GLOW_PULSE
         vectors["Fusion"] = PROP_FUSION

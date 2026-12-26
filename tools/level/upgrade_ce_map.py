@@ -1397,9 +1397,7 @@ def map_cook_container(code, m, p):
     """The container of the map's own cooked packages (its textures and
     sounds, /Game/MJOLNIR/Maps/<CODE>): the conversion's, or the copy the
     cook stage refreshed beside the upgrade's work (refresh_map_cook)."""
-    conv = cooked_map_container(p["conv"], code)
-    fresh = os.path.join(p["work"], conv.name)
-    return fresh if os.path.isfile(fresh + ".utoc") else str(conv)
+    return str(cooked_map_container(p["conv"], code, refresh=p["work"]))
 
 
 def refresh_map_cook(code, m, p):

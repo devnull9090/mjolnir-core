@@ -6,13 +6,17 @@ import unittest
 
 from gen_ce_level import add_doors
 from machine_instances import slot
-from prop_lit import prop_lit
+from prop_lit import PROP_LIT, prop_lit
+
+ROOT = "/Game/MJOLNIR/Maps/XYZ"
+GLOW = f"{ROOT}/Materials/M_CE_PropLit.M_CE_PropLit"
 
 
 def glowing():
     return {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment",
             "scalars": {"SelfIllumAdd": 1.0, "HasSelfIllum": 1.0},
-            "textures": {"SelfIllumMap": "screen"},
+            "textures": {"SelfIllumMap": f"{ROOT}/Textures/T_screen.T_screen"},
+            "h2_prop_glow": GLOW,
             "vectors": {"SelfOn0": [1.0, 1.0, 1.0, 1.0]}}
 
 
@@ -25,15 +29,26 @@ class MovingGlowTests(unittest.TestCase):
     def test_coloured_image_and_plasma_mask_are_different(self):
         mat = glowing()
         lit = prop_lit(mat, {})
+        self.assertEqual(lit["parent"], GLOW)
         self.assertEqual(lit["vectors"]["GlowTint"], [1, 1, 1, 1])
         self.assertNotIn("Fusion", lit["vectors"])
         self.assertNotIn("H2Glow", lit["scalars"])
         self.assertEqual(lit["textures"], mat["textures"])
         del mat["scalars"]["SelfIllumAdd"]
         coil = prop_lit(mat, {})
+        self.assertEqual(coil["parent"], PROP_LIT)
         self.assertEqual(coil["vectors"]["H2Healthy"], [1, 0.38, 0.04, 1])
         self.assertEqual(coil["vectors"]["H2Damaged"], mat["vectors"]["SelfOn0"])
         self.assertEqual(coil["scalars"]["H2Glow"], 1)
+
+    def test_old_spec_keeps_static_tint_on_shared_master(self):
+        mat = dict(glowing(), h2_glow=curve())
+        del mat["h2_prop_glow"]
+        lit = prop_lit(mat, {})
+        self.assertEqual(lit["parent"], PROP_LIT)
+        self.assertEqual(lit["vectors"], {"GlowTint": mat["vectors"]["SelfOn0"]})
+        self.assertNotIn("GlowDriver", lit["scalars"])
+        self.assertNotIn("SelfIllumAdd", lit["scalars"])
 
     def test_time_and_inverted_health_are_separate_inputs(self):
         mat = dict(glowing(), h2_glow=curve())

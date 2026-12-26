@@ -444,7 +444,8 @@ def main():
             # Even cooked instances need the slot number and object
             # input for the lights driven by a moving device.
             glow_slots = [{"slot": j, "input": curve["input"]} for j, slot in enumerate(slots)
-                          if (curve := slot["material"].get("h2_glow")) and curve.get("input")]
+                          if slot["material"].get("h2_prop_glow")
+                          and (curve := slot["material"].get("h2_glow")) and curve.get("input")]
             if glow_slots:
                 part["glow_slots"] = glow_slots
             entry["door_part"] = part

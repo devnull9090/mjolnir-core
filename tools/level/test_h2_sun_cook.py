@@ -94,12 +94,12 @@ class SunCook(unittest.TestCase):
     def test_editor_import_reuses_only_the_graph_and_map_texture(self):
         file = HERE.parents[1] / "unreal/MJOLNIRMaterials/Scripts/build_ce_level.py"
         fn = next(n for n in ast.parse(file.read_text(encoding="utf-8")).body
-                  if isinstance(n, ast.FunctionDef) and n.name == "build_map_sun_flare")
+                  if isinstance(n, ast.FunctionDef) and n.name == "build_map_materials")
         editor = MagicMock()
         editor.Paths.convert_relative_path_to_full.return_value = "project"
         ns = {"unreal": editor, "os": os}
         exec(compile(ast.Module(body=[fn], type_ignores=[]), str(file), "exec"), ns)
-        build = ns["build_map_sun_flare"]
+        build = ns["build_map_materials"]
         graph = MagicMock()
 
         def library(path):
