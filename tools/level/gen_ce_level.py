@@ -2499,55 +2499,48 @@ DECAL_CROP_GRID = 12  # samples a side when cropping a decal to its face
 DECAL_CROP_DEPTH = 0.3  # m either side of the quad a surface counts as under it
 
 
-def h2_sun_flares(placement, texture_root, to_ue):
+def h2_sun_flares(placement, texture_root, to_ue, spec=None):
     """Pictures projected from a distant light. The staged light's yaw
     includes the sky rotation. All the pictures share its visibility."""
-    from ce_material_spec import asset_name
+    from ce_material_spec import asset_name, h2_sun_reflections
 
-    sky = next((e for e in placement["entries"] if e.get("kind") == "sky"), None) or {}
-    transmission = 1.0 - min(1.0, max(0.0, (sky.get("sky_fog") or {}).get("density", 0.0)))
+    parent = H2_SUN_MATERIAL
+    if spec and spec.get("h2_sun_flare"):
+        if spec["root"] + "/Textures" != texture_root:
+            raise ValueError("Sun flare material belongs to another map")
+        parent = f"{spec['root']}/Materials/M_H2_SunFlare.M_H2_SunFlare"
     out = []
-    for light in sky.get("lights") or []:
-        flare = light.get("lens_flare")
-        if not flare or not transmission:
-            continue
+    for light, flare, part, radius, brightness in h2_sun_reflections(placement):
         yaw, pitch = light["yaw"], light["pitch"]
         source = [math.cos(pitch) * math.cos(yaw), -math.cos(pitch) * math.sin(yaw), math.sin(pitch)]
-        for part in flare.get("reflections", []):
-            if not part.get("bitmap") or not part.get("scale_by_distance"):
-                continue
-            radius = part["radius"][-1]
-            brightness = part["brightness"][-1] * transmission
-            if radius <= 0 or brightness <= 0:
-                continue
-            t = asset_name("T_", os.path.splitext(part["bitmap"])[0])
-            rx = ry = radius
-            if part.get("corona"):
-                rx *= flare.get("horizontal_scale", 1.0)
-                ry *= flare.get("vertical_scale", 1.0)
-            # Position 0 is on the light, 0.5 at screen centre and 1
-            # opposite the light. The tint already includes its colour.
-            axis = 1.0 - 2.0 * part.get("position", 0.0)
-            tint = part.get("tint_argb") or [0.0]
-            color = tint[1:4] if tint[0] > 0 else [1.0, 1.0, 1.0]
-            out.append({
-                "id": f"h2_sun_flare_{len(out)}",
-                "mesh": DECAL_QUAD,
-                "pos": to_ue([0, 0, 0]),
-                "cast_shadow": False,
-                "materials": [{
-                    "parent": H2_SUN_MATERIAL,
-                    "required": True,
-                    "bounds_scale": 5000.0,
-                    "textures": {"Flare": f"{texture_root}/{t}.{t}"},
-                    "vectors": {
-                        "SourceDirection": [round(n, 7) for n in source] + [0.0],
-                        "FlareShape": [round(rx, 6), round(ry, 6), round(axis, 6), 0.0],
-                        "Tint": [round(c, 5) for c in color] + [1.0],
-                    },
-                    "scalars": {"Brightness": round(brightness, 6), "SkyFollow": 1.0},
-                }],
-            })
+        t = asset_name("T_", os.path.splitext(part["bitmap"])[0])
+        rx = ry = radius
+        if part.get("corona"):
+            rx *= flare.get("horizontal_scale", 1.0)
+            ry *= flare.get("vertical_scale", 1.0)
+        # Position 0 is on the light, 0.5 at screen centre and 1
+        # opposite the light. The tint already includes its colour.
+        axis = 1.0 - 2.0 * part.get("position", 0.0)
+        tint = part.get("tint_argb") or [0.0]
+        color = tint[1:4] if tint[0] > 0 else [1.0, 1.0, 1.0]
+        out.append({
+            "id": f"h2_sun_flare_{len(out)}",
+            "mesh": DECAL_QUAD,
+            "pos": to_ue([0, 0, 0]),
+            "cast_shadow": False,
+            "materials": [{
+                "parent": parent,
+                "required": True,
+                "bounds_scale": 5000.0,
+                "textures": {"Flare": f"{texture_root}/{t}.{t}"},
+                "vectors": {
+                    "SourceDirection": [round(n, 7) for n in source] + [0.0],
+                    "FlareShape": [round(rx, 6), round(ry, 6), round(axis, 6), 0.0],
+                    "Tint": [round(c, 5) for c in color] + [1.0],
+                },
+                "scalars": {"Brightness": round(brightness, 6), "SkyFollow": 1.0},
+            }],
+        })
     return out
 
 
@@ -5798,8 +5791,13 @@ def main():
     flares = flare_decor(placement, texture_root, to_ue, halo2=source == "halo2_mcc",
                          machine_flares=machine_flares)
     decor.extend(flares)
+    spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
     if source == "halo2_mcc":
-        decor.extend(h2_sun_flares(placement, texture_root, to_ue))
+        spec = None
+        if a.code and os.path.isfile(spec_path):
+            with open(spec_path, encoding="utf-8") as f:
+                spec = json.load(f)
+        decor.extend(h2_sun_flares(placement, texture_root, to_ue, spec))
     decals = decal_decor(placement, scene, texture_root, delta) if (
         source in CACHE_STAGED or source in ("halo1_mcc", "halo1_classic")
     ) else []
@@ -5816,7 +5814,6 @@ def main():
     flux = flux_sea(decor, a.staging)
     sky_cutoff = None
     if source == "halo3_mcc":
-        spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
         sky_cutoff = h3_sky_atmosphere(a.staging, placement, spec_path, t.get("world_bounds"))
     level = {
         "schema_version": 1,

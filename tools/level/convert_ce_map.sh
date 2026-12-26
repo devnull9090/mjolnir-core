@@ -691,19 +691,28 @@ PY_CLIFFS_CHECK
   chunk="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['chunk'])" "$out/materials.spec.json")"
   chunk="${chunk%%[[:space:]]}"
   staged="$repo/unreal/MJOLNIRMaterials/Saved/StagedBuilds/Windows/Meteorite/Content/Paks"
-  # Authored masters carry shaders: UE opens their library by the chunk
+  # Map-owned masters carry shaders: UE opens their library by the chunk
   # number in the mounted filename. Texture-only legacy cooks may use 985.
-  cook_stem="$(python - "$here" "$out" "$code" <<'PY_COOK_STEM'
+  cook_stem="$(python - "$here" "$out" "$code" "$staged" <<'PY_COOK_STEM'
 import sys
 sys.path.insert(0, sys.argv[1])
 from cooked_map_container import cooked_map_container
-print(cooked_map_container(sys.argv[2], sys.argv[3]).name)
+print(cooked_map_container(sys.argv[2], sys.argv[3], staged=sys.argv[4]).name)
 PY_COOK_STEM
 )"
   cook_stem="${cook_stem%%[[:space:]]}"
   for e in utoc ucas; do
     cp -f "$staged/pakchunk${chunk}-Windows.$e" "$out/$cook_stem.$e"
   done
+  # map pack takes every -CODE_P pair. On an in-place Halo 2 rebuild
+  # retire the other generated cook name only after both copies succeed.
+  if [ "$source_game" = halo2_mcc ]; then
+    for prior in "pakchunk985-MJOLNIRCOOK-${code}_P" "pakchunk${chunk}-MJOLNIRCOOK-${code}_P"; do
+      if [ "$prior" != "$cook_stem" ]; then
+        rm -f -- "$out/$prior.utoc" "$out/$prior.ucas"
+      fi
+    done
+  fi
   echo "  cooked   pakchunk${chunk} -> $cook_stem"
 fi
 
