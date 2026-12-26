@@ -452,6 +452,49 @@ pub fn set(
     Ok(new)
 }
 
+/// Duplicate a named map entry so the clone can be edited independently.
+/// For example, a synchronized actor can gain a second mesh region by
+/// cloning `RuntimeRegions{default}` before assigning either region's meshes.
+pub fn clone_named_entry(
+    usmap: &Usmap,
+    class: &str,
+    names: &mut NameBatch,
+    block: &mut Block,
+    path: &str,
+    new_key: &str,
+) -> Result<(), String> {
+    let mut segments = parse_path(path)?;
+    let Some(Segment::Key(source)) = segments.pop() else {
+        return Err(format!("expected a map entry at {path}"));
+    };
+    if segments.is_empty() || new_key.trim().is_empty() {
+        return Err("expected a map path and a new name".into());
+    }
+    let (Val::Map(pairs), PropType::Map(key, _)) =
+        locate(usmap, class, &names.names, block, &segments, false)?
+    else {
+        return Err(format!("{path} is not a map entry"));
+    };
+    if !matches!(key.as_ref(), PropType::Name) {
+        return Err(format!("{path} must use name keys"));
+    }
+    let mut entry = None;
+    for (k, value) in pairs.iter() {
+        let name = value_text(&names.names, Some(&key), k);
+        if name.eq_ignore_ascii_case(new_key) {
+            return Err(format!("map key already exists: {new_key}"));
+        }
+        if name == source {
+            entry = Some(value);
+        }
+    }
+    let copy = entry
+        .ok_or_else(|| format!("missing map key: {source}"))?
+        .clone();
+    pairs.push((Val::Name(intern_name(names, new_key)), copy));
+    Ok(())
+}
+
 /// Resize the array at `path`: truncated, or grown by copies of its last
 /// element. Growing an empty array is refused, having nothing to copy.
 pub fn resize(
@@ -634,6 +677,30 @@ mod tests {
 
     fn ints(values: &[i32]) -> Val {
         Val::Array(values.iter().copied().map(Val::Int).collect())
+    }
+
+    #[test]
+    fn clone_named_entry_copies_the_region_without_aliasing_it() {
+        let mut usmap = with_array();
+        usmap.structs.get_mut("Thing").unwrap().props[0].ty = PropType::Map(
+            Box::new(PropType::Name),
+            Box::new(PropType::Array(Box::new(PropType::Int))),
+        );
+        let mut names = NameBatch::from_names(vec!["default".into()]);
+        let mut block = Block { values: Vec::new() };
+        let key = Val::Name(intern_name(&mut names, "default"));
+        block.set(0, Val::Map(vec![(key.clone(), ints(&[1, 2]))]));
+        let mut duplicate =
+            |source, dest| clone_named_entry(&usmap, "Thing", &mut names, &mut block, source, dest);
+        assert!(duplicate("Items{missing}", "body").is_err());
+        duplicate("Items{default}", "body").unwrap();
+        assert!(duplicate("Items{default}", "Body").is_err());
+        resize(&usmap, "Thing", &names.names, &mut block, "Items{body}", 0).unwrap();
+        let body = Val::Name(intern_name(&mut names, "body"));
+        assert_eq!(
+            block.get(0),
+            Some(&Val::Map(vec![(key, ints(&[1, 2])), (body, ints(&[]))]))
+        );
     }
 
     #[test]

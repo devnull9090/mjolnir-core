@@ -141,8 +141,10 @@ def main():
     # The props' own material names stay in the scenes even once no triangle
     # uses them (their meshes take their slots from the scenes' materials).
     plan = json.load(open(a.props, encoding="utf-8")) if a.props and os.path.exists(a.props) else {"types": []}
+    # A jointed prop has a mesh per node, all sharing the placement list.
+    props = [{**t, **part} for t in plan.get("types", []) for part in t.get("meshes", [{}])]
     protected = set()
-    for t in plan.get("types", []):
+    for t in props:
         if os.path.exists(t["gltf"]):
             protected.update(m.get("name", "") for m in json.load(open(t["gltf"], encoding="utf-8"))["materials"])
 
@@ -235,9 +237,9 @@ def main():
         print(f"  {os.path.basename(path)}: {changed} triangle(s) reassigned in {len(copies)} material copy(ies), "
               f"{pruned} material(s) left with no triangle dropped")
 
-    if plan.get("types"):
+    if props:
         entries = json.load(open(os.path.join(a.staging, "placement.json"), encoding="utf-8"))["entries"]
-        for t in plan.get("types", []):
+        for t in props:
             pts = np.array([entries[n]["pos"] for n in t["placements"]], np.float64) + [0.0, 0.0, 0.1]
             cl = clusters_at(pts) if len(pts) else np.zeros(0, np.int64)
             targets = set(by_cluster[np.clip(cl, -1, len(by_cluster) - 1)].tolist())

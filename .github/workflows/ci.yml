@@ -479,6 +479,7 @@ jobs:
         run: |
           python -m unittest discover -s tools/level -p "test_ce_vehicle_[pl]*.py"
           python -m unittest discover -s tools/level -p test_ce_place_vehicles.py
+          python -m unittest discover -s tools/level -p test_vehicle_labels.py
       - name: Spawn set tests
         run: |
           python -m unittest discover -s tools/level -p test_spawn_sets.py
@@ -520,6 +521,11 @@ jobs:
           python -m unittest discover -s tools/level -p test_h2_retained_props.py
           python -m unittest discover -s tools/level -p test_h2_remaster.py
           python -m unittest discover -s tools/level -p test_pack_local_map.py
+      - name: Halo 2 hinge and collision material tests
+        run: |
+          python -m unittest discover -s tools/level -p "test_h2_joint*.py"
+          python -m unittest discover -s tools/level -p test_h2_hinge_clearance.py
+          python -m unittest discover -s tools/level -p test_multi_bsp.py -k test_prop_materials -k test_merge_collision
       - name: Cladding rock material tests
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests
