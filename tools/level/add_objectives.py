@@ -12,7 +12,8 @@ bots: the shipped level file does not carry them, and a bake without them would
 drop the map's squads. Then only these may differ from the old pack:
 
 - the map container's scenario (every other package in it is compared);
-- `map/level.json`: `modes`, `koth_hills`, `race_flags` and `blam.objects`,
+- `map/level.json`: `modes`, `koth_hills`, `koth_bounds`, `race_flags` and `blam.objects`,
+  plus the identifiers of matching hill markers with --hill-markers,
   where the old objects stay as they were but for the health spots' team;
 - `map/bots.json`, if the bake moved a squad, which is reported.
 
@@ -42,7 +43,7 @@ from ce_place_vehicles import ce_scenario
 
 RUNTIME = "mjolnir-ce-runtime"
 # What ce_objectives.apply writes at the top of a level file.
-LEVEL_KEYS = {"modes", "koth_hills", "race_flags"}
+LEVEL_KEYS = {"modes", "koth_hills", "koth_bounds", "race_flags"}
 OBJECTIVE_LABELS = {ce_objectives.HILL_LABEL, ce_objectives.BALL_LABEL, ce_objectives.RACE_LABEL}
 SCENARIO = ("-scenario.uasset", "-scenario.ubulk")
 
@@ -149,15 +150,40 @@ class Pack:
             sys.exit(f"{code}: {n} in the pack is not one this script repacks")
 
 
+def with_hill_ids(level, fresh):
+    """Only fill in the missing identifier on exact, ordered matches.
+    Reject a different map, missing fields, moves and conflicting edits."""
+    if (level.get("game") not in ("halo2", "halo2_mcc") or level.get("game") != fresh.get("game")
+            or not level.get("name") or level["name"] != fresh.get("name")):
+        raise ValueError("expected a fresh conversion of the same Halo 2 level")
+    new = copy.deepcopy(level)
+    old_hills, new_hills = ([m for m in doc.get("markers", []) if m["type"] == "hill"] for doc in (new, fresh))
+    if not old_hills or len(old_hills) != len(new_hills):
+        raise ValueError("missing or different hill marker counts")
+    for i, (old, current) in enumerate(zip(old_hills, new_hills)):
+        if type(current.get("identifier")) is not int:
+            raise ValueError(f"hill marker {i} has no valid identifier")
+        old.setdefault("identifier", current["identifier"])
+        if old != current:
+            raise ValueError(f"hill marker {i} does not match the new conversion")
+    return new
+
+
 def one(pack, a, bots):
     p = Pack(pack, a)
     shipped_level = p.level
+    if a.hill_markers:
+        with open(a.hill_markers, encoding="utf-8") as stream:
+            try:
+                shipped_level = with_hill_ids(shipped_level, json.load(stream))
+            except ValueError as e:
+                sys.exit(f"{p.code}: {e}")
     level = ce_objectives.apply(copy.deepcopy(shipped_level), race=not a.no_race)
     if a.vehicle_plan:
         scenario = ce_scenario.Scenario(a.map, a.tags)
         with open(a.vehicle_plan, encoding="utf-8") as stream:
             level = ce_place_vehicles.relabel(level, ce_place_vehicles.scenario_rows(scenario), json.load(stream))
-    if level == shipped_level:
+    if level == p.level:
         print(f"== {p.code}: already has its objectives", flush=True)
         return None
     problems = level_changes(shipped_level, level, labels=bool(a.vehicle_plan))
@@ -408,10 +434,15 @@ def main():
     ap.add_argument("--sign", action="store_true", help="sign with this machine's device key")
     ap.add_argument("--bake-only", action="store_true", help="rebake and check, pack nothing")
     ap.add_argument("--no-race", action="store_true", help="leave the map's race track out")
+    ap.add_argument("--hill-markers", help="restore Halo 2 hill flag identifiers from a fresh level.json (one map)")
     ap.add_argument("--vehicle-plan", help="ce_place_vehicles.py's plan: take its vehicle labels (one map)")
     ap.add_argument("--map", help="with --vehicle-plan: the CE .map, whose scenario names the vehicles")
     ap.add_argument("--tags", help="with --vehicle-plan: the map's staging tags.json")
     a = ap.parse_args()
+    if a.hill_markers:
+        if len(a.packs) != 1:
+            sys.exit("--hill-markers takes one pack")
+        a.hill_markers = os.path.abspath(a.hill_markers)
     if a.vehicle_plan and not (a.map and a.tags and len(a.packs) == 1):
         sys.exit("--vehicle-plan takes one pack, with --map and --tags")
     a.packs = [os.path.abspath(p) for p in a.packs]

@@ -23,6 +23,80 @@ def races(objects):
     return [o for o in objects if o["set"][co.LABEL] == co.RACE_LABEL]
 
 
+class Halo2Hills(unittest.TestCase):
+    @staticmethod
+    def markers(angle=0):
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        points = [(-9, -3), (-8, -3), (8, -3), (9, -3), (9, 3), (8, 3), (-8, 3), (-9, 3)]
+        return [dict(corner(100 + 100*(x*c - y*s), 50 + 100*(x*s + y*c), 100), identifier=0)
+                for x, y in points]
+
+    def level(self, markers):
+        return co.apply({"game": "halo2", "name": "fixture", "markers": markers, "blam": {"objects": []}})
+
+    def test_long_hill_uses_full_width_along_local_x_and_turned_hud_extents(self):
+        level = self.level(self.markers(35))
+        hill, = level["blam"]["objects"]
+        self.assertEqual(hill["pos"], [100, 50, 100])
+        self.assertAlmostEqual(hill["rot"][1], 35, delta=2)
+        props = hill["set"]
+        self.assertEqual(props["multiplayer data.boundary shape"], "box")
+        self.assertEqual(props["multiplayer data.owner team"], co.MARKER_TEAM)
+        self.assertEqual(float(props["multiplayer data.boundary negative height"]), 0)
+        hx, hy, yaw, top, bottom = level["koth_bounds"][0]
+        self.assertEqual(bottom, 0)
+        self.assertGreater(hx, 2*hy)
+        self.assertAlmostEqual(hx*2, float(props["multiplayer data.boundary width or radius"])*304.8, delta=.11)
+        self.assertAlmostEqual(hy*2, float(props["multiplayer data.boundary box length"])*304.8, delta=.11)
+        self.assertEqual(yaw, hill["rot"][1])
+        self.assertAlmostEqual(top, .8*304.8, delta=.1)
+        self.assertAlmostEqual(level["koth_hills"][0][3], math.sqrt(4*hx*hy/math.pi), delta=.2)
+        self.assertEqual(co.settle(level), (level, False))
+
+    def test_height_only_flags_and_unused_identifiers_do_not_move_the_outline(self):
+        markers = self.markers()
+        extra = [dict(corner(8000, 9000, z), identifier=1) for z in range(0, 900, 100)]
+        extra.append(dict(corner(-8000, 8000, 2000), identifier=2))
+        original, raised = self.level(markers), self.level(markers + extra)
+        self.assertEqual(original["koth_bounds"][0][:3], raised["koth_bounds"][0][:3])
+        self.assertEqual(raised["koth_hills"][0][:3], [100, 50, 100])
+        self.assertAlmostEqual(raised["koth_bounds"][0][3], 600 + .8*304.8, delta=.1)
+        self.assertAlmostEqual(raised["koth_bounds"][0][4], 100, delta=.1)
+
+    def test_even_pairs_and_marker_limits(self):
+        markers = self.markers()
+        extra = dict(corner(-5000, 5000, 5000), identifier=0)
+        self.assertNotIn("koth", self.level(markers[:3])["modes"])
+        self.assertNotIn("koth", self.level([extra]*4)["modes"])
+        self.assertEqual(self.level(markers + [extra])["koth_hills"], self.level(markers)["koth_hills"])
+        sixteen = [m for m in markers for _ in range(2)]
+        self.assertEqual(self.level(sixteen + [extra]*2)["koth_bounds"], self.level(sixteen)["koth_bounds"])
+        self.assertEqual(len(co._outline([m["pos"] for m in markers[:6]])), 32)
+
+    def test_round_hill_keeps_a_cylinder(self):
+        ring = [dict(corner(600 * math.cos(i*math.pi/4), 600 * math.sin(i*math.pi/4)), identifier=0)
+                for i in range(8)]
+        level = self.level(ring)
+        self.assertEqual(level["blam"]["objects"][0]["set"]["multiplayer data.boundary shape"], "cylinder")
+        self.assertEqual(level["koth_bounds"][0][:2], [0, 0])
+
+    def test_existing_pack_needs_exact_marker_match_to_fill_in_identifiers(self):
+        fresh = self.level(self.markers())
+        old = self.level([{k: v for k, v in m.items() if k != "identifier"} for m in self.markers()])
+        self.assertNotIn("koth_bounds", old)
+        updated = ao.with_hill_ids(old, fresh)
+        self.assertNotIn("identifier", old["markers"][0])
+        self.assertEqual(co.apply(updated), fresh)
+        for wrong in (dict(fresh, game="halo3"), dict(fresh, name="other"), old,
+                      dict(fresh, markers=fresh["markers"][1:]), dict(fresh, markers=fresh["markers"][::-1])):
+            with self.assertRaises(ValueError):
+                ao.with_hill_ids(old, wrong)
+        conflict = copy.deepcopy(fresh)
+        conflict["markers"][0]["identifier"] = 1
+        with self.assertRaises(ValueError):
+            ao.with_hill_ids(conflict, fresh)
+
+
 class Objectives(unittest.TestCase):
     def test_square_hill_is_a_cylinder_of_its_area(self):
         pos, radius, top, bottom = co.fit_hill([[0, 0, 100], [1000, 0, 100], [1000, 1000, 400], [0, 1000, 100]])

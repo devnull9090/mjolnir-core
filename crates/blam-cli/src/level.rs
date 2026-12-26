@@ -282,6 +282,10 @@ pub struct LevelFile {
     /// marker reads; opaque to the bake.
     #[serde(default)]
     pub koth_hills: Option<serde_json::Value>,
+    /// Optional hill half extents, yaw and vertical bounds for the HUD. Scoring
+    /// still comes from the labelled scenery in the scenario.
+    #[serde(default)]
+    pub koth_bounds: Option<serde_json::Value>,
     /// Race's checkpoints by rank, x, y, z and radius in Unreal cm
     /// (tools/level/ce_objectives.py), which MJOLNIRHud's checkpoint marker
     /// reads; opaque to the bake.
@@ -1290,7 +1294,7 @@ pub struct BotObjective {
 }
 
 /// The objects of the level a bot can hold: those whose Megalo label is one
-/// of `labels` and whose boundary is a cylinder or a sphere, in the level's
+/// of `labels` and whose boundary is a cylinder, sphere or box, in the level's
 /// order. Two with the same spawn order take a running suffix.
 fn bot_objectives(objects: &[ObjectPlacement], labels: &[String]) -> Result<Vec<BotObjective>> {
     let mut out: Vec<BotObjective> = Vec::new();
@@ -1298,15 +1302,18 @@ fn bot_objectives(objects: &[ObjectPlacement], labels: &[String]) -> Result<Vec<
         let field = |k: &str| o.set.get(&format!("multiplayer data.{k}")).map(String::as_str);
         let Some(label) = field("megalo label").filter(|l| labels.iter().any(|w| w == l)) else { continue };
         let shape = field("boundary shape").unwrap_or("none");
-        if shape != "cylinder" && shape != "sphere" {
-            println!("  note    bots: a {label} object with a {shape} boundary is not held: only cylinders and spheres are read");
+        if !matches!(shape, "cylinder" | "sphere" | "box") {
+            println!("  note    bots: a {label} object with a {shape} boundary is not held");
             continue;
         }
         let num = |k: &str| -> Result<f32> {
             let v = field(k).with_context(|| format!("bots: a {label} object has no {k}"))?;
             v.parse::<f32>().with_context(|| format!("bots: {label} {k} = {v}"))
         };
-        let radius = num("boundary width or radius")?;
+        // Keep bots' firing positions within the inscribed circle, which
+        // fits whatever the box's facing.
+        let width = num("boundary width or radius")?;
+        let radius = if shape == "box" { width.min(num("boundary box length")?) / 2.0 } else { width };
         let (up, down) = if shape == "sphere" { (radius, radius) } else { (num("boundary positive height")?, num("boundary negative height")?) };
         let order = field("spawn order").unwrap_or("0");
         let mut name = format!("{label}_{order}");
@@ -6471,6 +6478,7 @@ mod tests {
                 ("multiplayer data.spawn order", order),
                 ("multiplayer data.boundary shape", shape),
                 ("multiplayer data.boundary width or radius", "6.5"),
+                ("multiplayer data.boundary box length", "4"),
                 ("multiplayer data.boundary positive height", "1.25"),
                 ("multiplayer data.boundary negative height", "0.5"),
             ]
@@ -6483,9 +6491,10 @@ mod tests {
         let objects = vec![hill("4", "cylinder"), hill("4", "cylinder"), hill("2", "box"), ball, hill("1", "sphere")];
         let held = bot_objectives(&objects, &["koth_hill".to_string()]).unwrap();
         let names: Vec<&str> = held.iter().map(|o| o.name.as_str()).collect();
-        assert_eq!(names, ["koth_hill_4", "koth_hill_4_1", "koth_hill_1"]);
+        assert_eq!(names, ["koth_hill_4", "koth_hill_4_1", "koth_hill_2", "koth_hill_1"]);
         assert_eq!((held[0].radius, held[0].up, held[0].down), (6.5, 1.25, 0.5));
-        assert_eq!((held[2].up, held[2].down), (6.5, 6.5), "a sphere reaches its radius both ways");
+        assert_eq!((held[2].radius, held[2].up, held[2].down), (2.0, 1.25, 0.5));
+        assert_eq!((held[3].up, held[3].down), (6.5, 6.5), "a sphere reaches its radius both ways");
         assert!(bot_objectives(&objects, &[]).unwrap().is_empty(), "no labels, nothing held");
     }
 

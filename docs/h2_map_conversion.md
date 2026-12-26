@@ -326,6 +326,22 @@ units and axes, so every later step reads them unchanged:
   paired by identifier); assault, territories and headhunter keep names the
   tag map leaves out. Single-ball Oddball places only the first ball flag
   in scenario order. All the other flags stay in the level's markers.
+  King keeps the hill marker identifiers. Pairs of outline flags control
+  cubic curves sampled at 32 points around the hill. Each hill gets the
+  closer fit of a circle and a rotated rectangle, measured by the area
+  shared with the outline divided by the area of their union. Across 131
+  hills the median rises from 82% to 92%, with 89 boxes and 42 cylinders.
+  The result is an approximation. The wall starts at the median height
+  of the outline markers. Height markers extend the scoring volume only.
+  It reaches 0.8 world units above the highest flag and stops at the lowest
+  flag because the target simulation also counts a player's head.
+
+  For an older pack, pass `--hill-markers path/to/fresh.level.json` to
+  `tools/level/add_objectives.py` with one archive. Use a new conversion of
+  the same map. The tool copies only missing identifiers, checking every
+  hill marker in order. Without the identifiers it keeps the old cylinders.
+  Ship the updated HUD with these maps so the visible edges match the boxes.
+
   Halo 2 spawns by influence, so its player starts carry
   no CTF side (Lockout's are all team 0); each start takes the side of the
   nearer CTF flag spawn, so a CTF game has red and blue spawns. A start
