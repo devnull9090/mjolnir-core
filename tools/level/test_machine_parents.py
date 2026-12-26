@@ -56,6 +56,30 @@ class MachineParents(unittest.TestCase):
         self.library["build_prop_overlay"].assert_called_once()
         self.assertEqual(self.editor.load_asset.call_count, 3)
 
+    def test_plasma_uses_its_own_label_without_building_billboards(self):
+        h2 = {name: MagicMock() for name in ("build_label", "build_plasma_alpha", "build_billboard")}
+        plan = self.plan("M_CE_PropLit")
+        plan["instances"].append({"parent": "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha.M_H2_PlasmaAlpha"})
+        with patch("runpy.run_path", side_effect=[h2, self.library]) as load:
+            self.ensure(plan)
+        self.assertEqual([Path(c.args[0]).name for c in load.call_args_list],
+                         ["build_h2_materials.py", "build_ce_materials.py"])
+        h2["build_label"].assert_called_once()
+        h2["build_plasma_alpha"].assert_called_once()
+        h2["build_billboard"].assert_not_called()
+        self.library["build_prop_lit"].assert_called_once()
+
+    def test_only_plasma_missing_reuses_existing_label(self):
+        self.exists.side_effect = lambda p: not p.endswith("/M_H2_PlasmaAlpha")
+        plan = self.plan()
+        plan["instances"].append({"parent": "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha.M_H2_PlasmaAlpha"})
+        h2 = {name: MagicMock() for name in ("build_label", "build_plasma_alpha")}
+        with patch("runpy.run_path", return_value=h2) as load:
+            self.ensure(plan)
+        load.assert_called_once()
+        h2["build_label"].assert_not_called()
+        h2["build_plasma_alpha"].assert_called_once()
+
     def test_other_workflows_and_existing_masters_do_nothing(self):
         with patch("runpy.run_path") as load:
             self.ensure(self.plan("M_CE_PropLit", folder="/Game/MJOLNIR/MachineParts/Example"))

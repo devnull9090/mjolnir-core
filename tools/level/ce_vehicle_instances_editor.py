@@ -49,12 +49,24 @@ def ensure_machine_parents(plan):
     parents = {entry["parent"].split(".")[0] for entry in plan["instances"]}
     missing = [name for name in builders
                if f"{root}/{name}" in parents and not eal.does_asset_exist(f"{root}/{name}")]
-    if not missing:
+    plasma = "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha"
+    need_plasma = plasma in parents and not eal.does_asset_exist(plasma)
+    if not missing and not need_plasma:
         return
 
     import runpy
 
     project = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
+    if need_plasma:
+        # Gemini's rotating column also uses the Halo 2 runtime chunk.
+        h2 = runpy.run_path(os.path.join(project, "Scripts", "build_h2_materials.py"))
+        if not eal.does_asset_exist("/Game/MJOLNIR/H2/PAL_MJOLNIR_H2"):
+            h2["build_label"]()
+        h2["build_plasma_alpha"]()
+        unreal.log("MJOLNIR machine parent built: M_H2_PlasmaAlpha")
+    if not missing:
+        return
+
     settings = {"MJ_CE_LIBRARY": "1", "MJ_CE_ROOT": root, "MJ_CE_CHUNK": "983"}
     saved = {key: os.environ.get(key) for key in settings}
     try:
