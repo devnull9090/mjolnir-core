@@ -53,10 +53,10 @@ CANVASES = {
     },
 }
 
-# Spawn sets (#360). Each CE or Halo 2 start lists the game types that spawn
+# Spawn sets (#360). Each CE start lists the game types that spawn
 # players at it; a family is the game types that share a set of starts
 # (MJOLNIRLevelLoader's vehicle_sets.lua maps each game type to one). Starts
-# no family serves (Halo 2's Headhunter and Territories) are not placed.
+# no family serves are not placed. Halo 2 uses its own spawn zones (#672).
 CTF_FAMILY = "ctf"
 NONCTF_FAMILIES = ("slayer", "oddball", "king", "race")
 # Halo 2 has Juggernaut starts of its own; CE's Juggernaut is an Oddball ball
@@ -1346,6 +1346,28 @@ def start_families(start, halo2):
     if not halo2:
         out.discard("juggernaut")
     return out
+
+
+def h2_spawn_plan(placement, sets, code):
+    """Initial points are CTF-only. Ordinary points can be shared with
+    the other modes because only CTF assigns a team to a labelled point."""
+    import h2_spawns
+
+    respawn_tag = h2_spawns.respawn_tag(code)
+    plan = []
+    for start, first, ordinary, modes in h2_spawns.candidates(
+            placement["player_starts"], placement["spawn_zones"], H2_NONCTF_FAMILIES):
+        for team in first:
+            plan.append({"start": start, "label": f"ctf_spawn_{team}", "hidden": True})
+        # Exactly one ordinary copy outside CTF. For a shared point the
+        # second team sees its own copy only in CTF and Assault.
+        visible = modes == set(H2_NONCTF_FAMILIES)
+        for i, team in enumerate(ordinary or (["none"] if visible else [])):
+            plan.append({"start": start, "label": f"ctf_spawn_{team}",
+                         "hidden": not visible or i > 0, "tag": respawn_tag})
+        if modes and not visible:
+            plan.append({"start": start, "label": set_label(sets, modes), "hidden": True, "tag": respawn_tag})
+    return plan
 
 
 def spawn_plan(player_starts, halo2, sets=None):
@@ -5075,13 +5097,17 @@ def main():
     def resolve(section, asset, vehicle_type=None):
         return resolve_entry(section, asset, vehicle_type)[0]
 
-    # Starts: one spawn point per position some game type spawns at, by the
-    # game types the CE or Halo 2 starts there list (spawn_plan). CTF gives
-    # each start a team; the CTF variant sets the spawn points' teams by
-    # label (blam-megalo ctf.rs), and they stay neutral in every other game.
+    # CTF assigns a team by label. Points stay neutral in other modes.
     halo2 = source in CACHE_STAGED
     object_sets = {}
-    plan, spawn_sets = spawn_plan(placement["player_starts"], halo2, object_sets)
+    if source == "halo2_mcc" and placement.get("spawn_zones") is not None:
+        plan = h2_spawn_plan(placement, object_sets, a.code or name)
+    else:
+        # Existing stagings have no zones. They still use the shared tag.
+        player_starts = placement["player_starts"]
+        if source == "halo2_mcc":
+            player_starts = [dict(s, game_types=["AllGames"]) for s in player_starts]
+        plan, _ = spawn_plan(player_starts, halo2, object_sets)
     seen, starts, spawns = set(), [], []
     hidden_spawns = 0
     for p in plan:
@@ -5096,7 +5122,7 @@ def main():
             spawn_set["multiplayer data.spawn flags"] = HIDE_UNLESS_REQUIRED
             hidden_spawns += 1
         spawns.append({
-            "tag": SPAWN_SCENERY,
+            "tag": p.get("tag", SPAWN_SCENERY),
             "group": "scenery",
             "pos": to_ue(lifted),
             "rot": [0, yaw_ue(s["facing"]), 0],
