@@ -41,6 +41,27 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.87.2",
+      "tag": "mods-v0.87.2",
+      "title": "Gate lights flash as the gates move on Containment",
+      "date": "2026-12-26",
+      "summary": "With the updated Containment map pack, each base's lights now show whether its gate is closed, moving or fully open.",
+      "body": "### Added\n\n- Each base gate on Halo 2's Containment has its own light signal. The lights stay dark when the gate is closed, flash while it moves and stay lit when it opens fully.\n\nUpdate both the code mods and the Containment map pack to see the new lights.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Each base gate on Halo 2's Containment has its own light signal. The lights stay dark when the gate is closed, flash while it moves and stay lit when it opens fully."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.87.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.87.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.87.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.87.1",
       "tag": "mods-v0.87.1",
       "title": "Safer returns to the lobby and support for rebuilt Halo 2 maps",
