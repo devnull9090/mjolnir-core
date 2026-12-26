@@ -895,6 +895,12 @@ units and axes, so every later step reads them unchanged:
     placed 3 cm apart; on shared cells the loader bound one actor twice and
     an elevator mesh rode the train's nose). The loader claims each actor
     once, nearest first;
+  - each door keeps its compiled acceleration, depowered motion and
+    opening delay. The simulation applies them to every moving part.
+    Gemini's six doors wait 0.5 seconds before opening. At a rate and
+    acceleration of 4, a full opening from rest takes another second.
+    This is the calculated time. The delay sound is separate and still
+    needs a playback cue.
   - a machine tag is built once and placed per placement (Triplicate's
     three garage gates);
   - Halo 2's position group is the device group, under Halo 2's name for

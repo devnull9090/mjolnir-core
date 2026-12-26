@@ -39,6 +39,30 @@ class RestPoseTests(unittest.TestCase):
         self.assertTrue(np.allclose(root[0][1], [0, 0, 0]))
 
 
+class DoorTimingTests(unittest.TestCase):
+    def test_compiled_rates_and_opening_delay_reach_the_machine(self):
+        args = h2_door_machines.machine_sets({
+            "type": 0, "door_open_time": 2.5, "automatic_radius": 3.25,
+            "position_acceleration": 4.0, "depowered_speed": 0.0,
+            "depowered_acceleration": 900.0, "delay_seconds": 0.5,
+        }, 0.25)
+        self.assertEqual(args[::2], ["--set"] * 8)
+        fields = dict(s.split("=") for s in args[1::2])
+        self.assertEqual({k: float(v) for k, v in fields.items()}, {
+            "type": 0, "door open time": 2.5, "device.automatic activation radius": 3.25,
+            "device.position transition time": 4.0, "device.position acceleration time": 4.0,
+            "device.depowered position transition time": 0.0,
+            "device.depowered position acceleration time": 900.0, "device.delay time": 0.5,
+        })
+
+    def test_older_staging_and_non_door_motion_keep_their_defaults(self):
+        for kind in ({"type": 0}, {"type": 0, "delay_seconds": -1, "position_acceleration": np.nan},
+                     {"type": 1, "position_acceleration": 1}, {"type": 2, "delay_seconds": 1}):
+            args = h2_door_machines.machine_sets(kind, 5.0)
+            self.assertIn("device.position transition time=0.200000", args)
+            self.assertFalse(any("acceleration" in arg or "delay" in arg for arg in args))
+
+
 class PlacementFlagTests(unittest.TestCase):
     def test_a_switch_only_door_keeps_its_flag(self):
         # Containment's base gates: doors that do not operate automatically.

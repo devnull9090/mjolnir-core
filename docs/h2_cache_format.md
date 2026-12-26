@@ -351,7 +351,10 @@ rotation 0x14, scale 0x20; power and position groups i16 0x34 / 0x36,
 device and machine flags 0x38 / 0x3C; palette +0xB0). The `mach` tag's
 device part: position transition at +0xC8 stored as a rate (1 / seconds;
 a time of 0 is stored as 900), machine type u16 +0x11C (0 door, 1
-platform, 2 gear). A gear's position runs 0 to 1 over its transition time
+platform, 2 gear). Doors store position acceleration at +0xCC, depowered
+rate and acceleration at +0xD0 and +0xD4 and the delay in seconds at
++0x10C. Both games store the compiled rates directly despite the time
+labels in the tag editor. A gear's position runs 0 to 1 over its transition time
 and starts again, from the map's load (Ascension's scenario has no
 scripts or device groups). A `ctrl` tag (controls scnr +0xB8, 0x44 bytes,
 palette +0xC0) has its type at u16 +0x11C (0 toggle, 1 on, 2 off, 3 set to
