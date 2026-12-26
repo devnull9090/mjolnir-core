@@ -3175,10 +3175,13 @@ local function updateWeather()
     local nfl = findObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
     local world = getWorld()
     if not (system and nfl and world) then return end
+    -- The stock simple rain has a fixed drop count. Scale the volume,
+    -- keeping the original size for snow and previously converted maps.
+    local scale = math.max(1, math.min(8, tonumber(w.scale) or 1))
     for _, i in ipairs(missing) do
         local ok, comp = pcall(function()
             return nfl:SpawnSystemAtLocation(world, system, here, { Pitch = 0, Yaw = 0, Roll = 0 },
-                { X = 1, Y = 1, Z = 1 }, false, false, 0, false)
+                { X = scale, Y = scale, Z = scale }, false, false, 0, false)
         end)
         if not (ok and comp and comp:IsValid()) then return end
         for name, value in pairs(type(w.params) == "table" and w.params or {}) do

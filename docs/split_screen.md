@@ -5,6 +5,14 @@ Play against each other in a [private classic match](#play-classic-multiplayer)
 or fight together in [Serverless Firefight](#play-local-firefight) on CU5.
 Both players share one game installation and account.
 
+**Xbox app on PC (CU5).** Player 2 can appear in the lobby and still
+get a black screen when classic Multiplayer starts. We reproduced this
+in private Slayer and CTF matches on Blood Gulch. If it happens, return
+to the main menu, open **Split Screen** and choose **Remove Player 2**
+to play with one local player. Both seats spawned in the same tests on
+Steam. We’re tracking the Xbox app problem in
+[#687](https://github.com/devnull9090/mjolnir-core/issues/687).
+
 **Check your version first.** These steps use [Code Mods 0.77.0](https://mjolnircore.com/changelog/mods/0.77.0)
 with **MJOLNIRLobby 0.49.0** and **MJOLNIRHud 0.34.1**. If you have Code Mods
 **0.75.0 or 0.76.0**, use the [older setup](#playing-on-code-mods-0750-and-0760)

@@ -46,6 +46,9 @@ class ClusterWeatherReverbTests(unittest.TestCase):
 
     def test_staged_cluster_graph_h2_db_snde_multi_bsp_portals_and_polyhedra(self):
         with tempfile.TemporaryDirectory() as tmp:
+            path = r"scenarios\multi\lockout\lockout"
+            with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"source": "halo2_mcc"}, f)
             os.makedirs(os.path.join(tmp, "bsp"), exist_ok=True)
             os.makedirs(os.path.join(tmp, "sounds_out"), exist_ok=True)
             for bsp_i in (0, 1):
@@ -59,7 +62,7 @@ class ClusterWeatherReverbTests(unittest.TestCase):
                             "bounds_max": [2.0, 2.0, 3.0],
                             "portals": [0],
                             "sound_environment": "sound\\dsp_effects\\reverbs\\cpaul_alley",
-                            "weather": "snow_fallling" if bsp_i == 0 else None,
+                            "weather": path if bsp_i == 0 else None,
                         }],
                         "portals": [{
                             "index": 0,
@@ -77,7 +80,7 @@ class ClusterWeatherReverbTests(unittest.TestCase):
                     "planes": [],
                     "weather": {
                         "plane_convention": "dot_minus_d_le_0",
-                        "systems": [{"system": "scenarios\\effects\\solo\\snow_fallling", "clusters": 5}],
+                        "systems": [{"system": path, "clusters": 5, "particles": [{"type": 1, "opacity": [0.05, 0.06]}]}],
                         "polyhedra": [{
                             "name": "box_mask",
                             "centre": [0.0, 0.0, 1.0],
@@ -112,7 +115,8 @@ class ClusterWeatherReverbTests(unittest.TestCase):
             cg = gen_ce_level.staged_cluster_graph(tmp, {}, to_ue)
             self.assertEqual(len(cg["clusters"]), 2)
             self.assertEqual([c["bsp_index"] for c in cg["clusters"]], [0, 1])
-            self.assertEqual(cg["clusters"][0]["weather"], "snow_fallling")
+            self.assertEqual(cg["clusters"][0]["weather"], path)
+            self.assertNotIn("weather", cg["clusters"][1])
             self.assertEqual(len(cg["portals"]), 2)
             self.assertEqual(len(cg["weather_polyhedra"]), 1)
             se = cg["sound_environments"][0]
@@ -120,9 +124,37 @@ class ClusterWeatherReverbTests(unittest.TestCase):
             self.assertAlmostEqual(se["late_gain"], 10 ** (2.0 / 20.0), places=3)
             self.assertEqual(se["diffusion_norm"], 1.0)
 
-            env_wx = gen_ce_level.sky_and_weather({"entries": [], "weather": [{"palette": [{"name": "snow_fallling"}]}]}, tmp, None)
+            env_wx = gen_ce_level.sky_and_weather({"entries": []}, tmp, None)
             self.assertIn("weather", env_wx)
+            self.assertEqual(env_wx["weather"]["source"], path)
             self.assertIn("NS_PNW_AmbientFallingSnow_System", env_wx["weather"]["system"])
+
+    def test_h2_weather_uses_particle_type_and_opacity_even_without_fog_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"source": "halo2_mcc"}, f)
+            system = {"system": "misleading_snow_name", "clusters": 12}
+            placement = {"entries": [], "weather": [{"systems": [system]}]}
+            for bounds, expected in (([0.07, 0.09], 3.5355), ([0.01, 0.03], 7.0711),
+                                     ([0, 0.001], 8.0), ([1, 1], 1.0)):
+                system["particles"] = [{"type": 2, "opacity": bounds}]
+                rain = gen_ce_level.sky_and_weather(placement, tmp)["weather"]
+                self.assertIn("NS_PNW_Rain_Simple", rain["system"])
+                self.assertAlmostEqual(rain["scale"], expected)
+            for bounds in ([], [0, 0], [0.9, 0.2], [0, 1.5], [False, True], 1):
+                system["particles"] = [{"type": 2, "opacity": bounds}]
+                self.assertNotIn("weather", gen_ce_level.sky_and_weather(placement, tmp))
+            for particles in ([], [{"type": 3}], [{"type": 2, "opacity": [None, 1]}]):
+                system["particles"] = particles
+                self.assertNotIn("weather", gen_ce_level.sky_and_weather(placement, tmp))
+            system.update(clusters=0, particles=[{"type": 1}])
+            self.assertNotIn("weather", gen_ce_level.sky_and_weather(placement, tmp))
+
+    def test_legacy_ce_snow_needs_no_particle_type(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            placement = {"entries": [], "weather": [{"palette": [{"name": "snow_fallling"}]}]}
+            env = gen_ce_level.sky_and_weather(placement, tmp)
+            self.assertEqual(env["weather"]["system"], gen_ce_level.WEATHER_SYSTEMS["snow"]["system"])
 
     def test_h1_linear_snde_gains_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
