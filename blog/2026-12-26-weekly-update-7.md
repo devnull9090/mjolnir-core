@@ -34,10 +34,10 @@ We'll start on Snow Gulch, then play Battle Creek, then Coagulation.
 3. **Killed by.** When a player kills you, a panel should show their name, the weapon, and how much of your health and shield they took. If somebody else hurt you more, it should name them too. Tell us if a name is wrong or missing.
 4. **Leaving and coming back.** When one player leaves, everyone else should stay in the match. If you drop out, join again: your name, the scoreboard and the results should all come back. If you land in a place that belonged to someone else, your own score starts from zero, and we know about that.
 5. **The battle rifle and needle rifle.** From full health, a battle rifle kill should take four bursts to the head, and a needle rifle kill seven head shots. Tell us how they feel against the other guns.
-6. **Your Armory look, on someone else's screen.** Set one up beforehand, and in a free-for-all ask another player what they see. Team games put everyone in team armor, so only your weapon skins show there.
+6. **Your Armory look, on someone else's screen.** Install **MJOLNIRArmory** from **My Mods → Script mods** in the launcher and set a look up beforehand. In a free-for-all, ask another player what they see. Team games put everyone in team armor, so only your weapon skins show there.
 7. **Playing from the Xbox app.** Maps should install and update, and **Launch Game** should start the game with your mods. If the launcher shows an error, send us the exact words.
 8. **Coagulation's powerups.** Each of the two powerup spots should hold either an overshield or active camouflage, picked again on every respawn. You and the host should see the same one.
-9. **Your film of the match.** Afterwards, open **MJOLNIR THEATER** from the main menu and play the match back. It should run with the match's own rules, the higher jump included.
+9. **Your film of the match.** Afterwards, open **Multiplayer → Theater** and play the match back. (The **Theater** on the left of the main menu is the game's own.) It should run with the match's own rules, the higher jump included.
 
 If you drop, crash or see something odd, open the launcher's account menu (your name, top right) and press **Send developer logs**, with a line about what happened. If you're hosting, your log matters most. Then tell us in our [Discord](https://discord.gg/9gxYZsByW9) which item it was.
 
