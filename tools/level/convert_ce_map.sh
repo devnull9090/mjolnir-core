@@ -202,6 +202,16 @@ echo "== 2/6 collision"
 # triggers, gates, and switches carry through into collision & level generation.
 machine_args=()
 auto_script_arg=()
+prop_args=()
+if [ -n "${H2_RETAIN_PROPS:-}${H2_REMOVED_PROPS:-}" ]; then
+  if [ "$source_game" != halo2_mcc ] || [ "$cook" != 1 ] || [ ! -f "${H2_RETAIN_PROPS:-}" ]; then
+    echo "Retaining props needs a fresh cooked Halo 2 conversion and H2_RETAIN_PROPS pointing to its previous level.json" >&2
+    exit 2
+  fi
+  prop_args+=(--retain-props "$H2_RETAIN_PROPS")
+  [ -z "${H2_REMOVED_PROPS:-}" ] || prop_args+=(--removed-props "$H2_REMOVED_PROPS")
+  [ -z "${DELTA:-}" ] || prop_args+=(--delta $DELTA)
+fi
 if { [ "$source_game" = halo1_classic ] || [ "$source_game" = halo_ce ] || [ "$source_game" = halo1_mcc ]; }; then
   if [ "${CE_AUTO_SCRIPTS:-1}" != "0" ] && [ -f "$staging/scripts.json" ]; then
     has_scripts="$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print(1 if d.get('scripts') else 0)" "$staging/scripts.json" 2>/dev/null | tr -d '\r' || echo 0)"
@@ -256,7 +266,7 @@ case "$source_game" in
       rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
     fi
     if [ "$cook" = "1" ]; then
-      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
+      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code" "${prop_args[@]}"
       if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
         breakable=1
         machine_args+=(--extra "$out/props/collision.json")
