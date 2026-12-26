@@ -2529,9 +2529,8 @@ def main():
             # Flux draws in its place (build_terrain_meshes.py --sea).
             slots[-1]["h3_wave_height"] = float(s["h3_wave_height"])
 
-    # The lens flares of the lights placed objects carry (halo2ue's
-    # placement.json `lights`): gen_ce_level.py draws them with M_CE_Flare,
-    # which samples the flare bitmap, so each is cooked with the map's own.
+    # Cook the maps' lens pictures for placed lights (M_CE_Flare) and
+    # sky lights (M_H2_SunFlare), including each reflection's own frame.
     if os.path.exists(placement_path):
         for e in placement_doc.get("entries", []):
             for light in e.get("lights", []):
