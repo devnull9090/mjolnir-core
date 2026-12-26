@@ -3029,6 +3029,31 @@ WEATHER_SYSTEMS = {
 }
 
 
+def h2_weather(system):
+    """Use a particle system assigned to a cluster. The shipped maps each
+    have at most one. The loader follows the camera and hides it in dry
+    clusters and inside the BSP's weather exclusion volumes."""
+    if not system.get("clusters"):
+        return None
+    for particle in system.get("particles") or []:
+        kind = particle.get("type")
+        if kind == 1:
+            return WEATHER_SYSTEMS["snow"]
+        if kind == 2:
+            # The camera rain effect loads but draws no drops in converted
+            # levels. Simple rain draws a fixed number with no alpha input.
+            # Spread those drops over a larger area to approximate coverage.
+            bounds = particle.get("opacity") or []
+            if not (isinstance(bounds, list) and len(bounds) == 2 and
+                    all(type(x) in (int, float) and 0 <= x <= 1 for x in bounds) and
+                    bounds[0] <= bounds[1] and bounds[1] > 0):
+                continue
+            return {"system": "/Game/FX/Library/Environment/PNW/Atmospherics/Rain/"
+                              "NS_PNW_Rain_Simple.NS_PNW_Rain_Simple",
+                    "copies": 1, "scale": round(min(8.0, math.sqrt(2.0 / sum(bounds))), 4)}
+    return None
+
+
 def srgb_to_linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
@@ -3156,15 +3181,18 @@ def sky_and_weather(placement, staging, to_ue=None):
                     if isinstance(s, dict):
                         sys_name = s.get("system") or s.get("tag_path") or s.get("name")
                         if isinstance(sys_name, str) and sys_name:
-                            systems.append({"system": sys_name})
+                            systems.append({**s, "system": sys_name})
                     elif isinstance(s, str) and s:
                         systems.append({"system": s})
     for s in systems:
         sys_str = s.get("system") or ""
-        kind = next((k for k in WEATHER_SYSTEMS if k in sys_str.lower()), None)
-        if kind:
-            out["weather"] = {**WEATHER_SYSTEMS[kind], "source": sys_str}
-            roofs = to_ue and weather_roofs(staging, to_ue)
+        if source == "halo2_mcc":
+            effect = h2_weather(s)
+        else:
+            effect = next((v for k, v in WEATHER_SYSTEMS.items() if k in sys_str.lower()), None)
+        if effect:
+            out["weather"] = {**effect, "source": sys_str}
+            roofs = source != "halo2_mcc" and to_ue and weather_roofs(staging, to_ue)
             if roofs:
                 out["weather"]["roofs"] = roofs
             break

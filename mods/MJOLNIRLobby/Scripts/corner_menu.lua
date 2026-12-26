@@ -93,7 +93,8 @@ function Corner.new(ui, viewClass, api, env)
 
     local function draw()
         items, first = compose()
-        local message = note or (page == "settings" and "MJOLNIR menus   /   This session" or nil)
+        local message = note or (page == "split" and opts.warning)
+            or (page == "settings" and "MJOLNIR menus   /   This session" or nil)
         local history = page == "menu" and not folded and not message and lastMultiplayer or nil
         view:draw(items, message, first, env.multiplayer(view.menu), history)
     end

@@ -9,16 +9,20 @@ local GAMEPLAY = "/Script/Engine.Default__GameplayStatics"
 local ONLINE = "Remove Player 2 in SPLIT SCREEN before playing online."
 local STOCK = "Turn off UE4SS SplitScreenMod in mods.txt and restart to use MJOLNIR split screen."
 
-function Split.options(json, raw, mods, enabledFile)
+function Split.options(json, raw, mods, enabledFile, root)
     local ok, data = pcall(json.decode, raw or "")
     local v = ok and type(data) == "table" and type(data.values) == "table" and data.values or {}
     local stock = enabledFile == true
     for line in (mods or ""):gmatch("[^\r\n]+") do
         if line:lower():match("^%s*splitscreenmod%s*:%s*1%f[%D]") then stock = true end
     end
+    -- CU5 on the Xbox app can have two menu seats but only one player
+    -- in the match (#687). Keep guest removal and local play available.
+    local xbox = (root or ""):lower():gsub("/", "\\"):find("\\binaries\\wingdk\\", 1, true)
     return {
         enabled = v.split_input ~= "off", keyboard = v.split_input == "keyboard",
         vertical = v.split_layout == "vertical", stock = stock,
+        warning = xbox and "Player 2 may get a black screen in Xbox app multiplayer." or nil,
     }
 end
 

@@ -304,6 +304,17 @@ patchy fog. Planar fog is drawn per surface by every opaque template's
 `fog_planar` pass (z-test equal over the lit surface); there is no
 fog-plane mesh or full-screen planar fog pass.
 
+**Weather.** The cluster's signed index at 0x76 selects an entry in the
+BSP weather palette at 0x84 (0x88 bytes each). A negative index means dry.
+The entry's `weat` reference at 0x20 leads to a particle block at offset
+zero (0x8C bytes each). Read the type at 0x6C (i16, 1 snow, 2 rain) and
+opacity bounds at 0x70 and 0x74. Lockout's path ends in `lockout` and
+gives snow to 5 of 16 clusters. Backwash has rain in 12 of 43, Warlock in
+all 34. The stock simple rain effect has a fixed drop count and no
+opacity control. We approximate lighter rain by spreading those drops
+over a wider area. The volume scale is one over the square root of the
+mean opacity, capped at 8. The moving background sheets remain unconverted.
+
 **Shader animation** (halo2.dll): an overlay's value is lo + (hi - lo) x
 clamp01(f) with lo and hi at +4 and +8 and x = time / period, wrapped to
 0..1 except for periodic functions; f by byte 0: 0 identity (x), 1
