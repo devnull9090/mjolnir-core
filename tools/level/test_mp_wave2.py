@@ -190,6 +190,26 @@ class WaveMp2LightsTests(unittest.TestCase):
         self.assertNotIn("required", ce["materials"][0])
         self.assertEqual(ce["scale"], other["scale"])
 
+    def test_halo2_machine_flares_belong_to_the_part_and_never_float_at_rest(self):
+        lens = {"reflections": [{"bitmap": "light.png", "radius": [0.1, 0.1]}]}
+        source = {"entries": [{"kind": "sky"}, {"pos": [30, 50, 70], "h2_door": {"frames": 12},
+                   "lights": [{"lens_flare": lens, "node": "car", "offset": [0, 10, 0]},
+                              {"lens_flare": lens, "node": "car", "offset": [0, 20, 0]}]}]}
+        pending = {}
+        self.assertEqual(gen_ce_level.flare_decor(source, "/Game", list, halo2=True, machine_flares=pending), [])
+        self.assertEqual(gen_ce_level.flare_decor(source, "/Game", list, halo2=True), [])
+        first = {"node": "car", "class": "First", "at_cm": [29, 48, 65],
+                 "r_ue_mat": [[0, -1, 0], [1, 0, 0], [0, 0, 1]]}
+        second = {**first, "class": "Second"}
+        door = {"entry": 1, "machines": [first, second]}
+        gen_ce_level.bind_machine_flares(door, [], pending)
+        self.assertNotIn("flares", first)
+        gen_ce_level.bind_machine_flares(door, [{"node": "car", "mesh": "Part"}], pending)
+        self.assertEqual([o["pos"] for o in first["flares"]], [[12, -1, 5], [22, -1, 5]])
+        self.assertEqual(len({o["id"] for o in first["flares"]}), 2)
+        self.assertNotIn("flares", second)
+        self.assertEqual(pending, {})
+
     def test_emissive_fixture_lights_gen4_and_h1_legacy(self):
         with tempfile.TemporaryDirectory() as td:
             gltf = os.path.join(td, "scene.gltf")

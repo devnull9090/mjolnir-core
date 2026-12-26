@@ -1311,6 +1311,17 @@ pub(crate) fn marker_local_transforms(
     marker: &str,
     scale: f32,
 ) -> Vec<([f32; 3], [f32; 3])> {
+    marker_instances(cache, object, marker, scale).into_iter().map(|(p, d, _)| (p, d)).collect()
+}
+
+type MarkerInstance<'c> = ([f32; 3], [f32; 3], Option<&'c str>);
+
+fn marker_instances<'c>(
+    cache: &'c Cache,
+    object: &Tag<'c>,
+    marker: &str,
+    scale: f32,
+) -> Vec<MarkerInstance<'c>> {
     let mut out = Vec::new();
     if marker.is_empty() {
         return out;
@@ -1349,7 +1360,8 @@ pub(crate) fn marker_local_transforms(
                 ([local[0] * scale, local[1] * scale, local[2] * scale], norm_dir(local_dir))
             };
             if p.iter().all(|v| v.is_finite()) {
-                out.push((p, d));
+                let name = usize::try_from(node).ok().and_then(|i| mode.root.block(0x48, 0x60).get(i)).map(|n| n.sid(0));
+                out.push((p, d, name));
             }
         }
     }
@@ -1498,22 +1510,22 @@ fn object_lights<'c>(cache: &'c Cache, object: &Tag<'c>, scale: f32, render: &mu
         let Some(tag) = cache.follow(attachment) else { continue };
         let marker = a.sid(0x08);
         let transforms = {
-            let v = marker_local_transforms(cache, object, marker, scale);
-            if v.is_empty() { vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])] } else { v }
+            let v = marker_instances(cache, object, marker, scale);
+            if v.is_empty() { vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], None)] } else { v }
         };
         if attachment.group == Group::new(b"lens") {
             // An independent picture at each marker. Zero intensity keeps
             // these out of the light bake and the point light list.
             if let Some(flare) = stage_h2_lens_flare(cache, &tag, render) {
-                for (offset, dir) in transforms {
+                for (offset, dir, node) in transforms {
                     out.push(json!({
-                        "tag_path": tag.name(), "marker": marker, "offset": offset, "direction": dir,
+                        "tag_path": tag.name(), "marker": marker, "node": node, "offset": offset, "direction": dir,
                         "color_rgb": [1.0, 1.0, 1.0], "intensity": 0.0, "lens_flare": flare,
                     }));
                 }
             }
         } else {
-            for (offset, dir) in transforms {
+            for (offset, dir, _) in transforms {
                 if let Some(lj) = build_h2_light_json(cache, &tag, offset, dir, marker, render) {
                     out.push(lj);
                 }
@@ -2671,6 +2683,11 @@ mod tests {
                         continue;
                     }
                     assert_eq!(light["intensity"], 0.0);
+                    if map == "triplicate.map" {
+                        assert_eq!(light["node"], "one");
+                    } else if map == "backwash.map" {
+                        assert_eq!(light["node"], "monitor_root");
+                    }
                     assert_eq!(flare["fade_distance"], json!(distances.map(f64::from)), "{map}");
                     assert!(flare["reflections"][0]["bitmap"].is_string());
                     assert!(positions.insert((entry["pos"].to_string(), light["offset"].to_string())), "{map}");

@@ -7282,7 +7282,7 @@ local function watch()
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
-                getBlamObjects = Teams.getBlamObjects,
+                getBlamObjects = Teams.getBlamObjects, spawnDecorItem = spawnDecorItem,
             })
         end
         return Current.doors

@@ -578,6 +578,12 @@ hidden until all its slots have been applied. A missing texture in a required
 slot fails that slot. This keeps an untextured flare from appearing as an
 opaque sphere while the level loads or if the pack is incomplete.
 
+On a Halo 2 machine, `doors[].machines[].flares` holds decor entries whose
+`pos` is a local offset in centimetres from the machine's attachment socket.
+The loader attaches each sprite to the same socket as its part once the
+part appears. A missing part or failed attachment leaves no sprite in the
+world. These entries do not also belong in the top-level `decor` array.
+
 A converted map's decor also uses `cast_shadow` (false on level geometry whose shadows are
 baked), `sort_priority` (translucent sort order, for the sky), `pulse` (one runtime-material
 scalar driven by a CE periodic function), `scalars` (values on the mesh's own materials),

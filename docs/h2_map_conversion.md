@@ -300,9 +300,11 @@ units and axes, so every later step reads them unchanged:
   and compensates for camera exposure to keep the authored glow visible.
   In the default placements, 28 direct flare attachments give 33 sprites on
   six maps, including both headlights per train on Terminal and all four
-  side lights on Backwash's monitor. These add no light to the bake. The
-  conversion uses static marker positions and peak brightness. Animated
-  colour, moving markers and screen-space reflections remain separate work.
+  side lights on Backwash's monitor. These add no light to the bake.
+  With `--doors`, the six markers on the monitor and three on each train
+  attach to their moving parts. A missing part hides its markers. The
+  conversion uses peak brightness. Animated colour and screen-space
+  reflections remain separate work.
   Rebuild the map textures and cook the updated `M_CE_Flare` master for
   aspect, exposure and fade. Include MJOLNIRLevelLoader 0.32.3 or later
   to keep the underlying spheres hidden until their pictures are ready.
