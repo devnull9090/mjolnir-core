@@ -105,11 +105,12 @@ function Details.new(d)
         for _, e in ipairs(self.list) do
             if now >= e.due then
                 e.due = now + e.lo + math.random() * (e.hi - e.lo)
-                local heard, at = nil, e.at
+                local at = e.at
                 if e.machine then
                     at = d.Current.doors and d.Current.doors.soundPosition(e.machine)
                     if not at then e.due = now + 1 end
                 end
+                local heard
                 if e.at then
                     heard = cam and at and ((cam.X - at.X) ^ 2 + (cam.Y - at.Y) ^ 2 + (cam.Z - at.Z) ^ 2) < e.reach * e.reach
                 else

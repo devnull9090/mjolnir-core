@@ -2385,14 +2385,14 @@ local function spawnSounds(world)
     end
 
     -- Spawned at the sliders' volume (gameVolume), kept there by syncVolumes.
-    local function keep(key, comp, fade, gain, category, volume, set, tag, track)
+    local function keep(key, comp, fade, gain, category, volume, set, tag, soundTrack)
         if not (comp and comp:IsValid()) then
             failed = failed + 1
             return
         end
         Current.actors[key] = comp
         local entry = { comp = comp, gain = gain, category = category, volume = volume,
-                        set = set, track = track, target = 0, key = tag, mix = 1.0 }
+                        set = set, track = soundTrack, target = 0, key = tag, mix = 1.0 }
         Current.volumed[#Current.volumed + 1] = entry
         if fade and fade > 0 then pcall(function() comp:FadeIn(fade, 1.0, 0.0, 0) end) end
         playing = playing + 1
