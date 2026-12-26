@@ -357,10 +357,14 @@ scripts or device groups). A `ctrl` tag (controls scnr +0xB8, 0x44 bytes,
 palette +0xC0) has its type at u16 +0x11C (0 toggle, 1 on, 2 off, 3 set to
 the call value f32 +0x120; halo2.dll 0x949ea0) and its trigger at u16 +0x11E
 (0 on every control placed). The model's animation graph (`jmad`, hlmt
-+0x10): nodes 0x0C (0x20), sound refs 0x14 (0xC), animations 0x2C (0x60:
-name 0x00, type u8 0x10, node count u8 0x13, frame count i16 0x14, frame
-data dataref 0x28, static data size i16 0x36, sound events 0x48 (8 bytes:
-sound ref, frame, marker)). The frame data sits in the tag: the static
++0x10) holds nodes at 0x0C (stride 0x20), sound references at 0x14 and
+effect references at 0x1C (both stride 0xC). Animations start at 0x2C
+(stride 0x60). Each gives its name at 0x00, type u8 at 0x10, node count
+u8 at 0x13, frame count i16 at 0x14, frame data reference at 0x28 and
+static size i16 at 0x36. Sound events at 0x48 use 8 bytes for reference,
+frame and marker. Effect events at 0x50 use 4 bytes for reference and
+frame. Waterworks' crusher has an effect at frame 2 of 35.
+The frame data in the tag begins with the static
 codec block, then the animated one. Keyframe codecs 4-7 (byte, word,
 reverse byte, reverse word frame indices): u8 codec, u8 rotating /
 sliding / scaling node counts, error and rate floats, eight u32 offsets
