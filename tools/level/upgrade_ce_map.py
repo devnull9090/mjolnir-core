@@ -311,6 +311,39 @@ def breakable_props_guard(code, m, p):
     if not types:
         if plan.get("skip_entries") or (specs_file.exists() and read(specs_file)):
             stop("empty plan with leftover exclusions or crate tags")
+        if m.get("physics_props"):
+            return []  # A legacy remaster owns its own crates and geometry.
+
+    # A map with no loose crates can still have moving collision. Ascension's
+    # antenna would otherwise also collide at its rest pose after a remaster.
+    level = read(p["level"])
+    machines = conv / "machines" / "machines.json"
+    data = read(machines) if machines.is_file() else {}
+    if not data and level.get("gears"):
+        stop("missing machine collision manifest")
+    if not types and not data:
+        return []
+    placement = read(conv / "staging" / "placement.json")
+    entries = placement["entries"]
+    delta = read(conv / (m["sbsp"] + ".transform.json"))["delta"]
+
+    def to_ue(v):
+        return [round((x + offset) * scale, 1) for x, offset, scale in zip(v, delta, (304.8, -304.8, 304.8))]
+
+    if data:
+        placed_machines = [(o["tag"], o["pos"]) for o in level["blam"]["objects"] if o.get("group") == "machines"]
+        for i, entry in enumerate(entries):
+            machine = data.get(entry.get("asset")) if entry.get("h2_motion") else None
+            if not machine or not machine.get("collision"):
+                continue
+            owner = (machine.get("placements") or {}).get(str(i), machine)
+            item = (owner["tag"], to_ue(entry["pos"]))
+            if item not in placed_machines:
+                stop(f"no simulation machine for moving collision at placement {i}")
+            placed_machines.remove(item)
+        p["converted_machines"] = str(machines)
+
+    if not types:
         return []
     if m.get("physics_props") or Path(p["scene"]).resolve() != conv.resolve():
         stop("separate prop list or scene would replace the converted crates")
@@ -324,8 +357,6 @@ def breakable_props_guard(code, m, p):
     from gen_ce_level import add_physics_props
 
     specs = read(specs_file)
-    placement = read(conv / "staging" / "placement.json")
-    entries = placement["entries"]
     containers = [mesh]
     skipped = []
     if len(types) != len(specs):
@@ -355,37 +386,12 @@ def breakable_props_guard(code, m, p):
 
     # Reuse the converter's foot offsets, pitch, roll and canvas transform.
     # Matching by asset alone also removes scenery copies that never move.
-    delta = read(conv / (m["sbsp"] + ".transform.json"))["delta"]
-
-    def to_ue(v):
-        return [round((x + offset) * scale, 1) for x, offset, scale in zip(v, delta, (304.8, -304.8, 304.8))]
-
     expected = {"blam": {"objects": []}}
     add_physics_props(expected, read(conv / "terrain.json"), specs_file, placement, to_ue, None, delta)
-    level = read(p["level"])
     crates = {spec["crate"] for spec in specs}
     placed = [o for o in level["blam"]["objects"] if o.get("tag") in crates]
     if placed != expected["blam"]["objects"] or level.get("dress") != expected["dress"]:
         stop("level has missing, duplicate or stale crates or dress entries")
-    # A fresh conversion may also own moving collision. The same
-    # --sim-machines manifest must reach merge_ce_collision, or the
-    # spinning parts would also leave a solid copy at their rest pose.
-    machines = conv / "machines" / "machines.json"
-    if machines.exists():
-        data = read(machines)
-        placed_machines = [(o["tag"], o["pos"]) for o in level["blam"]["objects"] if o.get("group") == "machines"]
-        for i, entry in enumerate(entries):
-            machine = data.get(entry.get("asset")) if entry.get("h2_motion") else None
-            if not machine or not machine.get("collision"):
-                continue
-            owner = (machine.get("placements") or {}).get(str(i), machine)
-            item = (owner["tag"], to_ue(entry["pos"]))
-            if item not in placed_machines:
-                stop(f"no simulation machine for moving collision at placement {i}")
-            placed_machines.remove(item)
-        p["converted_machines"] = str(machines)
-    elif level.get("gears"):
-        stop("missing machine collision manifest")
     return skipped
 
 
@@ -1215,7 +1221,7 @@ def stage_collision(code, m, p):
         command.append("--whole-glass")
         print(f"  {code}: glass breaks by the sheet, as this conversion's meshes are split")
     out = run(command)
-    if p.get("converted_props"):
+    if p.get("converted_props") or p.get("converted_machines"):
         record = prop_collision_record(p, sbsp)
         with open(os.path.join(p["work"], "prop-collision.json"), "w", encoding="utf-8") as f:
             json.dump(record, f)
@@ -1227,10 +1233,10 @@ def stage_collision(code, m, p):
 def bake_sbsp(m, p):
     """The map's BSP: the collision stage's, else the conversion's own."""
     own = os.path.join(p["work"], m["sbsp"])
-    if p.get("converted_props") and os.path.isfile(own):
+    if (p.get("converted_props") or p.get("converted_machines")) and os.path.isfile(own):
         path = Path(p["work"]) / "prop-collision.json"
         if not path.is_file() or json.loads(path.read_bytes()) != prop_collision_record(p, own):
-            sys.exit("Stale breakable prop collision. Run the collision stage again before baking")
+            sys.exit("Stale prop or machine collision. Run the collision stage again before baking")
     if m.get("authored_collision"):
         from heightfield import sha256, load_heightfield
         def canonical(path):
@@ -2943,9 +2949,9 @@ def stage_assemble(code, m, p):
     if m.get("redrawn") and os.path.exists(manifest):
         names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
         root = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/"
-        # The decor, and the turning parts their machines' actors wear.
+        # The decor, turning parts, and crates dressed by a fresh conversion.
         swapped = sum(swap_redrawn(item.get("materials") or [], names, root, ("Base", "Map0", "Bump"))
-                      for item in (level.get("decor") or []) + (level.get("gears") or []) if isinstance(item, dict))
+                      for group in ("decor", "gears", "dress") for item in level.get(group) or [] if isinstance(item, dict))
         print(f"  {code}: {swapped} material slot(s) on {len(names)} redrawn texture(s)")
     # `detail_fill`: a detail map for slots the game drew with a base map
     # alone (Halo 2's wheel: a stretched colour map and nothing under it).
