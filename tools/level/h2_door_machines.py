@@ -8,8 +8,9 @@ The Blam simulation does all collision and networking. Each of the machine's
 collision BSPs (crate::h2::door; the staged `h2_door.collision` BSPs, one a
 node) becomes a device machine with tags of its own: animation, collision,
 physics, model and machine, written into the layout of B40's elevator family,
-whose Unreal class draws it. A node that moves without collision gets one
-too, with no collision or physics model, to carry its mesh. The machine's
+whose Unreal class draws it. A moving node with just a convex physics
+shape keeps it, even without a collision BSP. A node with neither still
+gets a machine to carry its mesh. The machine's
 root follows its node exactly, turning and sliding as the node does at every
 frame of Halo 2's motion (`h2_machines.pose_resource`), so a ramp that swings
 about its hinge and a bar that rides a sliding lock are one machine each.
@@ -208,6 +209,61 @@ def root_frames(frames, n, origin, rest):
     return out
 
 
+def physics_for_parts(door, parts):
+    """A physics-only solid belongs on its existing moving part."""
+    if door.get("collision"):
+        return None
+    physics = door.get("physics_shape")
+    if physics and (physics["node"], None) not in parts:
+        raise ValueError("machine physics has no moving node")
+    if physics and physics["name"] != door["nodes"][physics["node"]]["name"]:
+        raise ValueError("machine physics node name mismatch")
+    return physics
+
+
+def machine_convex(physics, rest, platform_t):
+    """Carry a physics-only machine's solid in the animated root's frame.
+
+    The source vertices and planes are node-local. Transform the vertices
+    and the plane equations together, including the grid-cell offset.
+    Both donor bodies use the same solid as in the BSP-backed case.
+    """
+    from h2_joint_tags import shape_edits
+
+    shape = dict(physics["shape"], material=0)
+    rotation = rest[:3, :3]
+    offset = np.asarray(platform_t)
+    groups = np.asarray(shape["vectors"])
+    planes = np.asarray(shape["planes"])
+    count = shape["vertices"]
+    if (not 4 <= count <= 32768 or groups.shape != ((count + 3) // 4, 3, 4)
+            or not 4 <= len(planes) <= 4096 or planes.shape != (len(planes), 4)
+            or not np.isfinite(groups).all() or not np.isfinite(planes).all()
+            or not np.allclose(np.linalg.norm(planes[:, :3], axis=1), 1, atol=1e-4)
+            or not np.isfinite(shape["radius"]) or shape["radius"] < 0):
+        raise ValueError("invalid machine convex shape")
+    groups = rotation @ groups + offset[:, None]
+    vertices = groups.transpose(0, 2, 1).reshape(-1, 3)[:count]
+    normals = planes[:, :3] @ rotation.T
+    distances = planes[:, 3] - normals @ offset
+    if any(np.max(vertices @ normal + d) > 1e-4 for normal, d in zip(normals, distances)):
+        raise ValueError("machine vertex outside convex shape")
+    shape.update(vectors=groups.tolist(), planes=np.column_stack((normals, distances)).tolist(),
+                 center=((vertices.max(axis=0) + vertices.min(axis=0)) / 2).tolist(),
+                 half=(np.ptp(vertices, axis=0) / 2).tolist())
+    # Discard the donor platform's unused list and its references to other
+    # polyhedra. Its original material 1 is a lift phantom, so use slot 0.
+    args = ["--keep", "lists=", "--keep", "list shapes=", "--keep", "mopps="]
+    material = physics["game_material"]
+    sets = [f"materials[0].name={material}", f"materials[0].global material name={material}"]
+    shape_edits({"boxes": [], "polyhedra": [shape], "children": []}, args, sets)
+    radius = np.linalg.norm(vertices, axis=1).max() + shape["radius"]
+    for i in (0, 1):
+        sets += [f"rigid bodies[{i}].shape reference.shape type=polyhedron",
+                 f"rigid bodies[{i}].shape reference.shape=#0", f"rigid bodies[{i}].bounding sphere radius={radius:.6f}"]
+    return vertices, args, sets
+
+
 def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     """The machine tags of one Halo 2 machine tag, its machines on grid cells
     from `first` (`spot`). Returns [{tag, node, origin, root, containers}]."""
@@ -222,8 +278,10 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
         return subprocess.run([mjolnir, *args], check=True, capture_output=True, text=True).stdout
 
     run("extract", "--out", work, "--group", "model_animation_graph", "--filter", DONOR)
-    donor = open(next(os.path.join(dp, f) for dp, _, fs in os.walk(work) for f in fs
-                      if f.endswith(".model_animation_graph")), "rb").read()
+    graph = next(os.path.join(dp, f) for dp, _, fs in os.walk(work) for f in fs
+                 if f.endswith(".model_animation_graph"))
+    with open(graph, "rb") as stream:
+        donor = stream.read()
     built = []
     # Where each part moves from. A door staged with `"anchor": "rest"`
     # (Halo 2's and Halo 3's, whose animations are added to the rest pose:
@@ -232,6 +290,7 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     # the rest pose its mesh is drawn in; any other from frame 0.
     rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
     parts = moving_parts(door, frames, rests)
+    physics = physics_for_parts(door, parts)
     for k, (n, bsp) in enumerate(parts):
         rest = rests[n]
         origin = spot(first + k)
@@ -244,7 +303,8 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
         def name(g, k=k):
             return f"pakchunk986-MJOLNIRMACH-{code}-{prefix}G{k}{g}"
 
-        open(base + ".jmad", "wb").write(pose_resource(donor, platform_q, platform_t, root))
+        with open(base + ".jmad", "wb") as stream:
+            stream.write(pose_resource(donor, platform_q, platform_t, root))
         run("new-tag", "--group", "model_animation_graph", "--from", DONOR, "--to", tag, "--payload", base + ".jmad",
             "--set", f"definitions.animations[0].shared animation data[0].frame count={len(root)}",
             "--out-dir", out, "--name", name("J"))
@@ -276,6 +336,16 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
                 "--set", f"animation=jmad:{tag}", "--set", f"physics_model=phmo:{tag}",
                 "--set", f"collision model=coll:{tag}", "--out-dir", out, "--name", name("H"))
             groups = "JCPH"
+        elif physics and physics["node"] == n:
+            tris, args, edits = machine_convex(physics, rest, platform_t)
+            with open(base + ".sets", "w", encoding="utf-8") as stream:
+                stream.write("\n".join(edits))
+            run("new-tag", "--group", "physics_model", "--from", DONOR, "--to", tag, *args,
+                "--set-file", base + ".sets", "--out-dir", out, "--name", name("P"))
+            run("new-tag", "--group", "model", "--from", DONOR, "--to", tag,
+                "--set", f"animation=jmad:{tag}", "--set", f"physics_model=phmo:{tag}",
+                "--set", "collision model=none", "--out-dir", out, "--name", name("H"))
+            groups = "JPH"
         else:
             run("new-tag", "--group", "model", "--from", DONOR, "--to", tag,
                 "--set", f"animation=jmad:{tag}", "--set", "physics_model=none",
@@ -288,8 +358,9 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
                       "containers": [name(g) for g in groups], "m_sets": m_sets, "m_name": name("M"),
                       "reach": max(reach, 1.0)})
         turn = 2 * np.degrees(np.arccos(min(1.0, abs(root[-1][0][3]))))
+        contact = "convex physics" if groups == "JPH" else f"{surfaces or 'no'} collision surfaces"
         print(f"  machine {k}: {nodes[n]['name']} slides {[round(v, 3) for v in root[-1][1]]} wu, turns {turn:.0f} deg, "
-              f"{surfaces or 'no'} collision surfaces, machine type {kind.get('type')}")
+              f"{contact}, machine type {kind.get('type')}")
     return built
 
 

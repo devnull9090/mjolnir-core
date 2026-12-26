@@ -1,5 +1,8 @@
 """A Halo 2 machine placement's flags and device groups reach the
 simulation's placement; a part moves from the pose its mesh is drawn in."""
+import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
@@ -37,6 +40,76 @@ class RestPoseTests(unittest.TestCase):
         frames = [node_matrices(door, f) for f in range(2)]
         root = root_frames(frames, 1, np.zeros(3), rest_matrices(door)[1])
         self.assertTrue(np.allclose(root[0][1], [0, 0, 0]))
+
+
+class MovingSolidTests(unittest.TestCase):
+    def setUp(self):
+        from test_h2_joint_tags import cube
+        self.solid = {"shape": cube(), "node": 1, "name": "half", "game_material": "hard_metal_thick"}
+
+    def test_vertices_and_planes_move_together_in_the_root_frame(self):
+        original = copy.deepcopy(self.solid)
+        rest = np.eye(4)
+        rest[:3, :3] = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
+        offset = [0.25, -0.75, 0.5]
+        vertices, args, sets = h2_door_machines.machine_convex(self.solid, rest, offset)
+        self.assertEqual(self.solid, original)
+        self.assertTrue(np.allclose(vertices[0], [1.25, -1.75, -0.5]))
+        self.assertIn("polyhedron plane equations[0].plane equations=(0, 1, 0)", sets)
+        self.assertIn("polyhedron plane equations[0].havok w plane equations=-0.25", sets)
+        self.assertIn("polyhedra[0].aabb center=(0.25, -0.75, 0.5)", sets)
+        self.assertIn("polyhedron four vectors=2", args)
+        self.assertIn("polyhedron plane equations=6", args)
+        self.assertIn("materials[0].global material name=hard_metal_thick", sets)
+        for i in range(2):
+            self.assertIn(f"rigid bodies[{i}].shape reference.shape type=polyhedron", sets)
+            self.assertIn(f"rigid bodies[{i}].shape reference.shape=#0", sets)
+
+    def test_reject_broken_vertex_spans_planes_and_nonfinite_shapes(self):
+        for change in ({"vertices": 9}, {"planes": []}, {"radius": float("nan")}, {"radius": -0.1}):
+            body = dict(self.solid, shape=dict(self.solid["shape"], **change))
+            with self.assertRaisesRegex(ValueError, "invalid machine convex"):
+                h2_door_machines.machine_convex(body, np.eye(4), [0, 0, 0])
+        self.solid["shape"]["planes"][0][3] = 1
+        with self.assertRaisesRegex(ValueError, "outside convex shape"):
+            h2_door_machines.machine_convex(self.solid, np.eye(4), [0, 0, 0])
+
+    def build(self, **fields):
+        door = dict(RestPoseTests.door, seconds=1.5, **fields)
+        entry = {"asset": "objects\\machine", "h2_door": door}
+        with TemporaryDirectory() as work:
+            Path(work, "sample.model_animation_graph").write_bytes(b"sample")
+            with mock.patch.object(h2_door_machines.tempfile, "mkdtemp", return_value=work), \
+                    mock.patch.object(h2_door_machines.subprocess, "run") as run, \
+                    mock.patch.object(h2_door_machines, "pose_resource", return_value=b"pose"):
+                tags = h2_door_machines.build_tags(work, entry, "AAA", work, "cli", "")
+            return tags, [c.args[0] for c in run.call_args_list]
+
+    def test_physics_uses_the_existing_machine_without_adding_a_collision_bsp(self):
+        plain, old = self.build()
+        solid, new = self.build(physics_shape=self.solid)
+        self.assertEqual(len(plain), len(solid))
+        self.assertEqual(plain[0]["tag"], solid[0]["tag"])
+        self.assertEqual([n[-1] for n in plain[0]["containers"]], ["J", "H"])
+        self.assertEqual([n[-1] for n in solid[0]["containers"]], ["J", "P", "H"])
+        self.assertIn("physics_model=none", old[-1])
+        self.assertIn("physics_model=phmo:" + plain[0]["tag"], new[-1])
+        self.assertIn("collision model=none", new[-1])
+        self.assertEqual(sum("physics_model" in args for args in new), 1)
+
+    def test_unmatched_or_static_node_cannot_claim_a_moving_body(self):
+        for wrong in ({"node": 0}, {"node": 99}, {"name": "other"}):
+            with self.assertRaisesRegex(ValueError, "machine physics"):
+                self.build(physics_shape=dict(self.solid, **wrong))
+
+    def test_existing_bsp_always_takes_precedence(self):
+        # Reach and Halo 3 use the same machine builder. An existing BSP
+        # must reach the ordinary collision pipeline even with stale metadata.
+        door = dict(RestPoseTests.door, collision=[{"node": 1, "bsp": "existing.bsp.json"}],
+                    physics_shape={"node": 99})
+        parts = moving_parts(door, [node_matrices(door, i) for i in range(2)], rest_matrices(door))
+        self.assertEqual(parts, [(1, "existing.bsp.json")])
+        self.assertIsNone(h2_door_machines.physics_for_parts(door, parts))
 
 
 class DoorTimingTests(unittest.TestCase):

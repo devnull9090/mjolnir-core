@@ -118,7 +118,7 @@ def _shape_inertia(shape):
     return center, np.eye(3) * np.trace(cov) - cov
 
 
-def _shapes(rig, args, sets):
+def shape_edits(rig, args, sets):
     """Write all solids in body-local space. The target stores every
     polyhedron's vertex groups and planes consecutively, even for a box."""
     polys, boxes, children = rig["polyhedra"], rig["boxes"], rig["children"]
@@ -277,7 +277,7 @@ def physics(rig):
         for side, frame in (("a", joint["frame_a"]), ("b", _anchor_frame(nodes, joint))):
             sets.extend([f"{c}.node {side}={_index(joint[side])}", f"{c}.{side} scale={frame['scale']}"])
             sets.extend(f"{c}.{side} {key}={_vec(frame[key])}" for key in ("forward", "left", "up", "position"))
-    _shapes(rig, args, sets)
+    shape_edits(rig, args, sets)
     return args, sets
 
 

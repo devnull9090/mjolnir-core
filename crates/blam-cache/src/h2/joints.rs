@@ -1,4 +1,4 @@
-//! Hinge assemblies released by a damage section on a placed Halo 2 crate.
+//! Convex physics for animated machine parts and damage-released crate hinges.
 //! Keep body, node and edge indices distinct. The deck is body 0 on node 1
 //! and the base is body 2 on node 0. The crane has a world anchor (-1).
 //! All lengths here stay in Halo world units. MCC stores the limits in degrees.
@@ -10,22 +10,85 @@ fn vec4(s: Struct<'_>, at: usize) -> [f32; 4] {
     std::array::from_fn(|i| s.f32(at + 4 * i))
 }
 
+/// A model with no collision BSP can still block a player. Read one solid
+/// convex body attached directly to an animated node. Reject compound or
+/// constrained rigs, phantoms and missing node bindings. A model with its
+/// own collision reference always uses that path, even if it cannot be read.
+pub(super) fn machine_shape(
+    cache: &Cache,
+    object: &Tag<'_>,
+    nodes: &[super::door::Node],
+) -> Option<Value> {
+    let model = cache.follow(object.root.tagref(0x34)?)?.root;
+    if model.tagref(0x08).is_some() {
+        return None;
+    }
+    let p = cache.follow(model.tagref(0x20)?)?.root;
+    if p.u32(0x38) != 1
+        || p.u32(0x70) != 1
+        || [0x30, 0xB0, 0xB8, 0xE8, 0xF0, 0xF8, 0x100, 0x108]
+            .iter()
+            .any(|&o| p.u32(o) != 0)
+    {
+        return None;
+    }
+    let body = p.block(0x38, 0xA0).get(0)?;
+    let node = body.u16(0) as usize;
+    let name = p.block(0xC8, 0x0C).get(node)?.sid(0);
+    if name.is_empty()
+        || nodes.get(node)?.name != name
+        || body.i16(0x38) != 4
+        || body.i16(0x3A) != 0
+    {
+        return None;
+    }
+    let part = p.block(0x70, 0x120).get(0)?;
+    if !(4..=4096).contains(&part.u32(0x110)) || part.u32(0x100).div_ceil(4) != part.u32(0x68) {
+        return None;
+    }
+    let material = p.block(0x40, 0x0C).get(part.u16(4) as usize)?;
+    if material.i16(8) != -1 {
+        return None;
+    }
+    let surface = if material.sid(4).is_empty() {
+        material.sid(0)
+    } else {
+        material.sid(4)
+    };
+    let mut shapes = convex_parts(p, true)?;
+    Some(
+        json!({"node": node, "name": name, "game_material": super::stage::game_material(surface).0, "shape": shapes.pop()?}),
+    )
+}
+
 /// The constrained models' small convex parts keep up to three groups of
 /// four vertices inline, with the four X, Y and Z coordinates side by side.
 /// Their planes span a single array, in shape order.
-fn convex_parts(p: Struct<'_>) -> Option<Vec<Value>> {
+fn convex_parts(p: Struct<'_>, single_body: bool) -> Option<Vec<Value>> {
     let planes = p.block(0x80, 0x10);
     let mut next = 0;
     let mut parts = Vec::new();
     for part in p.block(0x70, 0x120).iter() {
         let groups = part.u32(0x68) as usize;
         let count = part.u32(0x100) as usize;
-        if !(1..=3).contains(&groups) || !(4..=groups * 4).contains(&count) {
+        if !(1..=8192).contains(&groups) || !(4..=groups * 4).contains(&count) {
             return None;
         }
-        let vectors: Vec<_> = (0..groups)
-            .map(|i| [0x70, 0x80, 0x90].map(|at| vec4(part, at + i * 0x30)))
-            .collect();
+        // Large convex bodies keep all vertex groups out of line. Support
+        // that layout only for one body with one unambiguous vector span.
+        let vectors: Vec<_> = if groups <= 3 {
+            (0..groups)
+                .map(|i| [0x70, 0x80, 0x90].map(|at| vec4(part, at + i * 0x30)))
+                .collect()
+        } else {
+            let data = p.block(0x78, 0x30);
+            if !single_body || data.count != groups || data.get(groups - 1).is_none() {
+                return None;
+            }
+            data.iter()
+                .map(|group| [0, 0x10, 0x20].map(|at| vec4(group, at)))
+                .collect()
+        };
         let mut equations = Vec::new();
         for _ in 0..part.u32(0x110) {
             equations.push(vec4(planes.get(next)?, 0));
@@ -178,7 +241,7 @@ pub(super) fn read(cache: &Cache, object: &Tag<'_>) -> Option<Value> {
         .collect();
     Some(json!({
         "nodes": nodes, "bodies": bodies, "edges": edges, "joints": joints, "release": trigger,
-        "materials": materials, "polyhedra": convex_parts(p)?, "boxes": boxes, "children": children(p)?,
+        "materials": materials, "polyhedra": convex_parts(p, false)?, "boxes": boxes, "children": children(p)?,
         "mass": p.f32(4), "deactivation": [p.f32(8), p.f32(0xC)],
         "acceleration_scale": object.root.f32(0x14),
     }))
@@ -188,6 +251,104 @@ pub(super) fn read(cache: &Cache, object: &Tag<'_>) -> Option<Value> {
 mod tests {
     use super::*;
     use crate::h2::testmap::TestMap;
+
+    fn one_solid(change: impl FnOnce(&mut TestMap, usize, usize, usize)) -> Option<Value> {
+        let mut m = TestMap::new();
+        let (id, machine) = m.tag(b"mach", "moving", 0x40);
+        let (hlmt, model) = m.tag(b"hlmt", "model", 0x30);
+        let (phmo, p) = m.tag(b"phmo", "solid", 0x110);
+        m.tagref(machine + 0x34, b"hlmt", hlmt);
+        m.tagref(model + 8, b"coll", u32::MAX);
+        m.tagref(model + 0x20, b"phmo", phmo);
+        let body = m.block(p + 0x38, 1, 0xA0);
+        m.u32s(body + 0x38, &[4]);
+        let nodes = m.block(p + 0xC8, 1, 0x0C);
+        m.string_id(nodes, "solid");
+        let material = m.block(p + 0x40, 1, 0x0C);
+        m.string_id(material, "hard_metal_thick");
+        m.u32s(material + 8, &[0xffff]);
+        let part = m.block(p + 0x70, 1, 0x120);
+        m.u32s(part + 0x68, &[4]);
+        m.u32s(part + 0x100, &[14]);
+        m.u32s(part + 0x110, &[12]);
+        let groups = m.block(p + 0x78, 4, 0x30);
+        m.u32s(groups + 3 * 0x30 + 0x14, &[0.75f32.to_bits()]);
+        let planes = m.block(p + 0x80, 12, 0x10);
+        m.u32s(planes + 0xBC, &[(-0.75f32).to_bits()]);
+        change(&mut m, model, p, material);
+        let nodes = [super::super::door::Node {
+            name: "solid".into(),
+            parent: -1,
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        }];
+        let cache = m.open();
+        machine_shape(&cache, &cache.tag(&cache.map, id)?, &nodes)
+    }
+
+    #[test]
+    fn a_solid_without_a_collision_model_keeps_its_out_of_line_vertices_and_planes() {
+        let data = one_solid(|_, _, _, _| {}).unwrap();
+        assert_eq!(data["game_material"], "hard_metal_thick");
+        assert_eq!(data["node"], 0);
+        assert_eq!(data["shape"]["vertices"], 14);
+        assert_eq!(data["shape"]["vectors"][3][1][1], 0.75);
+        assert_eq!(data["shape"]["planes"][11][3], -0.75);
+    }
+
+    #[test]
+    fn reject_existing_collision_phantoms_and_ambiguous_machine_bodies() {
+        assert!(one_solid(|m, model, _, _| m.tagref(model + 8, b"coll", 41)).is_none());
+        assert!(one_solid(|m, _, _, material| m.u32s(material + 8, &[0])).is_none());
+        for (offset, n) in [
+            (0x38, 2),
+            (0x70, 2),
+            (0x78, 3),
+            (0x80, 11),
+            (0xC8, 0),
+            (0xE8, 1),
+            (0x108, 1),
+        ] {
+            assert!(one_solid(|m, _, p, _| m.u32s(p + offset, &[n])).is_none());
+        }
+    }
+
+    #[test]
+    fn optional_live_h2_teleporter_body_belongs_to_the_moving_node() {
+        let Some(dir) = std::env::var_os("MCC_DIR") else {
+            return;
+        };
+        let path = std::path::PathBuf::from(dir).join("halo2/h2_maps_win64_dx11/dune.map");
+        if !path.is_file() {
+            return;
+        }
+        let cache = Cache::open(&path, None).expect("read cache");
+        let mut hits = 0;
+        for e in cache
+            .map
+            .tags
+            .iter()
+            .filter(|e| e.group == crate::h2::Group::new(b"mach"))
+        {
+            let Some(tag) = cache.tag(&cache.map, e.datum) else {
+                continue;
+            };
+            let Ok(animation) = crate::h2::door::opening(&cache, &tag) else {
+                continue;
+            };
+            let Some(body) = machine_shape(&cache, &tag, &animation.nodes) else {
+                continue;
+            };
+            assert_eq!(body["node"], 2);
+            assert_eq!(body["name"], "physics");
+            assert_eq!(body["shape"]["vertices"], 162);
+            assert_eq!(body["shape"]["planes"].as_array().unwrap().len(), 320);
+            assert_eq!(body["game_material"], "hard_metal_thick_for");
+            assert_ne!(animation.poses[0][2], animation.poses.last().unwrap()[2]);
+            hits += 1;
+        }
+        assert_eq!(hits, 1);
+    }
 
     #[test]
     fn loose_group_resolves_the_named_binding_and_ignores_detach_actions() {
