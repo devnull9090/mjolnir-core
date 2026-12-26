@@ -17,8 +17,9 @@ netgame lanes are taken; everything a later tool gave the published pack
 - `blam.weapons` and `blam.equipment` are replaced;
 - `blam.vehicles` keeps the shipped rows and takes only the fresh spawn and
   abandonment times, and only when the rows are the same kinds one for one;
-- the generated player starts and their spawn scenery are refreshed together;
-  the fresh spawn sets must begin with the shipped sets (pickups share them);
+- the generated player starts and their spawn scenery are refreshed together.
+  Halo 2 spawn zones can renumber the sets that pickups share with starts.
+  Keep the labels of any retained pickups when replacing only the starts.
 - `starting_equipment` and `generic_equipment` are added;
 - `random_items` and the random item spots among `blam.objects` (the
   pickups drawn from an item collection of several items) are replaced.
@@ -28,7 +29,7 @@ The script stops if anything else would change, or skips the pack if it
 already equals the result. The rebake and the pack go through
 add_objectives.repack: the map container's other packages must come out byte
 for byte, and the new pack may differ from the old only in that container,
-the level file and the bots' starts.
+the level file, the bots' starts and the new ordinary point if needed.
 """
 import argparse
 import collections
@@ -38,6 +39,7 @@ import os
 import sys
 
 import add_objectives
+import h2_spawns
 import runtime_needs
 from add_bots import BOTS, CLI, EXTRACT, REPO
 from gen_ce_level import HIDE_UNLESS_REQUIRED, RANDOM_ITEM_LABEL, SPAWN_SCENERY
@@ -57,7 +59,8 @@ def random_spot(o):
 
 
 def is_spawn(row):
-    return row.get("tag") == SPAWN_SCENERY and row.get("group") == "scenery"
+    tag = row.get("tag")
+    return row.get("group") == "scenery" and (tag == SPAWN_SCENERY or h2_spawns.is_respawn(tag))
 
 
 def refresh_starts(level, fresh, removed):
@@ -102,23 +105,70 @@ def refresh_starts(level, fresh, removed):
     return None
 
 
+def zone_sets(level, fresh, spawns_only):
+    """The new Halo 2 starts may add or remove a filter before the pickup
+    filters. Keep the meaning of labels on the rows we are leaving alone."""
+    old_sets, new_sets = level.get("spawn_sets", []), fresh.get("spawn_sets", [])
+    blam = level["blam"]
+    retained = [r for r in blam["objects"] if not is_spawn(r) and (spawns_only or not random_spot(r))]
+    retained.extend(blam.get("vehicles", []))
+    if spawns_only:
+        retained.extend(blam.get("weapons", []))
+        retained.extend(blam.get("equipment", []))
+    occupied = {r.get("set", {}).get(LABEL) for r in retained}
+    keep = [s for s in old_sets if s["label"] in occupied]
+    if not spawns_only:
+        # Both pickups and starts take their fresh labels, so an unrelated
+        # object that depends on a changed set still needs manual review.
+        if any(s not in new_sets for s in keep):
+            return None
+        return new_sets
+
+    starts = [r["set"] for r in blam["objects"] if is_spawn(r)]
+    used = {s[LABEL] for s in starts}
+    names = {tuple(s["families"]): s["label"] for s in keep}
+    rename = {}
+    for s in new_sets:
+        if s["label"] not in used:
+            continue
+        key = tuple(s["families"])
+        if key not in names:
+            i = 0
+            while f"spawn_set_{i}" in occupied:
+                i += 1
+            names[key] = f"spawn_set_{i}"
+            occupied.add(names[key])
+            keep.append({**s, "label": names[key]})
+        rename[s["label"]] = names[key]
+    for row in starts:
+        row[LABEL] = rename.get(row[LABEL], row[LABEL])
+    return keep
+
+
 def splice(shipped, fresh, *, spawns_only=False, removed=None):
     """`shipped` with `fresh`'s netgame lanes, or (None, why)."""
     level = copy.deepcopy(shipped)
     blam, new = level["blam"], fresh["blam"]
     old_sets, new_sets = shipped.get("spawn_sets", []), fresh.get("spawn_sets", [])
-    if new_sets[: len(old_sets)] != old_sets:
-        return None, f"the shipped spawn sets {old_sets} are not the first of the fresh ones {new_sets}"
     why = refresh_starts(level, fresh, removed or [])
     if why:
         return None, why
-    if spawns_only:
+    if new_sets[: len(old_sets)] != old_sets:
+        zoned = level.get("game") == "halo2" and any(
+            is_spawn(r) and h2_spawns.is_respawn(r.get("tag")) for r in blam.get("objects", []))
+        aligned = zone_sets(level, fresh, spawns_only) if zoned else None
+        if aligned is None:
+            return None, f"the shipped spawn sets {old_sets} are not the first of the fresh ones {new_sets}"
+        new_sets = aligned
+    elif spawns_only:
         # New spawn labels precede the pickup-only sets in gen_ce_level.
         # Do not introduce filters for pickups we are not installing.
         used = {r["set"][LABEL] for r in blam.get("objects", []) if is_spawn(r)}
         new_sets = old_sets + [s for s in new_sets[len(old_sets):] if s["label"] in used]
     if new_sets:
         level["spawn_sets"] = copy.deepcopy(new_sets)
+    elif old_sets:
+        level.pop("spawn_sets", None)
     if spawns_only:
         return level, None
     blam["weapons"] = copy.deepcopy(new.get("weapons", []))

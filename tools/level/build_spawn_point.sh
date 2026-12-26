@@ -5,11 +5,12 @@
 # teleporter_receiver and teleporter_2way).
 #
 #   HCE_PAKS=".../Meteorite/Content/Paks" tools/level/build_spawn_point.sh [out dir]
+#   tools/level/build_spawn_point.sh <machines dir> --respawn <CODE>
 #
 # Under the multiplayer (Megalo) engine players spawn only at scenery whose
 # multiplayer object type is "player spawn location" (15), and a first spawn
-# needs the "valid initial player spawn" flag (docs/re/megalo_engine.md). No
-# such scenery ships, so this builds one:
+# prefers the "valid initial player spawn" flag. A respawn looks for a point
+# without it. Both kinds use the same invisible model:
 #
 # - from objects\cinematics\cinematic_anchor, which binds no Unreal asset
 #   (no AssetReference) and so draws nothing;
@@ -44,14 +45,23 @@ out="${1:-.}"
 mjolnir="${MJOLNIR:-target/release/mjolnir}"
 # build_ctf_flag.sh gives its flag stand and health pack spot the same radius.
 MARKER_RADIUS=0.25
-"$mjolnir" new-tag --group scenery --from cinematic_anchor \
-  --to 'objects\multi\spawning\player_spawn' \
-  --graft "object.multiplayer object=weapon:assault_rifle-weapon:item.object.multiplayer object" \
-  --set 'object.model=hlmt:objects\props\unsc\unsc_data_pad\unsc_data_pad' \
-  --set "object.bounding radius=$MARKER_RADIUS" \
-  --set "object.multiplayer object[0].type=player spawn location" \
-  --set "object.multiplayer object[0].flags=valid initial player spawn" \
-  --out-dir "$out" --name pakchunk994-MJOLNIRSPAWN
+build_player_point() {
+  "$mjolnir" new-tag --spec-json "$(dirname "$0")/data/player_spawn.json" \
+    --to "$1" \
+    --set "object.multiplayer object[0].flags=$2" \
+    --out-dir "$out" --name "$3"
+}
+
+# A Halo 2 map carries this one in its own tag folder. Older runtime packs
+# have just the shared initial point. Do not replace it for other maps.
+if [[ "${2:-}" == --respawn ]]; then
+  code="${3^^}"
+  [[ "$code" =~ ^[A-Z0-9]{3}$ ]] || { echo "expected a three-character map code" >&2; exit 2; }
+  build_player_point "objects\\mjolnir\\${code,,}\\player_respawn" none "pakchunk986-MJOLNIRMACH-$code-RESPAWN"
+  exit 0
+fi
+
+build_player_point 'objects\multi\spawning\player_spawn' 'valid initial player spawn' pakchunk994-MJOLNIRSPAWN
 
 for end in sender:TELES:993 receiver:TELER:992 2way:TELE2:991; do
   IFS=: read -r kind tag chunk <<<"$end"

@@ -37,6 +37,7 @@ import zipfile
 
 import ce_objectives
 import ce_place_vehicles
+import h2_spawns
 import runtime_needs
 from add_bots import BAKE_KEYS, BOTS, CLI, EXTRACT, MACHINE, REPO, bump, container_dir, flux_members, packages, run, sha
 from ce_place_vehicles import ce_scenario
@@ -329,6 +330,27 @@ def repacked_containers(content, archive, unexpected):
             return {n for n in candidates if n in expected.namelist() and same_member(expected, archive, n)}
 
 
+def stage_respawn(level, code, names, machines, paks):
+    """Carry an existing ordinary point forward or build it on the first
+    upgrade. Allow exactly the two new members through the archive check."""
+    tags = {o["tag"] for o in level["blam"].get("objects", [])
+            if o.get("group") == "scenery" and h2_spawns.is_respawn(o.get("tag"))}
+    if not tags:
+        return set()
+    tag = h2_spawns.respawn_tag(code)
+    if not re.fullmatch(r"[A-Z0-9]{3}", code) or tags != {tag}:
+        sys.exit(f"{code}: expected ordinary spawns in {tag}, found {sorted(tags)}")
+    stem = f"pakchunk986-MJOLNIRMACH-{code}-RESPAWN"
+    files = {f"content/{stem}_P.{ext}" for ext in ("utoc", "ucas")}
+    if files.issubset(names):
+        return set()
+    if files.intersection(names):
+        sys.exit(f"{code}: incomplete ordinary spawn container")
+    run([CLI, "new-tag", "--paks", paks, "--spec-json", os.path.join(REPO, "tools", "level", "data", "player_spawn.json"),
+         "--to", tag, "--set", "object.multiplayer object[0].flags=none", "--out-dir", machines, "--name", stem])
+    return files
+
+
 def release(p, level, a, container, bots_file, bots_may_change=True, added=frozenset()):
     """Pack the next release of a pack: its map container from the folder
     `container`, `level` as its level file and `bots_file` as its bots'
@@ -366,6 +388,7 @@ def release(p, level, a, container, bots_file, bots_may_change=True, added=froze
         to = os.path.join(stage, "machines") if MACHINE.search(s) else stage
         for e in ("utoc", "ucas"):
             shutil.copyfile(os.path.join(content, f"{s}.{e}"), os.path.join(to, f"{s}.{e}"))
+    added = set(added) | stage_respawn(level, code, names, os.path.join(stage, "machines"), a.paks)
     shutil.copyfile(out_level, os.path.join(stage, f"{code.lower()}.level.json"))
     shutil.copyfile(os.path.join(unpacked, "map", "registration.json"), os.path.join(stage, f"{code}.registration.json"))
     if has_bots:
