@@ -167,6 +167,25 @@ class WaveMp2LightsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(gen_ce_level.apply_ue5_lumen(level, td, {"entries": [placement_entry]}, to_ue, None), 0)
 
+    def test_halo2_lens_aspect_fade_and_external_light_colour(self):
+        main = {"bitmap": "corona.png", "radius": [0.5, 0.5], "tint_argb": [1, 0.5, 1, 0.25],
+                "brightness": [1, 1], "corona": True}
+        second = dict(main, bitmap="glint.png", corona=False, ignore_light_color=True)
+        lens = {"horizontal_scale": 1.25, "vertical_scale": 0.5, "fade_distance": [2, 4],
+                "reflections": [main, second]}
+        lamp = {"color_rgb": [0.8, 0.0, 0.4], "lens_flare": lens}
+        source = {"entries": [{"pos": [1, 2, 3], "lights": [lamp]}]}
+        a, b = gen_ce_level.flare_decor(source, "/Game", list, halo2=True)
+        self.assertEqual(a["scale"], [3.81]*3)
+        self.assertEqual(b["scale"], [3.048]*3)
+        self.assertEqual(a["materials"][0]["vectors"],
+                         {"Tint": [0.4, 0, 0.1, 1], "FlareShape": [1, 0.4, 609.6, 1219.2]})
+        self.assertEqual(b["materials"][0]["vectors"],
+                         {"Tint": [0.5, 1, 0.25, 1], "FlareShape": [1, 1, 609.6, 1219.2]})
+        ce, other = gen_ce_level.flare_decor(source, "/Game", list)
+        self.assertEqual(ce["materials"][0]["vectors"], {"Tint": [0.5, 1, 0.25, 1]})
+        self.assertEqual(ce["scale"], other["scale"])
+
     def test_emissive_fixture_lights_gen4_and_h1_legacy(self):
         with tempfile.TemporaryDirectory() as td:
             gltf = os.path.join(td, "scene.gltf")

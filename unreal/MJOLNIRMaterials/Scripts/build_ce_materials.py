@@ -3586,7 +3586,16 @@ FLARE_UV_CODE = """
 float3 right = normalize(cross(float3(0, 0, 1), V));
 float3 up = cross(V, right);
 float2 uv = float2(dot(D, right), -dot(D, up)) / max(Radius, 0.001);
-return uv * 0.5 + 0.5;
+return uv * 0.5 / max(Shape.xy, 0.0001) + 0.5;
+"""
+
+# The view depth at the emitter is shared by every pixel in the glow.
+# Computing it in the material gives split-screen views their own fade.
+FLARE_FADE_CODE = """
+if (any(Shape.xy < 1.0) && (any(UV < 0.0) || any(UV > 1.0))) return 0.0;
+if (Shape.z == Shape.w) return 1.0;
+float depth = dot(ToEmitter, View.ViewForward);
+return saturate((Shape.w - depth) / (Shape.w - Shape.z));
 """
 
 
@@ -3605,8 +3614,14 @@ def build_flare(defaults):
     # degenerates looking straight down on a flare).
     view = g.node(unreal.MaterialExpressionCameraVectorWS, x=-2000)
     radius = g.node(unreal.MaterialExpressionObjectRadius, x=-2000)
-    uv = g.custom(FLARE_UV_CODE, [("D", d, ""), ("V", view, ""), ("Radius", radius, "")],
+    shape = g.vector4("FlareShape", (1.0, 1.0, 0.0, 0.0))
+    uv = g.custom(FLARE_UV_CODE, [("D", d, ""), ("V", view, ""), ("Radius", radius, ""), ("Shape", shape, "")],
                   output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="CE flare uv")
+    to_emitter = g.node(unreal.MaterialExpressionSubtract, x=-1600)
+    link(centre, "", to_emitter, "A")
+    link(g.node(unreal.MaterialExpressionCameraPositionWS, x=-2000), "", to_emitter, "B")
+    fade = g.custom(FLARE_FADE_CODE, [("ToEmitter", to_emitter, ""), ("Shape", shape, ""), ("UV", uv, "")],
+                    output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="Flare distance and aspect")
     tex = g.texture("Flare", defaults["T_CE_White"], uv)
     tint = g.vector("Tint")
     gain = g.scalar("Brightness", DISPLAY_GAIN)
@@ -3622,7 +3637,9 @@ def build_flare(defaults):
     pulsed = g.node(unreal.MaterialExpressionMultiply, x=-300)
     link(gain, "", pulsed, "A")
     link(pulse, "", pulsed, "B")
-    gain = pulsed
+    gain = g.node(unreal.MaterialExpressionMultiply, x=-200)
+    link(pulsed, "", gain, "A")
+    link(fade, "", gain, "B")
     rgb = g.mask(tex, r=True, g=True, b=True)
     mul = g.node(unreal.MaterialExpressionMultiply, x=-300)
     link(rgb, "", mul, "A")

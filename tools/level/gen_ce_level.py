@@ -2387,7 +2387,7 @@ def staged_ai_encounters(staging, to_ue, yaw_ue):
     }
 
 
-def flare_decor(placement, texture_root, to_ue):
+def flare_decor(placement, texture_root, to_ue, *, halo2=False):
     """Decor entries for every lens flare on the lights placed objects carry."""
     from ce_material_spec import asset_name
 
@@ -2408,8 +2408,21 @@ def flare_decor(placement, texture_root, to_ue):
                 if not refl.get("bitmap"):
                     continue
                 tint = refl.get("tint_argb") or [0, 0, 0, 0]
-                rgb = tint[1:4] if tint[0] > 0 and any(tint[1:4]) else color
-                radius_cm = max(refl["radius"]) * flare.get("horizontal_scale", 1.0) * WU_CM
+                horizontal = flare.get("horizontal_scale", 1.0)
+                if halo2:
+                    # Only the central glow has a potentially non-square
+                    # picture. Keep its larger axis inside the sphere.
+                    vertical = flare.get("vertical_scale", 1.0)
+                    if not refl.get("corona", True):
+                        horizontal = vertical = 1.0
+                    rgb = tint[1:4] if tint[0] > 0 else [1, 1, 1]
+                    if not refl.get("ignore_light_color"):
+                        rgb = [a*b for a, b in zip(rgb, color)]
+                else:
+                    vertical = horizontal
+                    rgb = tint[1:4] if tint[0] > 0 and any(tint[1:4]) else color
+                extent = max(horizontal, vertical)
+                radius_cm = max(refl["radius"]) * extent * WU_CM
                 if radius_cm <= 0:
                     continue
                 s = round(radius_cm / SPHERE_RADIUS_CM, 4)
@@ -2427,6 +2440,12 @@ def flare_decor(placement, texture_root, to_ue):
                         "scalars": {"Brightness": round(FLARE_GAIN * max(refl.get("brightness") or [1.0]), 4)},
                     }],
                 }
+                if halo2:
+                    near, far = flare.get("fade_distance", [0, 0])
+                    entry["materials"][0]["vectors"]["FlareShape"] = [
+                        round(horizontal / extent, 6), round(vertical / extent, 6),
+                        round(near * WU_CM, 3), round(far * WU_CM, 3),
+                    ]
                 # The light scaled by an object function (the beacons' 1 s
                 # cosine): MJOLNIRLevelLoader scales the flare's brightness by
                 # the same periodic function every frame.
@@ -5585,7 +5604,7 @@ def main():
                 motion["follow"] = follow[motion["entry"]]
             decor.append(item)
     texture_root = (f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else f"/Game/MJOLNIR/Levels/{name}") + "/Textures"
-    flares = flare_decor(placement, texture_root, to_ue)
+    flares = flare_decor(placement, texture_root, to_ue, halo2=source == "halo2_mcc")
     decor.extend(flares)
     decals = decal_decor(placement, scene, texture_root, delta) if (
         source in CACHE_STAGED or source in ("halo1_mcc", "halo1_classic")

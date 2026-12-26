@@ -284,6 +284,16 @@ multiplayer map has one light; Lockout's has no radiosity flags and its
 lightmaps' incident directions (yaw 78, pitch 48 degrees over flat ground)
 match the sky model's brightness, not the light.
 
+**Lens flares.** An object attachment (block 0x94, stride 0x18) can name
+a `lens` directly or a `ligh` with a `lens` at 0x90. The marker at 0x08
+can occur more than once on the model. A `lens` holds the near and far
+fade depths at 0x18 and 0x1C in world units, the bitmap at 0x20, horizontal
+and vertical scale at 0x34 and 0x38 and reflections at 0x40 (stride 0x30).
+Each reflection has flags at 0x00 (bit 1 scales with distance, bit 4 ignores
+the source colour), a signed picture index at 0x04, a position at 0x08,
+radius bounds at 0x10, brightness bounds at 0x18 and RGB at 0x24.
+The two scales apply to the first reflection only.
+
 **Planar fog**: sbsp fog planes at 0x64 (0x18: i16 scenario planar fog index,
 i16 material, plane i, j, k, d; at most one, horizontal, on the 25 maps);
 a cluster's planar fog byte (0x70, 0xFF none) with its high bit set names

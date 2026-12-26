@@ -294,6 +294,16 @@ units and axes, so every later step reads them unchanged:
   Rays traced along the staged sun from the open ground agree with the
   shadows baked into the lightmaps: Headlong's correlate at 0.73 (0.13
   without the turn), District's at 0.85 (0.42).
+- **Lamps and beacons.** Each lens flare uses its own picture, colour and
+  scale. Hanging lamps fade between 2 and 4 world units and emergency lamps
+  between 3 and 6. The material measures depth from each player's view.
+  In the default placements, 28 direct flare attachments give 33 sprites on
+  six maps, including both headlights per train on Terminal and all four
+  side lights on Backwash's monitor. These add no light to the bake. The
+  conversion uses static marker positions and peak brightness. Animated
+  colour, moving markers and screen-space reflections remain separate work.
+  Rebuild the map textures and cook the updated `M_CE_Flare` master for
+  aspect and fade before publishing packs.
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,
