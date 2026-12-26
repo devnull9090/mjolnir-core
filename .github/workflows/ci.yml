@@ -516,6 +516,9 @@ jobs:
           python -m pip install --quiet numpy pillow
           python -m unittest discover -s tools/level -p test_h2_sky.py
           python -m unittest discover -s tools/level -p test_upgrade_ce_map.py
+          python -m unittest discover -s tools/level -p test_h2_retained_props.py
+          python -m unittest discover -s tools/level -p test_h2_remaster.py
+          python -m unittest discover -s tools/level -p test_pack_local_map.py
       - name: Cladding rock material tests
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests
