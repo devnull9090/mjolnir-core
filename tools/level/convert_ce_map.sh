@@ -322,6 +322,9 @@ if [ "$cook" = "1" ]; then
   # A Halo 2 gear that turns (Ascension's antennas) is a mesh of its own,
   # scene_machine_<k>.gltf, which the level loader turns.
   [ -n "$out" ] && rm -f -- "$out"/scene_machine_*.gltf "$out"/scene_machine_*.bin "$out"/scene_machine_*.motion.json "$out"/scene_machine_*.door.json
+  if [ "${#prop_args[@]}" -gt 0 ] && [ "$breakable" = "1" ]; then
+    door_scene_args+=(--prop-plan "$out/props/plan.json")
+  fi
   python "$here/merge_ce_scene.py" "$staging" "$out/scene.gltf" --translucent "$out/scene_translucent.gltf" \
     --sky "$out/scene_sky.gltf" --occluders "$out/scene_occluders.gltf" --lights "$out/scene_lights.json" \
     --machines "$out/scene_machine" "${door_scene_args[@]}"
@@ -479,14 +482,17 @@ PY_LM_PAGES
   # goes into the map's mesh container beside the terrain.
   prop_jobs=()
   if [ "$breakable" = "1" ]; then
-    asset_args=()
-    while IFS= read -r line; do
-      line="${line%%[[:space:]]}"
-      [ -n "$line" ] && asset_args+=(--asset "$line")
-    done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
-    for f in scene scene_translucent; do
-      python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
-    done
+    # Retained props already left the static meshes by placement index.
+    if [ "${#prop_args[@]}" -eq 0 ]; then
+      asset_args=()
+      while IFS= read -r line; do
+        line="${line%%[[:space:]]}"
+        [ -n "$line" ] && asset_args+=(--asset "$line")
+      done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+      for f in scene scene_translucent; do
+        python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
+      done
+    fi
     # (The package root is added here: passed to Python as an argument,
     # Git Bash rewrote /Game/... into a Windows path.)
     while IFS= read -r line; do
