@@ -522,6 +522,7 @@ const CREATED_BY_SCRIPT: u32 = 1;
 fn placements<'c>(
     cache: &'c Cache,
     scnr: &Tag<'c>,
+    bsps: &[Tag<'c>],
     dir: &Path,
     summary: &mut Summary,
     render: &mut Renderer<'c>,
@@ -1155,18 +1156,21 @@ fn placements<'c>(
     // lit alpha blend prelight, 1 lit alpha blend, 2 double multiply, 3
     // multiply, 4 max, 5 add), radius 0x10 (world units), bitmap 0x88. Zanzibar's caution and safety signs;
     // tools/level/gen_ce_level.py lays each on the nearest surface.
-    let decal_palette = root.block(0x140, 0x08);
+    let origins = super::decal::Origins::new(bsps);
     let mut decals = Vec::new();
-    for d in root.block(0x138, 0x10).iter() {
-        let Some(deca) = decal_palette.get(d.i16(0x00).max(0) as usize).and_then(|p| follow(cache, p, 0x00, &mut notes)) else {
-            continue;
-        };
+    for (d, slot) in super::decal::placed(root) {
+        let Some(deca) = follow(cache, slot, 0x00, &mut notes) else { continue };
         let Some(bitm) = deca.root.tagref(0x88).and_then(|r| cache.follow(r)) else { continue };
         let layer = deca.root.u16(0x04);
-        let Some((texture, w, h)) = render.stage_decal(&bitm, layer) else { continue };
+        let Some(mark) = super::decal::mark(d, deca.root, &bitm, &origins) else {
+            notes.push(format!("{} has no usable decal picture", deca.name()));
+            continue;
+        };
+        let Some(texture) = render.decal_picture(&bitm, layer, mark.image, mark.crop) else { continue };
         decals.push(json!({
-            "pos": d.vec3(0x04), "radius": deca.root.f32(0x10), "texture": texture,
-            "aspect": h as f32 / w.max(1) as f32, "layer": layer, "tag_path": deca.name(),
+            "pos": d.vec3(0x04), "radius": mark.radius, "texture": texture,
+            "aspect": mark.size[1] / mark.size[0], "layer": layer, "tag_path": deca.name(),
+            "projection": {"cast": mark.cast, "turn": mark.turn, "size": mark.size, "center": mark.center},
             "yaw": d.u8(0x02) as i8, "pitch": d.u8(0x03) as i8,
             // CE's framebuffer blend: max (4) and add (5) as add, the rest
             // (the multiplies baked) alpha blended.
@@ -2311,7 +2315,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     }
 
     let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
-    let (mut placement, anim_graphs) = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
+    let (mut placement, anim_graphs) = placements(cache, &scnr, &all_sbsps, dir, &mut summary, &mut renderer, &mut sounds)?;
     sounds.scenario_scenery(&scnr);
     let mut weather_entries = Vec::new();
     let mut weather_systems = Vec::new();
