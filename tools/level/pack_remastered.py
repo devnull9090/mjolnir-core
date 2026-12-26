@@ -36,6 +36,8 @@ import argparse
 import glob
 import json
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -79,6 +81,41 @@ def map_cook_source(code, m, work, cache):
     if conv and (m.get("conversion_containers") or conv.name != legacy):
         return str(conv)
     return os.path.join(cache, legacy)
+
+
+def stage_h2_decals(code, m, level, dst):
+    """Keep the loose PNGs alongside a fresh remaster's cooked decal materials."""
+    if not m.get("retain_conversion_packages") or level.get("game") != "halo2":
+        return
+    from ce_material_spec import asset_name
+    from h2_remaster import read
+
+    staging = Path(m["conversion"]) / "staging"
+    placements = read(staging / "placement.json").get("decals") or []
+    # gen_ce_level numbers decals by placement, even when some are skipped.
+    # Never interpret the display material's package path as a file path.
+    names = {f"h2_decal_{i}": row.get("texture") for i, row in enumerate(placements)}
+    roots = (f"/Game/MJOLNIR/Maps/{code}/Textures", f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up")
+    wanted = set()
+    for item in level.get("decor") or []:
+        if not isinstance(item, dict) or item.get("id") not in names:
+            continue
+        name = names[item["id"]]
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+\.png", name):
+            raise SystemExit(f"{code}: invalid decal texture {name!r}")
+        asset = asset_name("T_", Path(name).stem)
+        expected = {f"{root}/{asset}.{asset}" for root in roots}
+        if not any(value in expected for mat in item.get("materials") or []
+                   for value in (mat.get("textures") or {}).values()):
+            raise SystemExit(f"{code}: {item['id']} does not use its staged texture {name}")
+        wanted.add(name)
+    for name in sorted(wanted):
+        source = staging / "textures" / name
+        if not source.is_file() or source.resolve() != source:
+            raise SystemExit(f"{code}: missing or linked decal texture {source}")
+        target = Path(dst) / "decals" / name
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(source, target)
 
 
 def stage(code, m, work, out):
@@ -172,6 +209,7 @@ def stage(code, m, work, out):
     decals = os.path.join(w, "decals")
     if os.path.isdir(decals) and os.listdir(decals):
         shutil.copytree(decals, os.path.join(dst, "decals"))
+    stage_h2_decals(code, m, level, dst)
     # A river's baked water (level.flux.state), beside the level file.
     # Only the files the level names, and state.json: a work folder keeps
     # other water bakes beside them (Battle Creek's height_wet and
@@ -242,17 +280,23 @@ def main():
     if not os.path.exists(CLI):
         sys.exit(f"build the CLI first: cargo build --release -p blam-cli ({CLI})")
     os.makedirs(os.path.join(a.out, "packs"), exist_ok=True)
+    import h2_remaster
     for code in a.maps:
-        m = config[code]
+        m = h2_remaster.bind(code, config[code], a.work, packing=True)
         inst, dst = stage(code, m, a.work, a.out)
         # A level whose random item groups name object types a later runtime
         # added is not packed for an older one.
         with open(os.path.join(dst, f"{code.lower()}.level.json"), encoding="utf-8") as f:
-            runtime_needs.check(json.load(f), a.runtime, code)
+            level = json.load(f)
+            runtime_needs.check(level, a.runtime, code)
         old = replaced(os.path.join(LAUNCHER, "hub-cache", inst["release_id"]), a.against)
         archive = os.path.join(a.out, "packs", f"{m['hub']}-{a.version}.mjolnir")
         cmd = [CLI, "map", "pack", dst, "--code", code, "--version", a.version, "--slug", m["hub"],
                "--name", inst.get("name") or m["hub"], "--runtime", a.runtime, "--out", archive]
+        # Only the original conversion has staging/manifest.json. Without
+        # an explicit game the CLI would relist a Halo 2 remaster as Halo 1.
+        if level.get("game") in ("halo1", "halo2", "halo3"):
+            cmd += ["--game", level["game"]]
         if a.summary:
             cmd += ["--summary", a.summary]
         if a.sign:
