@@ -148,8 +148,7 @@ fn game_type(v: i16) -> String {
         8 => "Territories".into(),
         9 => "Assault".into(),
         12 => "AllGames".into(),
-        13 => "AllGamesExceptCtf".into(),
-        14 => "AllGamesExceptCtfAndRace".into(),
+        13 | 14 => "AllGamesExceptCtf".into(),
         n => format!("Unknown({n})"),
     }
 }
@@ -448,7 +447,8 @@ fn collection_permutations(cache: &Cache, collection: &Tag<'_>, notes: &mut Vec<
 /// The scenario's starting equipment (+0x128, 0x9C each): what a player
 /// spawns holding, by game type. An entry is its flags (bit 0 no starting
 /// grenades, bit 1 the starting grenades are plasma), four game type slots
-/// (+0x04) and up to six item collections (+0x3C, 8 bytes apart). A player
+/// (+0x04) and five playable item collections (+0x3C, 8 bytes apart).
+/// The tag reserves space for six, but the game ignores the last. A player
 /// takes the first entry whose game types include the game's; its primary
 /// weapon is the first collection's and its secondary the next collection
 /// that gives a different weapon, and the game variant's own weapon
@@ -460,7 +460,7 @@ fn starting_equipment(cache: &Cache, root: Struct<'_>, notes: &mut Vec<String>) 
         .iter()
         .map(|e| {
             let flags = e.u32(0x00);
-            let collections: Vec<Value> = (0..6)
+            let collections: Vec<Value> = (0..5)
                 .filter_map(|k| {
                     let collection = follow(cache, e, 0x3C + 8 * k, notes)?;
                     Some(json!({
@@ -2311,6 +2311,25 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
 mod tests {
     use super::*;
     use crate::h2::CacheFile;
+
+    #[test]
+    fn starting_kit_uses_five_slots_and_both_non_ctf_values_include_race() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (scenario, root) = map.tag(b"scnr", "scenario", 0x3E0);
+        let kit = map.block(root + 0x128, 1, 0x9C);
+        map.u32s(kit + 4, &[13 | (14 << 16)]);
+        for slot in 0..6 {
+            let (item, _) = map.tag(b"itmc", &format!("kit_{slot}"), 0x10);
+            map.tagref(kit + 0x3C + slot * 8, b"itmc", item);
+        }
+        let cache = map.open();
+        let tag = cache.tag(&cache.map, scenario).unwrap();
+        let kits = starting_equipment(&cache, tag.root, &mut Vec::new());
+        let items = kits[0]["item_collections"].as_array().unwrap();
+        assert_eq!(items.len(), 5);
+        assert_eq!(items[4]["item_collection"], "kit_4");
+        assert_eq!(kits[0]["game_types"], json!(["AllGamesExceptCtf", "AllGamesExceptCtf", "None", "None"]));
+    }
 
     /// Halo 2's names reach the game's: exact, shortened, aliased, or the
     /// default; never a name the game does not ship.

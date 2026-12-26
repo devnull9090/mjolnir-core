@@ -477,7 +477,7 @@ class Gen4AndReachPlacements(unittest.TestCase):
                              ["frag_grenade"])
 
 
-def generate(source, entries):
+def generate(source, entries, *, flags=()):
     """gen_ce_level.py on a staging of `source` with these placements: the
     level's `blam` section and what it reported."""
     import contextlib
@@ -490,7 +490,7 @@ def generate(source, entries):
         for path, data in (
                 (os.path.join(staging, "manifest.json"), {"source": source}),
                 (os.path.join(staging, "placement.json"),
-                 {"world_unit_meters": 3.048, "netgame_flags": [], "entries": entries,
+                 {"world_unit_meters": 3.048, "netgame_flags": flags, "entries": entries,
                   "player_starts": [{"pos": [0.0, 0.0, 1.0], "facing": 0.0, "team": 0, "game_types": ["AllGames"]}]}),
                 (transform, {"canvas": "B40", "delta": [0.0, 0.0, 0.0], "bsp_index": 8, "scenario_bsp_index": 0,
                              "own_bsp": True, "world_bounds": {"min": [-99.0] * 3, "max": [99.0] * 3}})):
@@ -505,6 +505,30 @@ def generate(source, entries):
             sys.argv = old_argv
         with open(out, encoding="utf-8") as f:
             return json.load(f)["blam"], report.getvalue()
+
+
+class ObjectiveFlags(unittest.TestCase):
+    def test_halo2_widens_the_trigger_without_joining_distinct_pads(self):
+        import math
+
+        def flag(kind, x, channel, facing=0):
+            return {"type": kind, "pos": [x, 0, 0], "facing": facing, "channel": channel, "team": 8}
+
+        # Each landing is 0.4 wu from the opposing source. A pairing test
+        # using the wider trigger radius would incorrectly combine them.
+        flags = [flag("TeleportFrom", 0, 1), flag("TeleportTo", 5.4, 1, math.pi),
+                 flag("TeleportFrom", 5, 2), flag("TeleportTo", 0.4, 2, math.pi),
+                 flag("OddballSpawn", 2, 0), flag("OddballSpawn", 4, 0)]
+        for source in ("halo2_mcc", "halo_ce", "halo3_mcc", "haloreach_mcc", "halo2a_mcc"):
+            with self.subTest(source=source):
+                objects = generate(source, [], flags=flags)[0]["objects"]
+                pads = [o for o in objects if "multiplayer data.teleporter channel" in o["set"]]
+                self.assertEqual(len(pads), 4)
+                radius = "0.5" if source == "halo2_mcc" else "0.35"
+                self.assertEqual({p["set"]["multiplayer data.boundary width or radius"] for p in pads}, {radius})
+                balls = [o for o in objects if o["set"].get("multiplayer data.megalo label") == "oddball_spawn"]
+                self.assertEqual(len(balls), 1 if source == "halo2_mcc" else 2)
+                self.assertAlmostEqual(balls[0]["pos"][0], 2 * 304.8)
 
 
 class Tilt(unittest.TestCase):
