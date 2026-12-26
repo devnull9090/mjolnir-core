@@ -329,6 +329,13 @@ units and axes, so every later step reads them unchanged:
   player's view. Opaque geometry within 1 km of the camera along that
   view hides the whole set. This threshold assumes the distant sky mesh.
   The check samples one point, so an edge can hide the flare abruptly.
+- **Aircraft limits.** Each structure BSP can supply `flight_limits` in
+  `manifest.json` under `bsps`. The optional `floor` and `ceiling` are heights
+  in the source map. A positive `radius` also supplies a three-axis `center`.
+  Values use Halo world units (`halo_wu`). Zero disables an individual limit,
+  so Coagulation has only a ceiling of 15. Ascension has a floor of −5, a
+  ceiling of 11 and a radius of 40. These fields are staging metadata only.
+  The bake and runtime do not yet enforce them.
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,
