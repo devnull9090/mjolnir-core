@@ -320,8 +320,12 @@ units and axes, so every later step reads them unchanged:
   centre of each view. Ascension, Backwash and Lockout have neither.
   The staged direction already includes the sky rotation. Gemini's two
   skies share a direction, so the conversion uses the first sky once.
-  Cook `M_H2_SunFlare` and rebuild the map textures. The material
-  projects a quad per picture and checks scene depth at the sun in each
+  Rebuild the level and cook together. A coded map with visible sun
+  pictures owns `Materials/M_H2_SunFlare` under its map folder and uses
+  the first picture as the default texture. Its cook keeps the map's
+  chunk number so the launcher opens the shader library. The map no
+  longer needs this master in the shared runtime. The material projects one
+  quad per picture and checks scene depth at the sun in each
   player's view. Opaque geometry within 1 km of the camera along that
   view hides the whole set. This threshold assumes the distant sky mesh.
   The check samples one point, so an edge can hide the flare abruptly.
@@ -361,6 +365,13 @@ units and axes, so every later step reads them unchanged:
   continuously outside the stand's half-world-unit sphere. Holding it or
   bringing it back inside clears the timer. Rebuild the scenario with
   `add_objectives.py` and use the new variants to update an older pack.
+
+  A loose flag, Assault objective or skull that falls below the map's
+  reset height expires immediately. The height is set on 24 of the 25
+  maps, including a positive height on Headlong. Zero disables the check
+  on District. The converter applies the canvas translation only after
+  testing for zero. Use a fresh conversion and updated game variants.
+  Existing level files do not have the height for an in-place upgrade.
 
   King keeps the hill marker identifiers. Pairs of outline flags control
   cubic curves sampled at 32 points around the hill. Each hill gets the
@@ -404,7 +415,15 @@ units and axes, so every later step reads them unchanged:
 
   Props are
   scenery and crates (`bloc`), staged with their
-  render and collision models. A prop with no collision model collides in
+  render and collision models. For fixed props, each collision face picks
+  the model material at its index. Staging resolves that material through
+  the global palette and writes one `surface_materials` entry for each
+  triangle cut from the face. A truck can have metal bodywork, glass
+  windows and rubber tires. The merge uses the asset name only for
+  triangles without a material, including older stagings and physics-only
+  props. Rebuild from a new staging to change impact materials.
+
+  A prop with no collision model collides in
   Halo 2 by its physics model's solid shapes alone (the boxes, polyhedra
   and pills whose material is not a phantom's): Burial Mounds' and
   Elongation's and Gemini's invisible boxes, Zanzibar's beach bushes. The
@@ -1003,11 +1022,26 @@ units and axes, so every later step reads them unchanged:
   `ce_sounds.py` stages a CE map's, `staging/sounds_out` (`sounds.json` and
   its files), which `convert_ce_map.sh` imports with `build_ce_sounds.py`
   and the generator plays: the BSP clusters' background loops (2D), the
-  sound scenery and the loops placed objects carry (3D, at the object's
-  origin), and the one-shots a turning machine's animation raises
+  sound scenery and the loops placed objects carry (3D), and the
+  one-shots a turning machine's animation raises
   (Ascension's 12 antenna cues, at their frames). Opus packets go into an
   Ogg Opus file as they are, which the editor imports (Ascension's
   `antenna1` came in at its tag's 2.240 s). ADPCM is decoded to WAV.
+  A moving sound marker carries its placement index and node name.
+  The generator matches these to the part that carries the mesh and
+  expresses the sound's position in that part's frame. Both Terminal
+  trains carry their loops. Backwash's monitor carries four intermittent
+  cues. If the node has no matching mesh the level keeps the fixed
+  position. Older levels also use their original fixed positions.
+  Multipart machines can also play several one-shots on the same
+  animation frame. Each cue keeps the frame's fraction of the motion,
+  its waves and its sound marker. The loader samples the device's
+  position every 50 ms on maps with these cues. It plays sounds as the
+  machine crosses each frame, including frame zero when a gear wraps.
+  A new listener starts from the current position. On the classic maps
+  this supplies four sounds on the Waterworks crusher, seven on the
+  three moving platforms of Ivory Tower's elevator and three at each
+  of Relic's two teleporters. Rebuild the maps to include the waves.
   The stage applies each permutation's signed gain to its decoded samples
   before joining them. Foundation's fan uses two levels in one loop.
   Opus uses the stream header's gain. A joined Opus loop with different

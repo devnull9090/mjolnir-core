@@ -444,7 +444,13 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
                    "rot": _ue_frotator_from_halo(ctl.get("rot") or [0.0, 0.0, 0.0])}
             join(obj, ctl)
             objects.append(obj)
-    return {"machines": machines, "control": control, "blam": {"objects": objects, "device_groups": groups}}
+    result = {"machines": machines, "control": control, "blam": {"objects": objects, "device_groups": groups}}
+    door = entry.get("h2_door") or {}
+    if door.get("cues"):
+        result["cues"] = [{"phase": c["phase"], "sound": c["sound"], "node": c.get("node"),
+                           "pos": ue(pos + rz @ c["offset"])} for c in door["cues"]]
+        result["cyclic"] = (door.get("machine") or {}).get("type") == GEAR
+    return result
 
 
 def actor_edits(machine, items):
@@ -540,6 +546,8 @@ def main():
                       **({"control_cm": built["control"]["at_cm"], "sim_control": built["control"]}
                          if built["control"] else {}),
                       "machines": built["machines"], "blam": built["blam"]})
+        if built.get("cues"):
+            doors[-1].update(cues=built["cues"], cyclic=built["cyclic"])
     json.dump(doors, open(os.path.join(a.out, "doors.json"), "w", encoding="utf-8"), indent=1)
     print(f"  {len(doors)} moving machine placement(s), {sum(len(d['machines']) for d in doors)} machine(s) "
           f"-> {os.path.join(a.out, 'doors.json')}")

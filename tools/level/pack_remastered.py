@@ -7,7 +7,7 @@ For each map in tools/level/ce_upgrade_maps.json, a staging folder
 <out>/<CODE>/ is filled and handed to `mjolnir map pack`:
 
   - from the installed hub release (the launcher's cache, by hub_state.json):
-    the cooked textures (pakchunk985-MJOLNIRCOOK-<CODE>_P), the scenery
+    the map cook (textures and any map-owned shaders), the scenery
     meshes (986) unless the upgrade built its own, registration.json, and
     for an indoor map (no landscape) its map container (997);
   - from the upgrade's work folder (upgrade_ce_map.py): the map container
@@ -69,6 +69,18 @@ def copy_pair(src_stem, dst_dir, dst_stem=None):
         shutil.copyfile(src, os.path.join(dst_dir, f"{dst_stem or os.path.basename(src_stem)}.{ext}"))
 
 
+def map_cook_source(code, m, work, cache):
+    """Only use a refreshed cook with the conversion's shader-library number."""
+    legacy = f"pakchunk985-MJOLNIRCOOK-{code}_P"
+    conv = cooked_map_container(m["conversion"], code) if m.get("conversion") else None
+    fresh = os.path.join(work, conv.name if conv else legacy)
+    if os.path.isfile(fresh + ".utoc"):
+        return fresh
+    if conv and (m.get("conversion_containers") or conv.name != legacy):
+        return str(conv)
+    return os.path.join(cache, legacy)
+
+
 def stage(code, m, work, out):
     inst, cache = installed(m["hub"])
     dst = os.path.join(out, code)
@@ -89,13 +101,7 @@ def stage(code, m, work, out):
     if m.get("map_mesh_chunk"):
         copy_pair(str(verified_owned_cook(code, m, w)), dst)
     else:
-        fresh = os.path.join(w, f"pakchunk985-MJOLNIRCOOK-{code}_P")
-        if os.path.exists(fresh + ".utoc"):
-            copy_pair(fresh, dst)
-        elif m.get("conversion_containers"):
-            copy_pair(str(cooked_map_container(m["conversion"], code)), dst)
-        else:
-            copy_pair(os.path.join(cache, f"pakchunk985-MJOLNIRCOOK-{code}_P"), dst)
+        copy_pair(map_cook_source(code, m, w, cache), dst)
     # The bake's native clones of the rocks' materials (`native_rock_materials`).
     if m.get("native_rock_materials"):
         copy_pair(os.path.join(w, "bake", f"pakchunk970-MJOLNIRROCK-{code}_P"), dst)
