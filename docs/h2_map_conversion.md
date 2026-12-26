@@ -898,7 +898,10 @@ units and axes, so every later step reads them unchanged:
 - **Teleporters.** Halo 2's teleporter scenery (Ascension's
   `2way_teleporter` bases) is placed like any other prop: the generator's
   working pads on the teleporter flags draw nothing. Their trigger radius
-  is 0.5 world units. Pairing two-way pads still uses 0.35. Its beam is a
+  is 0.5 world units. Pairing two-way pads still uses 0.35. An objective
+  rebake also updates older Halo 2 pads with a channel and the generated
+  0.35-unit cylinder. Other shapes and radii keep their original settings.
+  The beam is a
   `plasma_alpha` shader, its glow a `one_add_illum` (the base map times
   pixel constant 0, added). The bases have no collision model.
 - **Sound.** Halo 2's samples are not in the maps but in headerless

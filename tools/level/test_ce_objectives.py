@@ -178,6 +178,32 @@ class Rebake(unittest.TestCase):
         old = self.level()
         self.assertEqual(ao.level_changes(old, co.apply(copy.deepcopy(old))), [])
 
+    def test_halo2_rebake_refreshes_only_legacy_pad_radii(self):
+        for game in ("halo2", "halo2_mcc", "halo1", "halo3", "haloreach"):
+            with self.subTest(game=game):
+                old = self.level()
+                old["game"] = game
+                old["blam"]["objects"] = [
+                    {"tag": co.TELEPORTERS + "teleporter_" + kind, "group": "scenery",
+                     "pos": [1, 2, 3], "set": {co.CHANNEL: "bravo", co.PAD_RADIUS: radius,
+                         "multiplayer data.boundary shape": shape, "multiplayer data.owner team": co.MARKER_TEAM}}
+                    for kind, radius, shape in (("sender", "0.35", "cylinder"), ("receiver", "0.35", "cylinder"),
+                                                ("2way", "0.35", "cylinder"), ("sender", "0.4", "cylinder"),
+                                                ("sender", "0.35", "box"))]
+                fresh = co.apply(copy.deepcopy(old))
+                radius = "0.5" if game in ("halo2", "halo2_mcc") else "0.35"
+                self.assertEqual([o["set"][co.PAD_RADIUS] for o in fresh["blam"]["objects"][:5]],
+                                 [radius, radius, radius, "0.4", "0.35"])
+                self.assertFalse(ao.level_changes(old, fresh))
+                self.assertEqual(co.settle(fresh), (fresh, False))
+                first = fresh["blam"]["objects"][0]["set"]
+                first[co.PAD_RADIUS] = "0.9"
+                self.assertTrue(ao.level_changes(old, fresh))
+                first[co.PAD_RADIUS] = radius
+                first[co.CHANNEL] = "charlie"
+                self.assertTrue(ao.level_changes(old, fresh))
+                self.assertEqual(old["blam"]["objects"][0]["set"][co.PAD_RADIUS], "0.35")
+
     def test_a_loader_key_changing_stops_the_pack(self):
         old = self.level()
         new = co.apply(copy.deepcopy(old))
