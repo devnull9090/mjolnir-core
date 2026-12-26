@@ -12,6 +12,31 @@ eq(hills[2].r, 4, "second radius")
 eq(#Hill.parse('{"modes": ["slayer"]}'), 0, "no hills")
 eq(#Hill.parse(nil), 0, "no file")
 
+local bounds = [=[{"koth_hills": [[100,200,300,600],[0,0,0,400]],
+  "koth_bounds": [[1000,200,90,250,160],[0,0,0,250,0]],
+  "race_flags": [[100,200,300,600],[0,0,0,400]]}]=]
+local turned, round = table.unpack(Hill.parse(bounds))
+eq(turned.hx, 1000, "box long axis")
+eq(turned.hy, 200, "box short axis")
+eq(round.hx, nil, "cylinder")
+eq(Hill.parse(bounds, "race_flags")[1].hx, nil, "race stays circular")
+eq(Hill.on(turned, { X = 100, Y = 1100, Z = 140 }), true, "inside the turned long edge")
+eq(Hill.on(turned, { X = 500, Y = 200, Z = 300 }), false, "outside the short edge")
+eq(Hill.on(turned, { X = 100, Y = 200, Z = -70 }), false, "head below the floor")
+eq(Hill.on(turned, { X = 100, Y = 200, Z = 551 }), false, "over the ceiling")
+eq(Hill.describe(turned, { X = 100, Y = 200, Z = 551 }, 0), "HILL BELOW", "height-aware marker")
+local _, cornerMetres = Hill.bearing(turned, { X = 600, Y = 1600, Z = 300 }, 0)
+eq(cornerMetres, 5, "distance to the nearest corner")
+local edges = Hill.panels(turned)
+eq(#edges <= 64, true, "box wall budget")
+for i, edge in ipairs(edges) do
+    local nextEdge = edges[i % #edges + 1]
+    eq(math.abs(2 * edge.x - edge.cx - nextEdge.cx) < .001, true, "wall closes in X")
+    eq(math.abs(2 * edge.y - edge.cy - nextEdge.cy) < .001, true, "wall closes in Y")
+    local x, y = math.abs(edge.cx - 100), math.abs(edge.cy - 200)
+    eq(math.abs(x - 200) < .001 or math.abs(y - 1000) < .001, true, "vertex on the boundary")
+end
+
 local hill = { x = 0, y = 0, z = 0, r = 500 }
 eq(Hill.describe(hill, { X = -2500, Y = 0, Z = 0 }, 0, true), nil, "a marker on the screen says where it is")
 eq(Hill.describe(hill, { X = 100, Y = 0, Z = 10 }, 0, true), "ON THE HILL", "but not that you are on it")

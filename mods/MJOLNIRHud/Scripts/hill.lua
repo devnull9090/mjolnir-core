@@ -3,9 +3,10 @@
 -- No Megalo waypoint or boundary reaches Unreal (docs/game_modes.md, B4 and
 -- B5), so a match shows nothing where the hill stands. The level file lists
 -- the hills in rotation order (`koth_hills`: x, y, z and radius, Unreal cm,
--- tools/level/ce_objectives.py), the variant says which one is live
+-- tools/level/ce_objectives.py). Optional koth_bounds rows add half extents,
+-- yaw, height above and depth below the surface. The variant says which one is live
 -- (`hill_moved`, value = its place in the rotation), and this draws the hill
--- itself, a holographic boundary round the scoring cylinder and a beacon above
+-- itself, a holographic boundary around the scoring area and a beacon above
 -- it, and a marker on the screen (Scripts/waypoint.lua) for the way there. A
 -- line under the score says what the marker cannot: ON THE HILL, HILL CONTESTED.
 -- If no marker can be made, the line gives the distance and bearing instead.
@@ -30,6 +31,7 @@ local VISIBLE_NO_HIT_TEST = 4
 local EVERY = 0.2 -- seconds between updates
 local CM_PER_METRE = 100
 local LEVEL_DIFFERENCE_CM = 300
+local PLAYER_HEIGHT_CM = 200 -- a biped's head can reach the scoring floor
 
 local FIELD_MASTER = "/Game/MJOLNIR/KOTH/M_KOTH_Field.M_KOTH_Field"
 local BEACON_MASTER = "/Game/MJOLNIR/KOTH/M_KOTH_Beacon.M_KOTH_Beacon"
@@ -105,10 +107,38 @@ function Hill.parse(text, key)
     if not list then return hills end
     local n = "([-%d.eE+]+)"
     local c = "%s*,%s*"
-    for x, y, z, r in list:gmatch("%[%s*" .. n .. c .. n .. c .. n .. c .. n .. "%s*%]") do
+    local row = "%[%s*" .. n .. c .. n .. c .. n .. c .. n .. "%s*%]"
+    for x, y, z, r in list:gmatch(row) do
         hills[#hills + 1] = { x = tonumber(x), y = tonumber(y), z = tonumber(z), r = tonumber(r) }
     end
+    if key == nil or key == "koth_hills" then
+        local bounds = text:match('"koth_bounds"%s*:%s*(%b[])') or ""
+        local sizes = {}
+        local shape = "%[%s*" .. n .. c .. n .. c .. n .. c .. n .. c .. n .. "%s*%]"
+        for x, y, yaw, top, bottom in bounds:gmatch(shape) do
+            sizes[#sizes + 1] = { tonumber(x), tonumber(y), tonumber(yaw), tonumber(top), tonumber(bottom) }
+        end
+        if #sizes == #hills then
+            for i, size in ipairs(sizes) do
+                local x, y, yaw, top, bottom = table.unpack(size)
+                if top and top > 0 and bottom and bottom >= 0 then
+                    hills[i].top, hills[i].bottom = top, bottom
+                end
+                if x and y and yaw and x > 0 and y > 0 then
+                    hills[i].hx, hills[i].hy, hills[i].angle = x, y, math.rad(yaw)
+                end
+            end
+        end
+    end
     return hills
+end
+
+local function distance(spot, dx, dy)
+    if not spot.hx then return math.max(0, math.sqrt(dx*dx + dy*dy) - spot.r) end
+    local c, s = math.cos(spot.angle), math.sin(spot.angle)
+    local u = math.max(0, math.abs(dx*c + dy*s) - spot.hx)
+    local v = math.max(0, math.abs(dy*c - dx*s) - spot.hy)
+    return math.sqrt(u*u + v*v)
 end
 
 --- Where `spot` lies from a player at `at` looking along `yaw` (degrees), in
@@ -116,11 +146,11 @@ end
 --- metres to its edge, the way to turn, and " ABOVE", " BELOW" or "".
 function Hill.bearing(spot, at, yaw)
     local dx, dy, dz = spot.x - at.X, spot.y - at.Y, spot.z - at.Z
-    local flat = math.sqrt(dx * dx + dy * dy)
+    local edge = distance(spot, dx, dy)
     local level = ""
-    if dz > LEVEL_DIFFERENCE_CM then
+    if dz > (spot.bottom and spot.bottom + PLAYER_HEIGHT_CM or LEVEL_DIFFERENCE_CM) then
         level = " ABOVE"
-    elseif dz < -LEVEL_DIFFERENCE_CM then
+    elseif dz < -(spot.top or LEVEL_DIFFERENCE_CM) then
         level = " BELOW"
     end
     local turn = (math.deg(math.atan(dy, dx)) - yaw + 540) % 360 - 180
@@ -136,7 +166,7 @@ function Hill.bearing(spot, at, yaw)
     end
     -- Inside the circle on another floor the edge is no distance away: a joiner
     -- waiting to spawn under the hill read "-8 M ABOVE" (two PCs, 2026-11-07).
-    return flat <= spot.r, math.max(0, math.floor((flat - spot.r) / CM_PER_METRE + 0.5)), way, level
+    return edge <= 0, math.floor(edge / CM_PER_METRE + 0.5), way, level
 end
 
 --- The line for a player at `at` looking along `yaw`: the hill's distance and
@@ -156,10 +186,11 @@ function Hill.markerSpot(spot)
     return { x = spot.x, y = spot.y, z = spot.z + MARKER_HEIGHT_CM }
 end
 
---- Whether `at` is on `spot`: in its circle and near its height.
+--- A player's feet can be just below the floor while their body overlaps.
 function Hill.on(spot, at)
-    local dx, dy = at.X - spot.x, at.Y - spot.y
-    return dx * dx + dy * dy <= spot.r * spot.r and math.abs(at.Z - spot.z) <= HILL_HEIGHT_CM
+    if distance(spot, at.X - spot.x, at.Y - spot.y) > 0 then return false end
+    if spot.top then return at.Z >= spot.z - spot.bottom - PLAYER_HEIGHT_CM and at.Z <= spot.z + spot.top end
+    return math.abs(at.Z - spot.z) <= HILL_HEIGHT_CM
 end
 
 --- Who has the hill: "empty", "contested", a team's name, or in free for all
@@ -189,6 +220,27 @@ end
 --- around the scoring circle. `cx`, `cy` is the corner it starts from; the
 --- next panel's is the one it ends at.
 function Hill.panels(hill)
+    if hill.hx then
+        local panels = {}
+        for side = 0, 3 do
+            local angle = hill.angle + side * math.pi / 2
+            local c, s = math.cos(angle), math.sin(angle)
+            local depth, span = hill.hx, hill.hy
+            if side % 2 == 1 then depth, span = span, depth end
+            local n = math.min(MAX_PANELS / 4, math.ceil(2 * span / PANEL_CM))
+            local width = 2 * span / n
+            for i = 0, n - 1 do
+                local along = i * width - span
+                local x = hill.x + c * depth - s * along
+                local y = hill.y + s * depth + c * along
+                panels[#panels + 1] = {
+                    cx = x, cy = y, x = x - s * width / 2, y = y + c * width / 2,
+                    angle = angle, width = width,
+                }
+            end
+        end
+        return panels
+    end
     local n = math.ceil(2 * math.pi * hill.r / PANEL_CM)
     n = math.max(MIN_PANELS, math.min(MAX_PANELS, n))
     local width = 2 * hill.r * math.tan(math.pi / n)
