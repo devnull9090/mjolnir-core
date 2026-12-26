@@ -134,6 +134,7 @@ function Doors.new(d)
         self.meshClass = self.meshClass or d.findObject("/Script/Engine.StaticMeshComponent")
         local world = d.getWorld()
         local n, waiting = 0, false
+        m.glows = nil
         pcall(function()
             for _, c in ipairs(actor:K2_GetComponentsByClass(self.meshClass)) do
                 local comp = c:get()
@@ -148,6 +149,10 @@ function Doors.new(d)
                 local part = leaf and m.byMesh[leaf]
                 if part and type(part.materials) == "table" then
                     d.applyMaterials(comp, part.materials, world, part.id)
+                    for _, slot in ipairs(part.glow_slots or {}) do
+                        m.glows = m.glows or {}
+                        m.glows[#m.glows + 1] = { comp = comp, slot = slot.slot, range = slot.range }
+                    end
                     -- Its own bounds, not the skeleton's: the elevator
                     -- Blueprint the machines are cloned from culls its mesh
                     -- by its parent's, and a Halo 2 part stands far from its
@@ -243,6 +248,24 @@ function Doors.new(d)
         end
     end
 
+    -- Cooked instances can be shared by many gates. Give just the
+    -- slots with position inputs their own dynamic instances.
+    local function bindGlows(door, m)
+        for _, g in ipairs(m.glows or {}) do
+            local ok, mid = pcall(function()
+                return g.comp:CreateDynamicMaterialInstance(g.slot, g.comp:GetMaterial(g.slot), FName("None"))
+            end)
+            if ok and mid and mid:IsValid() then
+                self.glowInput = self.glowInput or FName("GlowInput")
+                door.glows = door.glows or {}
+                door.glows[#door.glows + 1] = { material = mid, range = g.range }
+                door.lastGlow = nil
+            else
+                d.Log("door: unable to bind light on " .. m.spec.class)
+            end
+        end
+    end
+
     --- Find and dress each machine's actor, once.
     local function setup(door, now, scans)
         if door.done or now - door.seek < Doors.SCAN_S then return end
@@ -266,6 +289,7 @@ function Doors.new(d)
                     if m.dressed then
                         attachFlares(m)
                         attachLoops(m)
+                        if m.glows then bindGlows(door, m) end
                     end
                 end
                 meshes = meshes + (m.meshes or 0)
@@ -318,6 +342,17 @@ function Doors.new(d)
         m.device = nil
     end
 
+    local function updateGlows(door, pos)
+        if not pos or pos == door.lastGlow then return end
+        door.lastGlow = pos
+        for _, g in ipairs(door.glows) do
+            local range = g.range
+            if g.material:IsValid() then
+                g.material:SetScalarParameterValue(self.glowInput, range[1] + pos * (range[2] - range[1]))
+            end
+        end
+    end
+
     -- The lower frame is included, the upper excluded, in either
     -- direction. Frame zero fires on departure, never while resting.
     local function playRange(door, lo, hi)
@@ -330,9 +365,8 @@ function Doors.new(d)
         end
     end
 
-    local function cues(door, now)
+    local function cues(door, now, pos)
         local prev, last = door.phase, door.sample
-        local pos = fraction(door.watch)
         door.phase, door.sample = pos, now
         -- Establish a fresh baseline on join, after a gap or a seek.
         if not (pos and prev) or pos == prev or now - last > 0.5 then return end
@@ -388,8 +422,10 @@ function Doors.new(d)
             if not door.done then
                 wait = math.min(wait, Doors.SCAN_S * 1000)
             end
-            if door.spec.cues then
-                cues(door, now)
+            if door.spec.cues or door.glows then
+                local pos = fraction(door.watch)
+                if door.glows then updateGlows(door, pos) end
+                if door.spec.cues then cues(door, now, pos) end
                 wait = math.min(wait, Doors.CUE_MS)
             end
             local snd = door.spec.sounds or {}

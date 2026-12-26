@@ -5851,7 +5851,14 @@ def build_prop_lit(defaults):
     bitmaps and their redrawn copies are imported without sRGB, and read as
     linear the props drew pale and washed out. Takes M_CE_Environment's parameter names, so a slot's
     material spec moves over by its parent alone."""
-    m = fresh(ROOT, "M_CE_PropLit", unreal.Material, unreal.MaterialFactoryNew())
+    # Keep the parent object alive when adding parameters to an existing
+    # project. Its other maps may already have instances referencing it.
+    path = f"{ROOT}/M_CE_PropLit"
+    if eal.does_asset_exist(path):
+        m = unreal.load_asset(path)
+        mel.delete_all_material_expressions(m)
+    else:
+        m = fresh(ROOT, "M_CE_PropLit", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("used_with_static_lighting", False)
     g = Graph(m)
     white, grey, flat = defaults["T_CE_White"], defaults["T_CE_Grey"], defaults["T_CE_Flat"]

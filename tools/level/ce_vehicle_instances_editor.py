@@ -39,7 +39,7 @@ assets = unreal.AssetToolsHelpers.get_asset_tools()
 def ensure_machine_parents(plan):
     """Fresh maps need the moving-part parents even before any remaster.
 
-    Build only the missing parents in the runtime's separate chunk. A full
+    Build missing parents or refresh an old glow graph in the runtime chunk. A full
     trial build would replace existing landscape and prop materials too.
     """
     if not (plan["folder"].startswith("/Game/MJOLNIR/Maps/") and plan["folder"].endswith("/MachineMaterials")):
@@ -49,6 +49,15 @@ def ensure_machine_parents(plan):
     parents = {entry["parent"].split(".")[0] for entry in plan["instances"]}
     missing = [name for name in builders
                if f"{root}/{name}" in parents and not eal.does_asset_exist(f"{root}/{name}")]
+    prop = f"{root}/M_CE_PropLit"
+    if "M_CE_PropLit" not in missing and any(
+        e["parent"].split(".")[0] == prop and e.get("scalars", {}).get("SelfIllumAdd")
+        for e in plan["instances"]
+    ):
+        master = unreal.load_asset(prop)
+        known = {str(k) for k in unreal.MaterialEditingLibrary.get_scalar_parameter_names(master)}
+        if not {"SelfIllumAdd", "GlowInput", "GlowDriver"} <= known:
+            missing.append("M_CE_PropLit")
     plasma = "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha"
     need_plasma = plasma in parents and not eal.does_asset_exist(plasma)
     if not missing and not need_plasma:

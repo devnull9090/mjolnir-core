@@ -794,7 +794,23 @@ units and axes, so every later step reads them unchanged:
   monitor needs the first one. These parents live under `CETrial` in runtime
   chunk 983. Gemini also needs `M_H2_PlasmaAlpha`, built on demand under
   `H2` in chunk 981. The map ships only its instances and textures.
-  Existing parents and the separate upgrade workflow stay in place.
+  Moving materials keep the difference between a plasma mask and a
+  coloured glow map. The fusion coil keeps its orange bands. Batteries
+  use their own blue texture. The power modules on Lockout interpolate
+  between two blue tints every 1.25 s. For these two-colour waves the
+  first and last slots are the endpoints, including black.
+
+  Containment exports position to each gate light and inverted body
+  vitality to the cores. The loader sets `GlowInput` on an instance of
+  just the affected gate slot. The two gates can move independently.
+  The material evaluates the wave from that position, from `Health` on
+  the cores or from time on the panels. Unbound named inputs stay at
+  their initial value. Unsupported functions keep the existing tint.
+
+  Rebuild and ship the shared `M_CE_PropLit` in runtime chunk 983 before
+  the new map packs. When a machine asks for the new glow parameters,
+  the editor refreshes an older graph in place so existing instances
+  keep their parent reference.
 
   An upgraded map (upgrade_ce_map.py) does the same from its own stages.
   `h2_physics_props.py --instance-root /Game/MJOLNIR/MachineParts/<landscape>`
