@@ -990,7 +990,8 @@ fn placements<'c>(
                     placed_vfx.push(fx);
                 }
             }
-            sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
+            let machine = entry.get("h2_door").map(|_| entries.len());
+            sounds.placed_object(&object, e.vec3(0x08), e.vec3(0x14), scale, machine);
             entries.push(entry);
             count(summary, match group { "scen" => "scenery", "bipd" => "biped", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
         }
@@ -1342,9 +1343,9 @@ pub(crate) fn marker_local_transforms(
     marker_instances(cache, object, marker, scale).into_iter().map(|(p, d, _)| (p, d)).collect()
 }
 
-type MarkerInstance<'c> = ([f32; 3], [f32; 3], Option<&'c str>);
+pub(super) type MarkerInstance<'c> = ([f32; 3], [f32; 3], Option<&'c str>);
 
-fn marker_instances<'c>(
+pub(super) fn marker_instances<'c>(
     cache: &'c Cache,
     object: &Tag<'c>,
     marker: &str,
@@ -1394,13 +1395,6 @@ fn marker_instances<'c>(
         }
     }
     out
-}
-
-pub(crate) fn marker_local_positions(cache: &Cache, object: &Tag<'_>, marker: &str, scale: f32) -> Vec<[f32; 3]> {
-    marker_local_transforms(cache, object, marker, scale)
-        .into_iter()
-        .map(|(p, _)| p)
-        .collect()
 }
 
 /// CE/Halo 2 object Euler rotation (yaw Z, pitch Y, roll X).
@@ -2743,6 +2737,23 @@ mod tests {
                 let system = &rain["weather"][0]["systems"][0];
                 assert_eq!(system["particles"][0]["type"], 2);
                 assert_eq!(system["clusters"], count);
+                let _ = std::fs::remove_dir_all(&tmp);
+            }
+        }
+
+        for (map, count) in [("backwash.map", 4), ("triplicate.map", 2)] {
+            if dir.join(map).exists() {
+                let (tmp, placement, manifest) = stage_tmp(map, &format!("moving_sounds_{count}"));
+                let attached: Vec<_> =
+                    manifest["emitters"].as_array().unwrap().iter().filter(|e| e["machine_entry"].is_number()).collect();
+                assert_eq!(attached.len(), count, "{map}");
+                for sound in attached {
+                    let index = sound["machine_entry"].as_u64().unwrap() as usize;
+                    let owner = &placement["entries"][index];
+                    assert!(owner["h2_door"].is_object());
+                    assert_eq!(owner["asset"], sound["attached_to"]);
+                    assert!(sound["node"].as_str().is_some_and(|s| !s.is_empty()));
+                }
                 let _ = std::fs::remove_dir_all(&tmp);
             }
         }

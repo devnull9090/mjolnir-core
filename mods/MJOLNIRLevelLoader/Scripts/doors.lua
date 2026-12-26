@@ -193,6 +193,55 @@ function Doors.new(d)
         end
     end
 
+    -- A part and its light and sound markers share an attachment socket.
+    -- Let Unreal move the sound, including when we join mid-animation.
+    local function socketFor(ref)
+        if self.world ~= d.Current.worldName then return end
+        local m = self.parts[ref.class]
+        if not (m and inWorld(m.actor, self.world) and m.part and m.part:IsValid()) then return end
+        local parent = m.part:GetAttachParent()
+        if not (parent and parent:IsValid()) then return end
+        local p = ref.offset
+        return parent, m.part:GetAttachSocketName(), { X = p[1], Y = p[2], Z = p[3] }
+    end
+
+    -- Intermittent sounds check the listener's distance at play time.
+    function self.soundPosition(ref)
+        local ok, at = pcall(function()
+            local parent, socket, offset = socketFor(ref)
+            if not parent then return end
+            self.mathLib = self.mathLib or d.findObject("/Script/Engine.Default__KismetMathLibrary")
+            return self.mathLib:TransformLocation(parent:GetSocketTransform(socket, 0), offset)
+        end)
+        return ok and at or nil
+    end
+
+    function self.attachSound(ref, comp)
+        local ok, attached = pcall(function()
+            local parent, socket, offset = socketFor(ref)
+            if not (parent and comp and comp:IsValid()) then return false end
+            if comp:K2_AttachToComponent(parent, socket, 1, 1, 1, false) == false then return false end
+            comp:K2_SetRelativeLocation(offset, false, d.Current.emptyHit(), false)
+            return true
+        end)
+        return ok and attached
+    end
+
+    local function attachLoops(m)
+        if not m.part then return end
+        self.parts[m.spec.class] = m
+        local env = d.Current.level.environment
+        local sounds = env and env.sounds
+        for i, s in ipairs(sounds and sounds.emitters or {}) do
+            if s.machine and s.machine.class == m.spec.class then
+                local comp = d.Current.actors["__snd" .. i]
+                if comp and not self.attachSound(s.machine, comp) then
+                    d.Log("door: could not attach sound to " .. tostring(m.spec.class))
+                end
+            end
+        end
+    end
+
     --- Find and dress each machine's actor, once.
     local function setup(door, now, scans)
         if door.done or now - door.seek < Doors.SCAN_S then return end
@@ -213,7 +262,10 @@ function Doors.new(d)
                     m.dressed = not waiting
                     m.at = a.K2_GetActorLocation
                     m.partAt = m.part and m.part.K2_GetComponentLocation
-                    if m.dressed then attachFlares(m) end
+                    if m.dressed then
+                        attachFlares(m)
+                        attachLoops(m)
+                    end
                 end
                 meshes = meshes + (m.meshes or 0)
                 if m.dressed then dressed = dressed + 1 end
@@ -291,7 +343,7 @@ function Doors.new(d)
     --- to wait before the next call, in ms.
     function self.tick(now)
         if self.world ~= d.Current.worldName then
-            self.world, self.doors = d.Current.worldName, build()
+            self.world, self.doors, self.parts = d.Current.worldName, build(), {}
         end
         local wait = Doors.QUIET_MS
         local scans = {}
