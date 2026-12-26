@@ -670,6 +670,15 @@ units and axes, so every later step reads them unchanged:
   the stationary parent. The converter rejects unsupported hierarchies
   before removing the static geometry.
 
+  Check the moving surfaces after a fresh start and from a second client.
+  For the wheel approach the long deck begins 75 degrees above level.
+  Check that it clears the wheel on the way down, settles near level and
+  can be crossed. A grid of boxes that extends beyond the wheel along
+  its spin axis can hold the deck halfway up. Keep the outer cells inside
+  the mesh on that axis. The two push-down decks come to rest on their
+  opposite ledges, slightly below horizontal. Keep the authored hinge
+  limits so each deck can reach its ledge.
+
   For a remaster, `upgrade_ce_map.py` can use a fresh conversion's
   breakable props. Keep its level, staging, `props`, terrain list, machine
   tags and mesh container together. Enable `conversion_containers` and
