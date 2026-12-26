@@ -64,6 +64,12 @@ try {
     "cook exit $($p.ExitCode)"
     Select-String -Path $log -Pattern "fork layouts:|Shader compiler errors|BUILD SUCCESSFUL|BUILD FAILED" | ForEach-Object { $_.Line.Substring(0, [Math]::Min(200, $_.Line.Length)) }
     if ($p.ExitCode -ne 0) { throw "Cook failed ($($p.ExitCode)); see $log" }
+    # UAT can report success after substituting the default material. Stop
+    # before retargeting or copying a pack with a missing shader.
+    $broken = Select-String -LiteralPath $log -List -ErrorAction Stop -Pattern (
+        'Failed to compile Material\b|Default Material will be used|doesn''t have a valid ShaderMap|Shadermap pointer is null'
+    )
+    if ($broken) { throw "Material cook failed at ${log}:$($broken.LineNumber) - $($broken.Line.Trim())" }
     # UAT packages a texture that could not be built as an empty one.
     $lost = @(Select-String -Path $log -Pattern "Texture build failed for (\S+?)\." | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
     if ($lost.Count) { throw "Textures missing from this cook: $($lost -join ', '). Cook again; with another Unreal Engine running, with -Ddc (or MJ_DDC) InstalledNoZenLocalFallback" }
