@@ -35,10 +35,66 @@ mel = unreal.MaterialEditingLibrary
 eal = unreal.EditorAssetLibrary
 assets = unreal.AssetToolsHelpers.get_asset_tools()
 
+
+def ensure_machine_parents(plan):
+    """Fresh maps need the moving-part parents even before any remaster.
+
+    Build only the missing parents in the runtime's separate chunk. A full
+    trial build would replace existing landscape and prop materials too.
+    """
+    if not (plan["folder"].startswith("/Game/MJOLNIR/Maps/") and plan["folder"].endswith("/MachineMaterials")):
+        return
+    root = "/Game/MJOLNIR/CETrial"
+    builders = {"M_CE_PropLit": "build_prop_lit", "M_CE_PropOverlay": "build_prop_overlay"}
+    parents = {entry["parent"].split(".")[0] for entry in plan["instances"]}
+    missing = [name for name in builders
+               if f"{root}/{name}" in parents and not eal.does_asset_exist(f"{root}/{name}")]
+    plasma = "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha"
+    need_plasma = plasma in parents and not eal.does_asset_exist(plasma)
+    if not missing and not need_plasma:
+        return
+
+    import runpy
+
+    project = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
+    if need_plasma:
+        # Gemini's rotating column also uses the Halo 2 runtime chunk.
+        h2 = runpy.run_path(os.path.join(project, "Scripts", "build_h2_materials.py"))
+        if not eal.does_asset_exist("/Game/MJOLNIR/H2/PAL_MJOLNIR_H2"):
+            h2["build_label"]()
+        h2["build_plasma_alpha"]()
+        unreal.log("MJOLNIR machine parent built: M_H2_PlasmaAlpha")
+    if not missing:
+        return
+
+    settings = {"MJ_CE_LIBRARY": "1", "MJ_CE_ROOT": root, "MJ_CE_CHUNK": "983"}
+    saved = {key: os.environ.get(key) for key in settings}
+    try:
+        os.environ.update(settings)
+        library = runpy.run_path(os.path.join(project, "Scripts", "build_ce_materials.py"))
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    if not eal.does_asset_exist(f"{root}/PAL_MJOLNIR_CETrial"):
+        library["build_label"]()
+    textures = ("T_CE_White", "T_CE_Grey", "T_CE_Flat")
+    if all(eal.does_asset_exist(f"{root}/{name}") for name in textures):
+        defaults = {name: unreal.load_asset(f"{root}/{name}") for name in textures}
+    else:
+        defaults = library["build_defaults"]()
+    for name in missing:
+        library[builders[name]](defaults)
+        unreal.log(f"MJOLNIR machine parent built: {name}")
+
+
 spec = json.load(open(os.environ["MJ_CE_INSTANCES"], encoding="utf-8"))
 
 # Instances the file no longer names would still cook.
 folder = spec["folder"]
+ensure_machine_parents(spec)
 wanted = {e["package"] for e in spec["instances"]}
 if eal.does_directory_exist(folder):
     for path in eal.list_assets(folder, recursive=True, include_folder=False):
