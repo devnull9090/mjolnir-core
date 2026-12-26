@@ -329,4 +329,44 @@ eq(natClusterState.clusterBsp, 1, "native clusterBsp applied")
 eq(natClusterState.weatherMasked, nil, "typo check: uses clusterWeatherMasked")
 eq(natClusterState.clusterWeatherMasked, true, "native weatherMasked applied")
 
+-- The stationary player is under cover. Move only the view to a snowy
+-- cluster and back, including a native point query without a result.
+local function actor(address)
+    return { IsValid = function() return true end, GetAddress = function() return address end }
+end
+local pawn, camera = actor(1), actor(2)
+local target, queries = pawn, 0
+local viewState = { level = { canvas = { origin = { 0, 0, 0 } }, cluster_graph = sndeGraph } }
+Clusters.init({
+    getWorld = function() return { GetAddress = function() return 0xCCCC end } end,
+    getPlayerController = function() return { Pawn = pawn, GetViewTarget = function() return target end } end,
+    getCamera = function() return { X = 1, Y = 0, Z = 0 } end,
+    getActiveBsps = function() return { 0 } end,
+    Current = viewState,
+    Spatial = {
+        active = function() return true end,
+        state = function() return { clusterIdx = 0, clusterBsp = 1, weatherMasked = true } end,
+        queryPoint = function(p, mask)
+            queries = queries + 1
+            if p.X == 1 and mask == 1 and queries == 1 then return 0, 0, false, nil end
+        end,
+    },
+})
+Clusters.tick()
+eq(queries, 0, "attached camera uses the simulation")
+eq(viewState.clusterWeatherMasked, true, "player under cover")
+target = camera
+Clusters.tick()
+eq(queries, 1, "detached view queries the camera position")
+eq(viewState.clusterWeather, "snow", "camera outdoors sees snow")
+eq(viewState.clusterWeatherMasked, false, "camera outside the player's shelter")
+Clusters.tick()
+eq(queries, 2, "native spatial unavailable on the next tick")
+eq(viewState.clusterWeather, "snow", "fallback uses the same camera position")
+target = pawn
+Clusters.tick()
+eq(queries, 2, "rejoining the pawn returns to simulation state")
+eq(viewState.clusterWeather, nil, "back in a dry cluster")
+eq(viewState.clusterWeatherMasked, true, "back under cover")
+
 print("test_clusters: ok")

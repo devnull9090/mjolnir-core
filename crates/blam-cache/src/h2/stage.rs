@@ -1864,13 +1864,20 @@ fn bsp_weather(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Option<Value> {
         .filter_map(|(i, w)| {
             let clusters_n = wx_uses.get(&i).copied().unwrap_or(0);
             let name = cstr_lossy(w.bytes(0x00, 32));
-            let tag_path = w
-                .tagref(0x20)
-                .and_then(|r| cache.follow(r))
+            let tag = w.tagref(0x20).filter(|r| r.group == Group::new(b"weat")).and_then(|r| cache.follow(r));
+            let tag_path = tag
+                .as_ref()
                 .map(|t| t.name().to_string())
                 .or_else(|| w.tagref(0x20).map(|r| r.name().to_string()).filter(|s| !s.is_empty()));
             let sys = tag_path.clone().or_else(|| (!name.is_empty()).then_some(name.clone()))?;
-            Some(json!({ "index": i, "name": name, "system": sys, "tag_path": tag_path, "clusters": clusters_n }))
+            // A palette name labels the effect. The weat particle systems
+            // decide what falls, even when the path is just the map name.
+            let particles: Vec<_> = tag
+                .iter()
+                .flat_map(|t| t.root.block(0, 0x8C).iter())
+                .map(|p| json!({ "type": p.i16(0x6C), "opacity": [p.f32(0x70), p.f32(0x74)] }))
+                .collect();
+            Some(json!({ "index": i, "name": name, "system": sys, "tag_path": tag_path, "clusters": clusters_n, "particles": particles }))
         })
         .collect();
     Some(json!({
@@ -2533,6 +2540,11 @@ mod tests {
             let w = lck_p["weather"].as_array().unwrap();
             assert_eq!(w.len(), 1);
             assert_eq!(w[0]["palette"][0]["name"].as_str(), Some("snow_fallling"));
+            assert_eq!(w[0]["systems"][0]["system"], r"scenarios\multi\lockout\lockout");
+            assert_eq!(w[0]["systems"][0]["particles"][0]["type"], 1);
+            assert_eq!(w[0]["systems"][0]["clusters"], 5);
+            let fog: Value = serde_json::from_slice(&std::fs::read(t3.join("fog.json")).unwrap()).unwrap();
+            assert_eq!(fog["weather"]["systems"], w[0]["systems"]);
             assert_eq!(w[0]["clusters"].as_array().unwrap().len(), 5);
             assert_eq!(w[0]["polyhedra"].as_array().unwrap().len(), 10);
             let lck_c: Value = serde_json::from_slice(&std::fs::read(t3.join("bsp/clusters_0.json")).unwrap()).unwrap();
@@ -2541,6 +2553,16 @@ mod tests {
             assert_eq!(lck_s["sound_environments"].as_object().unwrap().len(), 3);
             assert_eq!(lck_s["background_zones"].as_array().unwrap().len(), 16);
             let _ = std::fs::remove_dir_all(&t3);
+        }
+
+        for (map, count) in [("backwash.map", 12), ("warlock.map", 34)] {
+            if dir.join(map).exists() {
+                let (tmp, rain, _) = stage_tmp(map, &format!("rain_{count}"));
+                let system = &rain["weather"][0]["systems"][0];
+                assert_eq!(system["particles"][0]["type"], 2);
+                assert_eq!(system["clusters"], count);
+                let _ = std::fs::remove_dir_all(&tmp);
+            }
         }
 
         // 4. Headlong: 9 trigger volumes.
