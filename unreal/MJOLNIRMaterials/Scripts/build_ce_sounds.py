@@ -2,7 +2,7 @@
 
     set MJ_CE_SOUNDS=<out dir of tools/level/ce_sounds.py>
     set MJ_CE_SOUND_ROOT=/Game/MJOLNIR/Levels/<map>/Sounds
-    UnrealEditor-Cmd.exe Meteorite.uproject -run=pythonscript -script=Scripts/build_ce_sounds.py
+    UnrealEditor-Cmd.exe Meteorite.uproject -AllowCommandletAudio -run=pythonscript -script=Scripts/build_ce_sounds.py
 
 Every file under <out dir>/sounds becomes a SoundWave under the root (and so
 in chunk 988 under /Game/MJOLNIR/Sounds, or in the map's own chunk under its root). A loop
