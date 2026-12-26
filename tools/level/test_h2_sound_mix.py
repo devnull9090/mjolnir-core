@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gen_ce_level import ambient_sounds, WU_CM
+from gen_ce_level import ambient_sounds, bind_machine_attachments, WU_CM
 
 
 class MapSounds(unittest.TestCase):
@@ -57,6 +57,27 @@ class MapSounds(unittest.TestCase):
         self.assertEqual(rain["track"], 2)
         self.assertEqual(s["details"][0]["inner"], round(2 * WU_CM, 1))
         self.assertEqual(s["details"][0]["falloff"], round(8 * WU_CM, 1))
+
+    def test_a_machine_moves_its_loop_and_details_together(self):
+        self.data["loops"]["pipe"]["tracks"] = [{"loop": "wind", "gain": 1}]
+        self.data["emitters"][0].update(machine_entry=0, node="frame", attached_to="fan")
+        self.data["emitters"].append(dict(self.data["emitters"][0], machine_entry=1))
+        self.data["emitters"].append(dict(self.data["emitters"][0], machine_entry=2))
+        (self.folder / "sounds.json").write_text(json.dumps(self.data))
+        entries = [{"asset": "fan"}, {"asset": "fan"}, {"asset": "other"}]
+        moving = {}
+        sounds = ambient_sounds(str(self.folder), "/Game", list, entries=entries, moving=moving)
+        self.assertEqual(set(moving), {(0, "frame"), (1, "frame")})
+        door = {"entry": 0, "machines": [{"class": "Rotor", "node": "frame", "at_cm": [1, -4, 1],
+                                         "r_ue_mat": [[0, -1, 0], [1, 0, 0], [0, 0, 1]]}]}
+        bind_machine_attachments(door, [], {}, moving)
+        self.assertNotIn("machine", sounds["emitters"][0])
+        bind_machine_attachments(door, [{"node": "frame", "mesh": "blade"}], {}, moving)
+        for writes in (sounds["details"], sounds["emitters"]):
+            self.assertEqual(writes[0]["machine"], {"class": "Rotor", "offset": [4, 0, -1]})
+            self.assertEqual(writes[0]["pos"], [1, 0, 0])
+            self.assertNotIn("machine", writes[1])
+            self.assertNotIn("machine", writes[2])
 
     def test_alternate_replaces_primary_only_in_wet_zone(self):
         self.data["loops"]["outside"]["tracks"] = [{"loop": "wind", "alternate_loop": "rain", "gain": 1}]
