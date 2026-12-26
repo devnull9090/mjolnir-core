@@ -79,6 +79,115 @@ class MigrationTest(unittest.TestCase):
         self.rows.pop()
         self.assertEqual(self.compare(), [])
 
+    def neutral_respawn(self):
+        self.placement["spawn_zones"]["respawn"][0]["weight"] = -4
+        self.placement["spawn_zones"]["respawn"][1]["team_mask"] = 3
+        left, right = self.new["blam"]["player_starts"]
+        self.rows[1] = spawn(left, NONE, RESPAWN)
+        self.rows[3:4] = [spawn(right, "ctf_spawn_red", RESPAWN), spawn(right, "ctf_spawn_blue", RESPAWN, True)]
+
+    def test_neutral_respawn_requires_no_eligible_team(self):
+        self.neutral_respawn()
+        self.assertEqual(self.compare(), [])
+        self.placement["spawn_zones"]["respawn"][0]["weight"] = 2
+        self.rejected()
+
+    def test_neutral_respawn_cannot_replace_legacy_team(self):
+        self.neutral_respawn()
+        self.old_rows[0]["set"][LABEL] = "ctf_spawn_red"
+        self.rejected()
+
+    def test_neutral_respawn_must_be_visible_and_unique(self):
+        self.neutral_respawn()
+        self.rows[1]["set"][FLAGS] = "0x4"
+        self.rejected()
+        del self.rows[1]["set"][FLAGS]
+        self.rows.append(copy.deepcopy(self.rows[1]))
+        self.rejected()
+
+    def renumber_pickup(self):
+        self.old["spawn_sets"][0]["families"] = ["slayer"]
+        self.old["spawn_sets"].append({"label": "spawn_set_1", "families": ["king", "slayer"]})
+        self.new["spawn_sets"] = [{"label": "spawn_set_0", "families": ["king", "slayer"]}]
+        self.placement["entries"] = [
+            {"kind": "netgame_equipment", "asset": r"objects\example\rifle", "tag_class": "weap",
+             "pos": [2, 0, 0], "rot": [math.pi / 2, 0, 0], "spawn_time": 35,
+             "game_types": ["Slayer", "King", "None", "None"]}]
+        pickup = {"type": "rifle", "pos": [609.6, -304.8, 15.2], "yaw": -90,
+                  "set": {LABEL: "spawn_set_1", FLAGS: "0x4", "multiplayer data.spawn time": "35"}}
+        self.old["blam"]["weapons"] = [pickup]
+        self.new["blam"]["weapons"] = [copy.deepcopy(pickup)]
+        moved = self.new["blam"]["weapons"][0]
+        moved["set"][LABEL] = "spawn_set_0"
+        return moved
+
+    def test_pickup_keeps_its_modes_when_player_sets_retire(self):
+        self.neutral_respawn()
+        self.renumber_pickup()
+        self.assertIn("objects labelled spawn_set_0", lost([], self.old, FILES, self.new))
+        self.assertEqual(self.compare(), [])
+
+    def test_pickup_cannot_lose_a_mode_or_use_an_arbitrary_label(self):
+        self.renumber_pickup()
+        self.new["spawn_sets"][0]["families"] = ["slayer"]
+        self.rejected()
+        self.new["spawn_sets"][0] = {"label": "spawn_set_2", "families": ["king", "slayer"]}
+        self.rejected()
+
+    def test_pickup_must_match_the_staged_modes_position_and_time(self):
+        self.renumber_pickup()
+        source = self.placement["entries"][0]
+        for change in ({"game_types": ["Slayer"]}, {"pos": [2, 0, 1]}, {"rot": [0, 0, 0]},
+                       {"spawn_time": 36}, {"tag_class": "eqip"}, {"asset": "other"}):
+            with self.subTest(change=change):
+                self.placement["entries"][0] = dict(source, **change)
+                self.rejected()
+
+    def test_changed_pickup_fields_or_missing_pickup(self):
+        row = self.renumber_pickup()
+        for change in ({LABEL: "spawn_set_1"}, {FLAGS: "0x0"}, {"multiplayer data.spawn time": "36"}):
+            with self.subTest(change=change):
+                with patch.dict(row["set"], change):
+                    self.rejected()
+        row["yaw"] += 1
+        self.rejected()
+        self.new["blam"]["weapons"].clear()
+        self.rejected()
+
+    def test_no_duplicate_or_ambiguous_pickup(self):
+        row = self.renumber_pickup()
+        self.new["blam"]["weapons"].append(copy.deepcopy(row))
+        self.rejected()
+        self.new["blam"]["weapons"].pop()
+        self.placement["entries"][0]["collection_permutations"] = [{"asset": "a"}, {"asset": "b"}]
+        self.rejected()
+
+    def test_a_staged_pickup_cannot_cover_two_matching_rows(self):
+        self.renumber_pickup()
+        for level in (self.old, self.new):
+            weapons = level["blam"]["weapons"]
+            weapons.append(copy.deepcopy(weapons[0]))
+        self.rejected()
+
+    def test_renumbered_pickup_label_cannot_also_control_a_vehicle(self):
+        self.renumber_pickup()
+        self.new["blam"]["vehicles"] = [{"type": "warthog", "set": {LABEL: "spawn_set_0"}}]
+        self.rejected()
+
+    def test_duplicate_legacy_set_cannot_be_retired(self):
+        self.old["spawn_sets"].append(copy.deepcopy(self.old["spawn_sets"][0]))
+        self.rejected()
+
+    def test_renumbered_pickup_label_cannot_control_other_scenery(self):
+        self.renumber_pickup()
+        self.rows[-1]["set"][LABEL] = "spawn_set_1"
+        self.rejected()
+
+    def test_compacting_pickups_does_not_cover_an_unrelated_loss(self):
+        self.renumber_pickup()
+        self.old_rows.append({"tag": "stand", "group": "scenery", "set": {LABEL: "koth_hill"}})
+        self.assertEqual(self.compare(), ["objects labelled koth_hill"])
+
     def test_duplicate_position_requires_actual_legacy_facing(self):
         self.placement["player_starts"].append({"pos": [0.004, 0, 0], "facing": math.pi})
         self.manifest["placements"]["player_starts"] += 1
