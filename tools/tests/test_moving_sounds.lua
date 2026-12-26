@@ -157,3 +157,33 @@ assert(#calls == 4 and calls[4] == "hit")
 current.worldName = "World /Map.B"
 sample(0.45)
 assert(#plays == 7)
+
+-- Only authored slots receive a position input, including when all
+-- materials are cooked into the mesh. A second slot has inverted travel.
+local glows, dynamic = {}, 0
+spec.parts[1].glow_slots = { { slot = 0, range = { 0, 1 } }, { slot = 2, range = { 1, 0 } } }
+function part:GetMaterial(i) return "panel" .. i end
+function part:CreateDynamicMaterialInstance(i, source, name)
+    assert(name == "None" and source == "panel" .. i)
+    dynamic = dynamic + 1
+    return {
+        IsValid = valid,
+        SetScalarParameterValue = function(self, key, value)
+            assert(key == "GlowInput")
+            glows[#glows + 1] = { slot = i, value = value }
+        end,
+    }
+end
+spec.cues = nil
+current.worldName = "World /Map.A"
+sample(0.25)
+sample(0.25)
+sample(1)
+sample(0)
+assert(dynamic == 2 and #glows == 6)
+for i, expected in ipairs({ 0.25, 0.75, 1, 0, 0, 1 }) do
+    assert(glows[i].slot == (i % 2 == 1 and 0 or 2) and glows[i].value == expected)
+end
+current.worldName = "World /Map.B"
+doors.tick(now + 1)
+assert(#glows == 6)

@@ -388,6 +388,33 @@ fn machine_bsp(cache: &Cache, object: &Tag<'_>, look: &Look, dir: &Path, notes: 
     Ok(Some(format!("{stem}.json")))
 }
 
+/// Direct object inputs used by moving shaders. Limit this to the
+/// unscaled, linear mappings we can reproduce from the simulation.
+fn glow_inputs(object: &Tag<'_>) -> Value {
+    let mut out = json!({});
+    for f in object.root.block(0x64, 0x20).iter() {
+        let (source, name) = (f.sid(4), f.sid(8));
+        if !matches!(source, "position" | "body_vitality") || name.is_empty() || f.u32(0) > 1 || f.f32(12) != 0.0
+            || !f.sid(16).is_empty() || !f.sid(28).is_empty() || f.u32(20) < 20 {
+            continue;
+        }
+        let Some(at) = f.file.offset(f.u32(24)) else { continue };
+        let Some(raw) = f.file.data.get(at..at + 20) else { continue };
+        if raw[0] != 0 || raw[1] != 0 {
+            continue;
+        }
+        let mut bounds = [4, 8].map(|i| f32::from_le_bytes(raw[i..i + 4].try_into().unwrap()));
+        if !bounds.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        if f.u32(0) == 1 {
+            bounds.reverse();
+        }
+        out[name] = json!({"source": source, "range": bounds});
+    }
+    out
+}
+
 /// A placed machine's or control's device groups, by its power and position
 /// indices (-1: none), each with the value it starts the match at and its
 /// flags: bit 0, it may change only once (halo2.dll 0x921120 refuses the
@@ -948,6 +975,12 @@ fn placements<'c>(
                 let functions = crate::h2::props::functions(&object);
                 if !functions.is_empty() {
                     entry["h2_functions"] = json!(functions);
+                }
+            }
+            if door || group == "bloc" {
+                let inputs = glow_inputs(&object);
+                if inputs.as_object().is_some_and(|v| !v.is_empty()) {
+                    entry["h2_glow_inputs"] = inputs;
                 }
             }
             if let Some(model) = object_model(cache, &object, &mut notes) {

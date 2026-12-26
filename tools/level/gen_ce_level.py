@@ -3872,9 +3872,18 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
         # Its parts are worn by its machines' actors (h2_door_machines.py
         # actors), not spawned as decor: each carries its mesh and materials
         # for the loader to dress the actor's components with.
-        parts = [{"id": item["id"], "node": item["door_part"]["node"], "mesh": item.get("mesh"),
-                  "materials": item.get("materials")} for item in decor
-                 if (item.get("door_part") or {}).get("entry") == d["entry"]]
+        parts = []
+        for item in decor:
+            meta = item.get("door_part") or {}
+            if meta.get("entry") != d["entry"]:
+                continue
+            part = {"id": item["id"], "node": meta["node"], "mesh": item.get("mesh"),
+                    "materials": item.get("materials")}
+            for slot in meta.get("glow_slots", []):
+                signal = (d.get("glow_inputs") or {}).get(slot["input"])
+                if signal and signal["source"] == "position":
+                    part.setdefault("glow_slots", []).append({"slot": slot["slot"], "range": signal["range"]})
+            parts.append(part)
         # A frame may start several one-shots on different parts. Bind
         # each to its own socket just like an intermittent sound.
         cues = []
@@ -3964,10 +3973,11 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
             continue
         item = by_mesh[spec["mesh"]]
         lift = [0.0, 0.0, -foot * 304.8]
+        source = placement["entries"][spec["placements"][0]] if spec["placements"] else {}
         dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
                       "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
                       "scale": item.get("scale") or 1.0,
-                      "materials": [prop_lit(m, {}) if isinstance(m, dict) else m for m in item.get("materials") or []],
+                      "materials": [prop_lit(m, source) if isinstance(m, dict) else m for m in item.get("materials") or []],
                       "spawns": spawns,
                       **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
     decor[:] = [item for item in decor if item.get("mesh") not in meshes]
