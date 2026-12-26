@@ -790,7 +790,8 @@ units and axes, so every later step reads them unchanged:
   (doors.lua) only finds each machine's actor by its class (one scan of the
   Blam object actors); it hides the keypad's switch panel's components (the
   actor's own hidden flag is reset by the game) and watches one machine at
-  4 Hz (10 Hz while moving) only for Halo 2's sounds.
+  4 Hz for sounds (10 Hz while moving). A gate with animation cues or
+  position-driven lights shares one 20 Hz position sample between them.
 
   The parts' materials are cooked, as the custom vehicles' are
   (machine_instances.py): when the map's cook runs, build_terrain_meshes.py
@@ -812,12 +813,19 @@ units and axes, so every later step reads them unchanged:
   `M_CE_PropLit` or `M_CE_PropOverlay` parent on demand. Backwash's
   monitor needs the first one. These parents live under `CETrial` in runtime
   chunk 983. Gemini also needs `M_H2_PlasmaAlpha`, built on demand under
-  `H2` in chunk 981. The map ships only its instances and textures.
-  Moving materials keep the difference between a plasma mask and a
-  coloured glow map. The fusion coil keeps its orange bands. Batteries
-  use their own blue texture. The power modules on Lockout interpolate
-  between two blue tints every 1.25 s. For these two-colour waves the
-  first and last slots are the endpoints, including black.
+  `H2` in chunk 981. These shared parents stay in their runtime chunks.
+
+  A moving part with an additive glow map gets a separate parent at
+  `/Game/MJOLNIR/Maps/<CODE>/Materials/M_CE_PropLit`. Its short name
+  lets existing loaders apply `Health` and `Charred`. Its full path keeps
+  it independent of the shared parent and every other map. The converter
+  selects slots from the active prop plan and moving machine meshes.
+  Static scenery keeps its baked lighting. Fusion coils keep their plasma
+  masks and orange bands. Batteries in Headlong and Midship use their
+  blue textures. Gemini's gravity columns keep their purple and blue
+  lights. Lockout's power modules alternate between two blue tints every
+  1.25 s. Two-colour waves use the first and last colour slots, including
+  black.
 
   Containment exports position to each gate light and inverted body
   vitality to the cores. The loader sets `GlowInput` on an instance of
@@ -826,10 +834,13 @@ units and axes, so every later step reads them unchanged:
   the cores or from time on the panels. Unbound named inputs stay at
   their initial value. Unsupported functions keep the existing tint.
 
-  Rebuild and ship the shared `M_CE_PropLit` in runtime chunk 983 before
-  the new map packs. When a machine asks for the new glow parameters,
-  the editor refreshes an older graph in place so existing instances
-  keep their parent reference.
+  Rebuild affected maps with cooking enabled. The map's own numbered
+  chunk carries its glow parent, sampler defaults, textures and shader
+  archive. The cook check rejects a missing asset or a copy of the
+  runtime parent. A remaster with an older sky-only cook falls back to
+  the conversion if that cook lacks the glow assets. Chunk 983 stays
+  unchanged. Loader 0.32.12 adds the gate input. Earlier loaders leave
+  those lights at their initial value.
 
   An upgraded map (upgrade_ce_map.py) does the same from its own stages.
   `h2_physics_props.py --instance-root /Game/MJOLNIR/MachineParts/<landscape>`
