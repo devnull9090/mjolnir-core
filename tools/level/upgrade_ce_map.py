@@ -321,6 +321,7 @@ def breakable_props_guard(code, m, p):
         stop("mesh override would replace the converted prop meshes")
 
     from h2_breakable_props import tag_base
+    from physics_prop_tags import prop_parts
     from gen_ce_level import add_physics_props
 
     specs = read(specs_file)
@@ -339,7 +340,10 @@ def breakable_props_guard(code, m, p):
             if not 0 <= i < len(entries) or entries[i].get("asset") != t["asset"]:
                 stop(f"placement {i} is not {t['asset']}")
         skipped.extend(indices)
-        tags = [f"{tag_base(code, t['leaf'])}-{part}_P" for part in "PHC"]
+        death = t.get("death") or {}
+        if death.get("blast") != (spec.get("h2_death") or {}).get("blast"):
+            stop(f"stale damage profile for {t['asset']}")
+        tags = [f"{tag_base(code, t['leaf'])}-{part}_P" for part in prop_parts(death)]
         if spec.get("tags") != tags:
             stop(f"incomplete tags for {t['asset']}")
         containers.extend(conv / "machines" / tag for tag in tags)

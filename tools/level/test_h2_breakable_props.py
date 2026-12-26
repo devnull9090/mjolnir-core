@@ -63,6 +63,37 @@ class Rule(unittest.TestCase):
         self.assertEqual(tag_base("LOK", "power_module"), "pakchunk986-MJOLNIRMACH-LOK-PROP-power-module")
 
 
+class BlastProfile(unittest.TestCase):
+    profile = {"radius": [3, 5], "core": 0, "edge": 50, "damage": [600, 800],
+               "cutoff": 0, "acceleration": 0}
+
+    def test_local_damage_on_the_prop_and_old_stages(self):
+        import json
+        from physics_prop_tags import BLAST as fallback, explode_args, blast_args, blast_settings, prop_parts
+
+        death = {**BLAST, "blast": self.profile}
+        self.assertEqual(prop_parts(death), "PHCD")
+        self.assertEqual(prop_parts(BLAST), "PHC")
+        self.assertEqual(prop_parts(BREAK), "PHC")
+        self.assertEqual(blast_args(BLAST), [])
+        self.assertEqual(json.loads(blast_args(death)[1]), self.profile)
+        self.assertEqual(blast_settings(self.profile), ["radius=3,5", "cutoff scale=0", "AOE core radius=0",
+                                                       "damage lower bound=50", "damage upper bound=600,800",
+                                                       "instantaneous acceleration=0"])
+        self.assertTrue(any(x.endswith("jpt!:" + fallback) for x in explode_args(15)))
+        self.assertTrue(any(x.endswith("jpt!:local") for x in explode_args(15, damage_tag="local")))
+        self.assertFalse(any("jpt!:" in x for x in explode_args(15, blast=False)))
+
+    def test_bad_profiles_never_generate_partial_tags(self):
+        from physics_prop_tags import blast_settings
+        for value in (None, {}, {"radius": [1]},
+                      {**self.profile, "radius": [2, 1]}, {**self.profile, "damage": [51, 50]},
+                      {**self.profile, "edge": float("nan")}, {**self.profile, "core": "1"},
+                      {**self.profile, "cutoff": False}, {**self.profile, "acceleration": float("inf")}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                blast_settings(value)
+
+
 class Halo2EventSounds(unittest.TestCase):
     def setUp(self):
         self.palette = {"gain": 0.1631, "min_distance": 2.0, "max_distance": 10.0, "pitch": 0.8,

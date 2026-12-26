@@ -308,6 +308,27 @@ class ConvertedPropsTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "missing or empty"):
             self.check()
 
+    def test_local_blast_needs_matching_spec_and_fourth_container(self):
+        plan = json.loads((self.root / "props/plan.json").read_text())
+        specs = json.loads((self.root / "props/physics_props.json").read_text())
+        death = {"blast": {"radius": [0.8, 2]}}
+        plan["types"][0]["death"] = death
+        self.write("props/plan.json", plan)
+        with self.assertRaisesRegex(SystemExit, "stale damage profile"):
+            self.check()
+        specs[0]["h2_death"] = death
+        self.write("props/physics_props.json", specs)
+        with self.assertRaisesRegex(SystemExit, "incomplete tags"):
+            self.check()
+        tag = "pakchunk986-MJOLNIRMACH-TST-PROP-coil-D_P"
+        specs[0]["tags"].append(tag)
+        self.write("props/physics_props.json", specs)
+        with self.assertRaisesRegex(SystemExit, "missing or empty"):
+            self.check()
+        for suffix in (".utoc", ".ucas"):
+            (self.root / "machines" / (tag + suffix)).write_bytes(b"damage")
+        self.check()
+
     def test_no_invisible_crate_or_duplicate(self):
         for level in ({**self.level, "dress": []}, {**self.level, "blam": {"objects": []}},
                       {**self.level, "blam": {"objects": self.level["blam"]["objects"] * 2}}):

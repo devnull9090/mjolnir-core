@@ -7,8 +7,8 @@ cloned from crate_space_a with a physics shape of the prop's size.
 
 Only crate_space_a, of the game's crates, has a multiplayer object block,
 which a Megalo game needs to keep a crate at all (the others are deleted as
-the match starts). Each prop type therefore gets three new tags (mjolnir
-new-tag), chained by reference:
+the match starts). Each type has three linked crate tags. A prop with a
+staged blast also has a local damage_effect referenced by its model.
 
   physics_model  crate_space_a's convex polyhedron scaled per axis to the
                  prop's box (half widths hx, hy and height h, world units,
@@ -23,10 +23,11 @@ new-tag), chained by reference:
                  class of the prop type's own, so the loader can tell which
                  prop to draw on it (level `dress`, props.lua)
 
-The collision model (what bullets hit) stays crate_space_a's. Writes three
-containers into --out, for `mjolnir dev install` or a map pack.
+The collision model (what bullets hit) stays crate_space_a's. Writes the
+three crate containers and optionally a local damage effect into --out.
 """
 import argparse
+import json
 import math
 import os
 import re
@@ -123,23 +124,43 @@ def scaled_shape(dump, k, z0=0.0, bottom=0.0):
     return sets
 
 
-def explode_args(vitality, blast=True):
-    """`mjolnir new-tag` arguments that make the model die and blow up after
-    `vitality` damage (None: indestructible, as crate_space_a is). With
-    `blast` False it breaks instead: destroyed, with no effect and no
-    damage (a pallet or a bench, whose Halo 2 death has no damage effect).
+def prop_parts(death):
+    """Container suffixes for the prop and its optional damage effect."""
+    return "PHCD" if (death or {}).get("blast") is not None else "PHC"
 
-    crate_space_a's model has no damage info (maximum vitality 0). The Ghost's
-    body section is grafted in, trimmed to its death response (instant
-    response 2: the Warthog's destroyed explosion and the Ghost's hull
-    burst, and trans_damage_medium, high explosive, 0.67-2 world units, up
-    to 161: it hurts players near by and sets off the coils beside it), with
-    the regions, seats and transfers that name Ghost parts emptied. A crate
-    has no unit logic to die by its own, as a vehicle does: with a plain
-    response a shot coil sank to -1800% and stood (Zanzibar, 2026-11-15), so
-    the response kills the object and destroys it. Bullets reach the section
-    through the model material and as indirect damage; the body does not
-    recharge."""
+
+def blast_args(death):
+    if (death or {}).get("blast") is None:
+        return []
+    return ["--blast-profile", json.dumps(death["blast"], allow_nan=False)]
+
+
+def blast_settings(profile):
+    """Map a staged range and damage amounts to the simulation's fields."""
+    if not isinstance(profile, dict):
+        raise ValueError("missing blast profile")
+    try:
+        near, far = profile["radius"]
+        low, high = profile["damage"]
+        core, edge, cutoff, push = (profile[k] for k in ("core", "edge", "cutoff", "acceleration"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("incomplete blast profile") from exc
+    values = near, far, low, high, core, edge, cutoff, push
+    if (not all(type(v) in (int, float) and math.isfinite(v) for v in values)
+            or not (0 <= near <= far and far > 0 and 0 <= low <= high and core >= 0
+                    and edge >= 0 and 0 <= cutoff <= 1)):
+        raise ValueError("invalid blast profile")
+    return [f"radius={near:.9g},{far:.9g}", f"cutoff scale={cutoff:.9g}", f"AOE core radius={core:.9g}",
+            f"damage lower bound={edge:.9g}", f"damage upper bound={low:.9g},{high:.9g}",
+            f"instantaneous acceleration={push:.9g}"]
+
+
+def explode_args(vitality, blast=True, damage_tag=None):
+    """Graft the Ghost's damage section onto the prop and keep its final
+    response. Strip seats, transfers and region changes specific to the
+    donor. Route direct and indirect damage to that section. A break
+    destroys the prop quietly. An explosion leaves a burnt shell and
+    applies the prop's own damage effect where supplied."""
     if not vitality:
         return []
     s = "damage info.damage sections"
@@ -172,13 +193,12 @@ def explode_args(vitality, blast=True):
             # just vanished (2026-11-15).
             "--set", f"{r}[0].flags=kills object",
             # The Hunter fuel rod's green detonation and the plasma grenade's
-            # burst, and the large vehicle blast (200, 1-3 world units, harder
-            # push) to fling what stands near. Only effects whose tag binds an
-            # Unreal Blueprint draw anything: covenant_explosion_large and the
-            # EMP drain bind the empty default and showed nothing (2026-11-15).
+            # burst. Only effects bound to a Blueprint draw anything.
+            # The large Covenant explosion and EMP drain bind the empty
+            # default and showed nothing (2026-11-15).
             "--set", f"{r}[0].transition effect (generic)=effe:{BOOM}",
             "--set", f"{r}[0].transition effect (specific)=effe:{ARCS}",
-            "--set", f"{r}[0].damage effect.transition damage effect=jpt!:{BLAST}",
+            "--set", f"{r}[0].damage effect.transition damage effect=jpt!:{damage_tag or BLAST}",
             "--set", f"{r}[0].generic effect marker=", "--set", f"{r}[0].specific effect marker="]
 
 
@@ -199,12 +219,19 @@ def main():
     ap.add_argument("--mass-scale", type=float, default=0.2)
     ap.add_argument("--explode", type=float, metavar="VITALITY",
                     help="die after this much damage and blow up (a fusion coil: 40, about ten rifle rounds)")
+    ap.add_argument("--blast-profile", type=json.loads, help="Halo 2 area damage for --explode, as staged JSON")
     ap.add_argument("--die", type=float, metavar="VITALITY",
                     help="break after this much damage, with no blast (a pallet: 150)")
     ap.add_argument("--name", help="container base name (default: pakchunk996-MJOLNIRPROP-<leaf>)")
     ap.add_argument("--cli", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target",
                                                   "release", "mjolnir.exe"))
     a = ap.parse_args()
+    damage_tag = None
+    if a.blast_profile is not None:
+        if not a.explode or a.die is not None:
+            ap.error("--blast-profile requires --explode and cannot be used with --die")
+        damage_tag = a.tag
+        edits = blast_settings(a.blast_profile)
     hx, hy = (float(v) for v in a.half.split(","))
     leaf = a.tag.replace("/", "\\").split("\\")[-1]
     base = a.name or f"pakchunk996-MJOLNIRPROP-{leaf}"
@@ -222,16 +249,22 @@ def main():
     open(set_file, "w", encoding="utf-8").write("\n".join(sets))
     run(a.cli, "new-tag", "--paks", a.paks, "--group", "physics_model", "--from", DONOR, "--to", a.tag,
         "--set-file", set_file, "--out-dir", a.out, "--name", base + "-P")
+    if damage_tag:
+        # Clone into this prop's namespace. No other tag's blast changes.
+        run(a.cli, "new-tag", "--paks", a.paks, "--group", "damage_effect",
+            "--from", BLAST.replace("\\", "/"), "--to", damage_tag,
+            *(arg for edit in edits for arg in ("--set", edit)), "--out-dir", a.out, "--name", base + "-D")
     run(a.cli, "new-tag", "--paks", a.paks, "--group", "model", "--from", DONOR, "--to", a.tag,
         "--set", f"physics_model=phmo:{a.tag}",
-        *(explode_args(a.explode) if a.explode else explode_args(a.die, blast=False)),
+        *(explode_args(a.explode, damage_tag=damage_tag) if a.explode else explode_args(a.die, blast=False)),
         "--out-dir", a.out, "--name", base + "-H")
     bind = [] if a.blueprint.split(".")[0].lower() == DONOR_BLUEPRINT.lower() else ["--asset-reference", a.blueprint]
     run(a.cli, "new-tag", "--paks", a.paks, "--group", "crate", "--from", DONOR + "-crate", "--to", a.tag,
         "--set", f"object.model=hlmt:{a.tag}", "--set", "object.multiplayer object[0].default abandonment time=32767",
         *bind, "--out-dir", a.out, "--name", base + "-C")
-    print(f"{a.tag}: shape x{k[0]:.2f} y{k[1]:.2f} z{k[2]:.2f}, mass scale {a.mass_scale}, "
-          f"{len(sets)} physics field(s); containers {base}-P/-H/-C in {a.out}")
+    parts = "-P/-H/-C/-D" if damage_tag else "-P/-H/-C"
+    print(f"{a.tag} shape x{k[0]:.2f} y{k[1]:.2f} z{k[2]:.2f}, mass scale {a.mass_scale}, "
+          f"{len(sets)} physics field(s), containers {base}{parts} in {a.out}")
 
 
 if __name__ == "__main__":

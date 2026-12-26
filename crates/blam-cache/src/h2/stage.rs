@@ -888,6 +888,9 @@ fn placements<'c>(
                                 "effect": r.effect.as_ref().map(|t| t.name()),
                                 "damage_effect": r.damage_effect.as_ref().map(|t| t.name()),
                             });
+                            if let Some(blast) = r.damage_effect.as_ref().and_then(crate::h2::props::blast) {
+                                v["blast"] = json!(blast);
+                            }
                             if let Some(fx) = &r.effect {
                                 let snds: Vec<String> = crate::h2::props::references(cache, fx, b"snd!")
                                     .iter()
