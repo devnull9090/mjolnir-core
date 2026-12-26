@@ -23,6 +23,31 @@ def read(path):
         raise SystemExit(f"Cannot read {path}: {exc}") from exc
 
 
+def check_device_groups(code, placement, level):
+    """A group index alone cannot tell the simulation to keep a gate open."""
+    staged = placement.get("device_groups") or []
+    groups = {g["name"]: g for g in level["blam"].get("device_groups") or []}
+    objects = level["blam"]["objects"]
+    for i, entry in enumerate(placement["entries"]):
+        if not entry.get("h2_door") and entry.get("tag_class") != "ctrl":
+            continue
+        device = entry.get("h2_device") or {}
+        index = device.get("position_group", -1)
+        if index < 0:
+            continue
+        own = (entry.get("device_groups") or {}).get("position") or {}
+        group = staged[index] if index < len(staged) else {}
+        name = group.get("name")
+        if (not name or own.get("name") != name or device.get("position_group_name") != name
+                or "flags" not in group or group["flags"] != own.get("flags")
+                or "initial_value" not in group or group["initial_value"] != own.get("initial")
+                or groups.get(name) != group):
+            raise SystemExit(f"{code}: stale device group at placement {i}. Restage the MCC map and its doors together")
+        kind = "controls" if entry.get("tag_class") == "ctrl" else "machines"
+        if not any(o.get("group") == kind and o.get("position_group") == name for o in objects):
+            raise SystemExit(f"{code}: missing {kind} for device group {name}")
+
+
 def check_assembly(code, recipe, level, output):
     """Do not let stale remaster inputs replace gameplay at the pack step."""
     for key in ("player_starts", "device_groups", "objects", "weapons", "equipment"):
@@ -95,6 +120,8 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
         raise SystemExit(f"{code}: missing the fresh starting kit or player starts")
     if recipe.get("doors") and not level.get("doors"):
         raise SystemExit(f"{code}: fresh level has no replacement for the old doors")
+    placement = read(stage / "placement.json")
+    check_device_groups(code, placement, level)
     plan = read(conv / "props/plan.json")
     redrawn = {f.stem: f for f in (folder / "redrawn").glob("*.png") if not f.name.endswith(".raw.png")}
     if saved is None and recipe.get("physics_props"):
@@ -104,7 +131,7 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
             raise SystemExit(f"{code}: set H2_RETAIN_PROPS to the released level.json as for the conversion")
         crates = previous_crates(stage, previous, code)
         delta = read(conv / (recipe["sbsp"] + ".transform.json"))["delta"]
-        verify_positions(crates, plan["types"], read(stage / "placement.json")["entries"], code,
+        verify_positions(crates, plan["types"], placement["entries"], code,
                          os.environ.get("H2_REMOVED_PROPS"), delta)
         if recipe.get("redrawn"):
             prefix = f"/Game/MJOLNIR/Landscape/{recipe['landscape']}/Up/"

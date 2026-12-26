@@ -141,6 +141,32 @@ class FreshRemasterTests(unittest.TestCase):
             run.return_value = CompletedProcess([], 0, stdout=owned)
             owned_map_cook.check_lumen_cells("TST", found, self.root, 1001, "unused")
 
+    def test_gate_needs_the_staged_flags_and_the_matching_control_group(self):
+        group = {"name": "entry", "flags": 1, "initial_value": 0.0}
+        gate = {"h2_door": {"parts": [1]}, "h2_device": {"position_group": 0}}
+        self.level["blam"].update(device_groups=[group], objects=[
+            {"group": "machines", "position_group": "entry"}, {"group": "controls", "position_group": "entry"}])
+        self.write("test.level.json", self.level)
+        self.write("staging/placement.json", {"entries": [gate]})
+        with self.assertRaisesRegex(SystemExit, "stale device group"):
+            self.bind()
+        gate["h2_device"]["position_group_name"] = "entry"
+        gate["device_groups"] = {"position": {**group, "initial": 0.0}}
+        switch = {**gate, "tag_class": "ctrl"}
+        self.write("staging/placement.json", {"entries": [gate, switch], "device_groups": [group]})
+        self.level["blam"]["device_groups"] = [{**group, "flags": 0}]
+        self.write("test.level.json", self.level)
+        with self.assertRaisesRegex(SystemExit, "stale device group"):
+            self.bind()
+        self.level["blam"]["device_groups"] = [group]
+        self.level["blam"]["objects"][-1]["position_group"] = "other"
+        self.write("test.level.json", self.level)
+        with self.assertRaisesRegex(SystemExit, "missing controls"):
+            self.bind()
+        self.level["blam"]["objects"][-1]["position_group"] = "entry"
+        self.write("test.level.json", self.level)
+        self.assertTrue(self.bind()["conversion_containers"])
+
     def test_native_spawn_tag_pair_is_required(self):
         self.level["blam"]["objects"] = [{"tag": r"objects\mjolnir\tst\player_respawn"}]
         self.write("test.level.json", self.level)
