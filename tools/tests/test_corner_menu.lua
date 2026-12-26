@@ -193,8 +193,10 @@ eq(entry("mod:Maps.open").label, "MAP SELECT")
 eq(entry("mod:Example.configure"), nil)
 press("theater")
 eq(opened, 1)
+options.warning = "Player 2 may get a black screen."
 press("split")
 eq(view.selected, "add")
+eq(view.note, options.warning, "warn before pairing")
 eq(view.history, nil, "split-screen settings have their own space")
 eq(entry("add").value, "CTRL+Y")
 pad = true
@@ -207,6 +209,7 @@ eq(options.keyboard and options.vertical, true)
 stock = true
 press("add")
 eq(view.note, "Wait for the host.")
+options.warning = nil
 eq(view.history, nil)
 eq(view.selected, "add")
 stock = false

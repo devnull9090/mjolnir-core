@@ -308,7 +308,7 @@ do
     local root = MODS_DIR:match("^(.*)\\[^\\]*$") or MODS_DIR
     UI.split = split.new(UI, Net, Games, split.options(Json,
         readFile(root .. "\\mjolnir-settings\\MJOLNIRLobby.json"),
-        readFile(MODS_DIR .. "\\mods.txt"), fileExists(MODS_DIR .. "\\SplitScreenMod\\enabled.txt")))
+        readFile(MODS_DIR .. "\\mods.txt"), fileExists(MODS_DIR .. "\\SplitScreenMod\\enabled.txt"), root))
 end
 
 local function startGame(map, mode)
