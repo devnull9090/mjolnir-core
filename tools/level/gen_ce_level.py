@@ -2409,12 +2409,12 @@ def staged_ai_encounters(staging, to_ue, yaw_ue):
     }
 
 
-def flare_decor(placement, texture_root, to_ue):
-    """Decor entries for every lens flare on the lights placed objects carry."""
+def flare_decor(placement, texture_root, to_ue, *, halo2=False, machine_flares=None):
+    """World-space sprites and, separately, markers that ride a moving node."""
     from ce_material_spec import asset_name
 
     out = []
-    for e in placement["entries"]:
+    for index, e in enumerate(placement["entries"]):
         lights = e.get("lights") or []
         if not lights or e.get("kind") == "sky" or not e.get("pos"):
             continue
@@ -2430,12 +2430,28 @@ def flare_decor(placement, texture_root, to_ue):
                 if not refl.get("bitmap"):
                     continue
                 tint = refl.get("tint_argb") or [0, 0, 0, 0]
-                rgb = tint[1:4] if tint[0] > 0 and any(tint[1:4]) else color
-                radius_cm = max(refl["radius"]) * flare.get("horizontal_scale", 1.0) * WU_CM
+                horizontal = flare.get("horizontal_scale", 1.0)
+                if halo2:
+                    # Only the central glow has a potentially non-square
+                    # picture. Keep its larger axis inside the sphere.
+                    vertical = flare.get("vertical_scale", 1.0)
+                    if not refl.get("corona", True):
+                        horizontal = vertical = 1.0
+                    rgb = tint[1:4] if tint[0] > 0 else [1, 1, 1]
+                    if not refl.get("ignore_light_color"):
+                        rgb = [a*b for a, b in zip(rgb, color)]
+                else:
+                    vertical = horizontal
+                    rgb = tint[1:4] if tint[0] > 0 and any(tint[1:4]) else color
+                extent = max(horizontal, vertical)
+                radius_cm = max(refl["radius"]) * extent * WU_CM
                 if radius_cm <= 0:
                     continue
                 s = round(radius_cm / SPHERE_RADIUS_CM, 4)
                 t = asset_name("T_", os.path.splitext(refl["bitmap"])[0])
+                brightness = max(refl.get("brightness") or [1.0])
+                scalars = ({"Brightness": round(brightness, 4), "FlareDisplay": 1.0} if halo2
+                           else {"Brightness": round(FLARE_GAIN * brightness, 4)})
                 entry = {
                     "id": f"flare_{len(out)}",
                     "mesh": FLARE_MESH,
@@ -2446,9 +2462,16 @@ def flare_decor(placement, texture_root, to_ue):
                         "parent": FLARE_MATERIAL,
                         "textures": {"Flare": f"{texture_root}/{t}.{t}"},
                         "vectors": {"Tint": [round(c, 4) for c in rgb] + [1.0]},
-                        "scalars": {"Brightness": round(FLARE_GAIN * max(refl.get("brightness") or [1.0]), 4)},
+                        "scalars": scalars,
                     }],
                 }
+                if halo2:
+                    near, far = flare.get("fade_distance", [0, 0])
+                    entry["materials"][0]["required"] = True
+                    entry["materials"][0]["vectors"]["FlareShape"] = [
+                        round(horizontal / extent, 6), round(vertical / extent, 6),
+                        round(near * WU_CM, 3), round(far * WU_CM, 3),
+                    ]
                 # The light scaled by an object function (the beacons' 1 s
                 # cosine): MJOLNIRLevelLoader scales the flare's brightness by
                 # the same periodic function every frame.
@@ -2456,6 +2479,12 @@ def flare_decor(placement, texture_root, to_ue):
                 if pulse and pulse.get("function", 0) >= 2 and pulse.get("period", 0) > 0:
                     entry["pulse"] = {"param": "Brightness", "function": pulse["function"],
                                       "period": pulse["period"]}
+                if halo2 and e.get("h2_door"):
+                    # Never leave a light behind at a moving machine's
+                    # initial position, even in a level without machines.
+                    if machine_flares is not None and light.get("node"):
+                        machine_flares.setdefault((index, light["node"]), []).append(entry)
+                    continue
                 out.append(entry)
     return out
 
@@ -3611,7 +3640,31 @@ def add_gears(level, decor, gear_actors):
         print(f"  {len(gears)} turning part mesh(es) worn by {len(gear_actors)} machine actor(s)")
 
 
-def add_doors(level, decor, doors_json, sounds_dir, sound_root):
+def bind_machine_flares(door, parts, pending):
+    """Match the first machine wearing each node, as h2_door_machines
+    does. Its part meshes and the markers on them share the same rest
+    frame. Undo the machine's placement, including its grid offset."""
+    if not pending:
+        return
+    worn = {p["node"] for p in parts if p.get("mesh")}
+    for machine in door["machines"]:
+        node = machine["node"]
+        if node not in worn:
+            continue
+        flares = pending.pop((door["entry"], node), [])
+        if not flares:
+            continue
+        rot = machine.get("r_ue_mat")
+        if not rot:
+            rot = ce_rotation(math.radians(machine.get("yaw_ue", 0)), 0, 0)
+        for i, item in enumerate(flares):
+            item["id"] = f'flare_{machine["class"]}_{i}'
+            delta = [v - p for v, p in zip(item["pos"], machine["at_cm"])]
+            item["pos"] = [round(sum(x * r for x, r in zip(delta, axis)), 3) for axis in zip(*rot)]
+        machine["flares"] = flares
+
+
+def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=None):
     """Halo 2's machines that move in parts (h2_door_machines.py doors.json):
     their machines and controls into the scenario's objects, their device
     groups (one a Halo 2 position group), and the level's `doors` for the
@@ -3666,6 +3719,7 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
         parts = [{"id": item["id"], "node": item["door_part"]["node"], "mesh": item.get("mesh"),
                   "materials": item.get("materials")} for item in decor
                  if (item.get("door_part") or {}).get("entry") == d["entry"]]
+        bind_machine_flares(d, parts, machine_flares)
         raw_snds = d.get("sounds") or d.get("h3_sounds") or {}
         sounds = {k: w for k, w in ((k, waves(v)) for k, v in raw_snds.items()) if w}
         if d.get("press_sound") and waves(d["press_sound"]):
@@ -5615,7 +5669,9 @@ def main():
                 motion["follow"] = follow[motion["entry"]]
             decor.append(item)
     texture_root = (f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else f"/Game/MJOLNIR/Levels/{name}") + "/Textures"
-    flares = flare_decor(placement, texture_root, to_ue)
+    machine_flares = {}
+    flares = flare_decor(placement, texture_root, to_ue, halo2=source == "halo2_mcc",
+                         machine_flares=machine_flares)
     decor.extend(flares)
     decals = decal_decor(placement, scene, texture_root, delta) if (
         source in CACHE_STAGED or source in ("halo1_mcc", "halo1_classic")
@@ -5835,7 +5891,7 @@ def main():
     if gear_actors:
         add_gears(level, decor, gear_actors)
     if a.doors:
-        add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None)
+        add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None, machine_flares)
     if a.physics_props:
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
     want_lumen = a.lumen or a.render_mode == "ue5"

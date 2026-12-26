@@ -1099,6 +1099,8 @@ local function runtimeMaterial(world, spec, name, target)
         end
         if tex then
             mid:SetTextureParameterValue(FName(param), tex)
+        elseif spec.required then
+            return nil, err
         else
             missing[#missing + 1] = param
             Log(string.format("material '%s': %s (drawn without it)", name, tostring(err)))
@@ -1685,8 +1687,15 @@ local function spawnDecorItem(world, origin, item)
         return nil, "spawn failed"
     end
 
+    -- A flare's bare mesh is an opaque sphere. Keep the whole piece
+    -- hidden until its material jobs finish, including texture loads.
+    local waitForMaterials = false
+    for _, m in ipairs(type(item.materials) == "table" and item.materials or {}) do
+        if type(m) == "table" and m.required then waitForMaterials = true; break end
+    end
     local okSetup, err = pcall(function()
         local comp = actor.StaticMeshComponent
+        if waitForMaterials then comp:SetVisibility(false, false) end
         -- Order matters: SetStaticMesh silently refuses on a registered
         -- component whose mobility is Static, and StaticMeshActor ships Static.
         comp.Mobility = MOBILITY_MOVABLE
@@ -1776,6 +1785,9 @@ local function spawnDecorItem(world, origin, item)
         end
         jobs[#jobs + 1] = function(comp)
             local nApplied, nFailed = materialsDone(comp, id, st)
+            if waitForMaterials and nApplied == #item.materials and nFailed == 0 then
+                comp:SetVisibility(true, false)
+            end
             Log(string.format("decor '%s': %d material(s) applied, %d failed", id, nApplied, nFailed))
             local pulse = item.pulse
             if type(pulse) == "table" and type(pulse.param) == "string" then
@@ -7270,7 +7282,7 @@ local function watch()
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
-                getBlamObjects = Teams.getBlamObjects,
+                getBlamObjects = Teams.getBlamObjects, spawnDecorItem = spawnDecorItem,
             })
         end
         return Current.doors
