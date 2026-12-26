@@ -192,6 +192,26 @@ class FreshRemasterTests(unittest.TestCase):
         self.write("test.level.json", self.level)
         self.assertTrue(self.bind()["conversion_containers"])
 
+    def test_pack_uses_the_levels_game_without_a_staging_directory(self):
+        import pack_remastered
+        from subprocess import CompletedProcess
+
+        config = self.write("config.json", {"TST": {"hub": "h2-test"}})
+        dst = self.write("pack/tst.level.json", self.level).parent
+        installed = {"name": "Test", "version": "1.0.0", "release_id": "old"}
+        args = ["pack_remastered", "TST", "--work", str(self.work), "--out", str(self.root),
+                "--version", "1.0.1", "--runtime", "^1.39.0"]
+        with (patch("sys.argv", args), patch.object(pack_remastered, "CONFIG", str(config)),
+              patch.object(pack_remastered, "CLI", str(config)),
+              patch.object(pack_remastered, "stage", return_value=(installed, str(dst))),
+              patch.object(pack_remastered, "replaced"),
+              patch("pack_remastered.subprocess.run", return_value=CompletedProcess([], 1, "", "fixture")) as run):
+            with self.assertRaisesRegex(SystemExit, "fixture"):
+                pack_remastered.main()
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--game") + 1], "halo2")
+        self.assertEqual(cmd[cmd.index("--slug") + 1], "h2-test")
+
     def test_native_spawn_tag_pair_is_required(self):
         self.level["blam"]["objects"] = [{"tag": r"objects\mjolnir\tst\player_respawn"}]
         self.write("test.level.json", self.level)

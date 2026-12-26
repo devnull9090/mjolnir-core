@@ -243,11 +243,16 @@ def main():
         # A level whose random item groups name object types a later runtime
         # added is not packed for an older one.
         with open(os.path.join(dst, f"{code.lower()}.level.json"), encoding="utf-8") as f:
-            runtime_needs.check(json.load(f), a.runtime, code)
+            level = json.load(f)
+            runtime_needs.check(level, a.runtime, code)
         old = replaced(os.path.join(LAUNCHER, "hub-cache", inst["release_id"]), a.against)
         archive = os.path.join(a.out, "packs", f"{m['hub']}-{a.version}.mjolnir")
         cmd = [CLI, "map", "pack", dst, "--code", code, "--version", a.version, "--slug", m["hub"],
                "--name", inst.get("name") or m["hub"], "--runtime", a.runtime, "--out", archive]
+        # Only the original conversion has staging/manifest.json. Without
+        # an explicit game the CLI would relist a Halo 2 remaster as Halo 1.
+        if level.get("game") in ("halo1", "halo2", "halo3"):
+            cmd += ["--game", level["game"]]
         if a.summary:
             cmd += ["--summary", a.summary]
         if a.sign:
