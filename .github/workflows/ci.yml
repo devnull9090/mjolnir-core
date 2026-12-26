@@ -479,6 +479,7 @@ jobs:
         run: |
           python -m unittest discover -s tools/level -p "test_ce_vehicle_[pl]*.py"
           python -m unittest discover -s tools/level -p test_ce_place_vehicles.py
+          python -m unittest discover -s tools/level -p test_vehicle_labels.py
       - name: Spawn set tests
         run: |
           python -m unittest discover -s tools/level -p test_spawn_sets.py

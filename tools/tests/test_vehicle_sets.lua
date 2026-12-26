@@ -112,6 +112,20 @@ for _, mode in ipairs({ "slayer", "ctf", "stalker" }) do
     -- The bits before the filters are the variant's own.
     eq(out:sub(1, math.floor(layout.filters_at / 8)), bytes:sub(1, math.floor(layout.filters_at / 8)),
         mode .. " untouched before the filters")
+
+    -- Custom counts select by vehicle type even when several types use the "other" pool.
+    local extended = {
+        { type = "other", team = "red", label = "ce_other_1", default = 15, allowed = 15 },
+        { type = "wraith", team = "red", label = "ce_other_2", default = 15, allowed = 15 },
+    }
+    local custom = VehicleSets.fromSettings({ ["vehicles.red"] = 8, ["vehicles.red.wraith"] = 1 })
+    local selected = VehicleSets.filters(extended, mode, custom)
+    local changed, count, lost = VehicleSets.apply(bytes, layout, selected)
+    eq(count, 1, mode .. " one Wraith requested")
+    eq(lost, 0, mode .. " Wraith label in pool")
+    local decoded = readFilters(changed, layout.filters_at)
+    eq(decoded[#decoded].label, layout.labels["ce_other_2"], mode .. " selected the Wraith")
+    eq(decoded[#decoded].team, 0, mode .. " red Wraith")
 end
 
 -- Stalker's two trait sets take strings 0-3 for their names and descriptions,
