@@ -991,11 +991,7 @@ bool hdr = H3Hdr > 0.5;
 frame = hdr ? max(frame, 0.0) : saturate(frame);
 if (detailAfter)
     frame = saturate(Func < 0.5 ? 2.0 * frame * D : (Func < 1.5 ? frame * D : frame + 2.0 * D - 1.0));
-if (FogDensity > 0.0)
-{
-    float f = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
-    frame = lerp(frame, FogColor, f);
-}
+frame = lerp(frame, FogColor, FogAmount);
 """ + H3_ATMOSPHERE + r"""
 if (H3Atm6.w > 0.5)
     frame = pow(pow(max(frame, 0.0), 2.2) * atmE + atmI, 1.0 / 2.2);
@@ -1118,8 +1114,7 @@ float alpha = cur.a;
 float F = 1.0;
 float ndv = abs(dot(normalize(VertexN), normalize(Cam)));
 if (FadeMode > 0.5) F = FadeMode < 1.5 ? 1.0 - ndv : ndv;
-if (FogDensity > 0.0)
-    F *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+F *= 1.0 - FogAmount;
 // CE's planar fog fades a transparent out as the atmospheric fog does
 // (PLANAR_FOG_CODE).
 F *= 1.0 - PlanarF;
@@ -1932,11 +1927,25 @@ def atmosphere_inputs(g):
             + [(f"H3Atm{i}", g.vector4(f"H3Atm{i}", (0, 0, 0, 0)), "") for i in range(7)])
 
 
+DISTANCE_FOG_CODE = r"""
+if (Density <= 0.0) return 0.0;
+float t = saturate((Depth - NearCm) / max(FarCm - NearCm, 1.0));
+if (Curve > 0.5)
+    t = 0.5 - 0.5 * cos(3.14159265 * t);
+return Density * t;
+"""
+
+
 def fog_inputs(g):
+    # Halo 2's gradient is a half cosine. Older specs keep the linear ramp.
     depth = g.node(unreal.MaterialExpressionPixelDepth)
+    amount = g.custom(DISTANCE_FOG_CODE, [
+        ("Depth", depth, ""), ("NearCm", g.scalar("FogStart", 0.0), ""),
+        ("FarCm", g.scalar("FogOpaque", 1.0), ""), ("Density", g.scalar("FogDensity", 0.0), ""),
+        ("Curve", g.scalar("FogCurve", 0.0), ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="Atmospheric fog")
     return [("Depth", depth, ""), ("FogColor", g.vector("FogColor", (0, 0, 0, 1)), ""),
-            ("FogDensity", g.scalar("FogDensity", 0.0), ""), ("FogStart", g.scalar("FogStart", 0.0), ""),
-            ("FogOpaque", g.scalar("FogOpaque", 1.0), "")]
+            ("FogAmount", amount, "")]
 
 
 # Game detail (trial builds, an experiment, 2026-10-11): a surface's detail
@@ -3058,8 +3067,8 @@ if (flags & 1)
     float f = saturate(dot(Nv, normalize(Cam)));
     frame *= Base.a * lerp(ParaBrightness, PerpBrightness, f);
 }
-if ((flags & 4) && FogDensity > 0.0)
-    frame *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+if (flags & 4)
+    frame *= 1.0 - FogAmount;
 frame = max(frame, 0.0) / DisplayGain;
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -3070,8 +3079,8 @@ return float4(lerp(hi, lo, step(frame, 0.04045)) * Exposure, 1.0);
 # base map's colour (clamped UV), faded towards white by the fog with flag 2.
 WATER_BACKGROUND_CODE = r"""
 float3 k = Base.rgb;
-if (((int)Flags & 4) && FogDensity > 0.0)
-    k = lerp(k, 1.0.xxx, FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0)));
+if ((int)Flags & 4)
+    k = lerp(k, 1.0.xxx, FogAmount);
 // A factor on the linear frame: CE multiplied the gamma-space one.
 float3 lo = k / 12.92;
 float3 hi = pow((k + 0.055) / 1.055, 2.4);
@@ -3212,11 +3221,10 @@ float3 col = lerp(waterBody, refl, fresnel) + waterDiffuseFill + sunspot;
 col = lerp(col, foamCol, foam);
 
 // Atmospheric distance fog.
-if (FogDensity > 0.0)
+if (FogAmount > 0.0)
 {
-    float fogT = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
     float3 fogLin = pow(saturate(FogColor.rgb), 2.2);
-    col = lerp(col, fogLin, fogT);
+    col = lerp(col, fogLin, FogAmount);
 }
 
 // Map Halo 3 linear radiance to UE5 frame exposure identically to M_CE_Water.
@@ -3337,8 +3345,7 @@ def build_water_background(defaults):
 # does. Flag bit 2 (two-sided) is a master variant.
 GLASS_TINT_CODE = r"""
 float3 k = Tint.rgb * TintColor.rgb;
-if (FogDensity > 0.0)
-    k = lerp(k, 1.0.xxx, FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0)));
+k = lerp(k, 1.0.xxx, FogAmount);
 float3 lo = k / 12.92;
 float3 hi = pow((k + 0.055) / 1.055, 2.4);
 return lerp(hi, lo, step(k, 0.04045));
@@ -3365,8 +3372,7 @@ float3 frame = lerp(c8, c, tint) * bright;
 // as the linear ones do).
 if (ReflectionLit > 0.5) frame *= Lightmap.rgb * LightmapGain;
 if ((int)Flags & 8) frame *= Bump.rgb;
-if (FogDensity > 0.0)
-    frame *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+frame *= 1.0 - FogAmount;
 frame = max(frame, 0.0) / DisplayGain;
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -3382,8 +3388,7 @@ if (HasSelfIllum > 0.5)
     frame = saturate(frame + SelfIllum.rgb);
     alpha = max(alpha, SelfIllum.a);
 }
-if (FogDensity > 0.0)
-    alpha *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+alpha *= 1.0 - FogAmount;
 frame = frame / DisplayGain;
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -3489,11 +3494,7 @@ float refl_w = lerp(ReflPerp, ReflPara, fres);
 float3 frame = cur.rgb * Tint.rgb + Cube.rgb * refl_w;
 float alpha = cur.a;
 if (FadeMode > 0.5) alpha = saturate(alpha + refl_w * (1.0 - alpha));
-if (FogDensity > 0.0)
-{
-    float fog = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
-    frame = lerp(frame, FogColor.rgb, fog);
-}
+frame = lerp(frame, FogColor.rgb, FogAmount);
 frame = max(frame, 0.0) / max(DisplayGain, 1e-4);
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);

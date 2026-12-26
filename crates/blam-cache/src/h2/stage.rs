@@ -1756,66 +1756,84 @@ fn stage_object_collision(
     Ok(Some(rel))
 }
 
-/// Stage `cache`'s scenario into `dir`.
-/// The BSP's planar fog as `fog.json`, in the terms tools/level/ce_fog.py
-/// writes a CE map's (`planes`: the plane in world units, fog below it, and
-/// its fog's colour, maximum density, opaque distance and opaque depth),
-/// for tools/level/ce_material_spec.py; `None` without one. Ascension's
-/// cloud deck, Lockout's mountain haze below the map, the water of Dune,
-/// Needle and Zanzibar. sbsp fog planes at 0x64 (i16 scenario planar fog
-/// index, i16 material, plane i, j, k, d); the scenario's planar fog
-/// palette at 0x348 (0x10: name, `fog ` reference 0x04, i16 material);
-/// `fog `: maximum density 0x0C, opaque distance 0x10, opaque depth 0x14
-/// (world units; Ascension's distance is 0: its fog thickens with depth
-/// alone), colour 0x24. Every multiplayer map has at most one plane.
-///
-/// The fog belongs to the clusters the BSP puts in it, not to everything
-/// under the plane: each cluster (0x9C, 0xB0 each) has a planar fog
-/// designator byte at 0x70, 0xFF for none, else the fog plane's index in its
-/// low seven bits (0x80 set on most; the main menu also has plain 0; what the
-/// high bit means is not known). Headlong's plane is its harbour's water
-/// surface, and only the harbour (1 of 65 clusters) is in it, while dry rooms
-/// elsewhere sit under its height; every Ascension cluster is in its cloud
-/// deck. `clusters` lists the clusters in the fog (`cluster_bounds`: their
-/// x, y and z ranges), and `leaf_clusters` each collision BSP leaf's cluster
-/// (sbsp 0x2C, 8 each, i16 at 0x00: the leaves match the collision BSP's one
-/// for one), so tools/level/split_planar_fog.py can find a surface's cluster.
-fn planar_fog_planes(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, bsp_idx: usize, notes: &mut Vec<String>) -> Option<Value> {
-    let plane = sbsp.root.block(0x64, 0x1C).get(0)?;
-    let index = plane.i16(0);
-    let entry = scnr.root.block(0x348, 0x10).get(usize::try_from(index).ok()?);
-    let Some(fog) = entry.and_then(|e| e.tagref(0x04)).and_then(|r| cache.follow(r)) else {
-        notes.push(format!("the BSP's fog plane names planar fog {index}, which the scenario does not have: no fog"));
-        return None;
-    };
-    let f = fog.root;
-    let [i, j, k] = plane.vec3(0x04);
-    let all = sbsp.root.block(0x9C, 0xB0);
-    let designators: Vec<u8> = all.iter().map(|c| c.u8(0x70)).collect();
-    let clusters: Vec<usize> = (0..designators.len()).filter(|&c| designators[c] != 0xFF && designators[c] & 0x7F == 0).collect();
-    // Their bounds (x, y and z ranges at 0x54), for a surface no leaf claims.
-    let bounds: Vec<Vec<f32>> = clusters
-        .iter()
-        .filter_map(|&c| all.get(c))
-        .map(|c| (0..6).map(|k| c.f32(0x54 + 4 * k)).collect())
-        .collect();
-    let leaf_clusters: Vec<i16> = sbsp.root.block(0x2C, 8).iter().map(|l| l.i16(0)).collect();
-    if clusters.len() < designators.len() {
-        notes.push(format!("planar fog {}: {} of {} clusters are in it", fog.name(), clusters.len(), designators.len()));
+/// A cluster names a BSP plane (high bit set) or a fog in the scenario
+/// palette (whole cluster). 0xFF is dry, even though its high bit is set.
+fn fog_clusters(bytes: impl Iterator<Item = u8>) -> BTreeMap<u8, Vec<usize>> {
+    let mut groups = BTreeMap::<u8, Vec<usize>>::new();
+    for (cluster, code) in bytes.enumerate() {
+        if code != 0xFF {
+            groups.entry(code).or_default().push(cluster);
+        }
     }
-    Some(json!({
-        "bsp_index": bsp_idx,
-        "tag": fog.name(),
-        "plane": [i, j, k, plane.f32(0x10)],
-        "color": f.vec3(0x24),
-        "max_density": f.f32(0x0C),
-        "opaque_distance": f.f32(0x10),
-        "opaque_depth": f.f32(0x14),
-        "clusters": clusters,
-        "cluster_bounds": bounds,
-        "cluster_count": designators.len(),
-        "leaf_clusters": leaf_clusters,
-    }))
+    groups
+}
+
+/// Planes are 24 bytes. A plane picks a palette index at +0, with its
+/// equation at +4. A whole cluster has no plane, even when another cluster
+/// uses the same fog on one side of a plane (Waterworks).
+fn planar_fog_regions(
+    cache: &Cache,
+    scnr: &Tag<'_>,
+    sbsp: &Tag<'_>,
+    bsp_idx: usize,
+    notes: &mut Vec<String>,
+) -> (Vec<Value>, Vec<Value>) {
+    let mut planes = Vec::new();
+    let mut volumes = Vec::new();
+    let all = sbsp.root.block(0x9C, 0xB0);
+    let groups = fog_clusters(all.iter().map(|c| c.u8(0x70)));
+    if groups.is_empty() {
+        return (planes, volumes);
+    }
+    // Each collision leaf gives the containing cluster. Keep bounding
+    // boxes as well for surfaces outside the collision tree.
+    let leaf_clusters: Vec<i16> = sbsp.root.block(0x2C, 8).iter().map(|l| l.i16(0)).collect();
+    for (code, clusters) in groups {
+        let (index, equation) = if code & 0x80 != 0 {
+            let slot = usize::from(code & 0x7F);
+            let Some(p) = sbsp.root.block(0x64, 0x18).get(slot) else {
+                notes.push(format!("BSP {bsp_idx} has no fog plane {slot}"));
+                continue;
+            };
+            let [i, j, k] = p.vec3(4);
+            (p.i16(0), Some([i, j, k, p.f32(0x10)]))
+        } else {
+            (i16::from(code), None)
+        };
+        let entry = usize::try_from(index).ok().and_then(|i| scnr.root.block(0x348, 0x10).get(i));
+        let Some(fog) = entry.and_then(|e| e.tagref(0x04)).and_then(|r| cache.follow(r)) else {
+            notes.push(format!("BSP {bsp_idx} names missing planar fog {index}"));
+            continue;
+        };
+        let f = fog.root;
+        let bounds: Vec<Vec<f32>> = clusters
+            .iter()
+            .filter_map(|&c| all.get(c))
+            .map(|c| (0..6).map(|k| c.f32(0x54 + 4 * k)).collect())
+            .collect();
+        if clusters.len() < all.count {
+            notes.push(format!("planar fog {}: {} of {} clusters are in it", fog.name(), clusters.len(), all.count));
+        }
+        let mut region = json!({
+            "bsp_index": bsp_idx,
+            "tag": fog.name(),
+            "color": f.vec3(0x24),
+            "max_density": f.f32(0x0C),
+            "opaque_distance": f.f32(0x10),
+            "opaque_depth": f.f32(0x14),
+            "clusters": clusters,
+            "cluster_bounds": bounds,
+            "cluster_count": all.count,
+            "leaf_clusters": leaf_clusters,
+        });
+        if let Some(plane) = equation {
+            region["plane"] = json!(plane);
+            planes.push(region);
+        } else {
+            volumes.push(region);
+        }
+    }
+    (planes, volumes)
 }
 
 /// Extract one BSP's weather palette (`sbsp + 0x84`, stride `0x88`: `name[32]` @ `+0x00`,
@@ -2211,6 +2229,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     let mut weather_systems = Vec::new();
     let mut weather_polyhedra = Vec::new();
     let mut fog_planes = Vec::new();
+    let mut fog_volumes = Vec::new();
     for (bsp_idx, sbsp) in all_sbsps.iter().enumerate() {
         let decorators = decorator_entries(cache, &scnr, sbsp, &mut renderer, &mut summary)?;
         if let Some(list) = placement["entries"].as_array_mut() {
@@ -2228,9 +2247,9 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
             }
             weather_entries.push(wx);
         }
-        if let Some(plane) = planar_fog_planes(cache, &scnr, sbsp, bsp_idx, &mut summary.notes) {
-            fog_planes.push(plane);
-        }
+        let (planes, volumes) = planar_fog_regions(cache, &scnr, sbsp, bsp_idx, &mut summary.notes);
+        fog_planes.extend(planes);
+        fog_volumes.extend(volumes);
     }
     placement["weather"] = json!(weather_entries);
     let (staged, notes) = sounds.finish()?;
@@ -2239,8 +2258,11 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         summary.notes.push(format!("{staged} sound(s) -> sounds_out/sounds.json"));
     }
     write_json(&dir.join("placement.json"), &placement)?;
-    if !fog_planes.is_empty() || !weather_systems.is_empty() || !weather_polyhedra.is_empty() {
+    if !fog_planes.is_empty() || !fog_volumes.is_empty() || !weather_systems.is_empty() || !weather_polyhedra.is_empty() {
         let mut fog_doc = json!({ "planes": fog_planes });
+        if !fog_volumes.is_empty() {
+            fog_doc["volumes"] = json!(fog_volumes);
+        }
         if !weather_systems.is_empty() || !weather_polyhedra.is_empty() {
             fog_doc["weather"] = json!({
                 "systems": weather_systems,
@@ -2332,6 +2354,42 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
 mod tests {
     use super::*;
     use crate::h2::CacheFile;
+
+    #[test]
+    fn planar_fog_uses_the_plane_stride_or_the_whole_cluster_palette_index() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (scenario, root) = map.tag(b"scnr", "scenario", 0x3E0);
+        let (structure, bsp) = map.tag(b"sbsp", "structure", 0xC0);
+        let palette = map.block(root + 0x348, 2, 0x10);
+        for (i, name) in ["shallow", "deep"].iter().enumerate() {
+            let (fog, _) = map.tag(b"fog ", name, 0x60);
+            map.tagref(palette + i * 0x10 + 4, b"fog ", fog);
+        }
+        let planes = map.block(bsp + 0x64, 2, 0x18);
+        for (i, index) in [1, 0].into_iter().enumerate() {
+            map.u32s(planes + i * 0x18, &[index, 0, 0, 1f32.to_bits(), ((i + 2) as f32).to_bits()]);
+        }
+        let codes = [0x81, 1, 0xFF, 0x80, 0, 1];
+        let clusters = map.block(bsp + 0x9C, codes.len(), 0xB0);
+        for (i, code) in codes.into_iter().enumerate() {
+            map.put(clusters + i * 0xB0 + 0x70, &[code]);
+        }
+        let cache = map.open();
+        let scnr = cache.tag(&cache.map, scenario).unwrap();
+        let sbsp = cache.tag(&cache.map, structure).unwrap();
+        let (p, v) = planar_fog_regions(&cache, &scnr, &sbsp, 0, &mut Vec::new());
+        assert_eq!((p.len(), v.len()), (2, 2));
+        assert_eq!(p[0]["tag"], "deep");
+        assert_eq!(p[0]["clusters"], json!([3]));
+        assert_eq!(p[1]["tag"], "shallow");
+        assert_eq!(p[1]["plane"], json!([0.0, 0.0, 1.0, 3.0]));
+        assert_eq!(p[1]["clusters"], json!([0]));
+        assert_eq!(v[0]["tag"], "shallow");
+        assert_eq!(v[0]["clusters"], json!([4]));
+        assert_eq!(v[1]["tag"], "deep");
+        assert_eq!(v[1]["clusters"], json!([1, 5]));
+        assert!(v[1].get("plane").is_none());
+    }
 
     #[test]
     fn starting_kit_uses_five_slots_and_both_non_ctf_values_include_race() {
