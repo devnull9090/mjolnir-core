@@ -148,6 +148,27 @@ class SunFlareTests(unittest.TestCase):
         self.assertEqual(gen_ce_level.h2_sun_flares(placement, "/T", list), [])
 
 
+class CapturedFogTests(unittest.TestCase):
+    def test_realtime_fog_uses_scene_radiance_once(self):
+        fog = {"color": [0.04, 0.04, 0.01], "start": 6096}
+        for density in ({}, {"max_opacity": 0.15}):
+            env = {"skylight": {"intensity": 1.196}, "sky_fog": {**fog, **density}}
+            gen_ce_level.use_captured_fog_light("halo2_mcc", env)
+            self.assertEqual(env, {"skylight": {"intensity": 1.196, "physical": True},
+                                   "sky_fog": {**fog, **density}})
+
+    def test_other_games_unfogged_skies_and_explicit_lighting_stay_unchanged(self):
+        for source in ("halo2_mcc", "halo3_mcc", "reach_mcc", "halo1"):
+            for sky in (None, {"realtime": False}, {"physical": False},
+                        {"cubemap": {"texture": "sky"}}, {"intensity": 1}):
+                env = {"skylight": sky}
+                if source != "halo2_mcc" or sky != {"intensity": 1}:
+                    env["sky_fog"] = {"start": 6000}
+                before = json.dumps(env, sort_keys=True)
+                gen_ce_level.use_captured_fog_light(source, env)
+                self.assertEqual(json.dumps(env, sort_keys=True), before)
+
+
 class SkyFogTests(unittest.TestCase):
     MODEL = {"model": "models/sky.gltf"}
 
