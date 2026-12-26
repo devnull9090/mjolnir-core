@@ -1600,6 +1600,8 @@ python tools/level/upgrade_ce_map.py ZAN --work "$RUN/work" --stages editor,cook
 
 For the other maps, omit the two prop variables and the redraws. Keep
 `editor,cook` together. Use the same `--work` for `pack_remastered.py`
-with the previous Hub release installed. Keep the build receipts private.
+with the previous Hub release installed. Keep the conversion's `staging/textures`
+through packing. The pack includes each placed decal's original PNG under
+`map/decals/` alongside its cooked texture. Keep the build receipts private.
 Changed inputs require a fresh work directory. Test the unsigned pack,
 including moving props, switches and collision, before signing.

@@ -212,6 +212,50 @@ class FreshRemasterTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--game") + 1], "halo2")
         self.assertEqual(cmd[cmd.index("--slug") + 1], "h2-test")
 
+    def test_pack_keeps_loose_pngs_for_the_fresh_cooked_decals(self):
+        import pack_remastered
+
+        def decal(index, root, name):
+            texture = f"/Game/MJOLNIR/{root}/T_{name}.T_{name}"
+            return {"id": f"h2_decal_{index}", "materials": [{"textures": {"Base": texture}}]}
+
+        names = ("stripe.png", "unused.png", "stripe.png", "sign_1.png")
+        self.write("staging/placement.json", {"entries": [], "decals": [{"texture": n} for n in names]})
+        self.level["decor"] = [decal(0, "Maps/TST/Textures", "stripe"),
+                               decal(2, "Maps/TST/Textures", "stripe"),
+                               decal(3, "Landscape/LT1/Up", "sign_n1")]
+        self.write("test.level.json", self.level)
+        textures = self.conv / "staging/textures"
+        textures.mkdir()
+        for name in ("stripe.png", "sign_1.png"):
+            (textures / name).write_bytes(b"fresh")
+        m = self.bind()
+        folder = self.work / "TST"
+        (folder / "level.json").write_text(json.dumps(self.level), encoding="utf-8")
+        self.write("cache/map/registration.json", {})
+        self.write("cache/map/decals/stripe.png", "stale")
+        with (patch.object(pack_remastered, "installed", return_value=({}, self.conv / "cache")),
+              patch.object(pack_remastered, "verified_owned_cook"),
+              patch.object(pack_remastered, "copy_pair")):
+            _, dst = pack_remastered.stage("TST", dict(m, chunk=998, bots=False), self.work, self.root / "out")
+        self.assertEqual({p.name: p.read_bytes() for p in (Path(dst) / "decals").iterdir()},
+                         {"stripe.png": b"fresh", "sign_1.png": b"fresh"})
+
+    def test_pack_only_accepts_local_matching_fresh_decal_textures(self):
+        from pack_remastered import stage_h2_decals
+
+        texture = "/Game/MJOLNIR/Maps/TST/Textures/T_sign.T_sign"
+        self.level["decor"] = [{"id": "h2_decal_0", "materials": [{"textures": {"Map0": texture}}]}]
+        # A legacy conversion must not need a fresh staging folder.
+        stage_h2_decals("TST", self.conf, self.level, self.root)
+        m = self.bind()
+        for name, error in (("../sign.png", "invalid"), (r"..\sign.png", "invalid"),
+                            ("sign.txt", "invalid"), ("stripe.png", "does not use"), ("sign.png", "missing")):
+            self.write("staging/placement.json", {"decals": [{"texture": name}]})
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, error):
+                stage_h2_decals("TST", m, self.level, self.root)
+        self.assertFalse((self.root / "decals").exists())
+
     def test_native_spawn_tag_pair_is_required(self):
         self.level["blam"]["objects"] = [{"tag": r"objects\mjolnir\tst\player_respawn"}]
         self.write("test.level.json", self.level)
