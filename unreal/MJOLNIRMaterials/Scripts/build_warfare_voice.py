@@ -1,7 +1,7 @@
 """Import Pelican Warfare's voice lines as SoundWaves, chunk 950.
 
     set MJ_VOICE_DIR=<folder of .wav lines>
-    UnrealEditor-Cmd.exe Meteorite.uproject -run=pythonscript -script=Scripts/build_warfare_voice.py
+    UnrealEditor-Cmd.exe Meteorite.uproject -AllowCommandletAudio -run=pythonscript -script=Scripts/build_warfare_voice.py
 
 Every <name>.wav in the folder becomes /Game/MJOLNIR/Sounds/Warfare/<name>,
 a one-shot ADPCM SoundWave (ADPCM decodes in every Unreal build; the default
