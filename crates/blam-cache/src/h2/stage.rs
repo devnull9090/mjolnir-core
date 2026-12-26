@@ -1049,6 +1049,18 @@ fn placements<'c>(
                     "skeletal": false, "origin_offset": [0.0, 0.0, 0.0], "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
                 });
                 sky_lighting(&sky, &mut entry);
+                // Keep the picture with its own light. The staged yaw
+                // already includes the sky's rotation.
+                for (data, light) in sky.root.block(0x78, 0x34).iter().zip(entry["lights"].as_array_mut().unwrap()) {
+                    if let Some(flare) = data
+                        .tagref(0x14)
+                        .filter(|r| r.group == Group::new(b"lens"))
+                        .and_then(|r| cache.follow(r))
+                        .and_then(|lens| stage_h2_lens_flare(cache, &lens, render))
+                    {
+                        light["lens_flare"] = flare;
+                    }
+                }
                 entries.push(entry);
                 count(summary, "sky");
             }
@@ -2677,6 +2689,28 @@ mod tests {
                 }
             }
             assert_eq!(positions.len(), count, "{map}");
+        }
+    }
+
+    #[test]
+    fn optional_live_h2_sun_flares_keep_the_turned_light_and_picture_order() {
+        for (map, yaw, frames) in [
+            ("headlong.map", 305.0, vec![0, 1, 2, 2, 1, 4, 1, 1, 2, 5, 6]),
+            ("street_sweeper.map", 75.0, vec![0, 1, 2, 2, 1, 4, 1, 1, 2, 5, 6]),
+            ("gemini.map", 270.0, vec![2]),
+        ] {
+            let Some((placement, _)) = live_stage(map, &format!("sky_lens_{map}")) else { continue };
+            let sky = placement["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "sky").unwrap();
+            let sun = &sky["lights"][0];
+            let actual = sun["yaw"].as_f64().unwrap().to_degrees().rem_euclid(360.0);
+            assert!((actual - yaw).abs() < 0.01, "{map}: {actual}");
+            let sprites = sun["lens_flare"]["reflections"].as_array().unwrap();
+            assert_eq!(sprites.iter().map(|r| r["bitmap_index"].as_u64().unwrap()).collect::<Vec<_>>(), frames, "{map}");
+            assert!(sprites.iter().all(|r| r["scale_by_distance"] == true));
+        }
+        if let Some((placement, _)) = live_stage("lockout.map", "sky_lens_no_flare") {
+            let sky = placement["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "sky").unwrap();
+            assert!(sky["lights"][0].get("lens_flare").is_none());
         }
     }
 
