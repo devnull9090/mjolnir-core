@@ -23,6 +23,38 @@ def races(objects):
     return [o for o in objects if o["set"][co.LABEL] == co.RACE_LABEL]
 
 
+class Halo2Falls(unittest.TestCase):
+    bounds = {"min": [-20, -10, -18], "max": [10, 40, 25]}
+
+    def test_disabled_before_translation(self):
+        for z in (None, 0.0, -0.0, math.nan, math.inf):
+            self.assertEqual(co.h2_fall_markers(z, self.bounds, 12, "0x4"), [])
+
+    def test_one_hidden_box_per_mode_family_and_no_spawn(self):
+        # Positive and negative heights, including a nonzero one that
+        # becomes zero after the canvas translation.
+        for source, delta in [(2, 0), (-10, 2), (-5, 5)]:
+            rows = co.h2_fall_markers(source, self.bounds, delta, "0x4")
+            self.assertEqual([r["set"][co.LABEL] for r in rows], ["ctf_spawn_none", "oddball_ball"])
+            for r in rows:
+                self.assertEqual(r["tag"], co.MARKER_SCENERY)
+                data = r["set"]
+                self.assertEqual(data["multiplayer data.spawn order"], "101")
+                self.assertEqual(data["multiplayer data.owner team"], co.MARKER_TEAM)
+                self.assertEqual(data["multiplayer data.spawn flags"], "0x4")
+                self.assertEqual(data["multiplayer data.boundary shape"], "box")
+                self.assertEqual(r["pos"][:2], [-1524, -4572])
+                self.assertGreater(float(data["multiplayer data.boundary width or radius"]), 30)
+                self.assertGreater(float(data["multiplayer data.boundary box length"]), 50)
+                z = r["pos"][2] / co.CM_PER_WORLD_UNIT
+                top = z + float(data["multiplayer data.boundary positive height"])
+                self.assertLess(top, source + delta)
+                self.assertGreater(top, source + delta - 0.001)
+                self.assertLess(z - float(data["multiplayer data.boundary negative height"]), -18)
+            level = {"game": "halo2", "blam": {"objects": copy.deepcopy(rows)}, "modes": ["slayer"]}
+            self.assertFalse(co.settle(level)[1])
+
+
 class Halo2Hills(unittest.TestCase):
     @staticmethod
     def markers(angle=0):
