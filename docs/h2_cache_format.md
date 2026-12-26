@@ -377,15 +377,18 @@ antenna1_stop, 5 slow_move, 6 antenna2, ...) are 2 s apart.
 `sounds_remastered.dat` and `sounds_<language>.dat` beside them, headerless).
 `snd!` (0x1C): flags u16 0x00 (0x0800 remastered only), class u8 0x02, codec
 index i8 0x03, playback index i16 0x06, first pitch range i16 0x08, pitch
-range count i8 0x0A, maximum play time i32 0x10 (ms). Its indices are into
+range count i8 0x0A, scale index i8 0x0B (-1 for none), maximum play
+time i32 0x10 (ms). Its indices are into
 the `ugh!` (sound gestalt) of the cache file holding the `snd!`: codecs
 0x00 (3 bytes: rate 0 22050, 1 44100, 2 32000, 3 48000; encoding 0 mono,
 1 stereo, 3 quad; compression 0 big-endian PCM, 1 Xbox ADPCM, 3
 little-endian PCM, 4 WMA (the menu music only), 5 Opus), playback 0x08
 (0x38: minimum and maximum distance 0x00 / 0x04 in world units, gain dB
-0x10, random pitch bounds i16 x 2 in cents 0x18), pitch ranges 0x28 (0x0C:
+0x10, random pitch bounds i16 x 2 in cents 0x18), scales 0x10 (0x14:
+two f32 gain adjustments in dB at 0x00, two i16 pitch adjustments
+in cents at 0x08), pitch ranges 0x28 (0x0C:
 first permutation i16 0x08, count 0x0A), permutations 0x30 (0x10: name,
-skip, gain, then per language at 0x08 {u32 PCM bytes, i16 first chunk, i16
+skip, signed gain in dB at 0x04, then per language at 0x08 {u32 PCM bytes, i16 first chunk, i16
 chunk count}), permutation chunks 0x60 (one block per language; 0x10 each:
 i32 offset in the .dat, u32 size in the low 24 bits, i32 PCM bytes). A
 remastered-only sound is in `sounds_remastered.dat`, one of a class the
