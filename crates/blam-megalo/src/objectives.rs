@@ -142,6 +142,24 @@ pub(crate) fn call(trigger: u16) -> Item {
     Item::Do(Action::CallTrigger(trigger))
 }
 
+/// A loose objective below a map's return height expires on this tick.
+/// Each mode reuses a label it already filters on. Only ce_objectives.py's
+/// hidden box has spawn order 101, never a player start or a created ball.
+/// Keep the objective in a global, as the label loop changes CURRENT.
+pub(crate) fn fall_reset(b: &mut Builder, label: u8, item: u8, timeout: Var) -> Item {
+    call(b.sub(
+        TriggerKind::EachObjectWithLabel(label),
+        vec![
+            eq(Var::Number(Number::SpawnSequence(object::CURRENT)), constant(101)),
+            Item::If(ConditionKind::InBoundary {
+                object: Object::Ref(item),
+                shape: Object::Ref(object::CURRENT),
+            }),
+            set(timeout, constant(0)),
+        ],
+    ))
+}
+
 /// Items that move `order` to another place of `count`, by a step that grows
 /// each time, so the walk looks random and never stays put. The sim's own
 /// random pick (action 96) found nothing on Blood Gulch while it worked on
@@ -342,6 +360,7 @@ impl Variant {
                 Item::Do(Action::CallTrigger(score_tick)),
             ],
         );
+        let fallen = fall_reset(&mut b, ball_label, ball, number(2));
         let loose = b.sub(
             TriggerKind::Do,
             vec![
@@ -350,6 +369,7 @@ impl Variant {
                 add(1, 1),
                 set(number(2), constant(reset_ticks)),
                 call(halo2_return),
+                fallen,
                 call(reset),
             ],
         );

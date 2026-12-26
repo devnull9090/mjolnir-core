@@ -354,6 +354,13 @@ units and axes, so every later step reads them unchanged:
   bringing it back inside clears the timer. Rebuild the scenario with
   `add_objectives.py` and use the new variants to update an older pack.
 
+  A loose flag, Assault objective or skull that falls below the map's
+  reset height expires immediately. The height is set on 24 of the 25
+  maps, including a positive height on Headlong. Zero disables the check
+  on District. The converter applies the canvas translation only after
+  testing for zero. Use a fresh conversion and updated game variants.
+  Existing level files do not have the height for an in-place upgrade.
+
   King keeps the hill marker identifiers. Pairs of outline flags control
   cubic curves sampled at 32 points around the hill. Each hill gets the
   closer fit of a circle and a rotated rectangle, measured by the area

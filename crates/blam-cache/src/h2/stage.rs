@@ -185,7 +185,14 @@ fn spawn_zones(root: Struct<'_>) -> Option<Value> {
             })
             .collect::<Vec<_>>()
     };
-    Some(json!({ "respawn": zones(0x50), "initial": zones(0x58) }))
+    // An absolute height in the source world. Zero disables the return
+    // before any canvas translation, and a positive height is valid.
+    let reset = data.f32(8);
+    let mut value = json!({ "respawn": zones(0x50), "initial": zones(0x58) });
+    if reset.is_finite() && reset != 0.0 {
+        value["objective_reset_z"] = json!(reset);
+    }
+    Some(value)
 }
 
 /// A netgame flag's type in halo2ue's names where CE has the same thing;
@@ -2635,6 +2642,7 @@ mod tests {
         // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
         let zones = &zan_p["spawn_zones"];
+        assert!(zones["objective_reset_z"].as_f64().unwrap() < 0.0);
         assert_eq!(zones["initial"].as_array().unwrap().len(), 7);
         assert_eq!(zones["respawn"].as_array().unwrap().len(), 13);
         let zone = &zones["respawn"][0];

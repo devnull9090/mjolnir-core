@@ -31,7 +31,7 @@ import struct
 import sys
 
 from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
-                           hill_flags_for, objective_objects, race_list, write_hills)
+                           h2_fall_markers, hill_flags_for, objective_objects, race_list, write_hills)
 from import_skinned_anims import build_skinned_plan
 from vfx_niagara_map import build_niagara_manifest
 
@@ -5743,6 +5743,9 @@ def main():
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
         markers, hill_flags_for(source), halo2=source == "halo2_mcc")
+    if source == "halo2_mcc":
+        reset_z = (placement.get("spawn_zones") or {}).get("objective_reset_z")
+        objectives.extend(h2_fall_markers(reset_z, world_bounds, delta[2], HIDE_UNLESS_REQUIRED))
 
     # Halo 2's turning parts as the simulation's own machines (h2_machines.py),
     # at the parts' places and full rotation (Zanzibar's flywheels are
