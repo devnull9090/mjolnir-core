@@ -480,7 +480,9 @@ jobs:
           python -m unittest discover -s tools/level -p "test_ce_vehicle_[pl]*.py"
           python -m unittest discover -s tools/level -p test_ce_place_vehicles.py
       - name: Spawn set tests
-        run: python -m unittest discover -s tools/level -p test_spawn_sets.py
+        run: |
+          python -m unittest discover -s tools/level -p test_spawn_sets.py
+          python -m unittest discover -s tools/level -p test_ce_objectives.py
       - name: Netgame equipment, custom CE weapon, custom tag, and shader/VFX tests
         run: |
           python -m unittest discover -s tools/level -p test_netgame_items.py

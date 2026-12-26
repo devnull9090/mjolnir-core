@@ -300,7 +300,9 @@ units and axes, so every later step reads them unchanged:
   with the game types that place it, its own and its collection's spawn
   times, what starts its respawn timer, a vehicle's respawn on empty time and
   every permutation of its collection. The scenario's starting equipment is
-  staged beside them (`starting_equipment`). What the level generator does
+  staged beside them (`starting_equipment`). Only the first five collection
+  slots count. Game types 13 and 14 both include Race and exclude CTF and
+  Assault. What the level generator does
   with both is in [ce_map_conversion.md](ce_map_conversion.md), "Pickups by
   game type" and "Starting equipment".
   Halo 2 tilts every pickup that floats (65 on 20 maps, most of them muzzle
@@ -322,7 +324,9 @@ units and axes, so every later step reads them unchanged:
   Netgame flags take CE's names where CE has the thing (`CtfFlag`,
   `OddballSpawn`, `HillFlag` with its hill index, `TeleportFrom`/`TeleportTo`
   paired by identifier); assault, territories and headhunter keep names the
-  tag map leaves out. Halo 2 spawns by influence, so its player starts carry
+  tag map leaves out. Single-ball Oddball places only the first ball flag
+  in scenario order. All the other flags stay in the level's markers.
+  Halo 2 spawns by influence, so its player starts carry
   no CTF side (Lockout's are all team 0); each start takes the side of the
   nearer CTF flag spawn, so a CTF game has red and blue spawns. A start
   (0x34 bytes) lists four game types at `0x14` (CE's numbers, plus 6
@@ -893,7 +897,8 @@ units and axes, so every later step reads them unchanged:
   pose) leaves the part after 2 s and turns by the clock.
 - **Teleporters.** Halo 2's teleporter scenery (Ascension's
   `2way_teleporter` bases) is placed like any other prop: the generator's
-  working pads on the teleporter flags draw nothing. Its beam is a
+  working pads on the teleporter flags draw nothing. Their trigger radius
+  is 0.5 world units. Pairing two-way pads still uses 0.35. Its beam is a
   `plasma_alpha` shader, its glow a `one_add_illum` (the base map times
   pixel constant 0, added). The bases have no collision model.
 - **Sound.** Halo 2's samples are not in the maps but in headerless

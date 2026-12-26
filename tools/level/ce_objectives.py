@@ -219,7 +219,7 @@ def _race_track(markers):
     return [m["pos"] for m in flags] if len(flags) >= 2 else []
 
 
-def objective_objects(markers, hill_flags=HILL_MAX_FLAGS):
+def objective_objects(markers, hill_flags=HILL_MAX_FLAGS, *, halo2=False):
     """The level objects for a level's markers, and the modes they allow.
     `hill_flags` is how many of a hill's flags count, None for all of them."""
     objects, modes = [], []
@@ -230,6 +230,10 @@ def objective_objects(markers, hill_flags=HILL_MAX_FLAGS):
     if ordered:
         modes.append("koth")
     balls = [m for m in markers if m["type"] == "oddball"]
+    if halo2:
+        # Halo 2 assigns flags in scenario order, one per ball. Our variant
+        # has one ball. Keep the rest in markers for later multi-ball games.
+        balls = balls[:1]
     for m in sorted(balls, key=lambda b: b["team"]):
         objects.append(_marker_object(m["pos"], BALL_LABEL, 0, 1, 1, 0.5))
     if balls:
@@ -277,7 +281,9 @@ def apply(level, race=True):
     for o in objects:
         if o.get("set", {}).get(LABEL) == HEALTH_LABEL:
             o["set"]["multiplayer data.owner team"] = MARKER_TEAM
-    added, modes = objective_objects(level.get("markers") or [], hill_flags_for(level.get("game")))
+    game = level.get("game")
+    added, modes = objective_objects(level.get("markers") or [], hill_flags_for(game),
+                                     halo2=str(game).lower() in ("halo2", "halo2_mcc"))
     if not race:
         added = [o for o in added if o["set"][LABEL] != RACE_LABEL]
         modes = [m for m in modes if m != "race"]
