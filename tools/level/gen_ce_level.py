@@ -31,7 +31,7 @@ import struct
 import sys
 
 from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
-                           hill_flags_for, objective_objects, race_list, write_hills)
+                           h2_fall_markers, hill_flags_for, objective_objects, race_list, write_hills)
 from h2_sound_events import event_group, sound_lift
 from import_skinned_anims import build_skinned_plan
 from vfx_niagara_map import build_niagara_manifest
@@ -3826,6 +3826,19 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
         parts = [{"id": item["id"], "node": item["door_part"]["node"], "mesh": item.get("mesh"),
                   "materials": item.get("materials")} for item in decor
                  if (item.get("door_part") or {}).get("entry") == d["entry"]]
+        # A frame may start several one-shots on different parts. Bind
+        # each to its own socket just like an intermittent sound.
+        cues = []
+        if moving is None:
+            moving = {}
+        for cue in d.get("cues", []):
+            group = waves(cue["sound"])
+            if not group:
+                continue
+            item = {"phase": cue["phase"], "pos": cue["pos"], "group": group}
+            if cue.get("node"):
+                moving.setdefault((d["entry"], cue["node"]), []).append(item)
+            cues.append(item)
         bind_machine_attachments(d, parts, machine_flares, moving)
         raw_snds = d.get("sounds") or d.get("h3_sounds") or {}
         sounds = {k: w for k, w in ((k, waves(v)) for k, v in raw_snds.items()) if w}
@@ -3833,6 +3846,8 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
             sounds["press"] = press
         rec = {"asset": d["asset"], "seconds": d["seconds"], "at_cm": d["at_cm"], "parts": parts,
                "machines": d["machines"], "sounds": sounds}
+        if cues:
+            rec.update(cues=cues, cyclic=d.get("cyclic", False))
         if d.get("sim_control"):
             rec["sim_control"], rec["control_cm"] = d["sim_control"], d["control_cm"]
         out.append(rec)
@@ -5736,6 +5751,9 @@ def main():
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
         markers, hill_flags_for(source), halo2=source == "halo2_mcc")
+    if source == "halo2_mcc":
+        reset_z = (placement.get("spawn_zones") or {}).get("objective_reset_z")
+        objectives.extend(h2_fall_markers(reset_z, world_bounds, delta[2], HIDE_UNLESS_REQUIRED))
 
     # Halo 2's turning parts as the simulation's own machines (h2_machines.py),
     # at the parts' places and full rotation (Zanzibar's flywheels are

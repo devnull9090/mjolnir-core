@@ -185,7 +185,14 @@ fn spawn_zones(root: Struct<'_>) -> Option<Value> {
             })
             .collect::<Vec<_>>()
     };
-    Some(json!({ "respawn": zones(0x50), "initial": zones(0x58) }))
+    // An absolute height in the source world. Zero disables the return
+    // before any canvas translation, and a positive height is valid.
+    let reset = data.f32(8);
+    let mut value = json!({ "respawn": zones(0x50), "initial": zones(0x58) });
+    if reset.is_finite() && reset != 0.0 {
+        value["objective_reset_z"] = json!(reset);
+    }
+    Some(value)
 }
 
 /// A netgame flag's type in halo2ue's names where CE has the same thing;
@@ -861,6 +868,26 @@ fn placements<'c>(
                             if let Some(id) = object.root.tagref(off).and_then(|r| cache.follow(r)).and_then(|t| sounds.sound(&t, false)) {
                                 entry["h2_door"]["sounds"][key] = json!(id);
                             }
+                        }
+                        // A multipart machine can raise several sounds in
+                        // the same frame. The simulation drives its position,
+                        // so keep the fraction of the motion, not wall time.
+                        let mut cues = Vec::new();
+                        for ev in crate::h2::animation::gear_events(cache, &object, 1.0) {
+                            if ev.t > 1.0 {
+                                continue;
+                            }
+                            let Some(id) = sounds.sound(&ev.sound, false) else { continue };
+                            let mut markers = marker_instances(cache, &object, ev.marker, scale);
+                            if markers.is_empty() {
+                                markers.push(([0.0; 3], [1.0, 0.0, 0.0], None));
+                            }
+                            for (offset, _, node) in markers {
+                                cues.push(json!({"phase": ev.t, "sound": id, "node": node, "offset": offset}));
+                            }
+                        }
+                        if !cues.is_empty() {
+                            entry["h2_door"]["cues"] = json!(cues);
                         }
                     }
                     Err(why) => notes.push(format!("{}: its opening not read: {why}", object.name())),
@@ -2700,6 +2727,7 @@ mod tests {
         // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
         let zones = &zan_p["spawn_zones"];
+        assert!(zones["objective_reset_z"].as_f64().unwrap() < 0.0);
         assert_eq!(zones["initial"].as_array().unwrap().len(), 7);
         assert_eq!(zones["respawn"].as_array().unwrap().len(), 13);
         let zone = &zones["respawn"][0];
