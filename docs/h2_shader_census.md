@@ -104,11 +104,13 @@ lightmap pass writes the base alpha mask:
 | `particle_alpha_test` | coagulation, midship, turf | particle models (concrete chunks) |
 | `tex_bump_env_alpha_test` | derelict | character and vehicle shaders kept in the map |
 
-Staging has no decorator code at all (the scenario's decorator sets are
-not read). The seas fit the Fluid Flux water work. Why the scarab, the
-shield gear, the keypads and the light gels are missing has not been
-looked into: their shaders are in the maps, but no staged BSP or model
-surface uses them.
+The decorators have been read since 2026-11-11. The seas fit the Fluid Flux
+water work. The rest is mostly not missing: the scarab machine and the base
+shields are in Turf's and Containment's palettes but placed nowhere,
+`prt_scarab` on Terminal is its four trains, the keypad is placed once, on
+Zanzibar, and `particle_alpha_test` is only used by particle models. One gap
+is real: the underwater light, placed once on Coagulation and once on
+Foundation, is drawn without its rippling mask (`plasma_light_gel`).
 
 ## Smaller gaps
 

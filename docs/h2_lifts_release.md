@@ -69,6 +69,9 @@ None of this had been tried when the maps were published.
 - **Against MCC.** Speeds and heights were not compared with Halo 2.
 - **Full vent rides.** Only Lockout was ridden from the foot. Vent shafts were
   entered near the top.
+- **Backwash's real lifts.** The test reached only the two short vents, and
+  Halo 2 never creates those (they are marked as created by a script, and no
+  script does). The four real lifts there are untested.
 
 ## What to try in game
 

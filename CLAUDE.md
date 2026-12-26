@@ -48,6 +48,11 @@ lists each project and the commit it was taken at.
   is where to start when we convert Halo 3 maps.
 - **`reference/halo-ce-decomp`** is a decompilation of Halo 1 for the Xbox.
   It is the reference for Halo 1 maps and their tags.
+- **`reference/OpenH2`** is a complete decompilation of Halo 2 for the Xbox
+  (without Havok). It is the reference for Halo 2 maps and their tags. MCC's
+  scenario and structure BSP layouts are the same; its bitmaps, vertex
+  formats, raw geometry, compiled shaders and sound storage are not. Check a
+  struct's size against the element stride in an MCC map before using it.
 
 Halo 3 is still not the Reach engine. Offsets, flag bits, struct layouts and
 HS tables can differ in our build, so check against the game itself (Ghidra
