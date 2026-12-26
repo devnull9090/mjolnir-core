@@ -147,6 +147,10 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
     # New cliffs, shells and Lumen cells travel with this map. A partial
     # rebuild must never replace the other maps' shared CETrial chunk.
     m.update(conversion=str(conv), map_mesh_chunk=True)
+    if m.get("hub"):
+        # Released outdoor remasters predate the giant-map density cap.
+        # Matching ground includes distant cliffs outside the playable area.
+        m.setdefault("foliage_max_ground_area", 0.0)
     if not m.get("collision_hulls"):
         hulls = (Path(work) / "hulls").resolve()
         hulls.mkdir(parents=True, exist_ok=True)

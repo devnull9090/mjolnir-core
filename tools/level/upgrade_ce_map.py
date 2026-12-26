@@ -1053,6 +1053,11 @@ def stage_foliage(code, m, p):
     if sea is not None:
         cmd += ["--sea", f"{sea:.1f}"]
     cmd += ["--staging", staging(p)]
+    if "foliage_max_ground_area" in m:
+        area = float(m["foliage_max_ground_area"])
+        if not math.isfinite(area) or area < 0:
+            raise ValueError("foliage_max_ground_area must be finite and nonnegative")
+        cmd += ["--max-ground-area", f"{area:g}"]
     # Cladding only within reach: no rock more than CLAD_BELOW_SPAWNS under
     # the map's lowest player spawn (its scenario's). Of the remasters only
     # Ascension's pillars and Gephyrophobia's chasm reach further down.

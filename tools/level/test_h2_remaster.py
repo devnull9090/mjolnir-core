@@ -57,6 +57,30 @@ class FreshRemasterTests(unittest.TestCase):
             self.assertIn(field, self.conf)
         self.assertEqual(h2_remaster.bind("TST", self.conf, self.work), m)
 
+    def test_released_foliage_density_is_kept_on_fresh_conversion(self):
+        import upgrade_ce_map
+
+        paths = {"conv": str(self.conv), "scene": str(self.conv), "land": str(self.conv),
+                 "foliage": str(self.conv / "foliage"), "level": str(self.conv / "test.level.json")}
+
+        def scatter(m):
+            with patch.object(upgrade_ce_map, "run", return_value="scatter") as call:
+                upgrade_ce_map.stage_foliage("TST", m, paths)
+            return call.call_args.args[0]
+
+        def cap(m):
+            cmd = scatter(m)
+            return cmd[cmd.index("--max-ground-area") + 1]
+
+        self.assertNotIn("--max-ground-area", scatter(self.conf))
+        self.assertEqual(cap(self.bind()), "0")
+        explicit = h2_remaster.bind("TST", dict(self.conf, foliage_max_ground_area=500000),
+                                    self.root / "override", self.conv)
+        self.assertEqual(cap(explicit), "500000")
+        for invalid in (-1, float("nan"), float("inf")):
+            with self.assertRaisesRegex(ValueError, "foliage_max_ground_area"):
+                scatter(dict(self.conf, foliage_max_ground_area=invalid))
+
     def test_no_mixed_staging_or_reuse_after_input_changes(self):
         self.write("staging/manifest.json", {"map_name": "another", "source": "halo2_mcc"})
         with self.assertRaisesRegex(SystemExit, "must match"):
