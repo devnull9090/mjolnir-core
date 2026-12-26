@@ -2449,6 +2449,9 @@ def flare_decor(placement, texture_root, to_ue, *, halo2=False):
                     continue
                 s = round(radius_cm / SPHERE_RADIUS_CM, 4)
                 t = asset_name("T_", os.path.splitext(refl["bitmap"])[0])
+                brightness = max(refl.get("brightness") or [1.0])
+                scalars = ({"Brightness": round(brightness, 4), "FlareDisplay": 1.0} if halo2
+                           else {"Brightness": round(FLARE_GAIN * brightness, 4)})
                 entry = {
                     "id": f"flare_{len(out)}",
                     "mesh": FLARE_MESH,
@@ -2459,11 +2462,12 @@ def flare_decor(placement, texture_root, to_ue, *, halo2=False):
                         "parent": FLARE_MATERIAL,
                         "textures": {"Flare": f"{texture_root}/{t}.{t}"},
                         "vectors": {"Tint": [round(c, 4) for c in rgb] + [1.0]},
-                        "scalars": {"Brightness": round(FLARE_GAIN * max(refl.get("brightness") or [1.0]), 4)},
+                        "scalars": scalars,
                     }],
                 }
                 if halo2:
                     near, far = flare.get("fade_distance", [0, 0])
+                    entry["materials"][0]["required"] = True
                     entry["materials"][0]["vectors"]["FlareShape"] = [
                         round(horizontal / extent, 6), round(vertical / extent, 6),
                         round(near * WU_CM, 3), round(far * WU_CM, 3),

@@ -369,7 +369,7 @@ class Graph:
         link(src, "", m, "")
         return m
 
-    def to_screen(self, linear):
+    def to_screen(self, linear, cancel=None):
         """Divides by the camera's exposure, so `linear` is the value the
         tonemapper receives however the game's auto exposure moves.
         `ExposureCancel` 0 leaves the value to the camera instead: a Halo 3
@@ -378,7 +378,8 @@ class Graph:
         e = self.node(unreal.MaterialExpressionEyeAdaptationInverse, x=-100)
         # The inputs are the LightValueInput and AlphaInput properties;
         # their pin names are the properties' display names.
-        cancel = self.scalar("ExposureCancel", 1.0)
+        if cancel is None:
+            cancel = self.scalar("ExposureCancel", 1.0)
         if not any(mel.connect_material_expressions(cancel, "", e, pin)
                    for pin in ("Alpha Input", "AlphaInput", "Alpha")):
             raise RuntimeError("EyeAdaptationInverse: no alpha pin")
@@ -3647,7 +3648,13 @@ def build_flare(defaults):
     out = g.node(unreal.MaterialExpressionMultiply, x=-150)
     link(mul, "", out, "A")
     link(gain, "", out, "B")
-    mel.connect_material_property(out, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    # H2 pictures and tint are display colours. Exposure hid even the
+    # centre of District's red beacons. Keep older flares in scene units.
+    display = g.scalar("FlareDisplay", 0.0)
+    linear = g.custom("if (Display < 0.5) return Glow;\n"
+                      "float3 frame = max(Glow, 0.0); float DisplayGain = 1, Exposure = 1;\n" + SRGB_TO_LINEAR,
+                      [("Display", display, ""), ("Glow", out, "")], description="Flare display colour")
+    mel.connect_material_property(g.to_screen(linear, cancel=display), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 

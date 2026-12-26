@@ -573,6 +573,11 @@ component's override list to as many sections as the render data names. That is 
 transplanted mesh come out textured rather than default grey — Blood Gulch's terrain is one
 decor entry with three. `mesh_rewrite --material` prints the list to paste here.
 
+If a runtime material has `"required": true`, the loader keeps the mesh
+hidden until all its slots have been applied. A missing texture in a required
+slot fails that slot. This keeps an untextured flare from appearing as an
+opaque sphere while the level loads or if the pack is incomplete.
+
 A converted map's decor also uses `cast_shadow` (false on level geometry whose shadows are
 baked), `sort_priority` (translucent sort order, for the sky), `pulse` (one runtime-material
 scalar driven by a CE periodic function), `scalars` (values on the mesh's own materials),

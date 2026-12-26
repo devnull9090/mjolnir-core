@@ -178,12 +178,16 @@ class WaveMp2LightsTests(unittest.TestCase):
         a, b = gen_ce_level.flare_decor(source, "/Game", list, halo2=True)
         self.assertEqual(a["scale"], [3.81]*3)
         self.assertEqual(b["scale"], [3.048]*3)
+        self.assertEqual(a["materials"][0]["scalars"], {"Brightness": 1.0, "FlareDisplay": 1.0})
+        self.assertTrue(a["materials"][0]["required"])
         self.assertEqual(a["materials"][0]["vectors"],
                          {"Tint": [0.4, 0, 0.1, 1], "FlareShape": [1, 0.4, 609.6, 1219.2]})
         self.assertEqual(b["materials"][0]["vectors"],
                          {"Tint": [0.5, 1, 0.25, 1], "FlareShape": [1, 1, 609.6, 1219.2]})
         ce, other = gen_ce_level.flare_decor(source, "/Game", list)
         self.assertEqual(ce["materials"][0]["vectors"], {"Tint": [0.5, 1, 0.25, 1]})
+        self.assertEqual(ce["materials"][0]["scalars"], {"Brightness": 0.6})
+        self.assertNotIn("required", ce["materials"][0])
         self.assertEqual(ce["scale"], other["scale"])
 
     def test_emissive_fixture_lights_gen4_and_h1_legacy(self):
