@@ -24,6 +24,10 @@ pub mod incident {
 /// The label every hill carries (a placement's `megalo label`).
 pub const HILL_LABEL: &str = "koth_hill";
 
+/// The return time on a Halo 2 ball stand, in its otherwise unused spawn
+/// order. Older stands use zero and keep the variant's reset time.
+pub const H2_BALL_SECONDS: i16 = 40;
+
 /// Waypoint icons.
 const ICON_SKULL: u8 = 7;
 const ICON_CROWN: u8 = 8;
@@ -285,10 +289,26 @@ impl Variant {
         let home = object::global(1);
         let carrier = player::global(0);
         let no_carrier = Var::Player(Player(player::NONE));
+        // A loose ball needs no carrier health. Reuse that scratch number
+        // for the timeout so maps of every game still share one variant.
+        // Test the object's origin in the stand's sphere rather than
+        // measuring the distance rounded to whole feet.
+        let halo2_return = b.sub(
+            TriggerKind::Do,
+            vec![
+                eq(Var::Number(Number::SpawnSequence(home)), constant(H2_BALL_SECONDS)),
+                set(number(2), constant(tick_rate.saturating_mul(H2_BALL_SECONDS))),
+                Item::If(ConditionKind::InBoundary {
+                    object: Object::Ref(ball),
+                    shape: Object::Ref(home),
+                }),
+                set(number(1), constant(0)),
+            ],
+        );
         let reset = b.sub(
             TriggerKind::Do,
             vec![
-                compare(number(1), constant(reset_ticks), Compare::GreaterOrEqual),
+                compare(number(1), number(2), Compare::GreaterOrEqual),
                 Item::Do(Action::DeleteObject(Object::Ref(ball))),
                 set(obj(ball), obj(object::NONE)),
                 set(number(0), constant(0)),
@@ -328,7 +348,9 @@ impl Variant {
                 eq(Var::Player(Player(carrier)), no_carrier),
                 set(number(0), constant(0)),
                 add(1, 1),
-                Item::Do(Action::CallTrigger(reset)),
+                set(number(2), constant(reset_ticks)),
+                call(halo2_return),
+                call(reset),
             ],
         );
         b.trigger(
@@ -337,6 +359,7 @@ impl Variant {
             vec![
                 eq(obj(ball), obj(object::NONE)),
                 set(obj(home), obj(object::CURRENT)),
+                set(number(1), constant(0)),
                 Item::Do(Action::CreateObject {
                     object_type: Some(ball_type),
                     out: Object::Ref(ball),
@@ -1133,6 +1156,38 @@ mod tests {
                 ]
             )]
         );
+    }
+
+    #[test]
+    fn oddball_only_overrides_the_timeout_for_a_marked_stand() {
+        for (v, ticks) in [
+            (Variant::oddball(120, 18, 30, 600), 1200),
+            (Variant::team_oddball(120, 18, 60, 1800), 2400),
+        ] {
+            let v = Variant::read(&v.write().unwrap()).unwrap();
+            let rule = v.actions.iter().position(|a| {
+                *a == Action::ModifyVariable { a: number(2), b: constant(ticks), op: Op::Set }
+            }).unwrap();
+            let t = trigger_of(&v, rule);
+            let i = t.first_condition as usize;
+            assert_eq!(t.condition_count, 2);
+            assert_eq!(v.conditions[i].kind, ConditionKind::Compare {
+                a: Var::Number(Number::SpawnSequence(object::global(1))),
+                b: constant(40),
+                op: Compare::Equal,
+            });
+            assert_eq!(v.conditions[i].action_offset, 0);
+            // Set the timeout even outside the sphere. Only clear the
+            // elapsed time when the loose ball is back inside it.
+            assert_eq!(v.conditions[i + 1].kind, ConditionKind::InBoundary {
+                object: Object::Ref(object::global(0)),
+                shape: Object::Ref(object::global(1)),
+            });
+            assert_eq!(v.conditions[i + 1].action_offset, 1);
+            assert_eq!(v.actions[rule + 1], Action::ModifyVariable {
+                a: number(1), b: constant(0), op: Op::Set,
+            });
+        }
     }
 
     #[test]
