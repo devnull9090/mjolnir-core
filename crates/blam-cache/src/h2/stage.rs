@@ -305,6 +305,36 @@ pub(crate) fn write_json(path: &Path, v: &Value) -> Result<(), Error> {
     std::fs::write(path, text + "\n").map_err(|e| Error::Io(path.to_path_buf(), e))
 }
 
+/// Halo 2 keeps its aircraft limits on each structure BSP, in the map's
+/// original coordinates. Zero disables a bound. In particular a floor of
+/// zero would put Coagulation's parked aircraft below the flight area.
+/// Keep this metadata separate from the collision bounds and soft ceilings.
+fn flight_limits(sbsp: &Tag<'_>) -> Option<Value> {
+    let root = sbsp.root;
+    if sbsp.entry.size < 0x1D0 || root.file.data.len().saturating_sub(root.at) < 0x1D0 {
+        return None;
+    }
+    let floor = root.f32(0x1C);
+    let ceiling = root.f32(0x20);
+    let radius = root.f32(0x1C0);
+    let mut limits = json!({});
+    for (name, height) in [("floor", floor), ("ceiling", ceiling)] {
+        if height != 0.0 && height.is_finite() {
+            limits[name] = json!(height);
+        }
+    }
+    let center = root.vec3(0x1C4);
+    if radius > 0.0 && radius.is_finite() && center.iter().all(|v| v.is_finite()) {
+        limits["radius"] = json!(radius);
+        limits["center"] = json!(center);
+    }
+    if limits.as_object()?.is_empty() {
+        return None;
+    }
+    limits["units"] = json!("halo_wu");
+    Some(limits)
+}
+
 /// Write `collision_{bsp_idx}.json` and its `.bin`.
 fn write_collision(dir: &Path, bsp_idx: usize, sbsp: &Tag<'_>, col: &Collision, materials: Vec<Value>, summary: &Summary) -> Result<Value, Error> {
     let bin_name = format!("collision_{bsp_idx}.bin");
@@ -2358,6 +2388,9 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
             "tag_path": sbsp.name(),
             "gltf": format!("bsp/bsp_{bsp_idx}.gltf"),
         });
+        if let Some(limits) = flight_limits(&sbsp) {
+            bsp["flight_limits"] = limits;
+        }
         for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
             bsp[k] = v.clone();
         }
@@ -2497,6 +2530,76 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
 mod tests {
     use super::*;
     use crate::h2::CacheFile;
+
+    #[test]
+    fn flight_limits_preserve_source_coordinates_per_bsp() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (a, first) = map.tag(b"sbsp", "first", 0x240);
+        let (b, second) = map.tag(b"sbsp", "second", 0x240);
+        let (c, third) = map.tag(b"sbsp", "third", 0x240);
+        map.u32s(first + 0x1C, &[-5.0f32, 11.0].map(f32::to_bits));
+        map.u32s(first + 0x1C0, &[40.0f32, 2.0, -4.0, 6.0].map(f32::to_bits));
+        map.u32s(second + 0x20, &[15.0f32.to_bits()]);
+        map.u32s(third + 0x1C0, &[100.0f32.to_bits()]);
+        let mut cache = map.open();
+        for tag in &mut cache.map.tags {
+            tag.size = 0x240;
+        }
+        let limits = |datum| flight_limits(&cache.tag(&cache.map, datum).unwrap()).unwrap();
+        assert_eq!(
+            limits(a),
+            json!({"floor": -5.0, "ceiling": 11.0, "radius": 40.0, "center": [2.0, -4.0, 6.0], "units": "halo_wu"})
+        );
+        assert_eq!(limits(b), json!({"ceiling": 15.0, "units": "halo_wu"}));
+        assert_eq!(
+            limits(c),
+            json!({"radius": 100.0, "center": [0.0, 0.0, 0.0], "units": "halo_wu"})
+        );
+    }
+
+    #[test]
+    fn flight_limits_skip_unset_non_finite_or_truncated_fields() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (id, at) = map.tag(b"sbsp", "test", 0x240);
+        map.u32s(at + 0x1C, &[f32::NAN.to_bits(), f32::INFINITY.to_bits()]);
+        map.u32s(at + 0x1C0, &[40.0f32, 0.0, f32::NAN, 0.0].map(f32::to_bits));
+        let mut cache = map.open();
+        cache.map.tags[0].size = 0x240;
+        assert_eq!(flight_limits(&cache.tag(&cache.map, id).unwrap()), None);
+        cache.map.data[at..at + 0x240].fill(0);
+        assert_eq!(flight_limits(&cache.tag(&cache.map, id).unwrap()), None);
+        cache.map.data[at + 0x20..at + 0x24].copy_from_slice(&15.0f32.to_le_bytes());
+        cache.map.tags[0].size = 0x20;
+        assert_eq!(flight_limits(&cache.tag(&cache.map, id).unwrap()), None);
+    }
+
+    #[test]
+    fn optional_live_h2_flight_limits() {
+        let Some(dir) = std::env::var_os("MCC_DIR") else {
+            return;
+        };
+        let dir = Path::new(&dir).join("halo2/h2_maps_win64_dx11");
+        for (name, floor, ceiling, radius) in [
+            ("ascension", Some(-5.0), 11.0, Some(40.0)),
+            ("coagulation", None, 15.0, None),
+            ("containment", None, 8.0, None),
+            ("headlong", None, 19.5, Some(59.0)),
+            ("waterworks", Some(-30.0), 23.0, None),
+        ] {
+            let path = dir.join(format!("{name}.map"));
+            if !path.is_file() {
+                continue;
+            }
+            let cache = Cache::open(&path, None).unwrap();
+            let scenario = cache.scenario().unwrap();
+            let bsp = scenario.root.block(0x210, 0x44).get(0).unwrap();
+            let structure = cache.follow(bsp.tagref(0x10).unwrap()).unwrap();
+            let limits = flight_limits(&structure).unwrap();
+            assert_eq!(limits["ceiling"], ceiling, "{name}");
+            assert_eq!(limits["floor"].as_f64(), floor, "{name}");
+            assert_eq!(limits["radius"].as_f64(), radius, "{name}");
+        }
+    }
 
     #[test]
     fn planar_fog_uses_the_plane_stride_or_the_whole_cluster_palette_index() {
