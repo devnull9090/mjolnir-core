@@ -108,6 +108,46 @@ def fog(color, density, start, opaque, **more):
     return {"color": color, "max_density": density, "start_distance": start, "opaque_distance": opaque, **more}
 
 
+class SunFlareTests(unittest.TestCase):
+    def test_each_reflection_uses_the_turned_sun_in_its_own_view(self):
+        for angles, heading in ((HEADLONG, 305), (DISTRICT, 75)):
+            entry = sky(*angles)
+            entry["sky_fog"] = {"density": 0.15}
+            corona = {"bitmap": "sun.png", "scale_by_distance": True, "corona": True,
+                      "radius": [0.2, 0.25], "brightness": [0.1, 0.2], "tint_argb": [1, 0.9, 0.75, 0.6]}
+            ghost = dict(corona, bitmap="sun_2.png", corona=False, position=0.61)
+            entry["lights"][0]["lens_flare"] = {
+                "horizontal_scale": 2.0,
+                "reflections": [corona, dict(ghost, bitmap=None), ghost],
+            }
+            placement = {"entries": [entry]}
+            a, b = gen_ce_level.h2_sun_flares(placement, "/Textures", list)
+            self.assertNotEqual(a["id"], b["id"])
+            x = a["materials"][0]
+            y = b["materials"][0]
+            direction = x["vectors"]["SourceDirection"]
+            self.assertEqual(direction, y["vectors"]["SourceDirection"])
+            self.assertAlmostEqual(-math.degrees(math.atan2(direction[1], direction[0])) % 360, heading, places=4)
+            self.assertAlmostEqual(direction[2], math.sin(angles[2]), places=6)
+            self.assertEqual(x["vectors"]["FlareShape"], [0.5, 0.25, 1, 0])
+            self.assertEqual(y["vectors"]["FlareShape"], [0.25, 0.25, -0.22, 0])
+            self.assertEqual(x["vectors"]["Tint"], [0.9, 0.75, 0.6, 1])
+            self.assertEqual(x["scalars"]["Brightness"], 0.17)
+            self.assertTrue(y["required"])
+            self.assertEqual(y["textures"]["Flare"], "/Textures/T_sun_n2.T_sun_n2")
+            self.assertEqual(gen_ce_level.flare_decor(placement, "/Textures", list, halo2=True), [])
+
+    def test_no_glow_without_a_visible_sky_light(self):
+        e = sky(*DISTRICT)
+        placement = {"entries": [e]}
+        self.assertEqual(gen_ce_level.h2_sun_flares(placement, "/T", list), [])
+        e["sky_fog"] = {"density": 1.0}
+        e["lights"][0]["lens_flare"] = {"reflections": [
+            {"bitmap": "a.png", "scale_by_distance": True, "radius": [1.0], "brightness": [1.0]},
+        ]}
+        self.assertEqual(gen_ce_level.h2_sun_flares(placement, "/T", list), [])
+
+
 class SkyFogTests(unittest.TestCase):
     MODEL = {"model": "models/sky.gltf"}
 

@@ -164,23 +164,28 @@ def h3_atmosphere_vectors(staging, index, delta):
     }
 
 
-def planar_fog(staging, delta):
-    """The map's planar fog (ce_fog.py's fog.json) as material parameters, or
-    {}: the plane in Unreal centimetres (normal, offset), the colour, and
-    (maximum density, opaque distance cm, opaque depth cm, on). One plane per
-    map is all the stock maps have; a second is left out."""
+def fog_regions(staging):
+    """Material region indices shared with split_planar_fog. The first
+    plane stays the default for scenes without an explicit region."""
     try:
         with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
-            planes = json.load(_fh).get("planes") or []
+            doc = json.load(_fh)
     except FileNotFoundError:
-        return {}
-    if not planes:
-        return {}
-    p = planes[0]
-    i, j, k, d = p["plane"]
-    n = [i, -j, k]
-    p0 = [(i * d + delta[0]) * WU_TO_CM, -(j * d + delta[1]) * WU_TO_CM, (k * d + delta[2]) * WU_TO_CM]
-    return {"PlanarFogPlane": n + [sum(a * b for a, b in zip(n, p0))],
+        return []
+    return (doc.get("planes") or []) + (doc.get("volumes") or [])
+
+
+def fog_parameters(p, delta):
+    """Surface fog in Unreal centimetres. A zero normal gives both
+    surface and eye full depth everywhere, leaving only distance fade."""
+    if "plane" in p:
+        i, j, k, d = p["plane"]
+        n = [i, -j, k]
+        p0 = [(i * d + delta[0]) * WU_TO_CM, -(j * d + delta[1]) * WU_TO_CM, (k * d + delta[2]) * WU_TO_CM]
+        plane = n + [sum(a * b for a, b in zip(n, p0))]
+    else:
+        plane = [0.0, 0.0, 0.0, max(1.0, p["opaque_depth"] * WU_TO_CM)]
+    return {"PlanarFogPlane": plane,
             "PlanarFogColor": list(p["color"]) + [1.0],
             "PlanarFogParams": [p["max_density"], max(p["opaque_distance"], 1e-3) * WU_TO_CM,
                                 max(p["opaque_depth"], 1e-3) * WU_TO_CM, 1.0]}
@@ -2011,14 +2016,17 @@ def main():
     manifest_path = os.path.join(staging, "manifest.json")
     if os.path.exists(manifest_path):
         with open(manifest_path, encoding="utf-8") as _fh:
-            is_h3 = json.load(_fh).get("source") == "halo3_mcc"
+            source = json.load(_fh).get("source")
     else:
-        is_h3 = False
+        source = None
+    is_h3 = source == "halo3_mcc"
     root =f"/Game/MJOLNIR/Maps/{code}" if code else f"/Game/MJOLNIR/Levels/{asset_name('', name)}"
 
     textures = {}
     fog = sky_fog(staging)
-    planar = planar_fog(staging, delta)
+    if source == "halo2_mcc" and fog:
+        fog["scalars"]["FogCurve"] = 1.0
+    planar = [fog_parameters(region, delta) for region in fog_regions(staging)]
     # The CE sky's origin from its mesh's actor (merge_ce_scene.py): the
     # masters draw the sky around the camera, as CE does (SKY_WPO_CODE).
     sky_origin = os.path.join(os.path.dirname(os.path.abspath(dest)), "scene_sky.origin.json")
@@ -2480,7 +2488,8 @@ def main():
             # (split_planar_fog.py's `__nofog` copies).
             if leaf.startswith(("M_CE_Environment", "M_CE_Transparent", "M_H2_Billboard")) \
                     and halo.get("planar_fog", True) and not halo.get("sky"):
-                entry["vectors"].update(planar)
+                if planar:
+                    entry["vectors"].update(planar[halo.get("fog_region", 0)])
         # Halo 3 draws to a high dynamic range target: a surface's light and
         # glow can pass white and reach the display curve and bloom, where
         # CE's 8-bit frame stops at 1. Without it Guardian's ceiling lights
@@ -2529,9 +2538,8 @@ def main():
             # Flux draws in its place (build_terrain_meshes.py --sea).
             slots[-1]["h3_wave_height"] = float(s["h3_wave_height"])
 
-    # The lens flares of the lights placed objects carry (halo2ue's
-    # placement.json `lights`): gen_ce_level.py draws them with M_CE_Flare,
-    # which samples the flare bitmap, so each is cooked with the map's own.
+    # Cook the maps' lens pictures for placed lights (M_CE_Flare) and
+    # sky lights (M_H2_SunFlare), including each reflection's own frame.
     if os.path.exists(placement_path):
         for e in placement_doc.get("entries", []):
             for light in e.get("lights", []):

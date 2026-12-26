@@ -992,11 +992,7 @@ bool hdr = H3Hdr > 0.5;
 frame = hdr ? max(frame, 0.0) : saturate(frame);
 if (detailAfter)
     frame = saturate(Func < 0.5 ? 2.0 * frame * D : (Func < 1.5 ? frame * D : frame + 2.0 * D - 1.0));
-if (FogDensity > 0.0)
-{
-    float f = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
-    frame = lerp(frame, FogColor, f);
-}
+frame = lerp(frame, FogColor, FogAmount);
 """ + H3_ATMOSPHERE + r"""
 if (H3Atm6.w > 0.5)
     frame = pow(pow(max(frame, 0.0), 2.2) * atmE + atmI, 1.0 / 2.2);
@@ -1119,8 +1115,7 @@ float alpha = cur.a;
 float F = 1.0;
 float ndv = abs(dot(normalize(VertexN), normalize(Cam)));
 if (FadeMode > 0.5) F = FadeMode < 1.5 ? 1.0 - ndv : ndv;
-if (FogDensity > 0.0)
-    F *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+F *= 1.0 - FogAmount;
 // CE's planar fog fades a transparent out as the atmospheric fog does
 // (PLANAR_FOG_CODE).
 F *= 1.0 - PlanarF;
@@ -1933,11 +1928,25 @@ def atmosphere_inputs(g):
             + [(f"H3Atm{i}", g.vector4(f"H3Atm{i}", (0, 0, 0, 0)), "") for i in range(7)])
 
 
+DISTANCE_FOG_CODE = r"""
+if (Density <= 0.0) return 0.0;
+float t = saturate((Depth - NearCm) / max(FarCm - NearCm, 1.0));
+if (Curve > 0.5)
+    t = 0.5 - 0.5 * cos(3.14159265 * t);
+return Density * t;
+"""
+
+
 def fog_inputs(g):
+    # Halo 2's gradient is a half cosine. Older specs keep the linear ramp.
     depth = g.node(unreal.MaterialExpressionPixelDepth)
+    amount = g.custom(DISTANCE_FOG_CODE, [
+        ("Depth", depth, ""), ("NearCm", g.scalar("FogStart", 0.0), ""),
+        ("FarCm", g.scalar("FogOpaque", 1.0), ""), ("Density", g.scalar("FogDensity", 0.0), ""),
+        ("Curve", g.scalar("FogCurve", 0.0), ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="Atmospheric fog")
     return [("Depth", depth, ""), ("FogColor", g.vector("FogColor", (0, 0, 0, 1)), ""),
-            ("FogDensity", g.scalar("FogDensity", 0.0), ""), ("FogStart", g.scalar("FogStart", 0.0), ""),
-            ("FogOpaque", g.scalar("FogOpaque", 1.0), "")]
+            ("FogAmount", amount, "")]
 
 
 # Game detail (trial builds, an experiment, 2026-10-11): a surface's detail
@@ -3059,8 +3068,8 @@ if (flags & 1)
     float f = saturate(dot(Nv, normalize(Cam)));
     frame *= Base.a * lerp(ParaBrightness, PerpBrightness, f);
 }
-if ((flags & 4) && FogDensity > 0.0)
-    frame *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+if (flags & 4)
+    frame *= 1.0 - FogAmount;
 frame = max(frame, 0.0) / DisplayGain;
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -3071,8 +3080,8 @@ return float4(lerp(hi, lo, step(frame, 0.04045)) * Exposure, 1.0);
 # base map's colour (clamped UV), faded towards white by the fog with flag 2.
 WATER_BACKGROUND_CODE = r"""
 float3 k = Base.rgb;
-if (((int)Flags & 4) && FogDensity > 0.0)
-    k = lerp(k, 1.0.xxx, FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0)));
+if ((int)Flags & 4)
+    k = lerp(k, 1.0.xxx, FogAmount);
 // A factor on the linear frame: CE multiplied the gamma-space one.
 float3 lo = k / 12.92;
 float3 hi = pow((k + 0.055) / 1.055, 2.4);
@@ -3213,11 +3222,10 @@ float3 col = lerp(waterBody, refl, fresnel) + waterDiffuseFill + sunspot;
 col = lerp(col, foamCol, foam);
 
 // Atmospheric distance fog.
-if (FogDensity > 0.0)
+if (FogAmount > 0.0)
 {
-    float fogT = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
     float3 fogLin = pow(saturate(FogColor.rgb), 2.2);
-    col = lerp(col, fogLin, fogT);
+    col = lerp(col, fogLin, FogAmount);
 }
 
 // Map Halo 3 linear radiance to UE5 frame exposure identically to M_CE_Water.
@@ -3338,8 +3346,7 @@ def build_water_background(defaults):
 # does. Flag bit 2 (two-sided) is a master variant.
 GLASS_TINT_CODE = r"""
 float3 k = Tint.rgb * TintColor.rgb;
-if (FogDensity > 0.0)
-    k = lerp(k, 1.0.xxx, FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0)));
+k = lerp(k, 1.0.xxx, FogAmount);
 float3 lo = k / 12.92;
 float3 hi = pow((k + 0.055) / 1.055, 2.4);
 return lerp(hi, lo, step(k, 0.04045));
@@ -3366,8 +3373,7 @@ float3 frame = lerp(c8, c, tint) * bright;
 // as the linear ones do).
 if (ReflectionLit > 0.5) frame *= Lightmap.rgb * LightmapGain;
 if ((int)Flags & 8) frame *= Bump.rgb;
-if (FogDensity > 0.0)
-    frame *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+frame *= 1.0 - FogAmount;
 frame = max(frame, 0.0) / DisplayGain;
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -3383,8 +3389,7 @@ if (HasSelfIllum > 0.5)
     frame = saturate(frame + SelfIllum.rgb);
     alpha = max(alpha, SelfIllum.a);
 }
-if (FogDensity > 0.0)
-    alpha *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+alpha *= 1.0 - FogAmount;
 frame = frame / DisplayGain;
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -3490,11 +3495,7 @@ float refl_w = lerp(ReflPerp, ReflPara, fres);
 float3 frame = cur.rgb * Tint.rgb + Cube.rgb * refl_w;
 float alpha = cur.a;
 if (FadeMode > 0.5) alpha = saturate(alpha + refl_w * (1.0 - alpha));
-if (FogDensity > 0.0)
-{
-    float fog = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
-    frame = lerp(frame, FogColor.rgb, fog);
-}
+frame = lerp(frame, FogColor.rgb, FogAmount);
 frame = max(frame, 0.0) / max(DisplayGain, 1e-4);
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -3655,6 +3656,62 @@ def build_flare(defaults):
                       "float3 frame = max(Glow, 0.0); float DisplayGain = 1, Exposure = 1;\n" + SRGB_TO_LINEAR,
                       [("Display", display, ""), ("Glow", out, "")], description="Flare display colour")
     mel.connect_material_property(g.to_screen(linear, cancel=display), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
+# A sky light is a direction. Project it separately in each player's
+# viewport. Every reflection samples visibility at the light, including
+# those on the other side of the screen centre.
+H2_SUN_PROJECTION = r"""
+float ahead = dot(Source, View.ViewForward);
+float2 ray = float2(dot(Source, View.ViewRight), dot(Source, View.ViewUp)) / max(ahead, 0.0001);
+float2 sunUV = 0.5 + ray * float2(0.5 * View.ViewToClip[0][0], -0.5 * View.ViewToClip[1][1]);
+"""
+
+H2_SUN_OFFSET = H2_SUN_PROJECTION + r"""
+if (ahead <= 0.0 || any(sunUV < 0.0) || any(sunUV > 1.0))
+    return ToCamera - 1000.0 * View.ViewForward;
+float2 sprite = ray * Shape.z + (UV - 0.5) * float2(2.0, -2.0) * Shape.xy;
+return ToCamera + 1000.0 * (View.ViewForward + sprite.x * View.ViewRight + sprite.y * View.ViewUp);
+"""
+
+
+def build_h2_sun_flare(defaults):
+    m = fresh(ROOT, "M_H2_SunFlare", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    m.set_editor_property("use_translucency_vertex_fog", False)
+    m.set_editor_property("disable_depth_test", True)
+    g = Graph(m)
+    # Subtract positions before the custom node to retain world precision.
+    delta = g.node(unreal.MaterialExpressionSubtract, x=-1700)
+    link(g.node(unreal.MaterialExpressionCameraPositionWS, x=-2000), "", delta, "A")
+    link(g.node(unreal.MaterialExpressionWorldPosition, x=-2000), "", delta, "B")
+    source = g.vector("SourceDirection", (0.0, 0.0, 1.0, 0.0))
+    uv = g.uv(0)
+    offset = g.custom(H2_SUN_OFFSET, [
+        ("ToCamera", delta, ""), ("Source", source, ""), ("UV", uv, ""),
+        ("Shape", g.vector("FlareShape", (1.0, 1.0, 1.0, 0.0)), ""),
+    ], description="Project a reflection along the sun axis")
+    if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, offset, ""):
+        raise RuntimeError("sun flare: cannot connect world position offset")
+    at = g.custom(H2_SUN_PROJECTION + "return saturate(sunUV);", [("Source", source, "")],
+                  output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="Sun in this viewport")
+    depth = g.node(unreal.MaterialExpressionSceneDepth, x=-400,
+                   input_mode=unreal.MaterialSceneAttributeInputMode.COORDINATES)
+    link(at, "", depth, "")
+    tex = g.texture("Flare", defaults["T_CE_White"], uv)
+    # Converted skies start 3 km out. A nearer opaque surface at the
+    # source hides the entire chain, even over a clear patch of sky.
+    linear = g.custom("float3 frame = max(0.0, Picture.rgb * Tint * Brightness) * step(100000.0, Depth);\n"
+                      "float DisplayGain = 1, Exposure = 1;\n" + SRGB_TO_LINEAR,
+                      [("Picture", tex, ""), ("Tint", g.vector("Tint"), ""),
+                       ("Brightness", g.scalar("Brightness", 1.0), ""), ("Depth", depth, "")],
+                      description="Visible sun reflection in display colour")
+    mel.connect_material_property(g.to_screen(linear), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 
@@ -6372,6 +6429,7 @@ else:
     for two_sided in (False, True):
         build_glass(defaults, two_sided)
     build_flare(defaults)
+    build_h2_sun_flare(defaults)
     build_plasma(defaults)
     build_light_volume(defaults)
     build_h3_particle(defaults)

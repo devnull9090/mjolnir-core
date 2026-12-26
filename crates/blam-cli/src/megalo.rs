@@ -165,7 +165,8 @@ pub struct WriteArgs {
     /// newer pack either).
     #[arg(long)]
     pub single_flag: bool,
-    /// CTF: seconds a dropped flag lies before it resets.
+    /// Seconds a dropped flag or loose ball lies before it resets. Halo 2
+    /// ball stands marked for a 40-second return use their own rule.
     #[arg(long, default_value_t = 30)]
     pub reset_seconds: u16,
     /// Assault: seconds a side defends before the sides swap.
@@ -548,6 +549,10 @@ pub fn run(a: MegaloArgs) -> Result<()> {
                 "Assault tells the defender's stand by its flag type: --single-flag cannot work"
             );
             let reset_ticks = || {
+                anyhow::ensure!(
+                    (w.tick_rate as i16).checked_mul(blam_megalo::objectives::H2_BALL_SECONDS).is_some(),
+                    "Halo 2 oddball reset exceeds 32767 ticks"
+                );
                 i16::try_from(u32::from(w.reset_seconds) * u32::from(w.tick_rate))
                     .context("oddball reset exceeds 32767 ticks")
             };

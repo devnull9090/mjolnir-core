@@ -198,6 +198,11 @@ class Objectives(unittest.TestCase):
                 expected = [100] if game in ("halo2", "halo2_mcc") else [200, 100, 300]
                 self.assertEqual([o["pos"][0] for o in objects], expected)
                 self.assertTrue(all(o["set"]["multiplayer data.owner team"] == co.MARKER_TEAM for o in objects))
+                home = objects[0]["set"]
+                rule = (home["multiplayer data.spawn order"], home["multiplayer data.boundary shape"],
+                        home["multiplayer data.boundary width or radius"])
+                self.assertEqual(rule, ("40", "sphere", "0.5") if game in ("halo2", "halo2_mcc")
+                                 else ("0", "cylinder", "1"))
                 self.assertEqual(level["markers"], markers)
                 self.assertEqual(co.settle(level), (level, False))
 
