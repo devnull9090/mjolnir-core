@@ -349,6 +349,11 @@ units and axes, so every later step reads them unchanged:
   paired by identifier); assault, territories and headhunter keep names the
   tag map leaves out. Single-ball Oddball places only the first ball flag
   in scenario order. All the other flags stay in the level's markers.
+  In Oddball and Team Oddball a loose ball returns after 40 seconds
+  continuously outside the stand's half-world-unit sphere. Holding it or
+  bringing it back inside clears the timer. Rebuild the scenario with
+  `add_objectives.py` and use the new variants to update an older pack.
+
   King keeps the hill marker identifiers. Pairs of outline flags control
   cubic curves sampled at 32 points around the hill. Each hill gets the
   closer fit of a circle and a rotated rectangle, measured by the area
@@ -426,15 +431,21 @@ units and axes, so every later step reads them unchanged:
   2 draws a region at random each game (Zanzibar's pillars pick their core
   from two), the heaviest choice, the first of equals, always stands, and
   the stage notes it.
+- **Atmospheric fog.** On 17 Halo 2 maps the material spec sets `FogCurve`
+  to 1. Distance fog then follows a half cosine from `FogStart` to
+  `FogOpaque`, reaching about 15%, 50% and 85% of the tag's density
+  a quarter, half and three quarters of the way through. Existing maps
+  without that input keep a linear fade. Cook the shared masters and
+  regenerate the map's material parameters to pick up the curve.
 - **Planar fog.** A BSP's fog plane (Ascension's cloud deck, Lockout's
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
   below the plane by its depth under it and its distance, as CE's planar
-  fog does. The fog belongs to the clusters the BSP puts in it, not to
-  everything under the plane: each cluster's planar fog designator (byte
-  0x70 of the cluster block, 0xFF for none, else the plane's index in its
-  low seven bits; its high bit clear means the whole cluster is in the fog,
-  see docs/h2_cache_format.md) names the plane it is in. Headlong's plane is
+  fog does. The cluster's byte at 0x70 selects its fog. 0xFF is dry.
+  A set high bit picks a 24-byte BSP plane. A clear high bit selects
+  the scenario fog directly for the whole cluster. These clusters go in
+  `fog.json` under `volumes`. The material holds the depth at full strength
+  and keeps the fog's distance fade. Headlong's plane is
   its harbour's water surface
   (olive, 90% at most, opaque a world unit away), and only the harbour, 1
   of its 65 clusters, is in it; drawn under the whole plane, it filled dry
@@ -442,9 +453,9 @@ units and axes, so every later step reads them unchanged:
   (the room of fusion coils 159 and 160, cluster 39) with that murk, and
   from inside them it fogged their walls above the plane too (the eye under
   the plane). Ascension puts every cluster in its cloud deck, Lockout only
-  the space below the map, Waterworks two clusters under its plane at z
-  -9.58 (2 of 56, from z -9.2 down to -113),
-  Zanzibar, Needle and Dune their water. The staging writes the clusters in
+  the space below the map, and Zanzibar, Needle and Dune their water.
+  Waterworks uses a plane at z -9.58 in cluster 17 and fills all of
+  cluster 18 below it. The staging writes the clusters in
   the fog into `fog.json` with each collision BSP leaf's cluster (sbsp
   0x2C, 8 bytes each), and `split_planar_fog.py` moves every triangle of a
   cluster outside the fog onto a `<shader>__nofog__lm<k>` copy of its material
@@ -766,6 +777,14 @@ units and axes, so every later step reads them unchanged:
   (`WorldGridMaterial`) unless `--asset-imports` writes its own. Without a
   cook (CE_COOK=0), and on a level built before this, the loader dresses the
   parts once a world, as before.
+
+  A fresh project can cook moving parts before it has built any remasters.
+  For a map's `MachineMaterials` folder, the editor builds a missing
+  `M_CE_PropLit` or `M_CE_PropOverlay` parent on demand. Backwash's
+  monitor needs the first one. These parents live under `CETrial` in runtime
+  chunk 983. Gemini also needs `M_H2_PlasmaAlpha`, built on demand under
+  `H2` in chunk 981. The map ships only its instances and textures.
+  Existing parents and the separate upgrade workflow stay in place.
 
   An upgraded map (upgrade_ce_map.py) does the same from its own stages.
   `h2_physics_props.py --instance-root /Game/MJOLNIR/MachineParts/<landscape>`
