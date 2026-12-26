@@ -60,7 +60,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::h1::sound::SoundEnvironment;
-use crate::h2::{Cache, Group, Struct, Tag};
+use crate::h2::{Block, Cache, Group, Struct, Tag};
 use crate::Error;
 
 const UGH: Group = Group::new(b"ugh!");
@@ -261,13 +261,34 @@ enum Samples {
     Pcm(Vec<i16>),
 }
 
-/// The unmodulated end of a sound's scale. The index is a signed byte
+/// The globals' sound block refers to the remastered table first,
+/// then the classic one. Tag order does not identify either table.
+fn sound_classes(cache: &Cache) -> [Option<Block<'_>>; 2] {
+    let file = cache.shared.as_ref().unwrap_or(&cache.map);
+    let refs = file
+        .tags
+        .iter()
+        .find(|e| e.group == Group::new(b"matg") && e.address.is_some())
+        .and_then(|e| cache.tag(file, e.datum))
+        .and_then(|t| t.root.block(0xC0, 0x24).get(0));
+    let mut tables = file.tags.iter().filter(|e| e.group == SNCL && e.address.is_some());
+    let single = tables.next().filter(|_| tables.next().is_none()).and_then(|e| cache.tag(file, e.datum));
+    [8, 0].map(|offset| {
+        refs.and_then(|r| r.tagref(offset))
+            .and_then(|r| cache.follow(r))
+            .filter(|tag| tag.group() == SNCL)
+            .or(single)
+            .map(|table| table.root.block(0, 0x78))
+    })
+}
+
+/// The gain bounds and pitch at scale 1. The index is a signed byte
 /// and -1 means no adjustment, even if the gestalt has other scales.
-fn sound_scale(gestalt: Struct<'_>, index: i8) -> (f32, f32) {
+fn sound_scale(gestalt: Struct<'_>, index: i8) -> ([f32; 2], f32) {
     usize::try_from(index)
         .ok()
         .and_then(|i| gestalt.block(0x10, 0x14).get(i))
-        .map_or((0.0, 0.0), |s| (s.f32(0x04), f32::from(s.i16(0x0A))))
+        .map_or(([0.0; 2], 0.0), |s| ([s.f32(0), s.f32(0x04)], f32::from(s.i16(0x0A))))
 }
 
 /// Apply the signed gain before joining a loop. Adjacent permutations
@@ -282,21 +303,21 @@ fn adjust_pcm(samples: &mut [i16], gain_db: i8) {
 }
 
 /// The map's sound as it is staged: every `snd!` asked for written once,
-/// every `lsnd` read once.
+/// every `lsnd` read once plus any upgrade for a weather zone.
 pub struct Sounds<'c> {
     cache: &'c Cache,
     /// Where the `sounds_*.dat` files are (the maps' folder).
     dats: PathBuf,
     out: PathBuf,
-    multilingual: BTreeSet<usize>,
-    /// Each sound class: (max sounds per tag, gain dB at scale 1).
-    classes: Vec<(i16, f32)>,
+    /// Classic and remastered class tables in the shared sound globals.
+    classes: [Option<Block<'c>>; 2],
     /// The BSP clusters' bounds and the background loop each plays.
     zones: Vec<Value>,
     open: BTreeMap<PathBuf, Option<File>>,
     sounds: BTreeMap<String, Value>,
     sound_environments: BTreeMap<String, SoundEnvironment>,
     loops: BTreeMap<String, Value>,
+    weather_loops: BTreeSet<String>,
     emitters: Vec<Value>,
     background: Vec<String>,
     pub notes: Vec<String>,
@@ -306,35 +327,17 @@ impl<'c> Sounds<'c> {
     /// `out` is the staging's `sounds_out`.
     pub fn new(cache: &'c Cache, out: &Path) -> Sounds<'c> {
         let dats = cache.map.path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let mut multilingual = BTreeSet::new();
-        let mut class_table = Vec::new();
-        let classes = cache
-            .shared
-            .as_ref()
-            .and_then(|f| f.tags.iter().find(|e| e.group == SNCL && e.address.is_some()).map(|e| (f, e.datum)))
-            .and_then(|(f, d)| cache.tag(f, d));
-        if let Some(t) = classes {
-            for (i, c) in t.root.block(0x00, 0x78).iter().enumerate() {
-                if c.u16(0x08) & 0x80 != 0 {
-                    multilingual.insert(i);
-                }
-                class_table.push((c.i16(0x00), c.f32(0x24)));
-            }
-        }
-        if multilingual.is_empty() {
-            multilingual.extend(MULTILINGUAL);
-        }
         Sounds {
             cache,
             dats,
             out: out.to_path_buf(),
-            multilingual,
-            classes: class_table,
+            classes: sound_classes(cache),
             zones: Vec::new(),
             open: BTreeMap::new(),
             sounds: BTreeMap::new(),
             sound_environments: BTreeMap::new(),
             loops: BTreeMap::new(),
+            weather_loops: BTreeSet::new(),
             emitters: Vec::new(),
             background: Vec::new(),
             notes: Vec::new(),
@@ -389,14 +392,26 @@ impl<'c> Sounds<'c> {
             (min, max, gain_db) = (p.f32(0x00), p.f32(0x04), p.f32(0x10));
             cents = (p.i16(0x18) as f32 + p.i16(0x1A) as f32) / 2.0;
         }
-        // The class's gain and the sound's own scale bound, at scale 1.
-        let (max_instances, class_db) = self.classes.get(class).copied().unwrap_or((0, 0.0));
+        // Resolve each distance independently. Ambient tracks normally
+        // use the high gain bound. Cluster overrides need both endpoints.
+        let remastered = flags & REMASTERED_ONLY != 0;
+        let table = self.classes[usize::from(remastered)].and_then(|t| t.get(class));
+        let max_instances = table.map_or(0, |c| c.i16(0));
+        if let Some(c) = table {
+            if flags & 0x1000 != 0 {
+                min = c.f32(0x18);
+            }
+            if flags & 0x2000 != 0 {
+                max = c.f32(0x1C);
+            }
+        }
         let (scale_db, scale_pitch) = sound_scale(g, root.u8(0x0B) as i8);
         cents += scale_pitch;
-        let class_gain_db = class_db + scale_db;
-        let dat = self.dats.join(if flags & REMASTERED_ONLY != 0 {
+        let class_gain_db = table.map_or(0.0, |c| c.f32(0x24)) + scale_db[1];
+        let zero_db = table.map_or(0.0, |c| c.f32(0x20)) + scale_db[0];
+        let dat = self.dats.join(if remastered {
             "sounds_remastered.dat"
-        } else if self.multilingual.contains(&class) {
+        } else if table.map_or_else(|| MULTILINGUAL.contains(&class), |c| c.u16(8) & 0x80 != 0) {
             "sounds_en.dat"
         } else {
             "sounds_neutral.dat"
@@ -489,6 +504,7 @@ impl<'c> Sounds<'c> {
                 "compression": compression, "class": class,
                 "min_distance": min, "max_distance": max,
                 "gain": linear(gain_db + class_gain_db), "pitch": 2f32.powf(cents / 1200.0),
+                "gain_at_zero": linear(gain_db + zero_db),
                 "class_gain_db": class_gain_db, "max_instances": max_instances,
                 "files": [],
             })
@@ -522,8 +538,15 @@ impl<'c> Sounds<'c> {
 
     /// Read a `lsnd` and stage each track's loop. Its path.
     pub fn looping(&mut self, tag: &Tag<'_>) -> String {
+        self.stage_loop(tag, false)
+    }
+
+    fn stage_loop(&mut self, tag: &Tag<'_>, weather: bool) -> String {
         let path = tag.name().to_string();
-        if self.loops.contains_key(&path) {
+        // The dry version may already have been requested by a placed
+        // sound. A weather zone also needs the alternate audio files.
+        let needs_alternates = weather && self.weather_loops.insert(path.clone());
+        if self.loops.contains_key(&path) && !needs_alternates {
             return path;
         }
         let root = tag.root;
@@ -539,7 +562,7 @@ impl<'c> Sounds<'c> {
             tracks.push(json!({
                 "gain": linear(t.f32(0x08)), "fade_in": t.f32(0x0C), "fade_out": t.f32(0x10),
                 "start": follow(t, 0x14, false, false), "loop": follow(t, 0x1C, true, true),
-                "end": follow(t, 0x24, false, false), "alternate_loop": follow(t, 0x2C, false, false),
+                "end": follow(t, 0x24, false, false), "alternate_loop": follow(t, 0x2C, true, weather),
                 "output_effect": t.i16(0x3C),
             }));
         }
@@ -661,13 +684,15 @@ impl<'c> Sounds<'c> {
         let bg_pal = sbsp.root.block(0xD4, 0x64);
         let env_pal = sbsp.root.block(0xDC, 0x48);
         for (ci, c) in sbsp.root.block(0x9C, 0xB0).iter().enumerate() {
-            let sound = usize::try_from(c.i16(0x72))
-                .ok()
-                .and_then(|i| bg_pal.get(i))
-                .and_then(|p| p.tagref(0x20))
+            let bg = usize::try_from(c.i16(0x72)).ok().and_then(|i| bg_pal.get(i));
+            let flags = bg.map_or(0, |p| p.u32(0x48));
+            let scale = bg.filter(|_| flags & 1 != 0).map_or(1.0, |p| p.f32(0x4C));
+            let fade = bg.map_or(0.0, |p| p.f32(0x58));
+            let weather = flags & 8 != 0;
+            let sound = bg.and_then(|p| p.tagref(0x20))
                 .and_then(|r| self.cache.follow(r))
                 .map(|t| {
-                    let path = self.looping(&t);
+                    let path = self.stage_loop(&t, weather);
                     if !self.background.contains(&path) {
                         self.background.push(path.clone());
                     }
@@ -679,9 +704,8 @@ impl<'c> Sounds<'c> {
                 .and_then(|p| p.tagref(0x20))
                 .and_then(|r| self.cache.follow(r))
                 .map(|t| self.snde(&t));
-            if sound.is_none() && sound_env.is_none() {
-                continue;
-            }
+            // Keep silent clusters, including palette entries with a
+            // null loop. Omitting the box leaks a neighbour's bed.
             // The cluster's bounds (x, y and z ranges at 0x54): the loader
             // plays the loop/environment of the cluster the camera is in.
             let b: Vec<f32> = (0..6).map(|k| c.f32(0x54 + 4 * k)).collect();
@@ -693,6 +717,9 @@ impl<'c> Sounds<'c> {
                     "max": [b[1], b[3], b[5]],
                     "sound": sound,
                     "sound_environment": sound_env,
+                    "scale": if scale.is_finite() { scale.clamp(0.0, 1.0) } else { 1.0 },
+                    "fade": if fade.is_finite() && fade > 0.0 { fade } else { 2.0 },
+                    "weather": weather,
                 }));
             }
         }
@@ -711,6 +738,7 @@ impl<'c> Sounds<'c> {
         }
         let manifest = json!({
             "source": "halo2_mcc",
+            "class_tables": self.classes[0].is_some(),
             "emitters": self.emitters,
             "background": self.background,
             "background_zones": self.zones,
@@ -730,6 +758,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn class_tables_follow_the_two_globals_references() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (_, globals) = map.tag(b"matg", "globals", 0xD0);
+        let refs = map.block(globals + 0xC0, 1, 0x24);
+        for (off, gain) in [(0, -7f32), (8, -4f32)] {
+            let (id, root) = map.tag(b"sncl", &format!("table{off}"), 8);
+            let row = map.block(root, 1, 0x78);
+            map.tagref(refs + off, b"sncl", id);
+            map.put(row + 0x24, &gain.to_le_bytes());
+        }
+        let cache = map.open();
+        let bounds = sound_classes(&cache).map(|table| table.unwrap().get(0).unwrap().f32(0x24));
+        assert_eq!(bounds, [-4.0, -7.0]);
+    }
+
+    #[test]
+    fn background_zones_keep_silence_and_only_use_enabled_scale_fields() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (bsp, root) = map.tag(b"sbsp", "rooms", 0xF0);
+        let (loop_id, _) = map.tag(b"lsnd", "ambience", 0x34);
+        let palette = map.block(root + 0xD4, 2, 0x64);
+        let clusters = map.block(root + 0x9C, 3, 0xB0);
+        for i in 0..3 {
+            map.put(clusters + i * 0xB0 + 0x72, &([0i16, 1, -1][i]).to_le_bytes());
+            if i < 2 {
+                map.tagref(palette + i * 0x64 + 0x20, b"lsnd", loop_id);
+            }
+        }
+        map.u32s(palette + 0x48, &[9, 0.4f32.to_bits()]);
+        map.put(palette + 0x58, &0.5f32.to_le_bytes());
+        let cache = map.open();
+        let mut staged = Sounds::new(&cache, Path::new("."));
+        staged.bsp(&cache.tag(&cache.map, bsp).unwrap(), 0);
+        assert_eq!(staged.background, ["ambience"]);
+        assert_eq!(staged.zones.len(), 3);
+        assert_eq!(staged.zones[0]["weather"], true);
+        assert_eq!(staged.zones[0]["scale"], json!(0.4f32));
+        assert_eq!(staged.zones[0]["fade"], 0.5);
+        assert_eq!(staged.zones[1]["scale"], 1.0);
+        assert_eq!(staged.zones[1]["fade"], 2.0);
+        assert!(staged.zones[2]["sound"].is_null());
+    }
+
+    #[test]
     fn sound_scale_uses_upper_bounds_and_signed_cents() {
         let mut map = crate::h2::testmap::TestMap::new();
         let (id, root) = map.tag(b"ugh!", "sounds", 0x68);
@@ -739,10 +811,10 @@ mod tests {
         map.put(scale + 10, &(-1200i16).to_le_bytes());
         let cache = map.open();
         let gestalt = cache.tag(&cache.map, id).unwrap().root;
-        assert_eq!(sound_scale(gestalt, -1), (0.0, 0.0));
-        assert_eq!(sound_scale(gestalt, 2), (0.0, 0.0));
+        assert_eq!(sound_scale(gestalt, -1), ([0.0, 0.0], 0.0));
+        assert_eq!(sound_scale(gestalt, 2), ([0.0, 0.0], 0.0));
         let (db, cents) = sound_scale(gestalt, 1);
-        assert_eq!((db, 2f32.powf(cents / 1200.0)), (-3.0, 0.5));
+        assert_eq!((db, 2f32.powf(cents / 1200.0)), ([0.0, -3.0], 0.5));
     }
 
     #[test]

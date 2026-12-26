@@ -2276,7 +2276,7 @@ local function syncVolumes()
     -- or nearest to, is heard and the others fade out.
     local env = Current.level and Current.level.environment
     local zones = type(env) == "table" and type(env.sounds) == "table" and env.sounds.zones
-    local active
+    local active, zone
     if type(zones) == "table" and #zones > 0 then
         local ok, cam = pcall(function()
             return getPlayerController().PlayerCameraManager:GetCameraLocation()
@@ -2293,7 +2293,7 @@ local function syncVolumes()
                     size = size * math.max(z.max[k] - z.min[k], 1)
                 end
                 if d < best or (d == best and size < bestSize) then
-                    best, bestSize, active = d, size, z.set
+                    best, bestSize, active, zone = d, size, z.set, z
                 end
             end
         end
@@ -2304,10 +2304,28 @@ local function syncVolumes()
     end
     for _, v in ipairs(Current.volumed) do
         if v.set and active and v.comp:IsValid() then
-            local heard = v.set == active
-            if heard ~= v.heard then
-                pcall(function() v.comp:AdjustVolume(1.0, heard and 1.0 or 0.0, 0) end)
-                v.heard = heard
+            -- A room can change the level of individual tracks without
+            -- changing the loop set. Leave one component playing throughout.
+            local target = 0
+            local route = v.routes and v.routes[active]
+            if route then
+                v.key = route.source or route.wave
+                target = route.gain / v.gain * ((zone.levels and zone.levels[route.track]) or 1.0)
+            elseif not v.routes and v.set == active then
+                target = (v.track and zone.levels and zone.levels[v.track]) or 1.0
+            end
+            -- UE stops a sound once its fade reaches zero. AdjustVolume
+            -- cannot start it again, even with PlayWhenSilent enabled.
+            local start = target > 0 and not v.comp:IsPlaying()
+            if start or target ~= v.target then
+                local ok = pcall(function()
+                    if start then
+                        v.comp:FadeIn(zone.fade or 1.0, target, 0.0, 0)
+                    else
+                        v.comp:AdjustVolume(zone.fade or 1.0, target, 0)
+                    end
+                end)
+                if ok then v.target = target end
             end
         end
         volumes[v.category] = volumes[v.category] or gameVolume(v.category)
@@ -2365,39 +2383,50 @@ local function spawnSounds(world)
     end
 
     -- Spawned at the sliders' volume (gameVolume), kept there by syncVolumes.
-    local function keep(key, comp, fade, gain, category, volume, set, tag)
+    local function keep(key, comp, fade, gain, category, volume, set, tag, track)
         if not (comp and comp:IsValid()) then
             failed = failed + 1
             return
         end
         Current.actors[key] = comp
-        Current.volumed[#Current.volumed + 1] = { comp = comp, gain = gain, category = category, volume = volume,
-                                                  set = set, heard = set and false or nil, key = tag, mix = 1.0 }
-        -- A zoned background starts silent; syncVolumes fades in the set
-        -- of the zone the camera is in.
-        if set then pcall(function() comp:AdjustVolume(0.0, 0.0, 0) end) end
+        local entry = { comp = comp, gain = gain, category = category, volume = volume,
+                        set = set, track = track, target = 0, key = tag, mix = 1.0 }
+        Current.volumed[#Current.volumed + 1] = entry
         if fade and fade > 0 then pcall(function() comp:FadeIn(fade, 1.0, 0.0, 0) end) end
         playing = playing + 1
+        return entry
     end
 
+    local voices = {}
     for i, s in ipairs(type(sounds.background) == "table" and sounds.background or {}) do
+        local shared = s.voice and s.set and voices[s.voice]
         local wave = type(s.wave) == "string" and resolveMesh(s.wave)
-        if wave then
+        if shared then
+            shared.routes[s.set] = s
+        elseif wave then
             -- A CE music loop (class music) follows the music slider.
-            local gain, category = s.gain or 1.0, s.category or "ambient"
+            local gain, category = s.peak or s.gain or 1.0, s.category or "ambient"
             local volume = gameVolume(category)
             local tag = s.source or s.wave
             local mix = Current.mix and Current.mix.factor(tag) or 1.0
-            local set = type(sounds.zones) == "table" and s.set or nil
-            -- A loop faded to nothing has to keep playing to be faded back
-            -- (PlayWhenSilent, as the moving emitters below).
+            local set = type(sounds.zones) == "table" and #sounds.zones > 0 and s.set or nil
+            -- Keep a playing loop alive while the player's slider is muted.
             if set then pcall(function() wave.VirtualizationMode = 1 end) end
             -- `pitch`: Halo 2's pitched loops (the humming lights, 5
             -- semitones down).
             local ok, comp = pcall(function()
+                -- Wait for the first camera position before starting any
+                -- zoned loops. Spawning them all would briefly play every set.
+                if set then
+                    return gs:CreateSound2D(world, wave, gain * volume * mix, s.pitch or 1.0, 0.0, nil, false, false)
+                end
                 return gs:SpawnSound2D(world, wave, gain * volume * mix, s.pitch or 1.0, 0.0, nil, false, false)
             end)
-            keep("__bg" .. i, ok and comp, not set and s.fade_in or nil, gain, category, volume, set, tag)
+            local entry = keep("__bg" .. i, ok and comp, not set and s.fade_in or nil, gain, category, volume, set, tag, s.track)
+            if entry and s.voice and set then
+                voices[s.voice] = entry
+                entry.routes = { [set] = s }
+            end
         else
             failed = failed + 1
             Log("sound not found: " .. tostring(s.wave))

@@ -3497,7 +3497,10 @@ CE_MUSIC_CLASSES = (32, 38)
 # louder than its tags' gains (Zanzibar's ocean bed is -19 dB, 0.112), and
 # at those gains through Unreal's audio, outside that mix, nothing was heard
 # (2026-11-18). One lift for every Halo 2 ambient sound keeps their balance.
-H2_AMBIENT_LIFT_DB = 10.0
+# Classic ambient classes are 3 dB louder than the first table used by
+# older stages. Leave that mix unchanged on existing stages and Gen 3.
+H2_AMBIENT_LIFT_DB = 7.0
+LEGACY_AMBIENT_LIFT_DB = 10.0
 
 
 def _resolve_sound_stem(sounds_dir, file):
@@ -3553,7 +3556,9 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
         return out
 
     halo2 = manifest.get("source") in CACHE_STAGED
-    lift = 10 ** (H2_AMBIENT_LIFT_DB / 20) if halo2 else 1.0
+    h2_classes = manifest.get("source") == "halo2_mcc" and manifest.get("class_tables")
+    lift_db = H2_AMBIENT_LIFT_DB if h2_classes else LEGACY_AMBIENT_LIFT_DB
+    lift = 10 ** (lift_db / 20) if halo2 else 1.0
 
     def detail_sounds(lsnd, **where):
         """A looping sound's detail sounds (Halo 2's lsnd: one-shots at
@@ -3568,10 +3573,15 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
             waves = [w for f in snd["files"] if (w := wave(f))]
             if not waves:
                 continue
+            bounds = {}
+            if h2_classes and "pos" in where and snd.get("max_distance", 0) > 0:
+                near, far = snd["min_distance"], snd["max_distance"]
+                bounds = {"inner": round(near * WU_CM, 1),
+                          "falloff": round(max(far - near, 0.1) * WU_CM, 1)}
             out.append({"waves": waves,
                         "gain": round(snd.get("gain", 1.0) * lift, 3),
                         "period": [round(d["period"][0], 2), round(max(d["period"]), 2)],
-                        "source": d["sound"], **where})
+                        "source": d["sound"], **where, **bounds})
         return out
 
     def category(snd):
@@ -3600,26 +3610,77 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
     zoned = [z for z in manifest.get("background_zones") or []
              if isinstance(z, dict) and isinstance(z.get("min"), list) and isinstance(z.get("max"), list)]
     has_zones = any(z.get("sound") in bg_index for z in zoned)
+    zones = []
+    rooms = {}
+    for z in zoned:
+        k = bg_index.get(z.get("sound"), -1)
+        if k < 0 and not (h2_classes and has_zones):
+            continue
+        a, b = to_ue(z["min"]), to_ue(z["max"])
+        area = {"min": [round(min(a[i], b[i]), 1) for i in range(3)],
+                "max": [round(max(a[i], b[i]), 1) for i in range(3)], "set": k}
+        if h2_classes:
+            area.update(fade=round(z["fade"], 3), levels=[])
+            rooms.setdefault(k, []).append((z, area))
+        zones.append(area)
+
+    def background_tracks(lsnd, group):
+        """Share a voice across rooms that use the same track. Interpolate
+        the two gain bounds in amplitude, then normalize each target to the
+        loudest room for Unreal's volume envelope. Each source can use a
+        different scale even within the same background set."""
+        if not group:
+            for track, snd in loops(lsnd):
+                w = wave(snd.get("loop") or (snd.get("files") or [None])[0])
+                if w:
+                    yield w, track, snd, tuned(track, snd)
+            return
+        for track in manifest["loops"][lsnd]["tracks"]:
+            primary = track.get("loop")
+            alternate = track.get("alternate_loop")
+            choices = [alternate if z["weather"] and alternate in manifest["sounds"] else primary
+                       for z, _ in group]
+            for key in dict.fromkeys(choices):
+                snd = manifest["sounds"].get(key)
+                w = wave(snd.get("loop")) if snd else None
+                if not w:
+                    continue
+                lo, hi = snd["gain_at_zero"], snd["gain"]
+                gains = [(lo + (hi - lo) * z["scale"]) if key == chosen else 0.0
+                         for (z, _), chosen in zip(group, choices)]
+                peak = max(gains)
+                if peak <= 0:
+                    continue
+                for (_, area), gain in zip(group, gains):
+                    area["levels"].append(round(gain / peak, 6))
+                settings = tuned(track, snd)
+                settings.update(gain=round(track["gain"] * peak * lift, 3),
+                                track=len(group[0][1]["levels"]))
+                yield w, track, snd, settings
+
     background, emitters, details = [], [], []
     for k, lsnd in enumerate(bg_list):
         details += detail_sounds(lsnd, **({"set": k} if has_zones else {}))
-        for track, snd in loops(lsnd):
-            w = wave(snd.get("loop") or (snd.get("files") or [None])[0])
-            if not w:
-                continue
-            background.append({"wave": w, **tuned(track, snd),
+        for w, track, snd, settings in background_tracks(lsnd, rooms.get(k)):
+            background.append({"wave": w, **settings,
                                "fade_in": round(track.get("fade_in", 0.0), 2), "source": lsnd,
                                **({"set": k} if has_zones else {}),
                                **category(snd)})
+    if h2_classes and has_zones:
+        # Keep the mixer's source and set for each track, even where two
+        # sets play the same file. Give those tracks a single audio voice
+        # with enough headroom for the loudest set.
+        shared = {}
+        for sound in background:
+            if "track" in sound:
+                shared.setdefault((sound["wave"], sound.get("pitch", 1.0)), []).append(sound)
+        for voice, group in enumerate(shared.values(), 1):
+            if len(group) > 1 and len({s["set"] for s in group}) == len(group):
+                peak = max(s["gain"] for s in group)
+                if peak > 0:
+                    for sound in group:
+                        sound.update(voice=voice, peak=peak)
     origin = to_ue([0.0, 0.0, 0.0])
-    zones = []
-    for z in zoned:
-        if z.get("sound") not in bg_index:
-            continue
-        a, b = to_ue(z["min"]), to_ue(z["max"])
-        zones.append({"min": [round(min(a[i], b[i]), 1) for i in range(3)],
-                      "max": [round(max(a[i], b[i]), 1) for i in range(3)],
-                      "set": bg_index[z["sound"]]})
 
     def vector(v):
         """A CE offset in Unreal's axes and centimetres (no translation)."""
