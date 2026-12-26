@@ -1006,6 +1006,15 @@ units and axes, so every later step reads them unchanged:
   trains carry their loops. Backwash's monitor carries four intermittent
   cues. If the node has no matching mesh the level keeps the fixed
   position. Older levels also use their original fixed positions.
+  Multipart machines can also play several one-shots on the same
+  animation frame. Each cue keeps the frame's fraction of the motion,
+  its waves and its sound marker. The loader samples the device's
+  position every 50 ms on maps with these cues. It plays sounds as the
+  machine crosses each frame, including frame zero when a gear wraps.
+  A new listener starts from the current position. On the classic maps
+  this supplies four sounds on the Waterworks crusher, seven on the
+  three moving platforms of Ivory Tower's elevator and three at each
+  of Relic's two teleporters. Rebuild the maps to include the waves.
   The stage applies each permutation's signed gain to its decoded samples
   before joining them. Foundation's fan uses two levels in one loop.
   Opus uses the stream header's gain. A joined Opus loop with different

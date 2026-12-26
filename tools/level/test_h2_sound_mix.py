@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gen_ce_level import ambient_sounds, bind_machine_attachments, WU_CM
+from gen_ce_level import add_doors, ambient_sounds, bind_machine_attachments, WU_CM
 
 
 class MapSounds(unittest.TestCase):
@@ -43,6 +43,27 @@ class MapSounds(unittest.TestCase):
     def level(self):
         (self.folder / "sounds.json").write_text(json.dumps(self.data), encoding="utf-8")
         return ambient_sounds(self.folder, "/Game/Sounds", lambda p: [v * WU_CM for v in p])
+
+    def test_per_frame_sounds_keep_their_separate_anchors(self):
+        (self.folder / "sounds.json").write_text(json.dumps(self.data))
+        cue = {"phase": 0.2, "sound": "crack", "pos": [11, 12, 13]}
+        door = {"asset": "lift", "entry": 4, "at_cm": [1, 2, 3], "seconds": 2, "cyclic": True,
+                "machines": [{"node": "plate", "at_cm": [1, 2, 3], "class": "car"}],
+                "blam": {"objects": [], "device_groups": []},
+                "cues": [dict(cue, node="plate"), cue, dict(cue, sound="missing")]}
+        file = self.folder / "doors.json"
+        file.write_text(json.dumps([door]))
+        level = {"blam": {"objects": []}}
+        decor = [{"id": "floor", "mesh": "floor", "door_part": {"entry": 4, "node": "plate"}}]
+        add_doors(level, decor, file, self.folder, "/Game/Test")
+        spec, = level["doors"]
+        self.assertTrue(spec["cyclic"])
+        moving, fixed = spec["cues"]
+        self.assertEqual(moving["machine"], {"class": "car", "offset": [10, 10, 10]})
+        self.assertNotIn("machine", fixed)
+        self.assertEqual(moving["phase"], fixed["phase"])
+        self.assertEqual(moving["group"]["playback"][0]["inner"], 609.6)
+        self.assertEqual(fixed["group"]["source"], "crack")
 
     def test_same_sound_across_rooms_and_sets(self):
         s = self.level()

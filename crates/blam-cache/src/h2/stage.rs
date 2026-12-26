@@ -861,6 +861,26 @@ fn placements<'c>(
                                 entry["h2_door"]["sounds"][key] = json!(id);
                             }
                         }
+                        // A multipart machine can raise several sounds in
+                        // the same frame. The simulation drives its position,
+                        // so keep the fraction of the motion, not wall time.
+                        let mut cues = Vec::new();
+                        for ev in crate::h2::animation::gear_events(cache, &object, 1.0) {
+                            if ev.t > 1.0 {
+                                continue;
+                            }
+                            let Some(id) = sounds.sound(&ev.sound, false) else { continue };
+                            let mut markers = marker_instances(cache, &object, ev.marker, scale);
+                            if markers.is_empty() {
+                                markers.push(([0.0; 3], [1.0, 0.0, 0.0], None));
+                            }
+                            for (offset, _, node) in markers {
+                                cues.push(json!({"phase": ev.t, "sound": id, "node": node, "offset": offset}));
+                            }
+                        }
+                        if !cues.is_empty() {
+                            entry["h2_door"]["cues"] = json!(cues);
+                        }
                     }
                     Err(why) => notes.push(format!("{}: its opening not read: {why}", object.name())),
                 }
