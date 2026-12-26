@@ -667,6 +667,35 @@ units and axes, so every later step reads them unchanged:
   moves but never kills (District's 100-odd packing crates, Beaver Creek's
   rocks) stays static, as before.
 
+  For a private cooked conversion, `H2_JOINTS=1` adds staged props whose
+  damage releases a hinge. Each assembly has one crate and one actor. In
+  addition to P, H and C it needs collision L, skeleton S, animation graph J
+  and actor A. The graph gives the engine the node list and a stationary
+  rest pose so that it sends the physics pose to the actor. Without that
+  graph a deck can fall in the simulation and still look upright. The
+  actor uses the elevator's skeletal mesh to drive up to two moving
+  parts in a chain. Fixed supports keep their offsets and rotations on
+  the stationary parent. The converter rejects unsupported hierarchies
+  before removing the static geometry.
+
+  Check the moving surfaces after a fresh start and from a second client.
+  For the wheel approach the long deck begins 75 degrees above level.
+  Check that it clears the wheel on the way down, settles near level and
+  can be crossed. A grid of boxes that extends beyond the wheel along
+  its spin axis can hold the deck halfway up. Keep the outer cells inside
+  the mesh on that axis. The two push-down decks come to rest on their
+  opposite ledges, slightly below horizontal. Keep the authored hinge
+  limits so each deck can reach its ledge.
+
+  A thin steel latch with one indirect damage section and no projectile
+  target needs a separate check. The new game counts melee as a direct
+  hit. Its damage tag uses a resistant material and filters the bullet
+  label at each release threshold. It keeps 16 thresholds spaced by the
+  source vitality because a filtered hit can consume a threshold. Check
+  melee both on an untouched deck and after rifle fire. This finite set
+  of responses has been tested through a full magazine. It does not
+  guarantee immunity to arbitrary sustained fire or other damage labels.
+
   For a remaster, `upgrade_ce_map.py` can use a fresh conversion's
   breakable props. Keep its level, staging, `props`, terrain list, machine
   tags and mesh container together. Enable `conversion_containers` and

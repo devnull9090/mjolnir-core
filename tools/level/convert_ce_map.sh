@@ -203,6 +203,13 @@ echo "== 2/6 collision"
 machine_args=()
 auto_script_arg=()
 prop_args=()
+if [ "${H2_JOINTS:-0}" = 1 ]; then
+  if [ "$source_game" != halo2_mcc ] || [ "$cook" != 1 ]; then
+    echo "H2_JOINTS needs a fresh cooked Halo 2 conversion" >&2
+    exit 2
+  fi
+  prop_args+=(--jointed)
+fi
 if [ -n "${H2_RETAIN_PROPS:-}${H2_REMOVED_PROPS:-}" ]; then
   if [ "$source_game" != halo2_mcc ] || [ "$cook" != 1 ] || [ ! -f "${H2_RETAIN_PROPS:-}" ]; then
     echo "Retaining props needs a fresh cooked Halo 2 conversion and H2_RETAIN_PROPS pointing to its previous level.json" >&2
@@ -484,6 +491,7 @@ PY_LM_PAGES
   # so the mesh keeps its slots. Each type's own mesh, in the prop's own space,
   # goes into the map's mesh container beside the terrain.
   prop_jobs=()
+  joint_parts=()
   if [ "$breakable" = "1" ]; then
     # Retained props already left the static meshes by placement index.
     if [ "${#prop_args[@]}" -eq 0 ]; then
@@ -500,8 +508,13 @@ PY_LM_PAGES
     # Git Bash rewrote /Game/... into a Windows path.)
     while IFS= read -r line; do
       line="${line%%[[:space:]]}"
-      [ -n "$line" ] && prop_jobs+=("${line%=*}=$root/${line##*=}")
-    done < <(python -c "import json,sys; [print(f\"{t['gltf']}={t['donor']}={t['mesh']}\") for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+      [ -n "$line" ] || continue
+      if [[ "$line" == joint:* ]]; then
+        line="${line#joint:}"
+        joint_parts+=(--machine-part "$root/${line##*=}")
+      fi
+      prop_jobs+=("${line%=*}=$root/${line##*=}")
+    done < <(python "$here/h2_breakable_props.py" meshes "$out/props/plan.json")
   fi
   native_detail_args=()
   [ -z "${CE_NATIVE_DETAIL:-}" ] || native_detail_args+=(--native-detail "$CE_NATIVE_DETAIL=basicshapes/cylinder=$root/SM_${leaf}_FacilityDetail")
@@ -513,18 +526,22 @@ PY_LM_PAGES
   # The parts of moving machines wear material instances cooked with the
   # map (tools/level/machine_instances.py), when there is a cook to make them.
   rm -f "$out/machines/instances.json"
-  if [ "$cook" = "1" ] && [ ${#machine_jobs[@]} -gt 0 ]; then
+  if [ "$cook" = "1" ] && (( ${#machine_jobs[@]} + ${#joint_parts[@]} > 0 )); then
     mkdir -p "$out/machines"
     native_detail_args+=(--machine-instances "$out/machines/instances.json")
   fi
   MSYS2_ARG_CONV_EXCL="/Game" python "$here/build_terrain_meshes.py" --paks "$HCE_PAKS" \
     --spec "$out/materials.spec.json" --out "$out" --name "$name" --offset "$delta" \
     --fallback "$terrain_material" --examples "$examples" \
-    --container "pakchunk986-MJOLNIRMESH-${code}_P" --placement "$staging/placement.json" "${native_detail_args[@]}" "${heightfield_args[@]}" \
+    --container "pakchunk986-MJOLNIRMESH-${code}_P" --placement "$staging/placement.json" "${native_detail_args[@]}" "${heightfield_args[@]}" "${joint_parts[@]}" \
     "$out/scene.gltf=basicshapes/cylinder=$root/SM_${leaf}_Terrain" \
     "$out/scene_translucent.gltf=basicshapes/cone=$root/SM_${leaf}_Translucent" \
     "$out/scene_sky.gltf=basicshapes/sphere=$root/SM_${leaf}_Sky" \
     "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}" "${prop_jobs[@]}"
+  if [ "${#joint_parts[@]}" -gt 0 ]; then
+    python "$here/h2_jointed.py" "$out/props/plan.json" "$out/terrain.json" "$out/$name.sbsp.transform.json" \
+      "$code" "$out/machines" --paks "$HCE_PAKS" --examples "$examples"
+  fi
   # Each moving Halo 2 machine's actor wears its part meshes, now they are
   # placed (h2_door_machines.py actors: B40's elevator Blueprint cloned per
   # machine, pakchunk987-MJOLNIRACT-<CODE>_P beside the machine tags).

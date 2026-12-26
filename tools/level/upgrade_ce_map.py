@@ -359,24 +359,38 @@ def breakable_props_guard(code, m, p):
     if m.get("mesh_container") and Path(m["mesh_container"]).resolve() != mesh.resolve():
         stop("mesh override would replace the converted prop meshes")
 
-    from h2_breakable_props import tag_base
+    from h2_breakable_props import crate_tag, tag_base
     from gen_ce_level import add_physics_props
 
     specs = read(specs_file)
     containers = [mesh]
+    actor_meshes = set()
     skipped = []
     if len(types) != len(specs):
         stop("plan and crate list disagree")
     for t, spec in zip(types, specs):
         indices = t["placements"]
-        if (not indices or spec["asset"] != t["asset"] or spec["placements"] != indices
-                or spec["mesh"].rsplit(".", 1)[-1] != t["mesh"]):
+        jointed = bool(t.get("jointed"))
+        if jointed:
+            from h2_jointed import mesh_path
+            parts = [mesh_path(code, part) for part in t["meshes"]]
+            if (not parts or not spec.get("jointed") or spec.get("meshes") != parts
+                    or len(parts) != len(set(parts)) or actor_meshes.intersection(parts)):
+                stop(f"jointed mesh list disagrees on {t['asset']}")
+            if spec.get("crate") != crate_tag(code, t["leaf"]):
+                stop(f"wrong crate tag for {t['asset']}")
+            actor_meshes.update(parts)
+        elif spec.get("jointed") or spec["mesh"].rsplit(".", 1)[-1] != t["mesh"]:
+            stop(f"plan and crate list disagree on {t['asset']}")
+        if not indices or spec["asset"] != t["asset"] or spec["placements"] != indices:
             stop(f"plan and crate list disagree on {t['asset']}")
         for i in indices:
             if not 0 <= i < len(entries) or entries[i].get("asset") != t["asset"]:
                 stop(f"placement {i} is not {t['asset']}")
+            if jointed and entries[i].get("h2_jointed") != t["jointed"]:
+                stop(f"joint data differ at placement {i}")
         skipped.extend(indices)
-        tags = [f"{tag_base(code, t['leaf'])}-{part}_P" for part in "PHC"]
+        tags = [f"{tag_base(code, t['leaf'])}-{part}_P" for part in ("PHCLSJA" if jointed else "PHC")]
         if spec.get("tags") != tags:
             stop(f"incomplete tags for {t['asset']}")
         containers.extend(conv / "machines" / tag for tag in tags)
@@ -390,13 +404,20 @@ def breakable_props_guard(code, m, p):
             if not path.is_file() or not path.stat().st_size:
                 stop(f"missing or empty {path.name}")
 
+    # These parts are drawn by the synchronized crate actor. A stale
+    # decor item would leave an upright bridge after it falls.
+    if actor_meshes:
+        for item in level.get("decor") or []:
+            part = item.get("mesh") if isinstance(item, dict) else None
+            if isinstance(part, str) and part in actor_meshes:
+                stop(f"jointed part is also static decor: {part}")
     # Reuse the converter's foot offsets, pitch, roll and canvas transform.
     # Matching by asset alone also removes scenery copies that never move.
     expected = {"blam": {"objects": []}}
     add_physics_props(expected, read(conv / "terrain.json"), specs_file, placement, to_ue, None, delta)
     crates = {spec["crate"] for spec in specs}
     placed = [o for o in level["blam"]["objects"] if o.get("tag") in crates]
-    if placed != expected["blam"]["objects"] or level.get("dress") != expected["dress"]:
+    if placed != expected["blam"]["objects"] or level.get("dress") != expected.get("dress"):
         stop("level has missing, duplicate or stale crates or dress entries")
     return skipped
 

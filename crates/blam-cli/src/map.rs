@@ -7,7 +7,7 @@
 //! editor signs it with the author's device key as it publishes, the same
 //! key every other release of theirs carries.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -205,6 +205,7 @@ fn own_machines(level: &serde_json::Value, code: &str) -> BTreeSet<String> {
             let kind = match object.get("group")?.as_str()? {
                 "machines" => "device_machine",
                 "controls" => "device_control",
+                "crates" => "crate",
                 "scenery" if tag.starts_with("objects/mjolnir/") && tag.ends_with("/player_respawn") => {
                     return Some(format!("{tag}-scenery.uasset"));
                 }
@@ -250,7 +251,65 @@ fn absent<'a>(wanted: &'a BTreeSet<String>, files: &[String]) -> Vec<&'a str> {
         .collect()
 }
 
-/// Stop the pack if it lacks a machine or control the level places, or the
+/// Follow the generated crate's own references, including soft mesh paths in
+/// the actor's name map. A plain crate on a stock actor is dressed in Lua.
+/// A synchronized crate requires its actor, rigid parts and cooked materials
+/// in this map even when they don't occur in the level's decor.
+fn crate_assets(
+    wanted: &BTreeSet<String>,
+    code: &str,
+    mut references: impl FnMut(&str) -> Result<Option<Vec<String>>>,
+) -> Result<BTreeSet<String>> {
+    let root = format!("/game/mjolnir/maps/{}/", code.to_ascii_lowercase());
+    let packages = |names: Vec<String>, section: &str| {
+        let prefix = format!("{root}{section}");
+        names
+            .into_iter()
+            .map(|s| s.to_ascii_lowercase())
+            .filter(|s| s.starts_with(&prefix))
+            .map(|s| format!("{}.uasset", &s["/game".len()..]))
+            .collect::<BTreeSet<_>>()
+    };
+    let mut extra = BTreeSet::new();
+    for wrapper in wanted {
+        let Some(tag) = wrapper.strip_suffix("-crate.uasset") else {
+            continue;
+        };
+        let Some(imports) = references(wrapper)? else {
+            continue; // The original missing wrapper is already in wanted.
+        };
+        for actor in packages(imports, "machines/bp_") {
+            for group in [
+                "crate",
+                "model",
+                "physics_model",
+                "collision_model",
+                "skeleton_model",
+                "model_animation_graph",
+            ] {
+                for ext in ["uasset", "ubulk"] {
+                    extra.insert(format!("{tag}-{group}.{ext}"));
+                }
+            }
+            extra.insert(actor.clone());
+            if let Some(names) = references(&actor)? {
+                let meshes = packages(names, "sm_");
+                if meshes.is_empty() {
+                    bail!("{actor} names no synchronized meshes under {root}");
+                }
+                for mesh in meshes {
+                    if let Some(materials) = references(&mesh)? {
+                        extra.extend(packages(materials, "machinematerials/"));
+                    }
+                    extra.insert(mesh);
+                }
+            }
+        }
+    }
+    Ok(extra)
+}
+
+/// Stop the pack if it lacks a machine, crate or control the level places, or the
 /// actor that draws a turning part or door. The map would still load, with no
 /// error, and with those objects simply gone: on Yoyorast that was every gate,
 /// button and shield, and a machine that held the containers loose in its Paks
@@ -261,21 +320,44 @@ fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> R
     if wanted.is_empty() {
         return Ok(());
     }
-    let mut files = Vec::new();
+    let mut containers = Vec::new();
+    let mut index = BTreeMap::new();
     for utoc in utocs {
         let container = ue_iostore::load_container(utoc)
             .with_context(|| format!("reading {}", utoc.display()))?;
-        files.extend(
-            container
-                .files
-                .into_keys()
-                .map(|f| f.replace('\\', "/").to_lowercase()),
-        );
+        for (file, chunk) in &container.files {
+            // Cooks can mount directly at the map's folder. A leaf alone
+            // cannot distinguish similarly named assets on different maps.
+            let full = container.full_path(file).replace('\\', "/").to_lowercase();
+            index.insert(full, (containers.len(), *chunk));
+        }
+        containers.push(container);
     }
+    let extra = crate_assets(&wanted, code, |path| {
+        let Some((_, &(id, slot))) = index.iter().find(|(name, _)| name.ends_with(path)) else {
+            return Ok(None);
+        };
+        let container = &containers[id];
+        let chunk = container
+            .chunks
+            .get(slot)
+            .with_context(|| format!("no chunk for {path}"))?;
+        let data = ue_iostore::read_chunk(container, chunk, None, &[])
+            .with_context(|| format!("reading {path}"))?;
+        let mut package = ue_asset::package::ZenPackage::parse(&data)
+            .with_context(|| format!("reading dependencies of {path}"))?;
+        package
+            .names
+            .names
+            .extend(package.imported_package_names.names);
+        Ok(Some(package.names.names))
+    })?;
+    wanted.extend(extra);
+    let files: Vec<_> = index.into_keys().collect();
     let missing = absent(&wanted, &files);
     if !missing.is_empty() {
         bail!(
-            "the level places {} map tag(s) or actor(s) no container here \
+            "the level needs {} map asset(s) no container here \
              holds: {}. Put the map's -MJOLNIRMACH-{code}- containers and its \
              pakchunk987-MJOLNIRGEAR-{code}_P and -MJOLNIRACT-{code}_P actors in the folder's \
              machines/",
@@ -1119,6 +1201,79 @@ mod tests {
             "another Blueprint whose name runs on is not this one"
         );
         assert!(level_actors(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn stock_crates_never_require_a_map_actor() {
+        let level = serde_json::json!({"blam": {"objects": [
+            {"group": "crates", "tag": "objects/props/box"},
+            {"group": "crates", "tag": "objects/mjolnir/forge/tool/box"}
+        ]}});
+        assert!(check_machines(&level, "TST", &[]).is_ok());
+        let plain = BTreeSet::from(["objects/mjolnir/tst/barrel/barrel-crate.uasset".into()]);
+        let assets =
+            crate_assets(&plain, "TST", |_| Ok(Some(vec!["/Game/Env/BP_Box".into()]))).unwrap();
+        assert!(assets.is_empty());
+    }
+
+    #[test]
+    fn a_synchronized_crate_requires_its_actor_mesh_material_and_blam_tags() {
+        let tag = "objects/mjolnir/tst/deck/deck";
+        let level = serde_json::json!({"blam": {"objects": [
+            {"group": "crates", "tag": tag}, {"group": "crates", "tag": tag}
+        ]}});
+        let wanted = own_machines(&level, "TST");
+        assert_eq!(wanted, BTreeSet::from([format!("{tag}-crate.uasset")]));
+        assert!(check_machines(&level, "TST", &[]).is_err());
+        let other = crate_assets(&wanted, "TST", |path| {
+            let names = if path.ends_with("-crate.uasset") {
+                vec!["/Game/MJOLNIR/Maps/TST/Machines/BP_TST_Moving"]
+            } else if path.ends_with("/bp_tst_moving.uasset") {
+                vec!["/Game/MJOLNIR/Maps/TST/SM_TST_Part", "/Game/Env/SM_Donor"]
+            } else {
+                vec!["/Game/MJOLNIR/Maps/TST/MachineMaterials/MI_Deck"]
+            };
+            Ok(Some(names.into_iter().map(str::to_owned).collect()))
+        })
+        .unwrap();
+        let mut held = Vec::new();
+        for kind in [
+            "crate",
+            "model",
+            "physics_model",
+            "collision_model",
+            "skeleton_model",
+            "model_animation_graph",
+        ] {
+            for ext in ["uasset", "ubulk"] {
+                held.push(format!(
+                    "../../../meteorite/content/tags/{tag}-{kind}.{ext}"
+                ));
+            }
+        }
+        for part in [
+            "machines/bp_tst_moving",
+            "sm_tst_part",
+            "machinematerials/mi_deck",
+        ] {
+            held.push(format!(
+                "../../../meteorite/content/mjolnir/maps/tst/{part}.uasset"
+            ));
+        }
+        assert!(absent(&other, &held).is_empty());
+        for item in &held {
+            let mut wrong = held.clone();
+            wrong.retain(|file| file != item);
+            wrong.push(item.replace("/tst/", "/xyz/"));
+            assert_eq!(absent(&other, &wrong).len(), 1, "missing {item}");
+        }
+        let no_mesh = crate_assets(&wanted, "TST", |_| {
+            Ok(Some(vec!["/Game/MJOLNIR/Maps/TST/Machines/BP_New".into()]))
+        });
+        assert!(no_mesh
+            .unwrap_err()
+            .to_string()
+            .contains("no synchronized meshes"));
     }
 
     #[test]
