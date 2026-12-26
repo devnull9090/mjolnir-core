@@ -995,11 +995,17 @@ units and axes, so every later step reads them unchanged:
   `ce_sounds.py` stages a CE map's, `staging/sounds_out` (`sounds.json` and
   its files), which `convert_ce_map.sh` imports with `build_ce_sounds.py`
   and the generator plays: the BSP clusters' background loops (2D), the
-  sound scenery and the loops placed objects carry (3D, at the object's
-  origin), and the one-shots a turning machine's animation raises
+  sound scenery and the loops placed objects carry (3D), and the
+  one-shots a turning machine's animation raises
   (Ascension's 12 antenna cues, at their frames). Opus packets go into an
   Ogg Opus file as they are, which the editor imports (Ascension's
   `antenna1` came in at its tag's 2.240 s). ADPCM is decoded to WAV.
+  A moving sound marker carries its placement index and node name.
+  The generator matches these to the part that carries the mesh and
+  expresses the sound's position in that part's frame. Both Terminal
+  trains carry their loops. Backwash's monitor carries four intermittent
+  cues. If the node has no matching mesh the level keeps the fixed
+  position. Older levels also use their original fixed positions.
   The stage applies each permutation's signed gain to its decoded samples
   before joining them. Foundation's fan uses two levels in one loop.
   Opus uses the stream header's gain. A joined Opus loop with different

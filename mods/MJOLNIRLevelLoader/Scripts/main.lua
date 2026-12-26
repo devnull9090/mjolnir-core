@@ -2452,7 +2452,7 @@ local function spawnSounds(world)
                 end)
             end
             local origin = Current.level.canvas.origin
-            if type(s.motion) == "table" then
+            if type(s.motion) == "table" or s.machine then
                 -- Out of range most of its cycle, the loop was virtualized
                 -- with Restart (2) and did not come back within the second
                 -- the beam is near (Infinity, 2026-10-08); PlayWhenSilent
