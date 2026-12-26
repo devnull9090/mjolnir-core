@@ -27,7 +27,9 @@ We play every Saturday at this time, so if you can't make this one, come to the 
 
 ### What to test
 
-We'll start on Snow Gulch, then play Battle Creek, then Coagulation.
+We’d like to try Snow Gulch, Battle Creek and Coagulation. The order may change.
+
+**Hosting Battle Creek?** Give the river a few seconds to load before returning to the lobby. Leaving while the water is still loading can crash the game.
 
 1. **The podium.** When a match ends, the best three players should stand on a deck in space for about five seconds, on everyone's screen, in their own armor. Check that the names, pictures and order are right. Press Enter, Space or A to go on: once everyone has, the vote should come at once.
 2. **Higher jumps.** You should clear about 3.6 m, where it used to be 2.1 m. Try to reach roofs and ledges you couldn't before. If you get somewhere you shouldn't, or get stuck, tell us the map and the spot.
