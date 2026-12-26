@@ -598,6 +598,14 @@ This gain includes the level adjustment. Apply the player's volume
 once. Groups without `playback` retain the earlier mix, fixed range for
 prop sounds and unattenuated sound for doors.
 
+A 3D entry in `environment.sounds.emitters` (loop) or
+`environment.sounds.details` (intermittent cue) can also have a
+`machine` with the matching part's `class` and a socket-local `offset`
+in Unreal centimetres. Keep `pos` for loaders that only read fixed
+positions. When the mesh appears the loop attaches to its socket.
+An intermittent cue checks the listener's distance from the moving
+marker when it falls due and waits for the part if it is still loading.
+
 On a Halo 2 machine, `doors[].machines[].flares` holds decor entries whose
 `pos` is a local offset in centimetres from the machine's attachment socket.
 The loader attaches each sprite to the same socket as its part once the

@@ -169,6 +169,36 @@ class LocalPackTests(unittest.TestCase):
         stage = self.stage()
         self.assertEqual((stage / 'pakchunk985-MJOLNIRCOOK-TST_P.ucas').read_bytes(), b'actual editor cook')
 
+    def test_remaster_must_keep_conversion_packages_across_cooks(self):
+        from subprocess import CompletedProcess
+
+        self.owned_fixture()
+        self.config['retain_conversion_packages'] = True
+        root = '../../../Meteorite/Content/MJOLNIR/Maps/TST/'
+
+        def inventory(*names):
+            lines = [f"{root}{name}.uasset  (new)" for name in names]
+            return CompletedProcess([], 0, stdout='\n'.join(lines))
+
+        original = inventory('Sounds/gate', 'Textures/stone', 'Generated/old')
+        wrong_path = inventory('Textures/gate', 'Textures/stone', 'Generated/new')
+        correct = inventory('Sounds/gate', 'Textures/stone', 'Generated/new')
+        with patch('owned_map_cook.subprocess.run', side_effect=[original, wrong_path]):
+            with self.assertRaisesRegex(ValueError, 'Sounds/gate'):
+                self.snapshot()
+        self.assertFalse((self.map / 'owned-cook.json').exists())
+        with patch('owned_map_cook.subprocess.run', side_effect=[inventory(), correct]):
+            with self.assertRaisesRegex(ValueError, 'Missing or duplicate'):
+                self.snapshot()
+        with patch('owned_map_cook.subprocess.run', side_effect=[original, correct]):
+            self.snapshot()
+        path = self.map / 'owned-cook.json'
+        receipt = json.loads(path.read_text())
+        self.assertEqual(receipt.pop('retained_packages'), 2)
+        path.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, 'conversion package verification'):
+            self.stage()
+
     def test_owned_mesh_requires_later_cook_and_uses_it(self):
         self.owned_fixture()
         with self.assertRaises(FileNotFoundError):

@@ -480,6 +480,19 @@ fn multiply_texel(c: [f32; 3], gain: f32) -> ([f32; 3], f32) {
     ([0.0; 3], (1.0 - m).max(0.0))
 }
 
+fn decal_crop(image: &Image, [x0, y0, x1, y1]: [u32; 4]) -> Result<Image, Error> {
+    if x0 >= x1 || y0 >= y1 || x1 > image.width || y1 > image.height {
+        return Err(Error::Format("invalid decal rectangle".into()));
+    }
+    let (width, height) = (x1 - x0, y1 - y0);
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in y0..y1 {
+        let start = (y as usize * image.width as usize + x0 as usize) * 4;
+        rgba.extend_from_slice(&image.rgba[start..start + width as usize * 4]);
+    }
+    Ok(Image { width, height, rgba })
+}
+
 /// A texel of a multiply decal (`decorator_decal_paint_multiply`): the
 /// frame times the map's colour where its alpha covers (white elsewhere),
 /// as a colour and alpha to blend over it (`multiply_texel`).
@@ -1536,10 +1549,43 @@ fn illum_tint(stem: Option<&Tag<'_>>, glow_bitmap: usize, post: Option<Struct<'_
             let freq = f32::from_le_bytes(f[0x14..0x18].try_into().ok()?);
             let period = o.f32(8) / if freq > 0.0 { freq } else { 1.0 };
             out = json!({"on": hi, "off": lo, "function": f[2], "period": period, "phase": 0.0});
+            // Keep the actual endpoints for a moving material. Black is
+            // a real colour, including on the closed end of a gate.
+            if let Some(curve) = prop_glow_curve(f, o.sid(0), o.f32(8)) {
+                if !o.sid(0).is_empty() {
+                    // Static consumers have no object state. Hold the
+                    // initial colour instead of driving this from time.
+                    out = json!({"on": curve["start"], "off": curve["start"], "function": 0, "period": 1.0, "phase": 0.0});
+                }
+                out["prop_curve"] = curve;
+            }
             break;
         }
     }
     Some(out)
+}
+
+/// Periodic two-colour functions use the first and last colour slots.
+fn prop_glow_curve(f: &[u8], input: &str, period: f32) -> Option<Value> {
+    if f.len() < 0x24 || f[0] != 3 || f[1] != 0x20 || !matches!(f[2], 2 | 6) {
+        return None;
+    }
+    let rgb = |i: usize| [f[i + 2], f[i + 1], f[i]].map(|x| x as f32 / 255.0);
+    let value = |i: usize| f32::from_le_bytes(f[i..i + 4].try_into().unwrap());
+    let (mut frequency, phase, low, high) = (value(20), value(24), value(28), value(32));
+    if input.is_empty() {
+        if period <= 0.0 || !period.is_finite() {
+            return None;
+        }
+        frequency /= period;
+    }
+    if ![frequency, phase, low, high].iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    Some(json!({
+        "start": rgb(4), "end": rgb(16), "input": input,
+        "wave": [f[2] as f32, frequency, phase], "range": [low, high],
+    }))
 }
 
 /// A bitmap's first image's values in one channel, as a histogram of 64
@@ -2710,14 +2756,32 @@ impl<'c> Renderer<'c> {
     /// these maps; the rest as they are. Its PNG's name and size.
     pub fn stage_decal(&mut self, tag: &Tag<'c>, layer: u16) -> Option<(String, u32, u32)> {
         let info = bitmap::infos(tag).into_iter().next()?;
+        Some((self.decal_picture(tag, layer, 0, None)?, info.width, info.height))
+    }
+
+    pub(super) fn decal_picture(
+        &mut self, tag: &Tag<'c>, layer: u16, index: u32, crop: Option<[u32; 4]>,
+    ) -> Option<String> {
         let gain = match layer {
             2 => 2.0,
             3 => 1.0,
             _ => 0.0,
         };
-        let png = if gain > 0.0 {
-            let suffix = format!("__mul{gain:.0}");
-            self.tex.stage_mapped(self.cache, tag, 0, &self.dir, &mut self.notes, &suffix, &suffix, &mut |mips| {
+        let mut suffix = match crop {
+            Some([x, y, x1, y1]) => format!("__piece_{x}_{y}_{x1}_{y1}"),
+            None => String::new(),
+        };
+        if gain > 0.0 {
+            suffix.push_str(&format!("__mul{gain:.0}"));
+        }
+        self.tex.stage_mapped(self.cache, tag, index, &self.dir, &mut self.notes, &suffix, &suffix, &mut |mips| {
+            if let Some(rect) = crop {
+                // Mips from the sheet would bleed adjacent pictures. Cook
+                // the extracted PNG on its own, like a single-level source.
+                let frame = decal_crop(&mips[0], rect)?;
+                *mips = vec![frame];
+            }
+            if gain > 0.0 {
                 for m in mips.iter_mut() {
                     for p in m.rgba.chunks_exact_mut(4) {
                         let (c, a) = multiply_texel([p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0], gain);
@@ -2726,12 +2790,9 @@ impl<'c> Renderer<'c> {
                                             (c[2] * 255.0).round() as u8, (a * 255.0).round() as u8]);
                     }
                 }
-                Ok(())
-            })?
-        } else {
-            self.tex.stage(self.cache, tag, 0, &self.dir, &mut self.notes)?
-        };
-        Some((png, info.width, info.height))
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn stage_bitmap_submap(&mut self, tag: &Tag<'c>, submap: usize) -> Option<String> {
@@ -3162,6 +3223,38 @@ impl Gltf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_colour_wave_keeps_black_phase_and_input() {
+        let mut data = [0u8; 36];
+        data[..3].copy_from_slice(&[3, 0x20, 2]);
+        data[8..11].fill(255);
+        data[16..19].copy_from_slice(&[0, 255, 0]);
+        for (p, x) in data[20..].chunks_exact_mut(4).zip([5.5f32, 0.5, -12.0, 12.0]) {
+            p.copy_from_slice(&x.to_le_bytes());
+        }
+        let v = prop_glow_curve(&data, "open", 2.0).unwrap();
+        assert_eq!(v["input"], "open");
+        assert_eq!(v["start"], json!([0.0, 0.0, 0.0]));
+        assert_eq!(v["end"], json!([0.0, 1.0, 0.0]));
+        assert_eq!(v["wave"], json!([2.0, 5.5, 0.5]));
+        assert_eq!(v["range"], json!([-12.0, 12.0]));
+        assert_eq!(prop_glow_curve(&data, "", 2.0).unwrap()["wave"][1], 2.75);
+        assert!(prop_glow_curve(&data[..35], "", 1.0).is_none());
+        assert!(prop_glow_curve(&data, "", 0.0).is_none());
+        data[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(prop_glow_curve(&data, "open", 1.0).is_none());
+    }
+
+    #[test]
+    fn decal_crop_excludes_other_pictures_and_keeps_alpha() {
+        let img = Image { width: 3, height: 2, rgba: (0..24).collect() };
+        let part = decal_crop(&img, [1, 0, 2, 2]).unwrap();
+        assert_eq!((part.width, part.height), (1, 2));
+        assert_eq!(part.rgba, [4, 5, 6, 7, 16, 17, 18, 19]);
+        assert!(decal_crop(&img, [2, 0, 4, 1]).is_err());
+        assert!(decal_crop(&img, [2, 0, 2, 1]).is_err());
+    }
 
     /// Specular where the lightmap passes write the base alpha mask: not
     /// through the env, overlay, no-specular or alpha-tested ones.

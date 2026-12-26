@@ -163,6 +163,38 @@ for path in eal.list_assets(tex_dir, recursive=True, include_folder=False):
 for path in eal.list_assets(mat_dir, recursive=True, include_folder=False) if eal.does_directory_exist(mat_dir) else []:
     eal.delete_asset(path.split(".")[0])
 
+def build_map_materials(spec, textures, folder):
+    """Cook Halo 2 masters under this map's recursive label."""
+    image = spec.get("h2_sun_flare")
+    glow = spec.get("h2_prop_glow")
+    if not image and not glow:
+        return
+    if image and image not in textures:
+        raise RuntimeError(f"Sun flare texture did not import: {image}")
+    for name in glow or ():
+        if name not in textures:
+            raise RuntimeError(f"Prop glow texture did not import: {name}")
+    import runpy
+
+    project = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
+    saved = os.environ.get("MJ_CE_LIBRARY")
+    try:
+        os.environ["MJ_CE_LIBRARY"] = "1"
+        library = runpy.run_path(os.path.join(project, "Scripts", "build_ce_materials.py"))
+    finally:
+        if saved is None:
+            os.environ.pop("MJ_CE_LIBRARY")
+        else:
+            os.environ["MJ_CE_LIBRARY"] = saved
+    if image:
+        library["build_h2_sun_flare"](textures[image], folder)
+    if glow:
+        defaults = library["build_defaults"](glow_folder=folder)
+        library["build_prop_lit"](defaults, glow_folder=folder)
+
+
+build_map_materials(spec, textures, mat_dir)
+
 # When rebuilding in classic mode, remove any stale UE5 Lumen cell / shadow-shell
 # StaticMeshes (and their PrimaryAssetLabel) left behind by a prior UE5 cook for
 # this map code so they do not bleed into the classic cooked container.

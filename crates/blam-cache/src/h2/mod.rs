@@ -9,12 +9,14 @@
 pub mod cache;
 pub mod cinematic;
 pub mod collision;
+mod decal;
 pub mod decorator;
 pub mod door;
 pub mod effect;
 pub mod animation;
 pub mod bitmap;
 pub mod geometry;
+mod joints;
 pub mod phantom;
 pub mod props;
 pub mod render;

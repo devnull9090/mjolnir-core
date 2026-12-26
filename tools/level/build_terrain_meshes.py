@@ -441,6 +441,13 @@ def main():
             # level's `doors` for the loader to attach to its machine.
             with open(door, encoding="utf-8") as fh:
                 part = json.load(fh)
+            # Even cooked instances need the slot number and object
+            # input for the lights driven by a moving device.
+            glow_slots = [{"slot": j, "input": curve["input"]} for j, slot in enumerate(slots)
+                          if slot["material"].get("h2_prop_glow")
+                          and (curve := slot["material"].get("h2_glow")) and curve.get("input")]
+            if glow_slots:
+                part["glow_slots"] = glow_slots
             entry["door_part"] = part
             entry["id"] = f"{a.name}_door{part['entry']}_{leaf.lower()}"
         if package in bsp_by_package:

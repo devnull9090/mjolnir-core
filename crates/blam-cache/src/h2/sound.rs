@@ -597,6 +597,12 @@ impl<'c> Sounds<'c> {
 
     /// As [`Sounds::object`], resolving marker offsets with placement `scale`.
     pub fn object_scaled(&mut self, object: &Tag<'_>, pos: [f32; 3], rot: [f32; 3], scale: f32) {
+        self.placed_object(object, pos, rot, scale, None);
+    }
+
+    /// A machine's placement index and marker node identify the part that
+    /// moves the sound. Two placements of the same tag can move separately.
+    pub(super) fn placed_object(&mut self, object: &Tag<'_>, pos: [f32; 3], rot: [f32; 3], scale: f32, machine: Option<usize>) {
         for a in object.root.block(0x94, 0x18).iter() {
             let Some(t) = a.tagref(0x00).filter(|r| r.group == Group::new(b"lsnd")).and_then(|r| self.cache.follow(r)) else {
                 continue;
@@ -607,22 +613,22 @@ impl<'c> Sounds<'c> {
                 continue;
             }
             let marker = a.sid(0x08);
-            let locals = crate::h2::stage::marker_local_positions(self.cache, object, marker, scale);
-            let positions: Vec<[f32; 3]> = if locals.is_empty() {
-                vec![pos]
-            } else {
-                locals
-                    .into_iter()
-                    .map(|local| {
-                        let off = crate::h2::stage::rotate_euler(rot, local);
-                        [pos[0] + off[0], pos[1] + off[1], pos[2] + off[2]]
-                    })
-                    .collect()
-            };
+            let locals = crate::h2::stage::marker_instances(self.cache, object, marker, scale);
             let sound = self.looping(&t);
-            for world_pos in positions {
-                self.emitters.push(json!({"pos": world_pos, "rot": rot, "sound": sound, "attached_to": object.name(),
-                                          "marker": marker}));
+            let mut emit = |world_pos: [f32; 3], node: Option<&str>| {
+                let mut e = json!({"pos": world_pos, "rot": rot, "sound": sound, "attached_to": object.name(), "marker": marker});
+                if let (Some(index), Some(name)) = (machine, node.filter(|n| !n.is_empty())) {
+                    e["machine_entry"] = json!(index);
+                    e["node"] = json!(name);
+                }
+                self.emitters.push(e);
+            };
+            if locals.is_empty() {
+                emit(pos, None);
+            }
+            for (local, _, node) in locals {
+                let off = crate::h2::stage::rotate_euler(rot, local);
+                emit([pos[0] + off[0], pos[1] + off[1], pos[2] + off[2]], node);
             }
         }
     }

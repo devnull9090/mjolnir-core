@@ -144,18 +144,26 @@ units and axes, so every later step reads them unchanged:
   was stretched six times along the trunk.
 - **Decals.** The scenario's decals (Zanzibar's 40 caution, safety and
   warning signs, the CAUTION over the beach gate) go to the placement's
-  `decals` with their bitmap, radius and the bitmap's aspect.
-  tools/level/gen_ce_level.py lays each as a quad on the nearest surface
-  within 3 m, by true distance over every triangle whose bounds come that
-  close (by centre, the flywheel room's sign missed its big wall triangle
-  and went onto a slanted face, tilted and half buried), its longer side twice the
-  radius, drawn with the transparent alpha master over the cooked bitmap;
-  tools/level/ce_material_spec.py cooks the bitmaps with the map's. By
-  layer: lit alpha blend (0, 1) as it is; multiply (3) and double multiply
-  (2: bullet holes, scorches, Desolation's and Warlock's team emblems) with
-  the multiply baked into an alpha-blended copy (`<stem>__mul<gain>.png`,
-  as the overlays, times the bitmap's alpha); max (4) and add (5) on the
-  additive master. Drawn as plain alpha, the rust decals were orange blobs
+  `decals` with the picture, world-unit dimensions and projection.
+  The signed yaw and pitch bytes cover half a turn and a quarter turn
+  in each direction respectively. The horizontal axis of a sign follows
+  that direction projected onto its surface. Width is twice the radius.
+  Preserving the aspect changes the height, so a tall team emblem keeps
+  its full width. The BSP stores the start of each cast a tenth of a
+  world unit back from the scenario point. Its exact coordinates seed
+  the turn for stains, the choice of picture and the radius within the
+  tag's bounds. If there is no matching BSP record, use the scenario
+  point and direction to reconstruct that start.
+  For sprites, stage just the chosen rectangle. The generator sizes it
+  by its pixel dimensions, the tag's scale and the chosen radius, and
+  positions it by its registration point. Rebuild the textures as well
+  as the level for these maps. Older stages keep their original sizing.
+  tools/level/gen_ce_level.py uses the closest point on triangles
+  within 3 m. Measuring from triangle centres put the flywheel room's
+  sign on a different, sloping wall. Lit alpha layers (0, 1) keep the
+  bitmap unchanged. Multiply (3) and double multiply (2) bake the
+  product into an alpha-blended copy (`<stem>__mul<gain>.png`) with
+  the bitmap's own alpha. Max (4) and add (5) use the additive master. Drawn as plain alpha, the rust decals were orange blobs
   and the emblems solid bars. Glass (`one_alpha_env`) becomes CE's glass shader: the base
   map tinted by the albedo and facing tints, blended by its alpha, unlit, and
   the environment cube map reflected through the specular mask with the
@@ -312,8 +320,12 @@ units and axes, so every later step reads them unchanged:
   centre of each view. Ascension, Backwash and Lockout have neither.
   The staged direction already includes the sky rotation. Gemini's two
   skies share a direction, so the conversion uses the first sky once.
-  Cook `M_H2_SunFlare` and rebuild the map textures. The material
-  projects a quad per picture and checks scene depth at the sun in each
+  Rebuild the level and cook together. A coded map with visible sun
+  pictures owns `Materials/M_H2_SunFlare` under its map folder and uses
+  the first picture as the default texture. Its cook keeps the map's
+  chunk number so the launcher opens the shader library. The map no
+  longer needs this master in the shared runtime. The material projects one
+  quad per picture and checks scene depth at the sun in each
   player's view. Opaque geometry within 1 km of the camera along that
   view hides the whole set. This threshold assumes the distant sky mesh.
   The check samples one point, so an edge can hide the flare abruptly.
@@ -411,7 +423,15 @@ units and axes, so every later step reads them unchanged:
 
   Props are
   scenery and crates (`bloc`), staged with their
-  render and collision models. A prop with no collision model collides in
+  render and collision models. For fixed props, each collision face picks
+  the model material at its index. Staging resolves that material through
+  the global palette and writes one `surface_materials` entry for each
+  triangle cut from the face. A truck can have metal bodywork, glass
+  windows and rubber tires. The merge uses the asset name only for
+  triangles without a material, including older stagings and physics-only
+  props. Rebuild from a new staging to change impact materials.
+
+  A prop with no collision model collides in
   Halo 2 by its physics model's solid shapes alone (the boxes, polyhedra
   and pills whose material is not a phantom's): Burial Mounds' and
   Elongation's and Gemini's invisible boxes, Zanzibar's beach bushes. The
@@ -655,6 +675,35 @@ units and axes, so every later step reads them unchanged:
   moves but never kills (District's 100-odd packing crates, Beaver Creek's
   rocks) stays static, as before.
 
+  For a private cooked conversion, `H2_JOINTS=1` adds staged props whose
+  damage releases a hinge. Each assembly has one crate and one actor. In
+  addition to P, H and C it needs collision L, skeleton S, animation graph J
+  and actor A. The graph gives the engine the node list and a stationary
+  rest pose so that it sends the physics pose to the actor. Without that
+  graph a deck can fall in the simulation and still look upright. The
+  actor uses the elevator's skeletal mesh to drive up to two moving
+  parts in a chain. Fixed supports keep their offsets and rotations on
+  the stationary parent. The converter rejects unsupported hierarchies
+  before removing the static geometry.
+
+  Check the moving surfaces after a fresh start and from a second client.
+  For the wheel approach the long deck begins 75 degrees above level.
+  Check that it clears the wheel on the way down, settles near level and
+  can be crossed. A grid of boxes that extends beyond the wheel along
+  its spin axis can hold the deck halfway up. Keep the outer cells inside
+  the mesh on that axis. The two push-down decks come to rest on their
+  opposite ledges, slightly below horizontal. Keep the authored hinge
+  limits so each deck can reach its ledge.
+
+  A thin steel latch with one indirect damage section and no projectile
+  target needs a separate check. The new game counts melee as a direct
+  hit. Its damage tag uses a resistant material and filters the bullet
+  label at each release threshold. It keeps 16 thresholds spaced by the
+  source vitality because a filtered hit can consume a threshold. Check
+  melee both on an untouched deck and after rifle fire. This finite set
+  of responses has been tested through a full magazine. It does not
+  guarantee immunity to arbitrary sustained fire or other damage labels.
+
   For a remaster, `upgrade_ce_map.py` can use a fresh conversion's
   breakable props. Keep its level, staging, `props`, terrain list, machine
   tags and mesh container together. Enable `conversion_containers` and
@@ -668,11 +717,11 @@ units and axes, so every later step reads them unchanged:
   bake checks the rebuilt BSP, the staging and the same indices against
   `prop-collision.json`. Rerun the collision stage after a new conversion.
 
-  The older Zanzibar remaster uses a separate scene and a hand-built
-  `physics_props` list that includes additional movable crates. Keep that
-  workflow on its original conversion until its other props and scenery
-  can move over together. A fresh conversion with a second prop list
-  still stops the upgrade.
+  The older Zanzibar remaster has a second list of movable crates. The
+  [fresh remaster workflow](#refresh-a-configured-remaster) matches them by
+  tag and position, then uses the new placement indices to remove their
+  static geometry, occluders and collision. A second prop list would
+  duplicate those objects and still stops the upgrade.
 
   The crate's origin is the prop's foot, whatever the model's: a power
   module's origin is its middle, so its crate stands 0.41 wu lower than the
@@ -786,7 +835,8 @@ units and axes, so every later step reads them unchanged:
   (doors.lua) only finds each machine's actor by its class (one scan of the
   Blam object actors); it hides the keypad's switch panel's components (the
   actor's own hidden flag is reset by the game) and watches one machine at
-  4 Hz (10 Hz while moving) only for Halo 2's sounds.
+  4 Hz for sounds (10 Hz while moving). A gate with animation cues or
+  position-driven lights shares one 20 Hz position sample between them.
 
   The parts' materials are cooked, as the custom vehicles' are
   (machine_instances.py): when the map's cook runs, build_terrain_meshes.py
@@ -808,8 +858,34 @@ units and axes, so every later step reads them unchanged:
   `M_CE_PropLit` or `M_CE_PropOverlay` parent on demand. Backwash's
   monitor needs the first one. These parents live under `CETrial` in runtime
   chunk 983. Gemini also needs `M_H2_PlasmaAlpha`, built on demand under
-  `H2` in chunk 981. The map ships only its instances and textures.
-  Existing parents and the separate upgrade workflow stay in place.
+  `H2` in chunk 981. These shared parents stay in their runtime chunks.
+
+  A moving part with an additive glow map gets a separate parent at
+  `/Game/MJOLNIR/Maps/<CODE>/Materials/M_CE_PropLit`. Its short name
+  lets existing loaders apply `Health` and `Charred`. Its full path keeps
+  it independent of the shared parent and every other map. The converter
+  selects slots from the active prop plan and moving machine meshes.
+  Static scenery keeps its baked lighting. Fusion coils keep their plasma
+  masks and orange bands. Batteries in Headlong and Midship use their
+  blue textures. Gemini's gravity columns keep their purple and blue
+  lights. Lockout's power modules alternate between two blue tints every
+  1.25 s. Two-colour waves use the first and last colour slots, including
+  black.
+
+  Containment exports position to each gate light and inverted body
+  vitality to the cores. The loader sets `GlowInput` on an instance of
+  just the affected gate slot. The two gates can move independently.
+  The material evaluates the wave from that position, from `Health` on
+  the cores or from time on the panels. Unbound named inputs stay at
+  their initial value. Unsupported functions keep the existing tint.
+
+  Rebuild affected maps with cooking enabled. The map's own numbered
+  chunk carries its glow parent, sampler defaults, textures and shader
+  archive. The cook check rejects a missing asset or a copy of the
+  runtime parent. A remaster with an older sky-only cook falls back to
+  the conversion if that cook lacks the glow assets. Chunk 983 stays
+  unchanged. Loader 0.32.12 adds the gate input. Earlier loaders leave
+  those lights at their initial value.
 
   An upgraded map (upgrade_ce_map.py) does the same from its own stages.
   `h2_physics_props.py --instance-root /Game/MJOLNIR/MachineParts/<landscape>`
@@ -1010,11 +1086,26 @@ units and axes, so every later step reads them unchanged:
   `ce_sounds.py` stages a CE map's, `staging/sounds_out` (`sounds.json` and
   its files), which `convert_ce_map.sh` imports with `build_ce_sounds.py`
   and the generator plays: the BSP clusters' background loops (2D), the
-  sound scenery and the loops placed objects carry (3D, at the object's
-  origin), and the one-shots a turning machine's animation raises
+  sound scenery and the loops placed objects carry (3D), and the
+  one-shots a turning machine's animation raises
   (Ascension's 12 antenna cues, at their frames). Opus packets go into an
   Ogg Opus file as they are, which the editor imports (Ascension's
   `antenna1` came in at its tag's 2.240 s). ADPCM is decoded to WAV.
+  A moving sound marker carries its placement index and node name.
+  The generator matches these to the part that carries the mesh and
+  expresses the sound's position in that part's frame. Both Terminal
+  trains carry their loops. Backwash's monitor carries four intermittent
+  cues. If the node has no matching mesh the level keeps the fixed
+  position. Older levels also use their original fixed positions.
+  Multipart machines can also play several one-shots on the same
+  animation frame. Each cue keeps the frame's fraction of the motion,
+  its waves and its sound marker. The loader samples the device's
+  position every 50 ms on maps with these cues. It plays sounds as the
+  machine crosses each frame, including frame zero when a gear wraps.
+  A new listener starts from the current position. On the classic maps
+  this supplies four sounds on the Waterworks crusher, seven on the
+  three moving platforms of Ivory Tower's elevator and three at each
+  of Relic's two teleporters. Rebuild the maps to include the waves.
   The stage applies each permutation's signed gain to its decoded samples
   before joining them. Foundation's fan uses two levels in one loop.
   Opus uses the stream header's gain. A joined Opus loop with different
@@ -1537,10 +1628,10 @@ and the level takes the map's name.
   wall's Halo 2 base map kept as its colour and its lightmap as shade
   (docs/remaster_asset_inventory.md). The surfaces cook into the runtime
   container, so they too need a runtime release.
-- **Still CE-runtime bound.** The cliffs' tessellated meshes cook into the
-  trial masters' container (983), as for the CE remasters, and Halo 2's
-  masters are in 981: publishing a Halo 2 remaster needs a runtime release
-  with both.
+- **Shared runtime.** Earlier remasters cooked their cliffs into the
+  trial masters' container (983). A fresh configured upgrade ships generated
+  meshes in the map's own cook. Keep the shared runtime with the Halo 2
+  masters in 981 and trial masters in 983 installed.
 - **Measured** on PC 1 at 4K, standing in the grass: 13.9 ms a frame, 2.5 ms
   of it the foliage.
 - **Not done:** no side-by-side from fixed cameras. The three cedars' own
@@ -1548,3 +1639,41 @@ and the level takes the map's name.
   can leave out a placed object but not an instance. They are inside the
   pines' trunk collision near the ground and stand out of it by under a
   metre from about 9 m up.
+
+### Refresh a configured remaster
+
+Use `--conversion` with an existing recipe for ASC, CNT, COA or ZAN.
+It keeps the authored terrain, lighting, foliage density and vehicle
+adjustments while taking gameplay, doors and props from the new conversion.
+
+Use the same prepared UE 5.5 project for both cooks. Build the current CLI
+and release examples, set `HCE_GAME`, `HCE_PAKS` and `MCC_TAGS` (HCEEK),
+and keep the MCC resource maps beside the source map. Ascension,
+Coagulation and Zanzibar require Poly Haven's Namaqualand pack at
+`/Game/Namaqualand`. Include its CC BY 4.0 credit when publishing.
+
+For Zanzibar, set `MCC_MAPS` to the map folder and `RUN` to a new build
+directory. Copy the 35 finished PNGs from the previous redraws into
+`$RUN/work/ZAN/redrawn`, leaving out `*.raw.png`. Export `H2_RETAIN_PROPS`
+with the released `map/level.json` path for the conversion and first upgrade.
+If the converter reports missing crates, review each placement against MCC.
+Zanzibar 1.7.0 includes three script-only coils. For approved removals,
+export `H2_REMOVED_PROPS` with the path to a JSON array containing only the
+complete old object records in their original order.
+
+Run these commands from the repository root in Git Bash.
+
+```bash
+CE_COOK=1 bash tools/level/convert_ce_map.sh "$MCC_MAPS/zanzibar.map" ZAN "$RUN/conv/ZAN"
+python tools/level/upgrade_ce_map.py ZAN --conversion "$RUN/conv/ZAN" --work "$RUN/work" \
+  --stages land,foliage,swap,collision
+python tools/level/upgrade_ce_map.py ZAN --work "$RUN/work" --stages editor,cook,bake,assemble
+```
+
+For the other maps, omit the two prop variables and the redraws. Keep
+`editor,cook` together. Use the same `--work` for `pack_remastered.py`
+with the previous Hub release installed. Keep the conversion's `staging/textures`
+through packing. The pack includes each placed decal's original PNG under
+`map/decals/` alongside its cooked texture. Keep the build receipts private.
+Changed inputs require a fresh work directory. Test the unsigned pack,
+including moving props, switches and collision, before signing.

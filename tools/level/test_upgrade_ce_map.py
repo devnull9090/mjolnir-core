@@ -271,6 +271,52 @@ class ConvertedPropsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return upgrade.breakable_props_guard("TST", self.m, self.p)
 
+    def test_jointed_rebuild_requires_its_actor_and_the_same_damage_target(self):
+        rig = {"release": {"section": 1}}
+        kind = {"asset": "props/bridge", "leaf": "bridge", "placements": [1],
+                "jointed": rig, "meshes": [{"mesh": "Arm"}, {"mesh": "Pin"}]}
+        self.write("staging/placement.json", {"entries": [{}, {"asset": "props/bridge", "pos": [1, 2, 3],
+                                                               "h2_jointed": rig}]})
+        self.write("props/plan.json", {"types": [kind], "skip_entries": [1]})
+        tags = [f"pakchunk986-MJOLNIRMACH-TST-PROP-bridge-{part}_P" for part in "PHCLSJA"]
+        meshes = [f"/Game/MJOLNIR/Maps/TST/{leaf}.{leaf}" for leaf in ("Arm", "Pin")]
+        tag = r"objects\mjolnir\tst\bridge\bridge"
+        self.level["blam"]["objects"][0]["tag"] = tag
+        spec = {**kind, "jointed": True, "crate": tag, "meshes": meshes, "tags": tags}
+        self.write("props/physics_props.json", [spec])
+        self.write("terrain.json", [{"mesh": path} for path in meshes])
+        self.write("map.level.json", {"blam": self.level["blam"]})
+        for tag in tags:
+            for suffix in (".utoc", ".ucas"):
+                (self.root / "machines" / (tag + suffix)).write_bytes(b"container")
+        self.assertEqual(self.check(), [1])
+        self.write("props/physics_props.json", [{**spec, "crate": "stale"}])
+        with self.assertRaisesRegex(SystemExit, "wrong crate tag"):
+            self.check()
+        duplicate = {**kind, "meshes": kind["meshes"][:1] * 2}
+        self.write("props/plan.json", {"types": [duplicate], "skip_entries": [1]})
+        self.write("props/physics_props.json", [{**spec, "meshes": meshes[:1] * 2}])
+        with self.assertRaisesRegex(SystemExit, "jointed mesh list"):
+            self.check()
+        self.write("props/plan.json", {"types": [kind], "skip_entries": [1]})
+        self.write("props/physics_props.json", [spec])
+        self.write("map.level.json", {"blam": self.level["blam"], "decor": [{"mesh": meshes[1]}]})
+        with self.assertRaisesRegex(SystemExit, "also static decor"):
+            self.check()
+        self.write("map.level.json", {"blam": self.level["blam"]})
+        graph = self.root / "machines" / (tags[-2] + ".utoc")
+        graph.unlink()
+        with self.assertRaisesRegex(SystemExit, "missing or empty .*bridge-J_P"):
+            self.check()
+        graph.write_bytes(b"container")
+        (self.root / "machines" / (tags[-1] + ".ucas")).unlink()
+        with self.assertRaisesRegex(SystemExit, "missing or empty .*bridge-A_P"):
+            self.check()
+        rig["release"]["section"] = 0
+        self.write("props/plan.json", {"types": [kind], "skip_entries": [1]})
+        with self.assertRaisesRegex(SystemExit, "joint data differ"):
+            self.check()
+
     def test_exclude_only_the_live_crate_and_reject_reusing_old_collision(self):
         self.p["converted_props"] = self.check()
         self.assertEqual(self.p["converted_props"], [1])
@@ -332,6 +378,31 @@ class ConvertedPropsTest(unittest.TestCase):
             upgrade.stage_collision("TST", self.m, self.p)
         self.assertEqual(run.call_args_list[1].args[0][-2:],
                          ["--sim-machines", str(self.root / "machines/machines.json")])
+        self.write("machines/machines.json", {})
+        with self.assertRaisesRegex(SystemExit, "collision stage"):
+            upgrade.bake_sbsp(self.m, self.p)
+
+    def test_no_crates_but_moving_machines_still_exclude_their_collision(self):
+        self.write("props/plan.json", {"types": [], "skip_entries": []})
+        self.write("props/physics_props.json", [])
+        self.write("staging/placement.json", {"entries": [
+            {"asset": "wheel", "pos": [0, 0, 0], "h2_motion": {"period": 10}}]})
+        self.write("machines/machines.json", {"wheel": {"collision": True, "tag": "spinner"}})
+        with self.assertRaisesRegex(SystemExit, "no simulation machine"):
+            self.check()
+        placed = {"tag": "spinner", "group": "machines", "pos": [609.6, 609.6, 304.8]}
+        self.write("map.level.json", {"blam": {"objects": [placed]}})
+        self.p["converted_props"] = self.check()
+        self.assertEqual(self.p["converted_props"], [])
+        target = self.root / "work/map.sbsp"
+        target.write_bytes(b"old")
+        with self.assertRaisesRegex(SystemExit, "collision stage"):
+            upgrade.bake_sbsp(self.m, self.p)
+        with patch.object(upgrade, "run", return_value="fixture") as run, contextlib.redirect_stdout(io.StringIO()):
+            upgrade.stage_collision("TST", self.m, self.p)
+        self.assertEqual(run.call_args_list[1].args[0][-2:],
+                         ["--sim-machines", str(self.root / "machines/machines.json")])
+        self.assertEqual(upgrade.bake_sbsp(self.m, self.p), str(target))
         self.write("machines/machines.json", {})
         with self.assertRaisesRegex(SystemExit, "collision stage"):
             upgrade.bake_sbsp(self.m, self.p)
@@ -991,6 +1062,26 @@ class FluxSpecTest(unittest.TestCase):
 
 
 class AssembleTest(unittest.TestCase):
+    def test_fresh_prop_dress_uses_redrawn_textures(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "landscape.json").write_text("{}", encoding="utf-8")
+            (root / "redrawn").mkdir()
+            (root / "redrawn/manifest.json").write_text(json.dumps({"textures": [{"name": "T_Test"}]}))
+            texture = "/Game/Map/T_Test.T_Test"
+            source = {"environment": {}, "decor": [], "dress": [{"spawns": [[0, 0, 0]], "materials": [
+                {"textures": {"Base": texture, "Bump": "/Game/Map/T_Bump.T_Bump"}}]}]}
+            (root / "source.json").write_text(json.dumps(source), encoding="utf-8")
+            paths = {"land": folder, "work": folder, "scene": folder, "conv": folder,
+                     "level": str(root / "source.json"), "out_level": str(root / "level.json")}
+            config = {"indoor": True, "grime": False, "redrawn": True, "landscape": "TST"}
+            with patch.object(upgrade, "ce_lights", return_value=[]), \
+                    patch.object(upgrade, "ce_decals", return_value=([], [])):
+                upgrade.stage_assemble("TST", config, paths)
+            result = json.loads((root / "level.json").read_bytes())
+            source["dress"][0]["materials"][0]["textures"]["Base"] = "/Game/MJOLNIR/Landscape/TST/Up/T_Test.T_Test"
+            self.assertEqual(result["dress"], source["dress"])
+
     def test_water_materials_do_not_replace_map_options(self):
         for grime_enabled in (True, False):
             with self.subTest(grime_enabled=grime_enabled), tempfile.TemporaryDirectory() as folder:

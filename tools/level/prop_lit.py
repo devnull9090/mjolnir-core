@@ -22,6 +22,53 @@ PROP_FUSION = [3.0, 0.45, 0.6, 0.0]
 PLAIN_GLOW_BRIGHTNESS = 30.0
 
 
+def uses_additive_glow(mat):
+    """A coloured moving light, excluding plasma masks, overlays and plain screens."""
+    source = mat.get("scalars") or {}
+    textures = mat.get("textures") or {}
+    return (str(mat.get("parent", "")).endswith("/M_CE_Environment.M_CE_Environment")
+            and "__overlay." not in str(textures.get("Map0", ""))
+            and source.get("HasSelfIllum", 0) > 0.5 and "SelfIllumMap" in textures
+            and source.get("PlainGlow", 0) <= 0.5 and source.get("SelfIllumAdd", 0) > 0.5
+            and not source.get("H3Hdr"))
+
+
+def additive_glow(mat, prop, scalars, vectors):
+    """A coloured glow map is multiplied by its tint. Older parents
+    still use GlowTint, without the animated inputs."""
+    src = mat.get("vectors") or {}
+    scalars.update(GlowBrightness=14.0, GlowDarken=0.0)
+    vectors["GlowTint"] = src.get("SelfOn0", [1.0, 1.0, 1.0, 1.0])
+    if not mat.get("h2_prop_glow"):
+        # A remaster built from an older conversion has only the shared
+        # M_CE_PropLit. Keep its known tint and leave new parameters out.
+        scalars["FusionHaze"] = 0.0
+        return
+    scalars["SelfIllumAdd"] = 1.0
+    curve = mat.get("h2_glow")
+    if not curve:
+        return
+    name = curve["input"]
+    wave, frequency, phase = curve["wave"]
+    if not name:
+        driver = 1.0  # time
+    else:
+        signal = (prop.get("h2_glow_inputs") or {}).get(name)
+        if signal and signal["source"] == "body_vitality":
+            # Fold the object's linear mapping into the waveform.
+            low, high = signal["range"]
+            phase += low * frequency
+            frequency *= high - low
+            driver = 2.0  # Health
+        else:
+            # A machine supplies its signal per slot. Unbound inputs
+            # stay at zero, including on old packs and in the editor.
+            driver = 3.0
+    scalars["GlowDriver"] = driver
+    vectors.update(GlowTint=curve["start"] + [1.0], GlowEnd=curve["end"] + [1.0],
+                   GlowWave=[wave, frequency, phase, 0.0], GlowRange=curve["range"] + [0.0, 0.0])
+
+
 def prop_lit(mat, prop):
     """A physics prop's material on M_CE_PropLit (build_ce_materials.py), lit
     by Unreal where it lies: M_CE_Environment's ObjectPage drew the light
@@ -60,18 +107,16 @@ def prop_lit(mat, prop):
         scalars.update(GlowBrightness=PLAIN_GLOW_BRIGHTNESS, GlowDarken=0.0, FusionHaze=0.0)
         vectors.update(GlowTint=on, GlowPulse=[0.0, 1.0, 0.0, 0.0], Fusion=[3.0, 0.5, 0.0, 0.0])
     elif scalars.get("HasSelfIllum", 0) > 0.5 and "SelfIllumMap" in textures:
+        if uses_additive_glow(mat):
+            additive_glow(mat, prop, scalars, vectors)
+            scalars.update(prop.get("look") or {})
+            return {"parent": mat.get("h2_prop_glow") or PROP_LIT,
+                    "textures": textures, "scalars": scalars, "vectors": vectors}
         scalars.update(PROP_GLOW)
         vectors["GlowPulse"] = PROP_GLOW_PULSE
         vectors["Fusion"] = PROP_FUSION
-        # Halo 2's own glow colours: the self-illumination map is a mask,
-        # each channel tinted by its colour, "on" at full health and "off"
-        # as the object's health function falls (a fusion coil's core:
-        # orange, turning red as it is shot). Read as a picture, the mask's
-        # green channel drew the coils green (2026-11-15).
-        # The coil's tex_bump_plasma_one_channel_illum: its pixel constant 3
-        # (SelfOn0, 255 136 136) is the colour shot, its colour overlay 1's
-        # orange (255 143 43) the colour whole, blended by its `health`
-        # function (the object's body vitality); M_CE_PropLit's H2Glow.
+        # The plasma mask keeps its established healthy and damaged
+        # colours, bands and haze. Health comes from props.lua.
         src = mat.get("vectors") or {}
         if "SelfOn0" in src:
             # Deeper than the overlay's 255 143 43, which the tonemapper

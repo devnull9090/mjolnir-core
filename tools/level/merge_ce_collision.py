@@ -9,8 +9,8 @@ to the structure BSP's collision instead. Every scenery placement with a
 staged collision model (`collision/*.json`, object space, world units) has its
 triangles moved to the placement and appended as standalone surfaces: one
 plane, one three-edge ring and three vertices each, marked two-sided, with a
-material picked from the scenery's name (shield, rock, wood, plant:
-SCENERY_MATERIALS).
+material from that triangle's surface_materials entry. A triangle without a
+material uses the scenery's name (SCENERY_MATERIALS).
 
 Ground shaders that paint grass into sand per pixel are split: their surfaces
 over grass get a grass material of their own (split_blended_ground). Every
@@ -322,8 +322,8 @@ def main():
         if path not in cache:
             with open(path, encoding="utf-8") as _fh:
                 cdoc = json.load(_fh)
-            cache[path] = (cdoc["triangles"], cdoc.get("surface_flags") or [])
-        flat, surf_flags = cache[path]
+            cache[path] = (cdoc["triangles"], cdoc.get("surface_flags") or [], cdoc.get("surface_materials") or [])
+        flat, surf_flags, surf_materials = cache[path]
         r = ce_rotation(*e.get("rot", [0, 0, 0]))
         t = e["pos"]
         sc = float(e.get("scale") or 1.0)
@@ -353,7 +353,10 @@ def main():
                 # forward edge the next one; nothing on the right.
                 edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
             s_flag = (int(surf_flags[tri_idx]) & 0x0F) | TWO_SIDED if tri_idx < len(surf_flags) else TWO_SIDED
-            surfaces.append((plane, e0, s_flag, -1, scenery_material(materials, e.get("asset", ""))))
+            # Use the source index even if a preceding triangle was degenerate.
+            game = surf_materials[tri_idx] if tri_idx < len(surf_materials) else None
+            mat = add_material(materials, game, "scenery " + game) if game else scenery_material(materials, e.get("asset", ""))
+            surfaces.append((plane, e0, s_flag, -1, mat))
             added += 1
         objects += 1
 

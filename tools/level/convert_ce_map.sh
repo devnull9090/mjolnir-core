@@ -202,6 +202,23 @@ echo "== 2/6 collision"
 # triggers, gates, and switches carry through into collision & level generation.
 machine_args=()
 auto_script_arg=()
+prop_args=()
+if [ "${H2_JOINTS:-0}" = 1 ]; then
+  if [ "$source_game" != halo2_mcc ] || [ "$cook" != 1 ]; then
+    echo "H2_JOINTS needs a fresh cooked Halo 2 conversion" >&2
+    exit 2
+  fi
+  prop_args+=(--jointed)
+fi
+if [ -n "${H2_RETAIN_PROPS:-}${H2_REMOVED_PROPS:-}" ]; then
+  if [ "$source_game" != halo2_mcc ] || [ "$cook" != 1 ] || [ ! -f "${H2_RETAIN_PROPS:-}" ]; then
+    echo "Retaining props needs a fresh cooked Halo 2 conversion and H2_RETAIN_PROPS pointing to its previous level.json" >&2
+    exit 2
+  fi
+  prop_args+=(--retain-props "$H2_RETAIN_PROPS")
+  [ -z "${H2_REMOVED_PROPS:-}" ] || prop_args+=(--removed-props "$H2_REMOVED_PROPS")
+  [ -z "${DELTA:-}" ] || prop_args+=(--delta $DELTA)
+fi
 if { [ "$source_game" = halo1_classic ] || [ "$source_game" = halo_ce ] || [ "$source_game" = halo1_mcc ]; }; then
   if [ "${CE_AUTO_SCRIPTS:-1}" != "0" ] && [ -f "$staging/scripts.json" ]; then
     has_scripts="$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print(1 if d.get('scripts') else 0)" "$staging/scripts.json" 2>/dev/null | tr -d '\r' || echo 0)"
@@ -256,7 +273,7 @@ case "$source_game" in
       rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
     fi
     if [ "$cook" = "1" ]; then
-      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
+      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code" "${prop_args[@]}"
       if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
         breakable=1
         machine_args+=(--extra "$out/props/collision.json")
@@ -312,6 +329,9 @@ if [ "$cook" = "1" ]; then
   # A Halo 2 gear that turns (Ascension's antennas) is a mesh of its own,
   # scene_machine_<k>.gltf, which the level loader turns.
   [ -n "$out" ] && rm -f -- "$out"/scene_machine_*.gltf "$out"/scene_machine_*.bin "$out"/scene_machine_*.motion.json "$out"/scene_machine_*.door.json
+  if [ "${#prop_args[@]}" -gt 0 ] && [ "$breakable" = "1" ]; then
+    door_scene_args+=(--prop-plan "$out/props/plan.json")
+  fi
   python "$here/merge_ce_scene.py" "$staging" "$out/scene.gltf" --translucent "$out/scene_translucent.gltf" \
     --sky "$out/scene_sky.gltf" --occluders "$out/scene_occluders.gltf" --lights "$out/scene_lights.json" \
     --machines "$out/scene_machine" "${door_scene_args[@]}"
@@ -446,6 +466,9 @@ PY_LM_PAGES
   # One material per glTF material, i.e. per (shader, lightmap page).
   # Opt-in dual-path UE5 controls (default: classic, zero regression).
   mat_ue5_args=()
+  if [ "$source_game" = "halo2_mcc" ] && [ "$breakable" = "1" ]; then
+    mat_ue5_args+=(--prop-plan "$out/props/plan.json")
+  fi
   [ "$render_mode" != "classic" ] && mat_ue5_args+=(--render-mode "$render_mode")
   [ "${UE5_PBR:-0}" = "1" ] && mat_ue5_args+=(--pbr)
   surface_args=()
@@ -468,21 +491,30 @@ PY_LM_PAGES
   # so the mesh keeps its slots. Each type's own mesh, in the prop's own space,
   # goes into the map's mesh container beside the terrain.
   prop_jobs=()
+  joint_parts=()
   if [ "$breakable" = "1" ]; then
-    asset_args=()
-    while IFS= read -r line; do
-      line="${line%%[[:space:]]}"
-      [ -n "$line" ] && asset_args+=(--asset "$line")
-    done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
-    for f in scene scene_translucent; do
-      python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
-    done
+    # Retained props already left the static meshes by placement index.
+    if [ "${#prop_args[@]}" -eq 0 ]; then
+      asset_args=()
+      while IFS= read -r line; do
+        line="${line%%[[:space:]]}"
+        [ -n "$line" ] && asset_args+=(--asset "$line")
+      done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+      for f in scene scene_translucent; do
+        python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
+      done
+    fi
     # (The package root is added here: passed to Python as an argument,
     # Git Bash rewrote /Game/... into a Windows path.)
     while IFS= read -r line; do
       line="${line%%[[:space:]]}"
-      [ -n "$line" ] && prop_jobs+=("${line%=*}=$root/${line##*=}")
-    done < <(python -c "import json,sys; [print(f\"{t['gltf']}={t['donor']}={t['mesh']}\") for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+      [ -n "$line" ] || continue
+      if [[ "$line" == joint:* ]]; then
+        line="${line#joint:}"
+        joint_parts+=(--machine-part "$root/${line##*=}")
+      fi
+      prop_jobs+=("${line%=*}=$root/${line##*=}")
+    done < <(python "$here/h2_breakable_props.py" meshes "$out/props/plan.json")
   fi
   native_detail_args=()
   [ -z "${CE_NATIVE_DETAIL:-}" ] || native_detail_args+=(--native-detail "$CE_NATIVE_DETAIL=basicshapes/cylinder=$root/SM_${leaf}_FacilityDetail")
@@ -494,18 +526,22 @@ PY_LM_PAGES
   # The parts of moving machines wear material instances cooked with the
   # map (tools/level/machine_instances.py), when there is a cook to make them.
   rm -f "$out/machines/instances.json"
-  if [ "$cook" = "1" ] && [ ${#machine_jobs[@]} -gt 0 ]; then
+  if [ "$cook" = "1" ] && (( ${#machine_jobs[@]} + ${#joint_parts[@]} > 0 )); then
     mkdir -p "$out/machines"
     native_detail_args+=(--machine-instances "$out/machines/instances.json")
   fi
   MSYS2_ARG_CONV_EXCL="/Game" python "$here/build_terrain_meshes.py" --paks "$HCE_PAKS" \
     --spec "$out/materials.spec.json" --out "$out" --name "$name" --offset "$delta" \
     --fallback "$terrain_material" --examples "$examples" \
-    --container "pakchunk986-MJOLNIRMESH-${code}_P" --placement "$staging/placement.json" "${native_detail_args[@]}" "${heightfield_args[@]}" \
+    --container "pakchunk986-MJOLNIRMESH-${code}_P" --placement "$staging/placement.json" "${native_detail_args[@]}" "${heightfield_args[@]}" "${joint_parts[@]}" \
     "$out/scene.gltf=basicshapes/cylinder=$root/SM_${leaf}_Terrain" \
     "$out/scene_translucent.gltf=basicshapes/cone=$root/SM_${leaf}_Translucent" \
     "$out/scene_sky.gltf=basicshapes/sphere=$root/SM_${leaf}_Sky" \
     "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}" "${prop_jobs[@]}"
+  if [ "${#joint_parts[@]}" -gt 0 ]; then
+    python "$here/h2_jointed.py" "$out/props/plan.json" "$out/terrain.json" "$out/$name.sbsp.transform.json" \
+      "$code" "$out/machines" --paks "$HCE_PAKS" --examples "$examples"
+  fi
   # Each moving Halo 2 machine's actor wears its part meshes, now they are
   # placed (h2_door_machines.py actors: B40's elevator Blueprint cloned per
   # machine, pakchunk987-MJOLNIRACT-<CODE>_P beside the machine tags).
@@ -675,19 +711,28 @@ PY_CLIFFS_CHECK
   chunk="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['chunk'])" "$out/materials.spec.json")"
   chunk="${chunk%%[[:space:]]}"
   staged="$repo/unreal/MJOLNIRMaterials/Saved/StagedBuilds/Windows/Meteorite/Content/Paks"
-  # Authored masters carry shaders: UE opens their library by the chunk
+  # Map-owned masters carry shaders: UE opens their library by the chunk
   # number in the mounted filename. Texture-only legacy cooks may use 985.
-  cook_stem="$(python - "$here" "$out" "$code" <<'PY_COOK_STEM'
+  cook_stem="$(python - "$here" "$out" "$code" "$staged" <<'PY_COOK_STEM'
 import sys
 sys.path.insert(0, sys.argv[1])
 from cooked_map_container import cooked_map_container
-print(cooked_map_container(sys.argv[2], sys.argv[3]).name)
+print(cooked_map_container(sys.argv[2], sys.argv[3], staged=sys.argv[4]).name)
 PY_COOK_STEM
 )"
   cook_stem="${cook_stem%%[[:space:]]}"
   for e in utoc ucas; do
     cp -f "$staged/pakchunk${chunk}-Windows.$e" "$out/$cook_stem.$e"
   done
+  # map pack takes every -CODE_P pair. On an in-place Halo 2 rebuild
+  # retire the other generated cook name only after both copies succeed.
+  if [ "$source_game" = halo2_mcc ]; then
+    for prior in "pakchunk985-MJOLNIRCOOK-${code}_P" "pakchunk${chunk}-MJOLNIRCOOK-${code}_P"; do
+      if [ "$prior" != "$cook_stem" ]; then
+        rm -f -- "$out/$prior.utoc" "$out/$prior.ucas"
+      fi
+    done
+  fi
   echo "  cooked   pakchunk${chunk} -> $cook_stem"
 fi
 

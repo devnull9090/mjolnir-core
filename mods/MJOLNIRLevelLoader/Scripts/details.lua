@@ -42,6 +42,7 @@ function Details.new(d)
                     lo = (s.period and tonumber(s.period[1])) or 10.0, hi = (s.period and tonumber(s.period[2])) or 30.0 }
                 if type(s.pos) == "table" then
                     e.at = { X = origin[1] + s.pos[1], Y = origin[2] + s.pos[2], Z = origin[3] + s.pos[3] }
+                    e.machine = s.machine
                     e.inner, e.falloff = s.inner or 150.0, s.falloff or 600.0
                     e.reach = e.inner + e.falloff
                 end
@@ -58,7 +59,7 @@ function Details.new(d)
     --- the first play, 2026-11-18). Waves go through resolveMesh each time,
     --- which checks its cached handle; the attenuation is made per play and
     --- held by the sound it plays, like the gears'.
-    local function play(e, world)
+    local function play(e, world, at)
         self.statics = self.statics or d.findObject("/Script/Engine.Default__GameplayStatics")
         self.attClass = self.attClass or d.findObject("/Script/Engine.SoundAttenuation")
         if #e.waves == 0 then return end
@@ -72,7 +73,7 @@ function Details.new(d)
             * (d.Current.mix and d.Current.mix.factor(e.key) or 1.0)
         if volume <= 0 then return end
         pcall(function()
-            if e.at then
+            if at then
                 self.plays = (self.plays or 0) + 1
                 local att = StaticConstructObject(self.attClass, world, FName("MJOLNIR_DetailAtt_" .. self.plays))
                 local a = att.Attenuation
@@ -82,8 +83,9 @@ function Details.new(d)
                 a.AttenuationShape = 0
                 a.AttenuationShapeExtents = { X = e.inner, Y = 0, Z = 0 }
                 a.FalloffDistance = e.falloff
-                self.statics:SpawnSoundAtLocation(world, wave, e.at, { Pitch = 0, Yaw = 0, Roll = 0 },
+                local comp = self.statics:SpawnSoundAtLocation(world, wave, at, { Pitch = 0, Yaw = 0, Roll = 0 },
                     volume, 1.0, 0.0, att, nil, true)
+                if e.machine and comp then d.Current.doors.attachSound(e.machine, comp) end
             else
                 self.statics:SpawnSound2D(world, wave, volume, 1.0, 0.0, nil, false, true)
             end
@@ -103,13 +105,18 @@ function Details.new(d)
         for _, e in ipairs(self.list) do
             if now >= e.due then
                 e.due = now + e.lo + math.random() * (e.hi - e.lo)
+                local at = e.at
+                if e.machine then
+                    at = d.Current.doors and d.Current.doors.soundPosition(e.machine)
+                    if not at then e.due = now + 1 end
+                end
                 local heard
                 if e.at then
-                    heard = cam and ((cam.X - e.at.X) ^ 2 + (cam.Y - e.at.Y) ^ 2 + (cam.Z - e.at.Z) ^ 2) < e.reach * e.reach
+                    heard = cam and at and ((cam.X - at.X) ^ 2 + (cam.Y - at.Y) ^ 2 + (cam.Z - at.Z) ^ 2) < e.reach * e.reach
                 else
                     heard = e.set == nil or e.set == d.Current.soundSet
                 end
-                if heard and world then play(e, world) end
+                if heard and world then play(e, world, at) end
             end
             if e.due < nextDue then nextDue = e.due end
         end

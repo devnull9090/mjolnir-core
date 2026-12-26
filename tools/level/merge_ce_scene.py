@@ -682,6 +682,7 @@ def main():
                     "turning about its vertical axis, Ascension's antennas) as a mesh of its own, "
                     "<MACHINES>_<k>.gltf, with <MACHINES>_<k>.motion.json beside it for the level loader to "
                     "turn it by; without it they join the scene, still")
+    ap.add_argument("--prop-plan", help="placement indices of simulation props to omit from the merged meshes")
     ap.add_argument("--doors", action="store_true",
                     help="with --machines, write each Halo 2 machine that moves in parts (`h2_door`: a door, a "
                          "platform, a gear of several parts) as a mesh a node, <MACHINES>_d<k>n<node>.gltf, with "
@@ -815,8 +816,12 @@ def main():
     # (ce_seat.py); the collision merge and the flares seat them the same way.
     from ce_seat import seat
     seat(placement, a.staging)
+    moving, collapsed = set(), set()
+    if a.prop_plan:
+        with open(a.prop_plan, encoding="utf-8") as fh:
+            moving = moving_indices(json.load(fh), placement["entries"])
     if a.occluders:
-        write_occluders(a.staging, placement, a.occluders)
+        write_occluders(a.staging, placement, a.occluders, skip=moving)
     if a.lights:
         write_lights(placement, a.lights)
     simple_lights = h3_simple_lights(placement)
@@ -1001,6 +1006,11 @@ def main():
                 elif door:
                     doors[-1]["prims"].append((q, opaque))
                 else:
+                    if index in moving:
+                        # Keep the moving prop's material slots. Its neighbours
+                        # may share a shader or even overlap its bounding box.
+                        q["idx"] = np.zeros_like(q["idx"])
+                        collapsed.add(index)
                     out.append(q)
             object_texels.append([peak, lighting[2]] + change_colors(e))
             object_prims += prims
@@ -1038,6 +1048,8 @@ def main():
             print(f"  sky {os.path.basename(path)}: scale {scale:.4f}, nearest layer {nearest * scale:.0f} m, "
                   f"farthest {np.max(np.linalg.norm(allpos, axis=1)) * scale:.0f} m")
 
+    if moving != collapsed:
+        sys.exit(f"missing simulation prop meshes for placements {sorted(moving - collapsed)}")
     for first, parts in decorator_groups.values():
         if len(parts) < 2:
             continue
@@ -1627,12 +1639,27 @@ def write_lights(placement, path):
     print(f"{len(out)} placed light(s) -> {path}")
 
 
-def write_occluders(staging, placement, path):
+def moving_indices(plan, entries):
+    """Validate that the same placements leave the static mesh and its collision."""
+    skip = set()
+    for prop in plan["types"]:
+        for n in prop["placements"]:
+            if not 0 <= n < len(entries) or entries[n].get("asset") != prop["asset"] or n in skip:
+                sys.exit(f"bad simulation prop placement {n} for {prop['asset']}")
+            skip.add(n)
+    if sorted(skip) != sorted(plan["skip_entries"]):
+        sys.exit("simulation prop mesh and collision exclusions differ")
+    return skip
+
+
+def write_occluders(staging, placement, path, skip=()):
     """Every placed object's collision triangles (halo2ue's
     collision/<model>.json, world units in the object's frame), rotated and
     placed like its model, as one glTF mesh of positions."""
     pos, idx, n = [], [], 0
-    for e in placement["entries"]:
+    for index, e in enumerate(placement["entries"]):
+        if index in skip:
+            continue
         rel = e.get("collision")
         if not rel or e.get("kind") not in ("scenery", "crate", "light_fixture", "machine", "control", "device"):
             continue

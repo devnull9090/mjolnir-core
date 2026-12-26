@@ -40,6 +40,7 @@ Doors.CONTROL_CLASS = "BP_FR_ControlPanel_C"
 Doors.ACTOR_CLASS = "BlamObjectActor"
 Doors.IDLE_MS = 250
 Doors.MOVING_MS = 100
+Doors.CUE_MS = 50
 Doors.QUIET_MS = 2000
 
 --- deps: Log, Current, findObject, resolveMesh, getWorld, gameVolume,
@@ -133,6 +134,7 @@ function Doors.new(d)
         self.meshClass = self.meshClass or d.findObject("/Script/Engine.StaticMeshComponent")
         local world = d.getWorld()
         local n, waiting = 0, false
+        m.glows = nil
         pcall(function()
             for _, c in ipairs(actor:K2_GetComponentsByClass(self.meshClass)) do
                 local comp = c:get()
@@ -147,6 +149,10 @@ function Doors.new(d)
                 local part = leaf and m.byMesh[leaf]
                 if part and type(part.materials) == "table" then
                     d.applyMaterials(comp, part.materials, world, part.id)
+                    for _, slot in ipairs(part.glow_slots or {}) do
+                        m.glows = m.glows or {}
+                        m.glows[#m.glows + 1] = { comp = comp, slot = slot.slot, range = slot.range }
+                    end
                     -- Its own bounds, not the skeleton's: the elevator
                     -- Blueprint the machines are cloned from culls its mesh
                     -- by its parent's, and a Halo 2 part stands far from its
@@ -193,6 +199,73 @@ function Doors.new(d)
         end
     end
 
+    -- A part and its light and sound markers share an attachment socket.
+    -- Let Unreal move the sound, including when we join mid-animation.
+    local function socketFor(ref)
+        if self.world ~= d.Current.worldName then return end
+        local m = self.parts[ref.class]
+        if not (m and inWorld(m.actor, self.world) and m.part and m.part:IsValid()) then return end
+        local parent = m.part:GetAttachParent()
+        if not (parent and parent:IsValid()) then return end
+        local p = ref.offset
+        return parent, m.part:GetAttachSocketName(), { X = p[1], Y = p[2], Z = p[3] }
+    end
+
+    -- Intermittent sounds check the listener's distance at play time.
+    function self.soundPosition(ref)
+        local ok, at = pcall(function()
+            local parent, socket, offset = socketFor(ref)
+            if not parent then return end
+            self.mathLib = self.mathLib or d.findObject("/Script/Engine.Default__KismetMathLibrary")
+            return self.mathLib:TransformLocation(parent:GetSocketTransform(socket, 0), offset)
+        end)
+        return ok and at or nil
+    end
+
+    function self.attachSound(ref, comp)
+        local ok, attached = pcall(function()
+            local parent, socket, offset = socketFor(ref)
+            if not (parent and comp and comp:IsValid()) then return false end
+            if comp:K2_AttachToComponent(parent, socket, 1, 1, 1, false) == false then return false end
+            comp:K2_SetRelativeLocation(offset, false, d.Current.emptyHit(), false)
+            return true
+        end)
+        return ok and attached
+    end
+
+    local function attachLoops(m)
+        if not m.part then return end
+        self.parts[m.spec.class] = m
+        local env = d.Current.level.environment
+        local sounds = env and env.sounds
+        for i, s in ipairs(sounds and sounds.emitters or {}) do
+            if s.machine and s.machine.class == m.spec.class then
+                local comp = d.Current.actors["__snd" .. i]
+                if comp and not self.attachSound(s.machine, comp) then
+                    d.Log("door: could not attach sound to " .. tostring(m.spec.class))
+                end
+            end
+        end
+    end
+
+    -- Cooked instances can be shared by many gates. Give just the
+    -- slots with position inputs their own dynamic instances.
+    local function bindGlows(door, m)
+        for _, g in ipairs(m.glows or {}) do
+            local ok, mid = pcall(function()
+                return g.comp:CreateDynamicMaterialInstance(g.slot, g.comp:GetMaterial(g.slot), FName("None"))
+            end)
+            if ok and mid and mid:IsValid() then
+                self.glowInput = self.glowInput or FName("GlowInput")
+                door.glows = door.glows or {}
+                door.glows[#door.glows + 1] = { material = mid, range = g.range }
+                door.lastGlow = nil
+            else
+                d.Log("door: unable to bind light on " .. m.spec.class)
+            end
+        end
+    end
+
     --- Find and dress each machine's actor, once.
     local function setup(door, now, scans)
         if door.done or now - door.seek < Doors.SCAN_S then return end
@@ -202,7 +275,7 @@ function Doors.new(d)
         local found, meshes, dressed = 0, 0, 0
         for _, m in ipairs(door.machines) do
             if not (m.actor and m.actor:IsValid()) then
-                m.actor, m.part, m.dressed = byClass[m.spec.class], nil, false
+                m.actor, m.part, m.dressed, m.device = byClass[m.spec.class], nil, false, nil
             end
             local a = m.actor
             if a and a:IsValid() then
@@ -213,7 +286,11 @@ function Doors.new(d)
                     m.dressed = not waiting
                     m.at = a.K2_GetActorLocation
                     m.partAt = m.part and m.part.K2_GetComponentLocation
-                    if m.dressed then attachFlares(m) end
+                    if m.dressed then
+                        attachFlares(m)
+                        attachLoops(m)
+                        if m.glows then bindGlows(door, m) end
+                    end
                 end
                 meshes = meshes + (m.meshes or 0)
                 if m.dressed then dressed = dressed + 1 end
@@ -249,6 +326,60 @@ function Doors.new(d)
         end
     end
 
+    -- A gear can return to the same spot several times in one cycle.
+    -- Sample the simulation's position even when its mesh isn't drawn.
+    local function fraction(m)
+        if not (m and m.actor and m.actor:IsValid()) then return end
+        local ok, value = pcall(function()
+            self.devClass = self.devClass or d.findObject("/Script/BlamSynchronization.BlamDeviceComponent")
+            if not self.devClass then return end
+            if not (m.device and m.device:IsValid()) then
+                m.device = m.actor:GetComponentByClass(self.devClass)
+            end
+            if m.device and m.device:IsValid() then return tonumber(m.device:GetPositionFraction()) end
+        end)
+        if ok and value and value == value then return math.max(0.0, math.min(1.0, value)) end
+        m.device = nil
+    end
+
+    local function updateGlows(door, pos)
+        if not pos or pos == door.lastGlow then return end
+        door.lastGlow = pos
+        for _, g in ipairs(door.glows) do
+            local range = g.range
+            if g.material:IsValid() then
+                g.material:SetScalarParameterValue(self.glowInput, range[1] + pos * (range[2] - range[1]))
+            end
+        end
+    end
+
+    -- The lower frame is included, the upper excluded, in either
+    -- direction. Frame zero fires on departure, never while resting.
+    local function playRange(door, lo, hi)
+        for _, cue in ipairs(door.spec.cues) do
+            if cue.phase >= lo and cue.phase < hi then
+                local ref, p = cue.machine, cue.pos
+                local at = ref and self.soundPosition(ref) or { X = p[1], Y = p[2], Z = p[3] }
+                d.eventSound(d, "ambient", cue.group, at, ref)
+            end
+        end
+    end
+
+    local function cues(door, now, pos)
+        local prev, last = door.phase, door.sample
+        door.phase, door.sample = pos, now
+        -- Establish a fresh baseline on join, after a gap or a seek.
+        if not (pos and prev) or pos == prev or now - last > 0.5 then return end
+        if door.spec.cyclic and pos < prev then
+            if prev - pos > 0.5 then
+                playRange(door, prev, 1)
+                playRange(door, 0, pos)
+            end
+        elseif math.abs(pos - prev) < 0.5 then
+            playRange(door, math.min(prev, pos), math.max(prev, pos))
+        end
+    end
+
     --- 0 closed .. 1 open, from the watched machine: its part's offset from
     --- where it stood when first read (at rest: a level loads closed). A
     --- machine the player cannot see is hidden by the game and posed again
@@ -266,17 +397,8 @@ function Doors.new(d)
             local r = door.rest
             return math.max(0.0, math.min(1.0, math.sqrt((x - r[1]) ^ 2 + (y - r[2]) ^ 2 + (z - r[3]) ^ 2) / m.travel))
         end
-        local frac
-        pcall(function()
-            self.devClass = self.devClass or d.findObject("/Script/BlamSynchronization.BlamDeviceComponent")
-            local comp = self.devClass and m.actor:GetComponentByClass(self.devClass)
-            if comp and comp:IsValid() and type(comp.GetPositionFraction) == "function" then
-                frac = tonumber(comp:GetPositionFraction())
-            end
-        end)
-        if type(frac) == "number" then
-            return math.max(0.0, math.min(1.0, frac))
-        end
+        local frac = fraction(m)
+        if frac then return frac end
         local op, rot = pcall(function() return m.part and m.part:K2_GetComponentRotation() or m.actor:K2_GetActorRotation() end)
         if op and rot then
             local yaw = tonumber(rot.Yaw) or 0
@@ -291,7 +413,7 @@ function Doors.new(d)
     --- to wait before the next call, in ms.
     function self.tick(now)
         if self.world ~= d.Current.worldName then
-            self.world, self.doors = d.Current.worldName, build()
+            self.world, self.doors, self.parts = d.Current.worldName, build(), {}
         end
         local wait = Doors.QUIET_MS
         local scans = {}
@@ -299,6 +421,12 @@ function Doors.new(d)
             setup(door, now, scans)
             if not door.done then
                 wait = math.min(wait, Doors.SCAN_S * 1000)
+            end
+            if door.spec.cues or door.glows then
+                local pos = fraction(door.watch)
+                if door.glows then updateGlows(door, pos) end
+                if door.spec.cues then cues(door, now, pos) end
+                wait = math.min(wait, Doors.CUE_MS)
             end
             local snd = door.spec.sounds or {}
             local s = next(snd) and progress(door)
