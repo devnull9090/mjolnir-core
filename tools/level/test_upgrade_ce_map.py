@@ -232,6 +232,128 @@ class CollisionHullCacheTest(unittest.TestCase):
                     run.assert_not_called()
 
 
+class ConvertedPropsTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = root = Path(temp.name)
+        for sub in ("props", "machines", "staging", "work"):
+            (root / sub).mkdir()
+        self.m = {"sbsp": "map.sbsp", "conversion_containers": True}
+        self.p = {"conv": str(root), "scene": str(root), "level": str(root / "map.level.json"),
+                  "work": str(root / "work"), "foliage": str(root / "work")}
+        # Only the second copy moves. The other stays in scenery.
+        entry = {"asset": "props/coil", "pos": [1, 2, 3]}
+        self.write("staging/placement.json", {"entries": [{**entry, "pos": [0, 0, 0]}, entry]})
+        self.write("map.sbsp.transform.json", {"delta": [2, -2, 1]})
+        kind = {"asset": entry["asset"], "leaf": "coil", "mesh": "SM_Coil", "placements": [1]}
+        self.write("props/plan.json", {"types": [kind], "skip_entries": [1]})
+        self.write("props/collision.json", {"skip_entries": [1]})
+        tags = [f"pakchunk986-MJOLNIRMACH-TST-PROP-coil-{part}_P" for part in "PHC"]
+        mesh = "/Game/SM_Coil.SM_Coil"
+        self.write("props/physics_props.json", [{**kind, "crate": "crate", "actor_class": "actor",
+                                                "mesh": mesh, "foot": -0.02, "tags": tags}])
+        self.write("terrain.json", [{"mesh": mesh, "pos": [609.6, 609.6, 298.704]}])
+        for name in ["pakchunk986-MJOLNIRMESH-TST_P", *["machines/" + tag for tag in tags]]:
+            for suffix in (".utoc", ".ucas"):
+                (root / (name + suffix)).write_bytes(b"container")
+        pos = [914.4, 0, 1219.2]
+        self.level = {"blam": {"objects": [{"tag": "crate", "group": "crates", "pos": pos,
+                                            "rot": [0, 0, 0], "set": {}}]},
+                      "dress": [{"mesh": mesh, "actor_class": "actor", "pos": [0, 0, 0],
+                                 "scale": 1.0, "materials": [], "spawns": [pos]}]}
+        self.write("map.level.json", self.level)
+
+    def write(self, name, value):
+        (self.root / name).write_text(json.dumps(value), encoding="utf-8")
+
+    def check(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return upgrade.breakable_props_guard("TST", self.m, self.p)
+
+    def test_exclude_only_the_live_crate_and_reject_reusing_old_collision(self):
+        self.p["converted_props"] = self.check()
+        self.assertEqual(self.p["converted_props"], [1])
+        target = self.root / "work/map.sbsp"
+        target.write_bytes(b"old")
+        with self.assertRaisesRegex(SystemExit, "collision stage"):
+            upgrade.bake_sbsp(self.m, self.p)
+
+        def run(argv):
+            if "b30_collision.py" in str(argv[1]):
+                self.write("work/b30_collision.json", {"skip_entries": [3]})
+            if "collision" in argv:
+                target.write_bytes(b"fresh")
+            return "fixture"
+
+        with patch.object(upgrade, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()):
+            upgrade.stage_collision("TST", self.m, self.p)
+        extra = json.loads((self.root / "work/b30_collision.json").read_bytes())
+        self.assertEqual(extra["skip_entries"], [1, 3])
+        self.assertEqual(upgrade.bake_sbsp(self.m, self.p), str(target))
+        target.write_bytes(b"changed")
+        with self.assertRaisesRegex(SystemExit, "collision stage"):
+            upgrade.bake_sbsp(self.m, self.p)
+        target.write_bytes(b"fresh")
+        self.write("staging/placement.json", {"entries": []})
+        with self.assertRaisesRegex(SystemExit, "collision stage"):
+            upgrade.bake_sbsp(self.m, self.p)
+
+    def test_incompatible_paths_and_missing_container_stop(self):
+        for override in ({"physics_props": "other.json"}, {"mesh_container": "other"},
+                         {"conversion_containers": False}):
+            with self.subTest(override=override), self.assertRaisesRegex(SystemExit, "breakable props"):
+                upgrade.breakable_props_guard("TST", {**self.m, **override}, self.p)
+        (self.root / "machines/pakchunk986-MJOLNIRMACH-TST-PROP-coil-C_P.ucas").unlink()
+        with self.assertRaisesRegex(SystemExit, "missing or empty"):
+            self.check()
+
+    def test_no_invisible_crate_or_duplicate(self):
+        for level in ({**self.level, "dress": []}, {**self.level, "blam": {"objects": []}},
+                      {**self.level, "blam": {"objects": self.level["blam"]["objects"] * 2}}):
+            self.write("map.level.json", level)
+            with self.assertRaisesRegex(SystemExit, "stale crates"):
+                self.check()
+
+    def test_only_a_placed_moving_machine_can_take_over_static_collision(self):
+        self.write("machines/machines.json", {"wheel": {"collision": True, "tag": "shared",
+                                                       "placements": {"0": {"tag": "spinner"}}}})
+        self.write("staging/placement.json", {"entries": [
+            {"asset": "wheel", "pos": [0, 0, 0], "h2_motion": {"period": 10}},
+            {"asset": "props/coil", "pos": [1, 2, 3]}]})
+        with self.assertRaisesRegex(SystemExit, "no simulation machine"):
+            self.check()
+        self.level["blam"]["objects"].append({"tag": "spinner", "group": "machines", "pos": [609.6, 609.6, 304.8]})
+        self.write("map.level.json", self.level)
+        self.p["converted_props"] = self.check()
+        self.write("work/b30_collision.json", {})
+        (self.root / "work/map.sbsp").write_bytes(b"map")
+        with patch.object(upgrade, "run", return_value="fixture") as run, contextlib.redirect_stdout(io.StringIO()):
+            upgrade.stage_collision("TST", self.m, self.p)
+        self.assertEqual(run.call_args_list[1].args[0][-2:],
+                         ["--sim-machines", str(self.root / "machines/machines.json")])
+        self.write("machines/machines.json", {})
+        with self.assertRaisesRegex(SystemExit, "collision stage"):
+            upgrade.bake_sbsp(self.m, self.p)
+
+    def test_stale_indices_stop(self):
+        self.write("props/collision.json", {"skip_entries": [0]})
+        with self.assertRaisesRegex(SystemExit, "exclusions"):
+            self.check()
+        self.write("props/collision.json", {"skip_entries": [1]})
+        self.write("staging/placement.json", {"entries": [{}, {"asset": "tree"}]})
+        with self.assertRaisesRegex(SystemExit, "placement 1"):
+            self.check()
+
+    def test_no_converted_props_keeps_legacy_workflow(self):
+        self.m["physics_props"] = "legacy.json"
+        self.write("props/plan.json", {"types": [], "skip_entries": []})
+        with self.assertRaisesRegex(SystemExit, "leftover"):
+            self.check()
+        (self.root / "props/physics_props.json").unlink()
+        self.assertEqual(self.check(), [])
+
+
 class WholeGlassTest(unittest.TestCase):
     def test_collision_breaks_the_sheets_the_conversions_level_hides(self):
         # Zanzibar's first sheet as its shipped conversion lists it, and as one
