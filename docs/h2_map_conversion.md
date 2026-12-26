@@ -303,11 +303,20 @@ units and axes, so every later step reads them unchanged:
   side lights on Backwash's monitor. These add no light to the bake.
   With `--doors`, the six markers on the monitor and three on each train
   attach to their moving parts. A missing part hides its markers. The
-  conversion uses peak brightness. Animated colour and screen-space
-  reflections remain separate work.
+  conversion uses peak brightness. Animated colour remains separate work.
   Rebuild the map textures and cook the updated `M_CE_Flare` master for
   aspect, exposure and fade. Include MJOLNIRLevelLoader 0.32.3 or later
   to keep the underlying spheres hidden until their pictures are ready.
+- **Sun flares.** The sky light on 22 maps carries a glow. Twenty of
+  those skies add ten reflections along the line through the sun and the
+  centre of each view. Ascension, Backwash and Lockout have neither.
+  The staged direction already includes the sky rotation. Gemini's two
+  skies share a direction, so the conversion uses the first sky once.
+  Cook `M_H2_SunFlare` and rebuild the map textures. The material
+  projects a quad per picture and checks scene depth at the sun in each
+  player's view. Opaque geometry within 1 km of the camera along that
+  view hides the whole set. This threshold assumes the distant sky mesh.
+  The check samples one point, so an edge can hide the flare abruptly.
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,
