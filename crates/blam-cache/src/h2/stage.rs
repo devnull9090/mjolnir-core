@@ -30,7 +30,7 @@ use crate::h2::collision::{self, Collision, ARRAY_ORDER, CE_SIZES, TWO_SIDED};
 use crate::h2::render::Renderer;
 use crate::h2::sound::Sounds;
 use crate::h2::variant::{self, Look};
-use crate::h2::{Cache, Group, Struct, Tag};
+use crate::h2::{Block, Cache, Group, Struct, Tag};
 use crate::Error;
 
 /// The surface materials the game ships a `shaders\<name>` for (CU4,
@@ -645,6 +645,7 @@ fn placements<'c>(
         })
         .collect();
 
+    let globals = global_materials(cache);
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
     let mut placed_vfx: Vec<Value> = Vec::new();
@@ -749,7 +750,7 @@ fn placements<'c>(
             for (region, from, chosen) in &look.random {
                 notes.push(format!("{}: Halo 2 draws its {region} at random from {}; here it is always {chosen}", object.name(), from.join(", ")));
             }
-            let collision = if door { None } else { stage_object_collision(cache, &object, &look, dir, &mut notes, scale)? };
+            let collision = if door { None } else { stage_object_collision(cache, &object, &look, dir, &mut notes, scale, globals)? };
             let mut entry = json!({
                 "kind": if group == "bipd" { "biped" } else { "scenery" },
                 "asset": object.name(),
@@ -867,6 +868,26 @@ fn placements<'c>(
                             if let Some(id) = object.root.tagref(off).and_then(|r| cache.follow(r)).and_then(|t| sounds.sound(&t, false)) {
                                 entry["h2_door"]["sounds"][key] = json!(id);
                             }
+                        }
+                        // A multipart machine can raise several sounds in
+                        // the same frame. The simulation drives its position,
+                        // so keep the fraction of the motion, not wall time.
+                        let mut cues = Vec::new();
+                        for ev in crate::h2::animation::gear_events(cache, &object, 1.0) {
+                            if ev.t > 1.0 {
+                                continue;
+                            }
+                            let Some(id) = sounds.sound(&ev.sound, false) else { continue };
+                            let mut markers = marker_instances(cache, &object, ev.marker, scale);
+                            if markers.is_empty() {
+                                markers.push(([0.0; 3], [1.0, 0.0, 0.0], None));
+                            }
+                            for (offset, _, node) in markers {
+                                cues.push(json!({"phase": ev.t, "sound": id, "node": node, "offset": offset}));
+                            }
+                        }
+                        if !cues.is_empty() {
+                            entry["h2_door"]["cues"] = json!(cues);
                         }
                     }
                     Err(why) => notes.push(format!("{}: its opening not read: {why}", object.name())),
@@ -1719,6 +1740,30 @@ fn mix_by_hue(from: [f32; 3], to: [f32; 3], t: f32) -> [f32; 3] {
     })
 }
 
+/// A model's material indices refer to the global palette. Retail multiplayer
+/// maps keep it in the shared cache. A standalone map can carry its own.
+fn global_materials(cache: &Cache) -> Option<Block<'_>> {
+    cache.files().find_map(|file| {
+        let entry = file.tags.iter().find(|e| e.group == Group::new(b"matg") && e.address.is_some())?;
+        Some(cache.tag(file, entry.datum)?.root.block(0x150, 0xB4))
+    })
+}
+
+/// A collision face indexes the model's materials in collision-model order.
+/// The name at +0 may be local to the model and the one at +0x0C is often
+/// empty. Use the resolved global index, including zero (default_material).
+fn object_materials(model: Struct<'_>, globals: Option<Block<'_>>) -> Vec<Option<String>> {
+    model
+        .block(0x58, 0x14)
+        .iter()
+        .map(|row| {
+            let index = usize::try_from(row.i16(0x10)).ok()?;
+            let name = globals?.get(index)?.sid(0);
+            (!name.is_empty()).then(|| game_material(name).0)
+        })
+        .collect()
+}
+
 /// A placed object's collision model as `collision/<name>.json`: every
 /// region's permutation in `look`, each BSP's polygons placed by its node's
 /// rest pose (the BSP's vertices are node-local) and fan-split into a flat
@@ -1732,6 +1777,7 @@ fn stage_object_collision(
     dir: &Path,
     notes: &mut Vec<String>,
     scale: f32,
+    globals: Option<Block<'_>>,
 ) -> Result<Option<String>, Error> {
     let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(None) };
     let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else {
@@ -1752,6 +1798,8 @@ fn stage_object_collision(
     // The collision model's own node list matches the render model's by
     // index (158 of 159 models with both; the odd one is single-node).
     let coll_nodes = coll.root.block(0x2C, 0x0C);
+    let materials = object_materials(model.root, globals);
+    let mut surface_materials = Vec::new();
     let mut tris = Vec::new();
     let mut unplaced = 0;
     for (r, region) in coll.root.block(0x1C, 0x0C).iter().enumerate() {
@@ -1772,7 +1820,9 @@ fn stage_object_collision(
                         None => [v[0] * scale, v[1] * scale, v[2] * scale],
                     })
                     .collect();
+                let material = usize::try_from(c.surfaces[s].4).ok().and_then(|i| materials.get(i)).and_then(Option::as_deref);
                 for k in 1..pts.len().saturating_sub(1) {
+                    surface_materials.push(material);
                     for v in [pts[0], pts[k], pts[k + 1]] {
                         tris.extend_from_slice(&v);
                     }
@@ -1787,7 +1837,10 @@ fn stage_object_collision(
         return Ok(None);
     }
     let rel = format!("collision/{}{}{}.json", sanitize(object.name()), scale_suffix(scale), look.collision_suffix());
-    write_json(&dir.join(&rel), &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris}))?;
+    write_json(
+        &dir.join(&rel),
+        &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris, "surface_materials": surface_materials}),
+    )?;
     Ok(Some(rel))
 }
 
@@ -2460,6 +2513,28 @@ mod tests {
         for name in ["soft_terrain_snow", "hard_metal_thin_cov", "tough_terrain_grass_tall"] {
             assert!(GAME_MATERIALS.contains(&game_material(name).0.as_str()));
         }
+    }
+
+    #[test]
+    fn object_materials_follow_the_global_index_even_when_the_model_names_differ() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (_, globals) = map.tag(b"matg", "globals", 0x158);
+        let names = map.block(globals + 0x150, 3, 0xB4);
+        map.string_id(names, "default_material");
+        map.string_id(names + 0xB4, "hard_metal_thin_hum");
+        let (id, model) = map.tag(b"hlmt", "panel", 0x60);
+        let rows = map.block(model + 0x58, 5, 0x14);
+        map.string_id(rows, "brittle_glass");
+        for (i, index) in [1i16, 0, -1, 2, 3].into_iter().enumerate() {
+            map.put(rows + i * 0x14 + 0x10, &index.to_le_bytes());
+        }
+        let cache = map.open();
+        let model = cache.tag(&cache.map, id).unwrap().root;
+        assert_eq!(
+            object_materials(model, global_materials(&cache)),
+            [Some("hard_metal_thin".into()), Some("default_material".into()), None, None, None]
+        );
+        assert_eq!(object_materials(model, None), [None, None, None, None, None]);
     }
 
     /// Zanzibar's crane: the link node under the arm (rotated -75 degrees

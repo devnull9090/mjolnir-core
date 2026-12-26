@@ -403,7 +403,15 @@ units and axes, so every later step reads them unchanged:
 
   Props are
   scenery and crates (`bloc`), staged with their
-  render and collision models. A prop with no collision model collides in
+  render and collision models. For fixed props, each collision face picks
+  the model material at its index. Staging resolves that material through
+  the global palette and writes one `surface_materials` entry for each
+  triangle cut from the face. A truck can have metal bodywork, glass
+  windows and rubber tires. The merge uses the asset name only for
+  triangles without a material, including older stagings and physics-only
+  props. Rebuild from a new staging to change impact materials.
+
+  A prop with no collision model collides in
   Halo 2 by its physics model's solid shapes alone (the boxes, polyhedra
   and pills whose material is not a phantom's): Burial Mounds' and
   Elongation's and Gemini's invisible boxes, Zanzibar's beach bushes. The
@@ -1013,6 +1021,15 @@ units and axes, so every later step reads them unchanged:
   trains carry their loops. Backwash's monitor carries four intermittent
   cues. If the node has no matching mesh the level keeps the fixed
   position. Older levels also use their original fixed positions.
+  Multipart machines can also play several one-shots on the same
+  animation frame. Each cue keeps the frame's fraction of the motion,
+  its waves and its sound marker. The loader samples the device's
+  position every 50 ms on maps with these cues. It plays sounds as the
+  machine crosses each frame, including frame zero when a gear wraps.
+  A new listener starts from the current position. On the classic maps
+  this supplies four sounds on the Waterworks crusher, seven on the
+  three moving platforms of Ivory Tower's elevator and three at each
+  of Relic's two teleporters. Rebuild the maps to include the waves.
   The stage applies each permutation's signed gain to its decoded samples
   before joining them. Foundation's fan uses two levels in one loop.
   Opus uses the stream header's gain. A joined Opus loop with different

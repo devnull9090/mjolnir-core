@@ -89,3 +89,71 @@ assert(not doors.attachSound(ref, component("stale")))
 details.tick(6)
 details.tick(7)
 assert(#calls == 2)
+
+-- Use the same actor to exercise timed sounds. A read can be late on
+-- join and must not backfill the skipped part of the cycle.
+current.worldName = "World /Map.A"
+current.level.environment.sounds = {}
+d.eventSound = dofile("mods/MJOLNIRLevelLoader/Scripts/event_sound.lua")
+d.Log = function(line) assert(not line:match("one%-shot sound"), line) end
+local phase, available, plays, reads = 0.4, false, {}, 0
+local device = {
+    IsValid = function() return available end,
+    GetPositionFraction = function() return phase end,
+}
+function actor:GetComponentByClass()
+    reads = reads + 1
+    return device
+end
+local function cue(value, name, anchor)
+    return { phase = value, machine = anchor, pos = { 9, 8, 7 }, group = { paths = { name } } }
+end
+spec.cyclic = true
+spec.cues = { cue(0, "start"), cue(0.25, "hit", ref), cue(0.25, "extra"), cue(0.9, "end") }
+function api:SpawnSoundAtLocation(world, wave, at)
+    if wave == "hit" then
+        assert(at.X == 596 and at.Y == 102 and at.Z == 29)
+    else
+        assert(at.X == 9 and at.Y == 8 and at.Z == 7)
+    end
+    plays[#plays + 1] = wave
+    return component(wave)
+end
+doors = Doors.new(d)
+current.doors = doors
+local now = 10
+local function sample(f, dt)
+    phase, now = f, now + (dt or 0.05)
+    assert(doors.tick(now) <= 50)
+end
+sample(0)
+available = true
+sample(0.4)
+sample(0.4)
+sample(0.8)
+assert(#plays == 0 and reads == 2)
+sample(0)
+sample(0)
+assert(table.concat(plays, ",") == "end")
+sample(0.1)
+sample(0.25)
+assert(table.concat(plays, ",") == "end,start")
+sample(0.3)
+sample(0.3)
+assert(table.concat(plays, ",") == "end,start,hit,extra")
+assert(#calls == 3 and calls[3] == "hit")
+sample(0.84) -- seek
+sample(0.12, 3) -- missed a cycle
+sample(nil)
+sample(0.35)
+assert(#plays == 4)
+spec.cyclic = false
+sample(0.25)
+sample(0.1)
+sample(0)
+sample(0)
+assert(table.concat(plays, ",") == "end,start,hit,extra,hit,extra,start")
+assert(#calls == 4 and calls[4] == "hit")
+current.worldName = "World /Map.B"
+sample(0.45)
+assert(#plays == 7)

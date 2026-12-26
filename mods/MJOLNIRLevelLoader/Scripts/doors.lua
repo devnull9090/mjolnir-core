@@ -40,6 +40,7 @@ Doors.CONTROL_CLASS = "BP_FR_ControlPanel_C"
 Doors.ACTOR_CLASS = "BlamObjectActor"
 Doors.IDLE_MS = 250
 Doors.MOVING_MS = 100
+Doors.CUE_MS = 50
 Doors.QUIET_MS = 2000
 
 --- deps: Log, Current, findObject, resolveMesh, getWorld, gameVolume,
@@ -251,7 +252,7 @@ function Doors.new(d)
         local found, meshes, dressed = 0, 0, 0
         for _, m in ipairs(door.machines) do
             if not (m.actor and m.actor:IsValid()) then
-                m.actor, m.part, m.dressed = byClass[m.spec.class], nil, false
+                m.actor, m.part, m.dressed, m.device = byClass[m.spec.class], nil, false, nil
             end
             local a = m.actor
             if a and a:IsValid() then
@@ -301,6 +302,50 @@ function Doors.new(d)
         end
     end
 
+    -- A gear can return to the same spot several times in one cycle.
+    -- Sample the simulation's position even when its mesh isn't drawn.
+    local function fraction(m)
+        if not (m and m.actor and m.actor:IsValid()) then return end
+        local ok, value = pcall(function()
+            self.devClass = self.devClass or d.findObject("/Script/BlamSynchronization.BlamDeviceComponent")
+            if not self.devClass then return end
+            if not (m.device and m.device:IsValid()) then
+                m.device = m.actor:GetComponentByClass(self.devClass)
+            end
+            if m.device and m.device:IsValid() then return tonumber(m.device:GetPositionFraction()) end
+        end)
+        if ok and value and value == value then return math.max(0.0, math.min(1.0, value)) end
+        m.device = nil
+    end
+
+    -- The lower frame is included, the upper excluded, in either
+    -- direction. Frame zero fires on departure, never while resting.
+    local function playRange(door, lo, hi)
+        for _, cue in ipairs(door.spec.cues) do
+            if cue.phase >= lo and cue.phase < hi then
+                local ref, p = cue.machine, cue.pos
+                local at = ref and self.soundPosition(ref) or { X = p[1], Y = p[2], Z = p[3] }
+                d.eventSound(d, "ambient", cue.group, at, ref)
+            end
+        end
+    end
+
+    local function cues(door, now)
+        local prev, last = door.phase, door.sample
+        local pos = fraction(door.watch)
+        door.phase, door.sample = pos, now
+        -- Establish a fresh baseline on join, after a gap or a seek.
+        if not (pos and prev) or pos == prev or now - last > 0.5 then return end
+        if door.spec.cyclic and pos < prev then
+            if prev - pos > 0.5 then
+                playRange(door, prev, 1)
+                playRange(door, 0, pos)
+            end
+        elseif math.abs(pos - prev) < 0.5 then
+            playRange(door, math.min(prev, pos), math.max(prev, pos))
+        end
+    end
+
     --- 0 closed .. 1 open, from the watched machine: its part's offset from
     --- where it stood when first read (at rest: a level loads closed). A
     --- machine the player cannot see is hidden by the game and posed again
@@ -318,17 +363,8 @@ function Doors.new(d)
             local r = door.rest
             return math.max(0.0, math.min(1.0, math.sqrt((x - r[1]) ^ 2 + (y - r[2]) ^ 2 + (z - r[3]) ^ 2) / m.travel))
         end
-        local frac
-        pcall(function()
-            self.devClass = self.devClass or d.findObject("/Script/BlamSynchronization.BlamDeviceComponent")
-            local comp = self.devClass and m.actor:GetComponentByClass(self.devClass)
-            if comp and comp:IsValid() and type(comp.GetPositionFraction) == "function" then
-                frac = tonumber(comp:GetPositionFraction())
-            end
-        end)
-        if type(frac) == "number" then
-            return math.max(0.0, math.min(1.0, frac))
-        end
+        local frac = fraction(m)
+        if frac then return frac end
         local op, rot = pcall(function() return m.part and m.part:K2_GetComponentRotation() or m.actor:K2_GetActorRotation() end)
         if op and rot then
             local yaw = tonumber(rot.Yaw) or 0
@@ -351,6 +387,10 @@ function Doors.new(d)
             setup(door, now, scans)
             if not door.done then
                 wait = math.min(wait, Doors.SCAN_S * 1000)
+            end
+            if door.spec.cues then
+                cues(door, now)
+                wait = math.min(wait, Doors.CUE_MS)
             end
             local snd = door.spec.sounds or {}
             local s = next(snd) and progress(door)

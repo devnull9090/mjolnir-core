@@ -146,6 +146,7 @@ pub(crate) fn decode_graph_clips(
 pub struct Event<'a> {
     pub t: f32,
     pub sound: Tag<'a>,
+    pub marker: &'a str,
 }
 
 /// A gear's turn about one axis of its object (a unit vector; +Z for
@@ -225,7 +226,7 @@ pub fn gear_events<'a>(cache: &'a Cache, machine: &Tag<'a>, period: f32) -> Vec<
     for e in anim.block(0x48, 8).iter() {
         let sound = usize::try_from(e.i16(0x00)).ok().and_then(|i| refs.get(i)).and_then(|r| r.tagref(0x00)).and_then(|r| cache.follow(r));
         if let Some(sound) = sound {
-            out.push(Event { t: e.i16(0x02).max(0) as f32 / frames * period, sound });
+            out.push(Event { t: e.i16(0x02).max(0) as f32 / frames * period, sound, marker: e.sid(0x04) });
         }
     }
     out.sort_by(|a, b| a.t.total_cmp(&b.t));

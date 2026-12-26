@@ -87,6 +87,18 @@ def build(entries, controls=(), code="ZAN"):
     return built, calls
 
 
+class AnimationCueTests(unittest.TestCase):
+    def test_markers_move_with_the_placement(self):
+        cue = {"sound": "click", "node": "part", "phase": 0.25, "offset": [1, 0, 2]}
+        entry = {"asset": "wheel", "pos": [4, 3, 0], "rot": [np.pi / 2, 0, 0],
+                 "h2_door": {"machine": {"type": h2_door_machines.GEAR}, "cues": [cue]}}
+        (gear, plain), _ = build([entry, {"asset": "plain", "pos": [0, 0, 0]}])
+        self.assertTrue(gear["cyclic"])
+        self.assertEqual(gear["cues"], [{"sound": "click", "node": "part", "phase": 0.25,
+                                          "pos": [1219.2, -1219.2, 609.6]}])
+        self.assertNotIn("cues", plain)
+
+
 class DeviceGroupTests(unittest.TestCase):
     # Zanzibar's house gate and its keypad, as staged.
     GATE = {"name": "gate", "initial": 0.0, "initial_value": 0.0, "flags": 1}
