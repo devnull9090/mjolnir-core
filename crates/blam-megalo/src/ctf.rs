@@ -350,19 +350,22 @@ impl Variant {
         reset_flag(&mut recover);
         let recover = b.sub(TriggerKind::EachPlayer, recover);
 
-        let away = b.sub(
-            TriggerKind::Do,
-            vec![
-                eq(flag_number(AWAY), constant(1)),
-                Item::Do(Action::ModifyVariable {
-                    a: flag_number(COUNTDOWN),
-                    b: constant(1),
-                    op: Op::Subtract,
-                }),
-                Item::Do(Action::CallTrigger(timeout)),
-                Item::Do(Action::CallTrigger(recover)),
-            ],
-        );
+        let mut away = vec![
+            eq(flag_number(AWAY), constant(1)),
+            Item::Do(Action::ModifyVariable {
+                a: flag_number(COUNTDOWN),
+                b: constant(1),
+                op: Op::Subtract,
+            }),
+        ];
+        // Keep --single-flag's legacy script byte-identical.
+        if c.blue_flag_type.is_some() {
+            let label = b.label("ctf_spawn_none");
+            away.push(crate::objectives::fall_reset(&mut b, label, FLAG, flag_number(COUNTDOWN)));
+        }
+        away.push(Item::Do(Action::CallTrigger(timeout)));
+        away.push(Item::Do(Action::CallTrigger(recover)));
+        let away = b.sub(TriggerKind::Do, away);
 
         let loose = b.sub(
             TriggerKind::Do,
@@ -630,6 +633,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_the_marked_box_expires_a_loose_objective_before_its_reset_check() {
+        for (v, flag) in [
+            (ctf(Some(20), false), true),
+            (assault(), true),
+            (Variant::oddball(120, 18, 60, 1800), false),
+            (Variant::team_oddball(120, 18, 60, 1800), false),
+        ] {
+            let v = Variant::read(&v.write().unwrap()).unwrap();
+            let (label, item, timeout) = if flag {
+                ("ctf_spawn_none", FLAG, flag_number(COUNTDOWN))
+            } else {
+                ("oddball_ball", object::global(0), Var::Number(Number::GlobalNumber(2)))
+            };
+            assert_eq!(v.filters.len(), if flag { 5 } else { 2 });
+            let index = v.filters.iter().position(|f| v.strings[f.label as usize] == label).unwrap();
+            let check = v.triggers.iter().position(|t| {
+                t.kind == TriggerKind::EachObjectWithLabel(index as u8) && t.condition_count == 2
+            }).unwrap() as u16;
+            let guard = conditions(&v, check);
+            assert!(guard.iter().all(|c| !c.negate && c.action_offset == 0));
+            assert_ne!(guard[0].or_sequence, guard[1].or_sequence);
+            assert_eq!(guard[0].kind, ConditionKind::Compare {
+                a: Var::Number(Number::SpawnSequence(object::CURRENT)),
+                b: constant(101), op: Compare::Equal,
+            });
+            assert_eq!(guard[1].kind, ConditionKind::InBoundary {
+                object: Object::Ref(item), shape: Object::Ref(object::CURRENT),
+            });
+            assert_eq!(actions(&v, check), [Action::ModifyVariable {
+                a: timeout.clone(), b: constant(0), op: Op::Set,
+            }]);
+            let i = v.actions.iter().position(|a| *a == Action::CallTrigger(check)).unwrap();
+            let Action::CallTrigger(reset) = v.actions[i + 1] else { panic!("missing reset") };
+            match &conditions(&v, reset)[0].kind {
+                ConditionKind::Compare { a, b, op: Compare::LessOrEqual } if flag => {
+                    assert_eq!(a, &timeout);
+                    assert_eq!(*b, constant(0));
+                }
+                ConditionKind::Compare { b, op: Compare::GreaterOrEqual, .. } if !flag => assert_eq!(b, &timeout),
+                other => panic!("unexpected reset condition {other:?}"),
+            }
+        }
+    }
+
     /// The single-type script (`blue_flag_type: None`, `megalo write
     /// --single-flag`) is the one released before the blue flag tag, byte
     /// for byte: the length and rolling hash of `Variant::ctf` alone, taken
@@ -869,7 +917,15 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(actions(&v, made), &single_acts[1..]);
+        // The extra fall check shifts the team-index helper by one.
+        // Compare the entire setup, including the target of its final call.
+        let setup = actions(&v, made);
+        let (a, rest) = setup.split_last().unwrap();
+        let (b, other) = single_acts[1..].split_last().unwrap();
+        assert_eq!(rest, other);
+        let (Action::CallTrigger(a), Action::CallTrigger(b)) = (a, b) else { panic!("team index") };
+        assert_eq!(actions(&v, *a), actions(&single, *b));
+        assert_eq!(conditions(&v, *a), conditions(&single, *b));
     }
 
     #[test]

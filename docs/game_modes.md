@@ -728,6 +728,11 @@ maps counted, 46 offer both, with 4 to 14 hills. Nightfall has one stray
   the first ball stand. Its sphere clears the loose-ball timer within
   half a world unit. The ball resets after 40 seconds away, with the
   default 30 seconds on older stands. Section 3.6 covers the HUD marker.
+- **Falling off the map.** On rebuilt Halo 2 maps that specify a return
+  height, a loose ball, flag or Assault objective below that height
+  immediately takes the same reset path as an expired timer. Carried
+  objectives, maps without a return box and the legacy single-flag
+  script keep the original rules.
 
 Tested on PC 1, Prisoner, private, bots off, 2026-11-04 (the table says what was
 seen):

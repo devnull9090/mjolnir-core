@@ -624,6 +624,14 @@ On Halo 2 maps a single `oddball_spawn` has a spherical boundary of radius
 that runs only while the loose ball is outside that boundary. Older stands
 use spawn order 0 and keep the variant's timeout regardless of distance.
 
+A Halo 2 scenario with a nonzero `spawn_zones.objective_reset_z` places
+two invisible boxes below that height. Both use spawn order 101 and
+`hide unless megalo required` on an unused team. CTF and Assault use
+`ctf_spawn_none`, and both Oddball variants use `oddball_ball`. These
+labels already have filters, leaving all 16 filter slots apportioned
+as before. Keep ordinary starts and balls at their usual spawn orders.
+Only a loose objective in the matching box has its timer cut short.
+
 A CE hill keeps CE's first 12 flags in marker order, which is tag order, and a one-flag hill is
 CE's 2 by 2 wu square. A Halo 2 hill keeps every corner. Race flags take spawn order 0 to n-1 from
 their sorted team index, and share one radius: 6 m, less where two flags in a row, the closing leg
