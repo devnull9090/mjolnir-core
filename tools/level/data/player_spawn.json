@@ -1,0 +1,10 @@
+{
+  "group": "scenery",
+  "from": "cinematic_anchor",
+  "grafts": ["object.multiplayer object=weapon:assault_rifle-weapon:item.object.multiplayer object"],
+  "sets": [
+    "object.model=hlmt:objects\\props\\unsc\\unsc_data_pad\\unsc_data_pad",
+    "object.bounding radius=0.25",
+    "object.multiplayer object[0].type=player spawn location"
+  ]
+}

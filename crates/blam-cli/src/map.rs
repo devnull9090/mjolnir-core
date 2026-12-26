@@ -187,9 +187,9 @@ fn containers(dir: &Path, code: &str) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// The cooked asset of each machine and control the level places from the map's
-/// own tag folder, `objects\mjolnir\<code>\`, as a lower-case path. A tag outside
-/// that folder is the game's or the runtime pack's, so no map has to carry it.
+/// Required map assets as lower-case paths. Machines and controls can also
+/// come from the game or runtime. An ordinary spawn always travels with the
+/// map, even if the conversion mistakenly used the wrong code for its tag.
 fn own_machines(level: &serde_json::Value, code: &str) -> BTreeSet<String> {
     let folder = format!("objects/mjolnir/{}/", code.to_lowercase());
     let objects = level.pointer("/blam/objects").and_then(|v| v.as_array());
@@ -197,16 +197,19 @@ fn own_machines(level: &serde_json::Value, code: &str) -> BTreeSet<String> {
         .into_iter()
         .flatten()
         .filter_map(|object| {
-            let kind = match object.get("group")?.as_str()? {
-                "machines" => "device_machine",
-                "controls" => "device_control",
-                _ => return None,
-            };
             let tag = object
                 .get("tag")?
                 .as_str()?
                 .replace('\\', "/")
                 .to_lowercase();
+            let kind = match object.get("group")?.as_str()? {
+                "machines" => "device_machine",
+                "controls" => "device_control",
+                "scenery" if tag.starts_with("objects/mjolnir/") && tag.ends_with("/player_respawn") => {
+                    return Some(format!("{tag}-scenery.uasset"));
+                }
+                _ => return None,
+            };
             tag.starts_with(&folder)
                 .then(|| format!("{tag}-{kind}.uasset"))
         })
@@ -272,7 +275,7 @@ fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> R
     let missing = absent(&wanted, &files);
     if !missing.is_empty() {
         bail!(
-            "the level places {} machine and control tag(s) or actor(s) no container here \
+            "the level places {} map tag(s) or actor(s) no container here \
              holds: {}. Put the map's -MJOLNIRMACH-{code}- containers and its \
              pakchunk987-MJOLNIRGEAR-{code}_P and -MJOLNIRACT-{code}_P actors in the folder's \
              machines/",
@@ -1053,6 +1056,20 @@ mod tests {
                 "objects/mjolnir/yoy/button-device_control.uasset",
             ]
         );
+    }
+
+    #[test]
+    fn an_ordinary_spawn_requires_the_maps_own_scenery_package() {
+        let level = serde_json::json!({"blam": {"objects": [
+            {"group": "scenery", "tag": "objects\\mjolnir\\LCK\\player_respawn"},
+            {"group": "scenery", "tag": "objects\\multi\\spawning\\player_spawn"}
+        ]}});
+        assert_eq!(
+            absent(&own_machines(&level, "LCK"), &[]),
+            ["objects/mjolnir/lck/player_respawn-scenery.uasset"]
+        );
+        assert!(check_machines(&level, "LCK", &[]).is_err());
+        assert!(check_machines(&level, "BAD", &[]).is_err());
     }
 
     #[test]

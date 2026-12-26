@@ -149,7 +149,14 @@ engine reads a slot of 1 or 9 as both CTF and Assault (halo2.dll 0x698ff0).
 It runs that test for pickups and starting equipment only: a player start's
 game types, spawn types and team are never read when Halo 2 picks a
 multiplayer spawn, so every start serves every game. The spawn zones choose
-among them.
+among them. The scenario's spawn data (0x318, stride 0x60) has separate
+respawn and initial-zone lists at 0x50 and 0x58. Each 0x30-byte zone has a
+team mask at 0x04, a game mask at 0x08 (zero for all games), flags at 0x0C,
+centre at 0x10, lower and upper heights at 0x1C and 0x20, inner and outer
+radii at 0x24 and 0x28, and weight at 0x2C. A zero height inherits the
+corresponding value from 0x00 or 0x04 of the spawn data and finally the
+multiplayer default of 3 world units. The weight falls off linearly between
+the radii in the horizontal plane and stops outside the height range.
 
 **itmc** and **vehc** (item and vehicle collections): permutations 0x00
 (0x10: f32 weight, object reference 0x04, variant name string id 0x0C: a

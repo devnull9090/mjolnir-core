@@ -326,19 +326,30 @@ units and axes, so every later step reads them unchanged:
   paired by identifier); assault, territories and headhunter keep names the
   tag map leaves out. Single-ball Oddball places only the first ball flag
   in scenario order. All the other flags stay in the level's markers.
-  Halo 2 spawns by influence, so its player starts carry
-  no CTF side (Lockout's are all team 0); each start takes the side of the
-  nearer CTF flag spawn, so a CTF game has red and blue spawns. A start
-  (0x34 bytes) lists four game types at `0x14` (CE's numbers, plus 6
-  Headhunter, 7 Juggernaut and 8 Territories) and a spawn type for each at
-  `0x1C` (0 both, 1 initial spawn only, 2 respawn only), staged as
-  `game_types` and `spawn_types`. A start that lists no game type serves
-  every one: Containment, Relic, Sanctuary and Warlock list none on any
-  start, and Terminal's 88 untyped starts stand beside 61 All games ones.
-  The level generator places them by game type ([ce_map_conversion.md](ce_map_conversion.md),
-  "Spawn sets"). Halo 2 itself reads neither the game types nor the spawn
-  types when it picks a multiplayer spawn; holding a start to its game
-  types costs places on Desolation, Elongation, Gemini, District and Turf.
+  **Player starts.** Stage the map again for the two lists of spawn zones.
+  Halo 2 considers every start in every multiplayer game. The four game
+  types and spawn types on each start stay in staging for inspection.
+  Earlier staging files without zones keep the nearest-flag assignment.
+
+  In CTF and Assault, each team gets up to eight positively scored opening
+  points plus ties. Ordinary spawns can serve both sides. The converter
+  keeps points within one random roll of the best respawn score and the
+  opening points, except where the respawn zones strongly discourage them
+  (a total of -4 or lower). That cutoff also keeps 17 points out of Oddball
+  on Terminal and seven out of King on Relic. Soft weights and moving
+  influences still use the simulation's rules. A static map variant uses
+  the flags-at-home layout throughout the match.
+
+  The shared `player_spawn` tag has the initial bit. An ordinary point uses
+  the map's own `player_respawn` tag without it. The converter builds that
+  package in `machines/` and the pack check rejects a missing tag. For a
+  manual bake, pass the same three-character `--code` to the level generator
+  and run `tools/level/build_spawn_point.sh <output>/machines --respawn <CODE>`.
+  On an existing pack, `add_netgame.py --spawns-only` adds this package
+  once and keeps the game types of the original pickups, even when the
+  new spawn sets have different numbers. Check any removed or moved
+  starts before supplying their exact old records to `--removed-starts`.
+
   Props are
   scenery and crates (`bloc`), staged with their
   render and collision models. A prop with no collision model collides in

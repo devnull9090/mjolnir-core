@@ -732,6 +732,10 @@ if [ "${CE_CUSTOM_WEAPONS:-1}" != "0" ] && { [ -f "$staging/weapons.json" ] || [
 fi
 python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json"   --name "$name" --code "$code" --terrain "$out/terrain.json" "${sound_args[@]}" "${title_args[@]}" "${mask_args[@]}" "${foliage_args[@]}" "${start_args[@]}" "${ue5_level_args[@]}"
 
+if [ "$source_game" = halo2_mcc ]; then
+  MJOLNIR="$mjolnir" "$here/build_spawn_point.sh" "$out/machines" --respawn "$code"
+fi
+
 echo "== 5/6 bake"
 bake=("$mjolnir" level bake "$out/$name.level.json" --standalone "$code" --bsp "8=$out/$name.sbsp" --out-dir "$out")
 world="${WORLD:-$repo/defs/level/empty_world.umap}"
