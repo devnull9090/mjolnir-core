@@ -48,6 +48,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from h2_sound_events import prop_waves, resolve_sound_entry  # noqa: E402,F401
 from h2_physics_props import CRATE_ACTOR, DEATH_FX, WU, camel, gltf_bounds  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -139,23 +140,12 @@ def tag_base(code, leaf):
     return f"pakchunk986-MJOLNIRMACH-{code}-PROP-{leaf.replace('_', '-')}"
 
 
-def resolve_sound_entry(sounds, sid):
-    """Look up a staged sound manifest entry by staged ID or normalized tag path / leaf stem."""
-    s = sounds.get(sid)
-    if s or not sid:
-        return s or {}
-    norm_sid = str(sid).replace("/", "\\").lower().strip("\\")
-    leaf_sid = norm_sid.rsplit("\\", 1)[-1]
-    return next((v for k, v in sounds.items()
-                 if k.replace("/", "\\").lower().strip("\\") == norm_sid
-                 or k.replace("/", "\\").lower().rsplit("\\", 1)[-1] == leaf_sid), {})
-
-
 def tags(props, machines, code, paks, cli, staging_sounds=None):
     doc = json.load(open(os.path.join(props, "plan.json"), encoding="utf-8"))
-    sounds = {}
+    manifest = {}
     if staging_sounds and os.path.exists(os.path.join(staging_sounds, "sounds.json")):
-        sounds = json.load(open(os.path.join(staging_sounds, "sounds.json"), encoding="utf-8")).get("sounds", {})
+        with open(os.path.join(staging_sounds, "sounds.json"), encoding="utf-8") as src:
+            manifest = json.load(src)
     os.makedirs(machines, exist_ok=True)
     specs = []
     for t in doc["types"]:
@@ -186,15 +176,9 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
         # plays our explosion, fire and scorch (props.lua), a break the
         # sounds alone.
         fx = json.loads(json.dumps(DEATH_FX)) if t["blast"] else {}
-        waves, gain = [], 1.0
-        for sid in t["death"].get("sounds") or []:
-            s = resolve_sound_entry(sounds, sid)
-            gain = s.get("gain", gain)
-            for f in s.get("files") or []:
-                stem = os.path.splitext(f)[0]
-                waves.append(f"/Game/MJOLNIR/Maps/{code}/Sounds/{stem}.{stem}")
+        waves = prop_waves(manifest, t["death"].get("sounds") or [], code)
         if waves:
-            fx["waves"] = {"paths": waves, "gain": round(gain, 3)}
+            fx["waves"] = waves
         if fx:
             spec["death_fx"] = fx
         spec["h2_death"] = t["death"]

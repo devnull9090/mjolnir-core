@@ -589,6 +589,15 @@ hidden until all its slots have been applied. A missing texture in a required
 slot fails that slot. This keeps an untextured flare from appearing as an
 opaque sphere while the level loads or if the pack is incomplete.
 
+A Halo 2 `doors[].sounds` entry or `dress[].death_fx.waves` has `paths`
+and a legacy `gain`. New groups supply `playback` with one record for
+the whole group or one per path, in path order. Each record supplies
+`inner` (full-volume radius) and `falloff` (additional distance to
+silence), both in centimetres, plus `pitch` and `gain` as multipliers.
+This gain includes the level adjustment. Apply the player's volume
+once. Groups without `playback` retain the earlier mix, fixed range for
+prop sounds and unattenuated sound for doors.
+
 On a Halo 2 machine, `doors[].machines[].flares` holds decor entries whose
 `pos` is a local offset in centimetres from the machine's attachment socket.
 The loader attaches each sprite to the same socket as its part once the

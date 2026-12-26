@@ -33,6 +33,7 @@ import sys
 from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
                            h2_assault_points, h2_fall_markers, hill_flags_for,
                            objective_objects, race_list, write_hills)
+from h2_sound_events import event_group, sound_lift
 from import_skinned_anims import build_skinned_plan
 from vfx_niagara_map import build_niagara_manifest
 
@@ -3494,16 +3495,6 @@ def landing_nudge(tris, pos, facing):
 CE_MUSIC_CLASSES = (32, 38)
 
 
-# Halo 2's ambience over Unreal's audio: the game mixes its own sound far
-# louder than its tags' gains (Zanzibar's ocean bed is -19 dB, 0.112), and
-# at those gains through Unreal's audio, outside that mix, nothing was heard
-# (2026-11-18). One lift for every Halo 2 ambient sound keeps their balance.
-# Classic ambient classes are 3 dB louder than the first table used by
-# older stages. Leave that mix unchanged on existing stages and Gen 3.
-H2_AMBIENT_LIFT_DB = 7.0
-LEGACY_AMBIENT_LIFT_DB = 10.0
-
-
 def _resolve_sound_stem(sounds_dir, file):
     """Return the imported SoundWave asset stem if an audio file exists on disk, else None."""
     if not sounds_dir or not file or not isinstance(file, str):
@@ -3558,8 +3549,7 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=()):
 
     halo2 = manifest.get("source") in CACHE_STAGED
     h2_classes = manifest.get("source") == "halo2_mcc" and manifest.get("class_tables")
-    lift_db = H2_AMBIENT_LIFT_DB if h2_classes else LEGACY_AMBIENT_LIFT_DB
-    lift = 10 ** (lift_db / 20) if halo2 else 1.0
+    lift = sound_lift(manifest) if halo2 else 1.0
 
     def detail_sounds(lsnd, **where):
         """A looping sound's detail sounds (Halo 2's lsnd: one-shots at
@@ -3788,26 +3778,13 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
     its sounds as waves."""
     if sounds_dir:
         with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
-            manifest = json.load(_fh)["sounds"]
+            manifest = json.load(_fh)
     else:
         manifest = {}
 
     def waves(sid):
-        snd = manifest.get(sid)
-        if not snd and isinstance(sid, str):
-            norm_sid = sid.replace("/", "\\").lower().strip("\\")
-            leaf_sid = norm_sid.rsplit("\\", 1)[-1]
-            snd = next((v for k, v in manifest.items()
-                        if k.replace("/", "\\").lower().strip("\\") == norm_sid
-                        or k.replace("/", "\\").lower().rsplit("\\", 1)[-1] == leaf_sid), None)
-        snd = snd or {}
-        if not snd.get("files"):
-            return None
-        stems = [s for f in snd["files"] if (s := _resolve_sound_stem(sounds_dir, f))]
-        if not stems:
-            return None
-        return {"paths": [f"{sound_root}/{s}.{s}" for s in stems],
-                "gain": round(snd.get("gain", 1.0), 3), "source": sid}
+        return event_group(manifest, [sid], sound_root,
+                           lambda file: _resolve_sound_stem(sounds_dir, file), door=True)
 
     from prop_lit import prop_lit
     # A part that moves is lit by Unreal where it is, not by the light baked
@@ -3837,8 +3814,8 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
         bind_machine_flares(d, parts, machine_flares)
         raw_snds = d.get("sounds") or d.get("h3_sounds") or {}
         sounds = {k: w for k, w in ((k, waves(v)) for k, v in raw_snds.items()) if w}
-        if d.get("press_sound") and waves(d["press_sound"]):
-            sounds["press"] = waves(d["press_sound"])
+        if d.get("press_sound") and (press := waves(d["press_sound"])):
+            sounds["press"] = press
         rec = {"asset": d["asset"], "seconds": d["seconds"], "at_cm": d["at_cm"], "parts": parts,
                "machines": d["machines"], "sounds": sounds}
         if d.get("sim_control"):
