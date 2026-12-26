@@ -2598,19 +2598,32 @@ def ray_hit(v0, e1, e2, origin, d):
     return k, float(t[k])
 
 
+def h2_decal_axis(projection, normal):
+    """Picture U on a surface. Do the turn in Halo space before mirroring Y."""
+    import numpy as np
+    mirror = np.array([1.0, -1.0, 1.0])
+    n = normal * mirror
+    turn = projection.get("turn")
+    if turn is None:
+        v = np.asarray(projection["cast"])
+        along = v - n * (v @ n)
+        if np.linalg.norm(along) > 1e-6:
+            return mirror * along / np.linalg.norm(along)
+        # A perpendicular cast has no preferred tangent.
+        turn = 0.0
+    axis = np.eye(3)[np.argmin(np.abs(n))]
+    tangent = n * (axis @ n) - axis
+    tangent /= np.linalg.norm(tangent)
+    return mirror * (math.cos(turn) * tangent + math.sin(turn) * np.cross(n, tangent))
+
+
 def decal_decor(placement, scene_gltf, texture_root, delta):
-    """Halo 2's decals (placement `decals`, every one lit alpha blend) as
-    decor: a quad each on the first surface along minus the decal's `up`
-    where it has one (Halo 3's projection, and only on a surface within the
-    decal's `cull_angle` of that axis), else on the surface nearest the
-    decal within 3 m, facing its open side, its texture's width along the decal's `left` axis where
-    it has one (Halo 3) and otherwise upright on walls, its longer side twice the
-    decal's radius and its other side by the bitmap's aspect, drawn with
-    the transparent alpha master over the cooked bitmap. Candidates are the
-    triangles whose bounds come within 3 m and the nearest is by true
-    distance: a wall's big triangles have their centres far off (taken by
-    centre and by plane distance, Zanzibar's flywheel sign went onto a
-    slanted face nearby, tilted and half buried)."""
+    """Lay a decal quad on its surface. Halo 2 supplies the cast direction,
+    turn, dimensions and registration. For older stages use the bitmap's
+    aspect and the placement angles. Halo 3 uses its own projection below.
+    Search the triangles whose bounds are within 3 m by true distance.
+    Using triangle centres put Zanzibar's flywheel sign on the wrong face.
+    """
     decals = placement.get("decals") or []
     if not decals or not scene_gltf or not os.path.exists(scene_gltf):
         return []
@@ -2667,6 +2680,12 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         if up and 0.0 < cull < 180.0 and float(np.dot(ng, u)) < math.cos(math.radians(cull)):
             continue
         n = np.array([ng[0], ng[2], ng[1]])  # Unreal axes = glTF (x, z, y)
+        projection = d.get("projection")
+        if projection:
+            # The mark is on the side the ray enters.
+            dx, dy, dz = projection["cast"]
+            if n @ [dx, -dy, dz] > 0:
+                n = -n
         pos = np.array([g[0], g[2], g[1]]) * 100.0 + n * DECAL_LIFT
         # A decal that says which way its bitmap's width runs (Halo 3's
         # rotation left axis, in Halo axes) lies that way on the surface.
@@ -2682,6 +2701,8 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
             lx = -np.array([left[0], -left[1], left[2]], dtype=float)
             lx -= n * float(lx @ n)
             lx = lx / np.linalg.norm(lx) if np.linalg.norm(lx) > 1e-3 else None
+        elif projection:
+            lx = h2_decal_axis(projection, n)
         elif d.get("yaw") or d.get("pitch"):
             dy_rad = float(d.get("yaw") or 0) / 127.0 * math.pi
             dp_rad = float(d.get("pitch") or 0) / 127.0 * math.pi
@@ -2702,9 +2723,17 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         pitch = math.degrees(math.asin(max(-1.0, min(1.0, x[2]))))
         yaw = math.degrees(math.atan2(x[1], x[0]))
         roll = math.degrees(math.atan2(-y[2], n[2]))
-        size = float(d.get("radius") or 0.5) * 2 * unit
-        aspect = float(d.get("aspect") or 1.0)
-        sx, sy = (size, size * aspect) if aspect <= 1.0 else (size / aspect, size)
+        if projection:
+            if math.hypot(x[0], x[1]) < 1e-6:
+                yaw, roll = math.degrees(math.atan2(-y[0], y[1])), 0.0
+            sx, sy = (v * unit for v in projection["size"])
+            # Registration is relative to the top left. V runs against Y.
+            cx, cy = projection["center"]
+            pos += (cx * x - cy * y) * unit * 100.0
+        else:
+            size = float(d.get("radius") or 0.5) * 2 * unit
+            aspect = float(d.get("aspect") or 1.0)
+            sx, sy = (size, size * aspect) if aspect <= 1.0 else (size / aspect, size)
         # Halo 3 draws a decal only on the surface inside its box; a flat
         # quad bigger than the face it lies on hangs past the face's edge
         # (Guardian's 4.9 m water stain on a pillar's front smeared across
