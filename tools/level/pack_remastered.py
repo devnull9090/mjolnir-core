@@ -236,8 +236,9 @@ def main():
     if not os.path.exists(CLI):
         sys.exit(f"build the CLI first: cargo build --release -p blam-cli ({CLI})")
     os.makedirs(os.path.join(a.out, "packs"), exist_ok=True)
+    import h2_remaster
     for code in a.maps:
-        m = config[code]
+        m = h2_remaster.bind(code, config[code], a.work, packing=True)
         inst, dst = stage(code, m, a.work, a.out)
         # A level whose random item groups name object types a later runtime
         # added is not packed for an older one.

@@ -2,6 +2,12 @@
 
     python tools/level/upgrade_ce_map.py BGL YOY [--install] [--stages ...]
     python tools/level/upgrade_ce_map.py TST --stages install --local-install
+    python tools/level/upgrade_ce_map.py ZAN --conversion <fresh> --work <new work tree>
+
+For a configured Halo 2 remaster, --conversion keeps the map's existing
+look and vehicle fixes, with the new conversion's gameplay and generated
+meshes. See h2_remaster.py for prior level and artwork inputs. Later runs
+and pack_remastered.py reuse the conversion recorded under --work.
 
 For each map named in tools/level/ce_upgrade_maps.json this does what was
 done by hand per map until 2026-10-12:
@@ -4053,7 +4059,8 @@ def main():
     ap.add_argument("--no-masters", action="store_true", help="skip rebuilding the trial masters in the editor stage")
     ap.add_argument("--auto", action="store_true",
                     help="synthesize a remaster config from --conversion without editing ce_upgrade_maps.json")
-    ap.add_argument("--conversion", help="Stage-1 convert_ce_map.sh output folder (required with --auto)")
+    ap.add_argument("--conversion", help="Stage-1 output for --auto or an existing Halo 2 remaster. "
+                    "For multiple remasters give a parent with a folder per code")
     ap.add_argument("--landscape", help="override 3-character landscape world codename (with --auto)")
     ap.add_argument("--chunk", type=int, help="override landscape chunk ID (with --auto)")
     ap.add_argument("--lumen-chunks", type=int,
@@ -4090,7 +4097,13 @@ def main():
         bad = [c for c in a.maps if c not in config]
         if bad:
             sys.exit(f"unknown: {bad}")
-        maps = {c: config[c] for c in a.maps}
+        import h2_remaster
+        maps = {}
+        for c in a.maps:
+            source = a.conversion
+            if source and len(a.maps) > 1:
+                source = os.path.join(source, c)
+            maps[c] = h2_remaster.bind(c, config[c], a.work, source)
     if "cook" in stages and any(m.get("map_mesh_chunk") for m in maps.values()):
         if "editor" not in stages or a.no_masters:
             sys.exit("Map-owned generated meshes require editor and cook in the same run; omit --no-masters.")

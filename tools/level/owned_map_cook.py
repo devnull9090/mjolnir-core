@@ -254,6 +254,29 @@ def native_grass_pilot_cook_inputs(config, work):
     return inputs
 
 
+def lumen_inputs(code, config, work):
+    if not config.get("lumen_chunks"):
+        return {}
+    cells = Path(work) / "lumen_chunks"
+    return {f.stem: f for f in sorted(cells.glob(f"SM_{code}_Lumen_*.json"))}
+
+
+def check_lumen_cells(code, cells, folder, chunk, cli):
+    """Check hundreds of cell paths in one isolated inventory per chunk."""
+    if not cells:
+        return
+    utoc = folder / f"pakchunk{chunk}-Windows.utoc"
+    result = subprocess.run([str(cli), "container", "--paks", str(folder), str(utoc)],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f"Cannot inventory Lumen cells in chunk {chunk}: {result.stderr.strip()}")
+    root = f"Meteorite/Content/MJOLNIR/Maps/{code}/Generated/"
+    packages = result.stdout.replace("\\", "/")
+    missing = [name for name in cells if packages.count(f"{root}{name}.uasset") != 1]
+    if missing:
+        raise ValueError(f"Missing or duplicate Lumen cells in chunk {chunk}: {missing[:5]}")
+
+
 def input_files(code, config, work):
     conversion = Path(config['conversion'])
     base = cooked_map_container(conversion, code)
@@ -266,6 +289,7 @@ def input_files(code, config, work):
             inputs[name] = path
     if 'cliff_mesh' not in inputs and (config.get('tess') is not False or config.get('cliff_uv')):
         raise ValueError('Missing generated cliff mesh')
+    inputs.update(lumen_inputs(code, config, work))
     inputs.update(landscape_lod_cook_inputs(config, work))
     inputs.update(apron_geology_cook_inputs(config))
     inputs.update(render_only_hism_cook_inputs(config, work))
@@ -343,6 +367,7 @@ def check_generated_meshes(code, config, work, staged, map_chunk, cli):
              and (filename != 'flux_bed.json' or flux_bed_requires_mesh(config))]
     if not names:
         raise ValueError('No generated map meshes to verify')
+    cells = lumen_inputs(code, config, work)
     with tempfile.TemporaryDirectory(prefix='mj-owned-cook-', dir=work) as temp:
         root = Path(temp)
         results = []
@@ -357,6 +382,7 @@ def check_generated_meshes(code, config, work, staged, map_chunk, cli):
                             os.link(source, dest)
                         except OSError:
                             shutil.copyfile(source, dest)
+            check_lumen_cells(code, cells, folder, chunk, cli)
             hashes = {}
             for name in names:
                 out = folder / (name + '.glb')
