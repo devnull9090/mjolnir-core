@@ -3,12 +3,11 @@
 
     split_planar_fog.py <staging> <scene.gltf> [<gltf> ...] [--props <plan.json>]
 
-The masters fog every surface below a fog plane (ce_material_spec.py
-`planar_fog`, as CE's planar fog does). In Halo 2 the fog belongs to the
-clusters whose planar fog designator names the plane (`mjolnir cache stage`
-writes them into fog.json as `clusters`, with each collision BSP leaf's
-cluster as `leaf_clusters`). Headlong's plane is its harbour's water surface:
-only the harbour is in the fog, and dry rooms elsewhere whose floors sit
+In Halo 2 a cluster can name a plane or be wholly in a fog from the
+palette. `mjolnir cache stage` writes their `clusters` to fog.json under
+`planes` and `volumes`, with each collision BSP leaf's cluster as
+`leaf_clusters`. Headlong's plane is its harbour's water surface.
+Only the harbour is in the fog, and dry rooms elsewhere whose floors sit
 below the water's height drew its murk, opaque a world unit away. Ascension
 puts every cluster in its cloud deck and is left as it is.
 
@@ -19,19 +18,19 @@ primitive of its own whose material is a copy of its own named with
 `__nofog` before its lightmap suffix (`<shader>__nofog__lm<k>`,
 `<shader>__nofog__lmobj`, which the bake and the props read at the end), with
 `halo.planar_fog = false` in its extras: ce_material_spec.py leaves the
-planar fog out of it. A triangle no leaf claims (faces sealed in the solid,
+planar fog out of it. A triangle in a second region has a `__fog1` copy
+with `halo.fog_region = 1`. Region indices count planes then whole volumes.
+A triangle no leaf claims (faces sealed in the solid,
 the backdrop outside the collision BSP) keeps its fog only inside the box of
 a cluster in the fog (`cluster_bounds`). Materials left with no triangle are
 dropped, except those a prop's mesh names.
 
 `--props`: a breakable prop type (h2_breakable_props.py's plan) is a mesh of
 its own in its own space, drawn at every placement. Its materials take the
-`__nofog` copies when none of its placements stands in a cluster in the fog
-and the scene has those copies.
+matching copies if every placement shares a region and the scene has them.
 
-The glTFs are rewritten in place; vertices are shared, only index lists are
-added. A map without a fog plane, or with every cluster in its fog, is left
-as it is.
+The glTFs are rewritten in place with shared vertices and new index lists.
+A map without any fog or with one region covering every cluster stays as is.
 """
 import argparse
 import json
@@ -43,23 +42,34 @@ import sys
 import numpy as np
 
 from split_breakable_glass import WU_M, accessor, add_indices, load
+from ce_material_spec import fog_regions
 
 NUDGE = 0.05          # world units off a surface to find the leaf in front of it
 UP = np.array([0.0, 0.0, 0.25])   # then above it (a floor sunk into the solid)
 TAIL = "__reflection"
 
 
-def nofog_name(name):
-    """`<shader>__nofog__lm<k>[...]`: before the lightmap suffix, which the
+def region_name(name, region):
+    """Insert the region before the lightmap suffix, which the
     bake, gen_ce_level.py, scatter_foliage.py and the props read at the end
     of the shader's name (`__lm<k>`, `__lmobj`), else before `__reflection`,
     else at the end."""
+    suffix = "__nofog" if region < 0 else f"__fog{region}"
     m = re.search(r"__lm(?:\d+|obj)(?=__|$)", name)
     if m:
-        return f"{name[:m.start()]}__nofog{name[m.start():]}"
+        return f"{name[:m.start()]}{suffix}{name[m.start():]}"
     if name.endswith(TAIL):
-        return f"{name[:-len(TAIL)]}__nofog{TAIL}"
-    return f"{name}__nofog"
+        return f"{name[:-len(TAIL)]}{suffix}{TAIL}"
+    return f"{name}{suffix}"
+
+
+def set_region(mat, region):
+    mat["name"] = region_name(mat.get("name", "material"), region)
+    halo = mat.setdefault("extras", {}).setdefault("halo", {})
+    if region < 0:
+        halo["planar_fog"] = False
+    else:
+        halo["fog_region"] = region
 
 
 def read_bsp(staging):
@@ -104,21 +114,21 @@ def main():
     ap.add_argument("gltfs", nargs="+")
     ap.add_argument("--props")
     a = ap.parse_args()
-    try:
-        planes_ = json.load(open(os.path.join(a.staging, "fog.json"), encoding="utf-8")).get("planes") or []
-    except FileNotFoundError:
-        planes_ = []
-    fog = planes_[0] if planes_ else {}
+    regions = fog_regions(a.staging)
+    # The collision tree below belongs to BSP 0. Keep material indices
+    # in file order even if other BSPs have planes before its volumes.
+    layers = [(i, p) for i, p in enumerate(regions) if p.get("bsp_index", 0) == 0]
+    fog = layers[0][1] if layers else {}
     if "leaf_clusters" not in fog:
-        print("planar fog: no Halo 2 fog plane with clusters")
+        print("planar fog: no Halo 2 fog region with clusters")
         return
-    fogged = set(fog["clusters"])
-    if len(fogged) >= fog["cluster_count"]:
+    if layers[0][0] == 0 and len(fog["clusters"]) >= fog["cluster_count"]:
         print(f"planar fog: all {fog['cluster_count']} clusters are in the fog")
         return
     leaf_cluster = np.asarray(fog["leaf_clusters"], np.int64)
-    in_fog = np.zeros(fog["cluster_count"] + 1, bool)
-    in_fog[list(fogged)] = True
+    by_cluster = np.full(fog["cluster_count"] + 1, -1, np.int64)
+    for i, p in layers:
+        by_cluster[p["clusters"]] = i
     nodes, bsp_planes = read_bsp(a.staging)
 
     def clusters_at(pts):
@@ -171,32 +181,37 @@ def main():
                 # No leaf near (sealed faces, the backdrop outside the
                 # collision BSP): in the fog only inside a fog cluster's box.
                 stray = cl < 0
-                boxed = np.zeros(len(c), bool)
-                for b in fog.get("cluster_bounds", []):
-                    boxed |= ((c[:, 0] >= b[0]) & (c[:, 0] <= b[1]) & (c[:, 1] >= b[2]) & (c[:, 1] <= b[3])
-                              & (c[:, 2] >= b[4]) & (c[:, 2] <= b[5]))
-                clear = np.where(stray, ~boxed, ~in_fog[np.clip(cl, 0, len(in_fog) - 1)])
+                region = by_cluster[np.clip(cl, -1, len(by_cluster) - 1)]
+                for i, p in layers:
+                    for b in p.get("cluster_bounds", []):
+                        inside = ((c[:, 0] >= b[0]) & (c[:, 0] <= b[1]) & (c[:, 1] >= b[2]) & (c[:, 1] <= b[3])
+                                  & (c[:, 2] >= b[4]) & (c[:, 2] <= b[5]))
+                        region[stray & inside] = i
                 total += len(idx)
                 lost += int(stray.sum())
-                if not clear.any():
+                if not region.any():
                     out.append(prim)
                     continue
-                keep = idx[~clear]
+                keep = idx[region == 0]
                 if len(keep):
                     rest = dict(prim)
                     rest["indices"] = add_indices(doc, bins, keep.reshape(-1))
                     out.append(rest)
-                if prim["material"] not in copies:
-                    mat = json.loads(json.dumps(doc["materials"][prim["material"]]))
-                    mat["name"] = nofog_name(mat.get("name", "material"))
-                    mat.setdefault("extras", {}).setdefault("halo", {})["planar_fog"] = False
-                    doc["materials"].append(mat)
-                    copies[prim["material"]] = len(doc["materials"]) - 1
-                part = dict(prim)
-                part["material"] = copies[prim["material"]]
-                part["indices"] = add_indices(doc, bins, idx[clear].reshape(-1))
-                out.append(part)
-                changed += int(clear.sum())
+                for target in np.unique(region).tolist():
+                    if target == 0:
+                        continue
+                    key = prim["material"], target
+                    if key not in copies:
+                        mat = json.loads(json.dumps(doc["materials"][prim["material"]]))
+                        set_region(mat, target)
+                        doc["materials"].append(mat)
+                        copies[key] = len(doc["materials"]) - 1
+                    part = dict(prim)
+                    part["material"] = copies[key]
+                    indices = idx[region == target]
+                    part["indices"] = add_indices(doc, bins, indices.reshape(-1))
+                    out.append(part)
+                    changed += len(indices)
             mesh["primitives"] = out
         pruned = 0
         if changed:
@@ -217,7 +232,7 @@ def main():
             open(os.path.join(os.path.dirname(path), doc["buffers"][0]["uri"]), "wb").write(bytes(bins[0]))
             json.dump(doc, open(path, "w", encoding="utf-8"))
         moved += changed
-        print(f"  {os.path.basename(path)}: {changed} triangle(s) out of the fog in {len(copies)} material copy(ies); "
+        print(f"  {os.path.basename(path)}: {changed} triangle(s) reassigned in {len(copies)} material copy(ies), "
               f"{pruned} material(s) left with no triangle dropped")
 
     if plan.get("types"):
@@ -225,23 +240,22 @@ def main():
         for t in plan.get("types", []):
             pts = np.array([entries[n]["pos"] for n in t["placements"]], np.float64) + [0.0, 0.0, 0.1]
             cl = clusters_at(pts) if len(pts) else np.zeros(0, np.int64)
-            if (cl < 0).any() or in_fog[np.clip(cl, 0, len(in_fog) - 1)].any():
-                print(f"  {t['leaf']}: a placement in the fog (or in no cluster); keeps it")
+            targets = set(by_cluster[np.clip(cl, -1, len(by_cluster) - 1)].tolist())
+            if (cl < 0).any() or len(targets) != 1 or 0 in targets:
                 continue
+            target = targets.pop()
             doc, bins = load(t["gltf"])
             renamed = 0
             for mat in doc["materials"]:
-                new = nofog_name(mat.get("name", ""))
+                new = region_name(mat.get("name", ""), target)
                 if new in names:
-                    mat["name"] = new
-                    mat.setdefault("extras", {}).setdefault("halo", {})["planar_fog"] = False
+                    set_region(mat, target)
                     renamed += 1
             if renamed:
                 json.dump(doc, open(t["gltf"], "w", encoding="utf-8"))
-            print(f"  {t['leaf']}: {len(pts)} placement(s) out of the fog; {renamed} of {len(doc['materials'])} "
-                  f"material(s) without it")
-    print(f"planar fog: {len(fogged)} of {fog['cluster_count']} clusters in it; {moved} of {total} "
-          f"triangle(s) moved out of it ({lost} in no cluster went by the fog clusters' boxes)")
+            print(f"  {t['leaf']}: {renamed} of {len(doc['materials'])} materials reassigned")
+    print(f"planar fog covers {np.count_nonzero(by_cluster >= 0)} of {fog['cluster_count']} clusters, "
+          f"{moved} of {total} triangles reassigned ({lost} without a leaf used cluster bounds)")
 
 
 if __name__ == "__main__":
