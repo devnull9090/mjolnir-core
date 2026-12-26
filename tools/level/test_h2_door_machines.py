@@ -1,7 +1,9 @@
 """A Halo 2 machine placement's flags and device groups reach the
 simulation's placement; a part moves from the pose its mesh is drawn in."""
 import copy
+import json
 from pathlib import Path
+import struct
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
@@ -10,6 +12,7 @@ import numpy as np
 
 import gen_ce_level
 import h2_door_machines
+import machine_containers
 from h2_door_machines import moving_parts, node_matrices, placement_flags, rest_matrices, root_frames
 
 
@@ -85,17 +88,61 @@ class MovingSolidTests(unittest.TestCase):
                 tags = h2_door_machines.build_tags(work, entry, "AAA", work, "cli", "")
             return tags, [c.args[0] for c in run.call_args_list]
 
-    def test_physics_uses_the_existing_machine_without_adding_a_collision_bsp(self):
+    def test_hull_has_closed_outward_faces_and_references_each_face(self):
+        hull = h2_door_machines.convex_collision(self.solid["shape"])
+        arrays = hull["arrays"]
+        self.assertEqual([n for n, _ in arrays], [6, 6, 6, 6, 0, 6, 12, 8])
+        triangles = np.asarray(h2_door_machines.ce_scenario.triangles(hull))
+        self.assertEqual(triangles.shape, (12, 3, 3))
+        a, b, c = triangles.transpose(1, 0, 2)
+        self.assertTrue(np.allclose(np.sum(np.cross(b - a, c - a) * a, axis=1), 4))
+        for plane, back, front in struct.iter_unpack("<iii", arrays[0][1]):
+            self.assertEqual(back, plane + 1 if plane < 5 else -1)
+            leaf = front + (1 << 31)
+            self.assertLess(leaf, 6)
+            _, count, ref = struct.unpack_from("<Hhi", arrays[2][1], 8 * leaf)
+            self.assertEqual(count, 1)
+            ref_plane, surface = struct.unpack_from("<ii", arrays[3][1], 8 * ref)
+            self.assertEqual((ref_plane, surface + (1 << 31)), (plane, plane))
+
+    def test_open_duplicate_and_interior_planes_do_not_make_a_solid(self):
+        shape = self.solid["shape"]
+        planes = shape["planes"]
+        for change in (planes[:-1], planes + [planes[0]], planes[:-1] + [[0, 0, 1, 0]]):
+            with self.subTest(planes=len(change)), self.assertRaises(ValueError):
+                h2_door_machines.convex_collision(dict(shape, planes=change))
+
+    def test_physics_and_collision_both_use_the_existing_machine(self):
         plain, old = self.build()
         solid, new = self.build(physics_shape=self.solid)
         self.assertEqual(len(plain), len(solid))
         self.assertEqual(plain[0]["tag"], solid[0]["tag"])
         self.assertEqual([n[-1] for n in plain[0]["containers"]], ["J", "H"])
-        self.assertEqual([n[-1] for n in solid[0]["containers"]], ["J", "P", "H"])
+        self.assertEqual([n[-1] for n in solid[0]["containers"]], ["J", "C", "P", "H"])
         self.assertIn("physics_model=none", old[-1])
         self.assertIn("physics_model=phmo:" + plain[0]["tag"], new[-1])
-        self.assertIn("collision model=none", new[-1])
+        self.assertIn("collision model=coll:" + plain[0]["tag"], new[-1])
         self.assertEqual(sum("physics_model" in args for args in new), 1)
+        self.assertEqual(sum("collision_model" in args for args in new), 1)
+        self.assertEqual(sum("machine-collision" in args for args in new), 1)
+
+    def test_two_placements_keep_one_set_of_tags_in_both_pack_paths(self):
+        solid, _ = self.build(physics_shape=self.solid)
+        stems = solid[0]["containers"]
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            machines = root / "machines"
+            machines.mkdir()
+            for stem in stems:
+                for ext in ("utoc", "ucas"):
+                    (machines / f"{stem}_P.{ext}").touch()
+            doors = root / "doors.json"
+            doors.write_text(json.dumps([{"machines": solid}] * 2), encoding="utf-8")
+            for config, parent in (({}, machines), ({"doors": str(doors)}, root)):
+                packed = machine_containers.map_tag_containers("AAA", config, work)
+                self.assertCountEqual([Path(path) for path, _ in packed], [parent / f"{s}_P" for s in stems])
+                self.assertCountEqual([Path(machine_containers.pack_path(name)) for _, name in packed],
+                                      [Path("machines", f"{s}_P") for s in stems])
 
     def test_unmatched_or_static_node_cannot_claim_a_moving_body(self):
         for wrong in ({"node": 0}, {"node": 99}, {"name": "other"}):

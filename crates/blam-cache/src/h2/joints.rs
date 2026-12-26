@@ -43,7 +43,15 @@ pub(super) fn machine_shape(
         return None;
     }
     let part = p.block(0x70, 0x120).get(0)?;
-    if !(4..=4096).contains(&part.u32(0x110)) || part.u32(0x100).div_ceil(4) != part.u32(0x68) {
+    // The collision BSP uses one node per plane. Only accept a bounded
+    // convex hull with an exact vertex span and no leftover planes.
+    let planes = part.u32(0x110);
+    let vertices = part.u32(0x100);
+    if !(4..=512).contains(&planes)
+        || p.u32(0x80) != planes
+        || !(4..=2 * planes - 4).contains(&vertices)
+        || vertices.div_ceil(4) != part.u32(0x68)
+    {
         return None;
     }
     let material = p.block(0x40, 0x0C).get(part.u16(4) as usize)?;
@@ -305,6 +313,7 @@ mod tests {
             (0x70, 2),
             (0x78, 3),
             (0x80, 11),
+            (0x80, 13),
             (0xC8, 0),
             (0xE8, 1),
             (0x108, 1),
