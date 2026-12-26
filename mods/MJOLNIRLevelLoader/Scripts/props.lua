@@ -200,32 +200,12 @@ function Props.new(d)
     --- The look's `death_fx`: `systems` [{system, scale, up}] Niagara
     --- systems; `decal` {material, color = [r, g, b, a] for its emissive
     --- colours, size = [depth, width, height] cm, life s} projected down onto
-    --- what the prop stood on; `waves` {paths, gain}: Halo 2's own death sound
+    --- what the prop stood on; `waves` {paths, gain, playback}: Halo 2's own death sound
     --- (one variant at random), at the gameplay slider. This game's own
     --- sounds are Wwise events its audio system plays for its objects, which
     --- posting from here does not reach (silent, 2026-11-15), so the sound is
     --- Halo 2's, staged and imported as a sound wave.
     local NIAGARA = "/Script/Niagara.Default__NiagaraFunctionLibrary"
-    local STATICS = "/Script/Engine.Default__GameplayStatics"
-    local serial = 0
-    local function attenuation(world)
-        local class = d.findObject("/Script/Engine.SoundAttenuation")
-        if not class then return nil end
-        serial = serial + 1
-        local att
-        pcall(function()
-            att = StaticConstructObject(class, world, FName("MJOLNIR_PropAtt_" .. serial))
-            local a = att.Attenuation
-            a.bAttenuate = true
-            a.bSpatialize = true
-            a.DistanceAlgorithm = 0
-            a.AttenuationShape = 0
-            a.AttenuationShapeExtents = { X = 600.0, Y = 0, Z = 0 }
-            a.FalloffDistance = 6000.0
-        end)
-        return att
-    end
-
     local function deathFx(mine)
         local fx = mine.spec and mine.spec.death_fx
         if type(fx) ~= "table" then return end
@@ -244,19 +224,8 @@ function Props.new(d)
                 if not ok then d.Log("physics props: death effect: " .. tostring(err)) end
             end
         end
-        local statics = d.findObject(STATICS)
-        local waves = type(fx.waves) == "table" and fx.waves.paths
-        if statics and type(waves) == "table" and #waves > 0 then
-            local wave = d.resolveMesh(waves[math.random(#waves)])
-            local volume = (tonumber(fx.waves.gain) or 1.0) * (d.gameVolume and d.gameVolume("gameplay") or 1.0)
-            if wave and volume > 0 then
-                local ok, err = pcall(function()
-                    statics:SpawnSoundAtLocation(world, wave, { X = l.X, Y = l.Y, Z = l.Z + 40 },
-                        { Pitch = 0, Yaw = 0, Roll = 0 }, math.min(1.0, volume * 3.0), 1.0, 0.0,
-                        attenuation(world), nil, true)
-                end)
-                if not ok then d.Log("physics props: death sound: " .. tostring(err)) end
-            end
+        if fx.waves then
+            d.eventSound(d, "gameplay", fx.waves, { X = l.X, Y = l.Y, Z = l.Z + 40 })
         end
         local decal = fx.decal
         local mat = type(decal) == "table" and type(decal.material) == "string" and d.resolveMesh(decal.material)
