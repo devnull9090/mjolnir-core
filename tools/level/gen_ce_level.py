@@ -3039,13 +3039,17 @@ def h2_weather(system):
         if kind == 1:
             return WEATHER_SYSTEMS["snow"]
         if kind == 2:
-            # Niagara exposes a single opacity for the whole shower.
+            # The camera rain effect loads but draws no drops in converted
+            # levels. Simple rain draws a fixed number with no alpha input.
+            # Spread those drops over a larger area to approximate coverage.
             bounds = particle.get("opacity") or []
-            if len(bounds) != 2 or not all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in bounds):
+            if not (isinstance(bounds, list) and len(bounds) == 2 and
+                    all(type(x) in (int, float) and 0 <= x <= 1 for x in bounds) and
+                    bounds[0] <= bounds[1] and bounds[1] > 0):
                 continue
             return {"system": "/Game/FX/Library/Environment/PNW/Atmospherics/Rain/"
-                              "NS_PNW_Rain_Camera.NS_PNW_Rain_Camera",
-                    "copies": 1, "params": {"User.CodeOpacity": round(sum(bounds) / 2, 6)}}
+                              "NS_PNW_Rain_Simple.NS_PNW_Rain_Simple",
+                    "copies": 1, "scale": round(min(8.0, math.sqrt(2.0 / sum(bounds))), 4)}
     return None
 
 

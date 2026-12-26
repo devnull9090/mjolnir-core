@@ -135,11 +135,15 @@ class ClusterWeatherReverbTests(unittest.TestCase):
                 json.dump({"source": "halo2_mcc"}, f)
             system = {"system": "misleading_snow_name", "clusters": 12}
             placement = {"entries": [], "weather": [{"systems": [system]}]}
-            for bounds, expected in (([0.07, 0.09], 0.08), ([0.01, 0.03], 0.02)):
+            for bounds, expected in (([0.07, 0.09], 3.5355), ([0.01, 0.03], 7.0711),
+                                     ([0, 0.001], 8.0), ([1, 1], 1.0)):
                 system["particles"] = [{"type": 2, "opacity": bounds}]
                 rain = gen_ce_level.sky_and_weather(placement, tmp)["weather"]
-                self.assertIn("NS_PNW_Rain_Camera", rain["system"])
-                self.assertAlmostEqual(rain["params"]["User.CodeOpacity"], expected)
+                self.assertIn("NS_PNW_Rain_Simple", rain["system"])
+                self.assertAlmostEqual(rain["scale"], expected)
+            for bounds in ([], [0, 0], [0.9, 0.2], [0, 1.5], [False, True], 1):
+                system["particles"] = [{"type": 2, "opacity": bounds}]
+                self.assertNotIn("weather", gen_ce_level.sky_and_weather(placement, tmp))
             for particles in ([], [{"type": 3}], [{"type": 2, "opacity": [None, 1]}]):
                 system["particles"] = particles
                 self.assertNotIn("weather", gen_ce_level.sky_and_weather(placement, tmp))
