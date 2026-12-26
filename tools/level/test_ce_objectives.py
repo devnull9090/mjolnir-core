@@ -23,6 +23,62 @@ def races(objects):
     return [o for o in objects if o["set"][co.LABEL] == co.RACE_LABEL]
 
 
+class Halo2Assault(unittest.TestCase):
+    def point(self, kind, team, x, y=0, z=0, order=0, mask=3):
+        return dict(type=kind, team=team, identifier=order, variant_mask=mask, pos=[x, y, z], facing=0.25)
+
+    def setUp(self):
+        self.flags = []
+        for team, sign in [(0, 1), (1, -1)]:
+            self.flags += [self.point("CtfFlag", team, sign * 10),
+                           self.point("AssaultBombSpawn", team, sign * 30),
+                           self.point("AssaultBombReturn", team, sign * 25)]
+
+    def build(self):
+        return co.h2_assault_points(self.flags, lambda p: [100*p[0], -100*p[1], 100*p[2]],
+                                   lambda yaw: -yaw, "0x4")
+
+    def test_authored_points_and_independent_plant_zones(self):
+        self.flags.insert(0, self.point("AssaultBombSpawn", 0, 200, mask=1))
+        self.flags += [self.point("AssaultBombReturn", 0, 25, 2, -0.25, 1),
+                       self.point("AssaultBombReturn", 0, 26, 0, 0.5, 1),
+                       self.point("AssaultBombReturn", 0, 35),
+                       self.point("AssaultBombReturn", 0, 35, 3, 0, 2),
+                       self.point("AssaultBombReturn", 1, 100, 30, 10, 1, mask=4),
+                       self.point("AssaultBombSpawn", 8, 300, mask=4)]
+        rows, info, used = self.build()
+        self.assertEqual(len(used), 8)
+        self.assertNotIn(self.flags[0], used)
+        self.assertNotIn(self.flags[-1], used)
+        data = {int(r["set"]["multiplayer data.spawn order"]): r for r in rows}
+        self.assertEqual(sorted(data), [110, 111, 112, 113, 114])
+        self.assertEqual(data[110]["pos"], [3000, 0, 0])
+        self.assertEqual(data[111]["pos"], [-3000, 0, 0])
+        for r in rows:
+            self.assertEqual(r["set"][co.LABEL], "ctf_spawn_none")
+            self.assertEqual(r["set"]["multiplayer data.owner team"], co.MARKER_TEAM)
+            self.assertEqual(r["set"]["multiplayer data.spawn flags"], "0x4")
+        self.assertEqual(info["assault_stands"][0], {"team": "blue", "pos": [3000, 0, 0], "yaw": -0.25})
+        self.assertEqual(info["assault_red"], [[2500, 0, 0, 609.6], [3500, 0, 0, 914.4]])
+        self.assertEqual(info["assault_blue"], [[-2500, 0, 0, 152.4]])
+        self.assertEqual(float(data[112]["set"]["multiplayer data.boundary negative height"]), 0.35)
+        self.assertEqual(float(data[112]["set"]["multiplayer data.boundary positive height"]), 1.4)
+        self.assertEqual(float(data[114]["set"]["multiplayer data.boundary negative height"]), 0.1)
+
+    def test_missing_side_pickup_uses_its_flag_and_missing_post_disables_the_set(self):
+        self.flags[1]["variant_mask"] = 1
+        rows, _, used = self.build()
+        self.assertEqual(len(used), 3)
+        self.assertEqual(rows[0]["pos"], [1000, 0, 0])
+        self.flags.pop()
+        self.assertEqual(self.build(), ([], {}, []))
+
+    def test_old_staging_without_modes_does_not_opt_in(self):
+        for f in self.flags:
+            del f["variant_mask"]
+        self.assertEqual(self.build(), ([], {}, []))
+
+
 class Halo2Falls(unittest.TestCase):
     bounds = {"min": [-20, -10, -18], "max": [10, 40, 25]}
 
