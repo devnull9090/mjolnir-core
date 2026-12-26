@@ -1235,7 +1235,12 @@ installed releases:
 `tools/level/add_netgame.py` carries all of this into a published pack: it
 takes the player starts, weapons, equipment, vehicle times, sets and kits of a freshly
 generated level, keeps everything else the pack ships, and rebakes the
-scenario alone.
+scenario alone. That rebake and `add_objectives.py` pass the map's own
+container to `level bake --reuse-bsp-from`. A game update can change the
+canvas mission's shader references or lighting without changing the
+map. The rebake keeps both original BSP and lighting packages, requires
+the supplied BSP payload to match and checks every non-scenario file
+against the input. Full conversions still build new packages.
 
 A rebuild through `tools/level/upgrade_ce_map.py` starts from the
 conversion's base level, which predates all of this. So each map in
