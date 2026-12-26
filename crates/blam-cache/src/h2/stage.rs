@@ -1311,6 +1311,17 @@ pub(crate) fn marker_local_transforms(
     marker: &str,
     scale: f32,
 ) -> Vec<([f32; 3], [f32; 3])> {
+    marker_instances(cache, object, marker, scale).into_iter().map(|(p, d, _)| (p, d)).collect()
+}
+
+type MarkerInstance<'c> = ([f32; 3], [f32; 3], Option<&'c str>);
+
+fn marker_instances<'c>(
+    cache: &'c Cache,
+    object: &Tag<'c>,
+    marker: &str,
+    scale: f32,
+) -> Vec<MarkerInstance<'c>> {
     let mut out = Vec::new();
     if marker.is_empty() {
         return out;
@@ -1349,7 +1360,8 @@ pub(crate) fn marker_local_transforms(
                 ([local[0] * scale, local[1] * scale, local[2] * scale], norm_dir(local_dir))
             };
             if p.iter().all(|v| v.is_finite()) {
-                out.push((p, d));
+                let name = usize::try_from(node).ok().and_then(|i| mode.root.block(0x48, 0x60).get(i)).map(|n| n.sid(0));
+                out.push((p, d, name));
             }
         }
     }
@@ -1373,68 +1385,44 @@ pub(crate) fn rotate_euler(rot: [f32; 3], v: [f32; 3]) -> [f32; 3] {
     [x2, cr * y2 - sr * z2, sr * y2 + cr * z2]
 }
 
-/// Stage an H2 `ligh`'s attached `lens` flare (`ligh +0x90` -> `lens +0x20` bitm,
-/// `lens +0x40` reflection block stride `0x30`).
-fn stage_h2_lens_flare<'c>(cache: &'c Cache, ligh: &Tag<'c>, render: &mut Renderer<'c>) -> Option<Value> {
-    let lens = ligh
-        .root
-        .tagref(0x90)
-        .filter(|r| r.group == Group::new(b"lens"))
-        .and_then(|r| cache.follow(r))?;
-    let bitm = lens
-        .root
-        .tagref(0x20)
-        .filter(|r| r.group == Group::new(b"bitm"))
-        .and_then(|r| cache.follow(r))?;
+/// Only the first reflection uses the lens aspect. Keep its ordinal even
+/// when a preceding picture could not be staged.
+fn flare_parts(root: Struct<'_>, mut picture: impl FnMut(usize) -> Option<String>) -> Option<Value> {
+    let nonnegative = |v: f32, fallback| if v.is_finite() && v >= 0.0 { v } else { fallback };
+    let scale = |v: f32| if v.is_finite() && v > 0.0 { v } else { 1.0 };
     let mut reflections = Vec::new();
-    for rf in lens.root.block(0x40, 0x30).iter() {
-        let bm_idx = rf.i16(0x00).max(0) as usize;
-        let Some(png) = render.stage_bitmap_submap(&bitm, bm_idx) else {
-            continue;
-        };
+    for (ordinal, rf) in root.block(0x40, 0x30).iter().enumerate() {
+        let Ok(index) = usize::try_from(rf.i16(0x04)) else { continue };
+        let Some(bitmap) = picture(index) else { continue };
+        let flags = rf.u16(0);
         let pos = rf.f32(0x08);
-        let r0 = rf.f32(0x10);
-        let r1 = rf.f32(0x14);
-        let b0 = rf.f32(0x18);
-        let b1 = rf.f32(0x1C);
-        let tr = rf.f32(0x24);
-        let tg = rf.f32(0x28);
-        let tb = rf.f32(0x2C);
         reflections.push(json!({
-            "bitmap": png,
+            "bitmap": bitmap, "bitmap_index": index, "corona": ordinal == 0,
             "position": if pos.is_finite() { pos } else { 0.0 },
-            "radius": [
-                if r0.is_finite() && r0 > 0.0 { r0 } else { 0.35 },
-                if r1.is_finite() && r1 > 0.0 { r1 } else { 0.35 },
-            ],
-            "brightness": [
-                if b0.is_finite() && b0 >= 0.0 { b0 } else { 1.0 },
-                if b1.is_finite() && b1 >= 0.0 { b1 } else { 1.0 },
-            ],
-            "tint_argb": [
-                1.0,
-                if tr.is_finite() && tr >= 0.0 { tr } else { 1.0 },
-                if tg.is_finite() && tg >= 0.0 { tg } else { 1.0 },
-                if tb.is_finite() && tb >= 0.0 { tb } else { 1.0 },
-            ],
+            "scale_by_distance": flags & 2 != 0,
+            "ignore_light_color": flags & 16 != 0,
+            "radius": [nonnegative(rf.f32(0x10), 0.0), nonnegative(rf.f32(0x14), 0.0)],
+            "brightness": [nonnegative(rf.f32(0x18), 1.0), nonnegative(rf.f32(0x1C), 1.0)],
+            "tint_argb": [1.0, nonnegative(rf.f32(0x24), 1.0), nonnegative(rf.f32(0x28), 1.0),
+                           nonnegative(rf.f32(0x2C), 1.0)],
         }));
     }
     if reflections.is_empty() {
-        let png = render.stage_bitmap_submap(&bitm, 0)?;
-        reflections.push(json!({
-            "bitmap": png,
-            "position": 0.0,
-            "radius": [0.35, 0.35],
-            "brightness": [1.0, 1.0],
-            "tint_argb": [1.0, 1.0, 1.0, 1.0],
-        }));
+        return None;
     }
     Some(json!({
-        "tag_path": lens.name(),
-        "horizontal_scale": 1.0,
-        "vertical_scale": 1.0,
+        "horizontal_scale": scale(root.f32(0x34)),
+        "vertical_scale": scale(root.f32(0x38)),
+        "fade_distance": [nonnegative(root.f32(0x18), 0.0), nonnegative(root.f32(0x1C), 0.0)],
         "reflections": reflections,
     }))
+}
+
+fn stage_h2_lens_flare<'c>(cache: &'c Cache, lens: &Tag<'c>, render: &mut Renderer<'c>) -> Option<Value> {
+    let bitm = lens.root.tagref(0x20).filter(|r| r.group == Group::new(b"bitm")).and_then(|r| cache.follow(r))?;
+    let mut flare = flare_parts(lens.root, |index| render.stage_bitmap_submap(&bitm, index))?;
+    flare["tag_path"] = json!(lens.name());
+    Some(flare)
 }
 
 fn build_h2_light_json<'c>(
@@ -1458,7 +1446,11 @@ fn build_h2_light_json<'c>(
     } else {
         4.0
     };
-    let lens_flare = stage_h2_lens_flare(cache, ligh, render);
+    let lens_flare = r
+        .tagref(0x90)
+        .filter(|r| r.group == Group::new(b"lens"))
+        .and_then(|r| cache.follow(r))
+        .and_then(|lens| stage_h2_lens_flare(cache, &lens, render));
     let color = r.vec3(0x64);
     let color = if color.iter().all(|v| v.is_finite()) && color.iter().any(|&v| v > 0.0) {
         color
@@ -1503,7 +1495,7 @@ fn build_h2_light_json<'c>(
     Some(obj)
 }
 
-/// Static `ligh` attachments on a Halo 2 object (`obje +0x94`, stride `0x18`:
+/// Static `ligh` and standalone `lens` attachments on a Halo 2 object (`obje +0x94`, stride `0x18`:
 /// tagref at `+0x00`, marker sid at `+0x08`). Binary-verified on `zanzibar.map`
 /// (`hinge_spot`, `sphere_white`): `ligh` flags u32 `+0x00`, type u16 `+0x04`
 /// (0 sphere, 1 orthogonal, 2 project spot, 3 pyramid), radius bounds f32x2
@@ -1512,17 +1504,31 @@ fn build_h2_light_json<'c>(
 fn object_lights<'c>(cache: &'c Cache, object: &Tag<'c>, scale: f32, render: &mut Renderer<'c>) -> Vec<Value> {
     let mut out = Vec::new();
     for a in object.root.block(0x94, 0x18).iter() {
-        let Some(ligh) = a.tagref(0x00).filter(|r| r.group == Group::new(b"ligh")).and_then(|r| cache.follow(r)) else {
+        let Some(attachment) = a.tagref(0x00).filter(|r| r.group == Group::new(b"ligh") || r.group == Group::new(b"lens")) else {
             continue;
         };
+        let Some(tag) = cache.follow(attachment) else { continue };
         let marker = a.sid(0x08);
         let transforms = {
-            let v = marker_local_transforms(cache, object, marker, scale);
-            if v.is_empty() { vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])] } else { v }
+            let v = marker_instances(cache, object, marker, scale);
+            if v.is_empty() { vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], None)] } else { v }
         };
-        for (offset, dir) in transforms {
-            if let Some(lj) = build_h2_light_json(cache, &ligh, offset, dir, marker, render) {
-                out.push(lj);
+        if attachment.group == Group::new(b"lens") {
+            // An independent picture at each marker. Zero intensity keeps
+            // these out of the light bake and the point light list.
+            if let Some(flare) = stage_h2_lens_flare(cache, &tag, render) {
+                for (offset, dir, node) in transforms {
+                    out.push(json!({
+                        "tag_path": tag.name(), "marker": marker, "node": node, "offset": offset, "direction": dir,
+                        "color_rgb": [1.0, 1.0, 1.0], "intensity": 0.0, "lens_flare": flare,
+                    }));
+                }
+            }
+        } else {
+            for (offset, dir, _) in transforms {
+                if let Some(lj) = build_h2_light_json(cache, &tag, offset, dir, marker, render) {
+                    out.push(lj);
+                }
             }
         }
     }
@@ -2485,6 +2491,40 @@ mod tests {
         CacheFile::from_image("sky.map".into(), d).unwrap()
     }
 
+    #[test]
+    fn halo2_flare_pictures_are_independent_of_flags_and_missing_parts() {
+        let mut file = sky_cache(0.0, (0.0, 0.0), None, None);
+        let root = 0x600;
+        let mut put = |o: usize, v: [u8; 4]| file.data[root + o..root + o + 4].copy_from_slice(&v);
+        put(0x40, 3u32.to_le_bytes());
+        put(0x44, 0x1000_0280u32.to_le_bytes()); // first part at 0x680
+        for (offset, value) in [(0x18, 2.0f32), (0x1C, 4.0), (0x34, 1.25), (0x38, 0.5)] {
+            put(offset, value.to_le_bytes());
+        }
+        for (offset, flags, index) in [(0x80, 2u32, 1i32), (0xB0, 16, 4), (0xE0, 0, -1)] {
+            put(offset, flags.to_le_bytes());
+            put(offset + 4, index.to_le_bytes());
+        }
+        let lens = Struct { file: &file, at: root };
+        let mut requested = Vec::new();
+        let parts = flare_parts(lens, |index| {
+            requested.push(index);
+            Some(format!("texture_{index}"))
+        })
+        .unwrap();
+        assert_eq!(requested, [1, 4]);
+        assert_eq!(parts["fade_distance"], json!([2.0, 4.0]));
+        assert_eq!(parts["horizontal_scale"], 1.25);
+        assert_eq!(parts["vertical_scale"], 0.5);
+        assert_eq!(parts["reflections"][0]["bitmap"], "texture_1");
+        assert_eq!(parts["reflections"][0]["scale_by_distance"], true);
+        assert_eq!(parts["reflections"][0]["corona"], true);
+        let rest = flare_parts(lens, |i| (i == 4).then(|| "other".into())).unwrap();
+        assert_eq!(rest["reflections"][0]["ignore_light_color"], true);
+        assert_eq!(rest["reflections"][0]["corona"], false);
+        assert!(flare_parts(lens, |_| None).is_none());
+    }
+
     fn sky_entry(file: &CacheFile) -> Value {
         let mut entry = json!({"kind": "sky", "rot": [0.0, 0.0, 0.0]});
         sky_lighting(&Tag { file, entry: &file.tags[0], root: Struct { file, at: 0x440 } }, &mut entry);
@@ -2677,6 +2717,42 @@ mod tests {
         let [placement, manifest] = ["placement.json", "manifest.json"].map(|f| serde_json::from_slice(&std::fs::read(tmp.join(f)).unwrap()).unwrap());
         let _ = std::fs::remove_dir_all(&tmp);
         Some((placement, manifest))
+    }
+
+    #[test]
+    fn optional_live_h2_flares_without_lights_expand_each_marker() {
+        // On Terminal a single headlight attachment names two positions
+        // on each train. The monitor's glow on Backwash names four.
+        for (map, count, distances) in [
+            ("street_sweeper.map", 10, [16, 200]),
+            ("needle.map", 7, [16, 40]),
+            ("triplicate.map", 6, [90, 100]),
+            ("backwash.map", 6, [0, 0]),
+            ("headlong.map", 3, [0, 0]),
+            ("elongation.map", 1, [0, 5]),
+            ("lockout.map", 0, [0, 0]),
+        ] {
+            let Some((placement, _)) = live_stage(map, &format!("flare_{map}")) else { continue };
+            let mut positions = std::collections::HashSet::new();
+            for entry in placement["entries"].as_array().unwrap() {
+                for light in entry["lights"].as_array().into_iter().flatten() {
+                    let flare = &light["lens_flare"];
+                    if flare.is_null() || light["tag_path"] != flare["tag_path"] {
+                        continue;
+                    }
+                    assert_eq!(light["intensity"], 0.0);
+                    if map == "triplicate.map" {
+                        assert_eq!(light["node"], "one");
+                    } else if map == "backwash.map" {
+                        assert_eq!(light["node"], "monitor_root");
+                    }
+                    assert_eq!(flare["fade_distance"], json!(distances.map(f64::from)), "{map}");
+                    assert!(flare["reflections"][0]["bitmap"].is_string());
+                    assert!(positions.insert((entry["pos"].to_string(), light["offset"].to_string())), "{map}");
+                }
+            }
+            assert_eq!(positions.len(), count, "{map}");
+        }
     }
 
     /// The staged entries of the object tag whose path ends in `leaf`.
