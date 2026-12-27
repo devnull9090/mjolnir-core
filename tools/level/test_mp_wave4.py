@@ -22,6 +22,17 @@ import merge_ce_collision
 
 
 class WaveMp4Tests(unittest.TestCase):
+    def test_glass_back_faces_require_a_complete_opposite_winding(self):
+        import split_breakable_glass as split
+
+        a, b, c, d = np.eye(4, 3)
+        front, back = [a, b, c], [b, a, c]  # cyclic shift, separate vertices
+        self.assertTrue(split.has_back_faces(np.array([front, back, [a, d, b], [a, b, d]])))
+        for partial in ([], [front], [front, [b, c, a]], [front, back, front],
+                        [front, back, [a, b, d]], [front, [b, a, c + 1e-5]],
+                        [[a, a, b], [b, a, a]]):
+            self.assertFalse(split.has_back_faces(np.array(partial)))
+
     def test_sloping_ce_glass_separates_both_faces_and_leaves_the_frame(self):
         import split_breakable_glass as split
 
@@ -129,6 +140,9 @@ class WaveMp4Tests(unittest.TestCase):
                    "max": [max(p[0] for q in panes for p in q), 9.6, max(p[1] for q in panes for p in q)],
                    "panes": [[[x, 9.6, z] for x, z in q] for q in panes]} for number, panes in shard.items()]
         wu = 3.048
+        # Only shard 30 has authored backs. Sharing a source material with
+        # it must not change the sidedness of shard 35 or the leftover sliver.
+        triangles += [(n, c, b, a) for n, a, b, c in triangles if n == 30]
         verts = np.array([[x * wu, z * wu, -9.6 * wu] for t in triangles for x, z in t[1:]], dtype=np.float32)
         with tempfile.TemporaryDirectory() as td:
             data = verts.tobytes() + np.arange(len(verts), dtype=np.uint32).tobytes()
@@ -142,7 +156,8 @@ class WaveMp4Tests(unittest.TestCase):
                                     {"buffer": 0, "byteOffset": verts.nbytes, "byteLength": 4 * len(verts)}],
                     "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(verts), "type": "VEC3"},
                                   {"bufferView": 1, "componentType": 5125, "count": len(verts), "type": "SCALAR"}],
-                    "materials": [{"name": "window_high_rise__reflection"}],
+                    "materials": [{"name": "window_high_rise__reflection",
+                                   "extras": {"halo": {"shader_class": "sgla", "pass": "reflection"}}}],
                     "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
                 }, f)
             with open(listed, "w", encoding="utf-8") as f:
@@ -160,7 +175,9 @@ class WaveMp4Tests(unittest.TestCase):
         places = {t.tobytes(): i for i, t in enumerate(verts.reshape(-1, 9))}
         got, listed = {}, {}
         for prim in out["meshes"][0]["primitives"]:
-            brk = out["materials"][prim["material"]].get("extras", {}).get("halo", {}).get("breakable")
+            halo = out["materials"][prim["material"]]["extras"]["halo"]
+            brk = halo.get("breakable")
+            self.assertEqual(halo.get("has_back_faces", False), bool(brk and brk["set"] == 30))
             points, corners = read(prim["attributes"]["POSITION"], np.float32, 3), read(prim["indices"], np.uint32, 1)[:, 0]
             for t in points[corners].reshape(-1, 9):
                 got[places[t.tobytes()]] = brk["set"] if brk else None

@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
 """Give each breakable sheet of glass a mesh slot of its own.
 
-    split_breakable_glass.py <scene_translucent.gltf> <map.sbsp.breakables.json>
+    split_breakable_glass.py <scene.gltf> <map.sbsp.breakables.json>
 
-`mjolnir level collision` writes the sheets it made breakable (Halo 2's
-glass: blam_sbsp::convert::rebuild_breakable) beside the BSP, each a
-(instance, set) and its box in staged world units. Each transparent
-triangle whose centre lies in a sheet's box (and whose plane is the
-sheet's: within a few centimetres of the box's thin axis) moves into a
-primitive of its own whose material is a copy of the triangle's, named
+`mjolnir level collision` writes each breakable sheet's (instance, set)
+and box in staged world units beside the BSP. The splitter runs on the
+translucent and opaque scenes. Triangles on a sheet move into a separate
+primitive with a copy of their material named
 `<material>__brk<k>` (before a `__reflection` suffix, which stays last), and
 whose extras carry the sheet: `halo.breakable = {sheet, min, max}`, the box in
-Unreal centimetres. A sheet Halo 2 gave a number (a shard of a window, which
-interlocks with its neighbours, so their boxes overlap) also lists its
-polygons, `panes`: it takes the triangles that lie on them and no others, and
-its extras carry them too. tools/level/build_terrain_meshes.py lists those
-slots on the mesh's level entry (`breakables`), and the level loader hides a
-sheet's slots when the game breaks it (its break effect names the point).
+Unreal centimetres. A sheet with collision polygons (`panes`) takes only
+the triangles on them. This separates interlocking shards and keeps frame
+trim out of unnumbered windows too. The polygons go into the level entry,
+along with the slots tools/level/build_terrain_meshes.py lists for each
+sheet (`breakables`). The level loader hides the slots when the game breaks
+the sheet (its break effect names the point).
 
 The glTF is rewritten in place. A sheet's slot gets the vertices it uses, its
 own copy: the mesh writer writes each slot's whole vertex list, so a shared
 one would be there once a shard (District: 490,144 vertices for 19,344). A
 scene with no sheet in reach is left as it is.
 """
+from collections import Counter
 import json
 import os
 import sys
@@ -32,7 +31,7 @@ import numpy as np
 WU_M = 3.048          # world unit, metres (the staged glTF is in metres, +Y up)
 WU_CM = 304.8         # world unit, Unreal centimetres
 PAD = 0.05            # world units around a sheet's box
-# World units off a numbered shard's own polygons. A shard's glass is drawn on
+# World units off a sheet's own polygons. A shard's glass is drawn on
 # its collision (within 0.0003 on all six maps that have shards); the glass
 # Halo 2 never breaks is drawn beside it, 0.0025 off at the nearest, on
 # collision that stays solid.
@@ -109,6 +108,20 @@ def sheet_name(name, k):
     return f"{name}__brk{k}"
 
 
+def has_back_faces(triangles):
+    """Every triangle has a reverse-wound copy in this slot. Compare positions,
+    since the two sides can have separate vertices, normals and UVs."""
+    faces = Counter()
+    for tri in triangles.tolist():
+        points = list(map(tuple, tri))
+        if len(set(points)) < 3:
+            return False
+        # Rotate the smallest corner to the front without changing winding.
+        i = points.index(min(points))
+        faces[tuple(points[i:] + points[:i])] += 1
+    return bool(faces) and all(faces[a, c, b] == n for (a, b, c), n in faces.items())
+
+
 def to_cm(p):
     """Staged world units (x, y, z) to Unreal centimetres (x, -y, z)."""
     return [round(float(p[0]) * WU_CM, 1), round(float(-p[1]) * WU_CM, 1), round(float(p[2]) * WU_CM, 1)]
@@ -129,7 +142,7 @@ def pane_distance(points, pane):
 
 
 def on_shards(sheets, centres, normals, near):
-    """The numbered sheet each triangle lies on, or -1. `near`: which sheets'
+    """The polygonal sheet each triangle lies on, or -1. `near`: which sheets'
     padded boxes hold its centre."""
     which = np.full(len(centres), -1)
     best = np.full(len(centres), ON_PANE)
@@ -158,7 +171,7 @@ def main():
     extents = raw_hi - raw_lo
     thin_mask = extents.min(axis=1) < 0.15
     thin_axes = np.argmin(extents, axis=1)
-    numbered = np.array([bool(s.get("panes")) for s in sheets])
+    precise = np.array([bool(s.get("panes")) for s in sheets])
     doc, bins = load(gltf)
     moved = {}
     for mesh in doc["meshes"]:
@@ -178,7 +191,7 @@ def main():
             nunit = np.divide(normals, np.maximum(nlen, 1e-12))
             inside = np.all((c[:, None, :] >= lo[None]) & (c[:, None, :] <= hi[None]), axis=2)
             shard = on_shards(sheets, c, nunit, inside)
-            inside[:, numbered] = False
+            inside[:, precise] = False
             # For thin sheets (< 0.15 wu thick), reject perpendicular wall/floor triangles
             # whose normal is orthogonal to the sheet's thin normal axis.
             for sk in range(len(sheets)):
@@ -201,7 +214,9 @@ def main():
                 halo["breakable"] = {"sheet": k, "instance": sheets[k]["instance"], "set": sheets[k]["set"],
                                      "min": to_cm([sheets[k]["min"][0], sheets[k]["max"][1], sheets[k]["min"][2]]),
                                      "max": to_cm([sheets[k]["max"][0], sheets[k]["min"][1], sheets[k]["max"][2]])}
-                if numbered[k]:
+                if halo.get("shader_class") == "sgla" and has_back_faces(tri[which == k]):
+                    halo["has_back_faces"] = True
+                if precise[k]:
                     halo["breakable"]["panes"] = [[to_cm(p) for p in pane] for pane in sheets[k]["panes"]]
                 doc["materials"].append(mat)
                 part = dict(prim)
@@ -212,7 +227,7 @@ def main():
                 moved[k] = moved.get(k, 0) + int((which == k).sum())
         mesh["primitives"] = out
     if not moved:
-        print("breakable glass: no transparent triangle on a sheet")
+        print("breakable glass: no triangle on a sheet")
         return
     doc["buffers"][0]["byteLength"] = len(bins[0])
     open(os.path.join(os.path.dirname(gltf), doc["buffers"][0]["uri"]), "wb").write(bytes(bins[0]))
