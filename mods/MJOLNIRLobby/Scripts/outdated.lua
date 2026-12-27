@@ -344,7 +344,12 @@ function Outdated.verdict()
 end
 
 function Outdated.checking()
-    return state.result == nil and state.asked ~= nil
+    -- A link can resolve just after a file change or after poll discarded
+    -- a stale reply. The next poll will start a fresh check. Keep the
+    -- join waiting through that gap, but surface failures and timeouts.
+    observeContent()
+    return nativeDir ~= nil and Outdated.verdict() == "unchecked"
+        and (state.asked ~= nil or state.retryAt == nil)
 end
 
 function Outdated.verdictHasMods(v)
