@@ -2,6 +2,7 @@
 import json
 import contextlib
 import io
+import math
 import os
 from pathlib import Path
 import struct
@@ -10,6 +11,43 @@ import unittest
 from unittest.mock import patch
 
 import upgrade_ce_map as upgrade
+
+
+class ScenarioSpotlightTest(unittest.TestCase):
+    def convert(self, **light):
+        import numpy as np
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "scene_lights.json"
+            item = dict(pos=[1, 2, 3], colour=[1, .5, .2], intensity=.5, name="lamp")
+            path.write_text(json.dumps({"lights": [dict(item, **light)]}))
+            # An open volume behind a lamp can reverse the legacy point light's
+            # fixture offset. It must never turn a projection away from its target.
+            wall = np.array([[[-2, -2, 3.1], [8, -2, 3.1], [-2, 8, 3.1]]])
+            with patch.object(upgrade, "scene_triangles", return_value=wall):
+                return upgrade.ce_lights({}, path)
+
+    def test_spot_keeps_aim_and_half_angle_in_a_tight_fixture(self):
+        spot, = self.convert(dir=[0, 0, 1], type="spot", fov_rad=math.radians(75), radius=8)
+        self.assertEqual(spot["type"], "spot")
+        self.assertEqual(spot["rot"], [0, 90, 0])
+        self.assertEqual((spot["outer_cone"], spot["inner_cone"]), (37.5, 18.75))
+        self.assertLess(abs(spot["pos"][1] - 300), 1)
+        self.assertEqual(spot["radius"], 2438.4)
+
+    def test_gltf_up_and_diagonal_aim(self):
+        for direction, rot in [([0, 1, 0], [90, 0, 0]), ([1, -1, -1], [-35.26, -45, 0])]:
+            with self.subTest(direction=direction):
+                spot, = self.convert(dir=direction, type="spot", fov_rad=math.radians(60))
+                self.assertEqual(spot["rot"], rot)
+                self.assertEqual(spot["outer_cone"], 30)
+
+    def test_point_light_keeps_the_existing_step_and_falloff(self):
+        for extra in ({}, {"h3": {"type": 1}, "cutoff_angle": 1},
+                      {"source": "halo2 scenario light", "radius": 12}):
+            with self.subTest(extra=extra):
+                point, = self.convert(dir=[0, 0, 1], **extra)
+                self.assertEqual(point, dict(name="lamp", pos=[100, 270, 200], colour=[1, .5, .2],
+                                             intensity=.391, falloff=4, radius=1500))
 
 
 class AuthoredMaterialOverridesTest(unittest.TestCase):

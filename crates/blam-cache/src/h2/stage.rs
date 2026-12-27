@@ -1138,17 +1138,26 @@ fn placements<'c>(
         else {
             continue;
         };
+        let geometry = super::light::ScenarioLight::read(el, ligh.root);
         let Some(mut lj) = build_h2_light_json(
             cache,
             &ligh,
             [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
+            geometry.local_direction(el.vec3(0x14)),
             "",
             render,
         ) else {
             continue;
         };
-        let placed_radius = el.f32(0x68);
+        lj["h2"]["type"] = json!(geometry.kind);
+        let placed_radius = if geometry.aim.is_some() {
+            lj["h2"]["fov_rad"] = json!(geometry.fov_rad);
+            lj["h2"]["falloff_distance"] = json!(geometry.falloff);
+            lj["cutoff_distance"] = json!(geometry.cutoff);
+            geometry.cutoff
+        } else {
+            el.f32(0x68)
+        };
         if placed_radius.is_finite() && placed_radius > 0.0 {
             lj["radius"] = json!(placed_radius);
         }

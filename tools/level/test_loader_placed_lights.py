@@ -18,7 +18,7 @@ class PlacedLightsTest(unittest.TestCase):
         self.lua.execute('''
             Current = {actors={}, level={canvas={origin={10,20,30}}}}
             Placed = {}; MOBILITY_MOVABLE = 2
-            findObject = function(path) return {} end
+            findObject = function(path) return path end
             lightScale = function() return 8192 end
             Log = function(message) end
             world = {SpawnActor=function(self, cls, position, rotation)
@@ -26,11 +26,16 @@ class PlacedLightsTest(unittest.TestCase):
                     SetIntensity=function(self, v) self.intensity = v end,
                     SetAttenuationRadius=function(self, v) self.radius = v end,
                     SetLightColor=function(self, v) self.colour = v end,
+                    SetOuterConeAngle=function(self, v) self.outer = v end,
+                    SetInnerConeAngle=function(self, v) self.inner = v end,
                     SetCastShadows=function(self, v) self.shadows = v end,
                     SetSourceRadius=function(self, v) self.source_radius = v end,
                     SetSpecularScale=function(self, v) self.specular_scale = v end}
-                return {LightComponent=component, position=position,
-                        IsValid=function() return true end}
+                local actor = {class=cls, position=position, rotation=rotation,
+                               IsValid=function() return true end}
+                if cls == "/Script/Engine.SpotLight" then actor.SpotLightComponent = component
+                else actor.LightComponent = component end
+                return actor
             end}
         ''')
         self.lua.execute(helper)
@@ -45,6 +50,18 @@ class PlacedLightsTest(unittest.TestCase):
             assert(c.intensity == 1.2 * 8192 and c.radius == 900)
             assert(c.LightFalloffExponent == 2 and c.IntensityUnits == 0)
             assert(c.shadows and actor.position.X == 11 and actor.position.Z == 33)
+        ''')
+
+    def test_spot_uses_authored_rotation_and_cones(self):
+        self.lua.execute('''
+            Current.level.lights = {{type="spot", pos={1,2,3}, rot={-30,90,0},
+                inner_cone=18.75, outer_cone=37.5, radius=2438.4}}
+            Placed.lights(world)
+            local a = Current.actors.__light_1
+            assert(a.class == "/Script/Engine.SpotLight")
+            assert(a.rotation.Pitch == -30 and a.rotation.Yaw == 90 and a.rotation.Roll == 0)
+            local c = a.SpotLightComponent
+            assert(c.inner == 18.75 and c.outer == 37.5 and c.radius == 2438.4)
         ''')
 
     def test_authored_emitter_controls_are_applied_without_light_scale(self):
