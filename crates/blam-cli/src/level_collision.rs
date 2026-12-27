@@ -409,20 +409,13 @@ pub fn run(a: CollisionArgs) -> Result<()> {
                 r.breakable_sheets.len()
             );
             // The sheets in staged world units, for tools/level/
-            // split_breakable_glass.py and the level loader. Numbered glass
-            // breaks by the shard, so its sheets carry their polygons too.
-            let back = |v: [f32; 3]| [v[0] - delta[0], v[1] - delta[1], v[2] - delta[2]];
-            let sheets: Vec<serde_json::Value> = r
-                .breakable_sheets
-                .iter()
-                .map(|s| {
-                    let mut sheet = serde_json::json!({"instance": s.instance, "set": s.set, "min": back(s.min), "max": back(s.max)});
-                    if numbered_glass {
-                        sheet["panes"] = s.panes.iter().map(|p| p.iter().map(|&v| back(v)).collect::<Vec<_>>()).collect();
-                    }
-                    sheet
-                })
-                .collect();
+            // split_breakable_glass.py and the level loader.
+            let sheets = glass_sheets(
+                &r.breakable_sheets,
+                &staged.manifest.source_layout,
+                numbered_glass,
+                delta,
+            );
             let path = a.out.with_extension("sbsp.breakables.json");
             std::fs::write(&path, serde_json::to_string_pretty(&serde_json::json!({"units": "halo_wu", "sheets": sheets}))?)
                 .with_context(|| format!("writing {}", path.display()))?;
@@ -932,6 +925,51 @@ fn resolve_material(m: &blam_sbsp::ce::Material) -> &'static str {
     normalize_game_material("", &m.shader_path)
 }
 
+/// Compare the interiors, including boxes flat on a common plane. Two
+/// adjacent sheets can share an edge without either covering the other.
+fn glass_boxes_overlap(a: &convert::BreakableSheet, b: &convert::BreakableSheet) -> bool {
+    (0..3).all(|i| {
+        let lo = a.min[i].max(b.min[i]);
+        let hi = a.max[i].min(b.max[i]);
+        lo < hi || (lo == hi && a.min[i] == a.max[i] && b.min[i] == b.max[i])
+    })
+}
+
+/// A sloping CE window can have two sheets with overlapping bounds, as
+/// on Prisoner. Send the collision polygons for both so the splitter and
+/// loader can distinguish them. Isolated sheets keep the box test, which
+/// also catches trim and glow drawn slightly off the glass on Coldsnap.
+fn glass_sheets(
+    sheets: &[convert::BreakableSheet],
+    layout: &str,
+    numbered: bool,
+    delta: [f32; 3],
+) -> Vec<serde_json::Value> {
+    let back = |v: [f32; 3]| [v[0] - delta[0], v[1] - delta[1], v[2] - delta[2]];
+    sheets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let mut sheet = serde_json::json!({
+                "instance": s.instance, "set": s.set, "min": back(s.min), "max": back(s.max)
+            });
+            let overlapping_ce = matches!(layout, "h1_classic" | "h1_mcc")
+                && sheets
+                    .iter()
+                    .enumerate()
+                    .any(|(j, other)| i != j && glass_boxes_overlap(s, other));
+            if numbered || overlapping_ce {
+                sheet["panes"] = s
+                    .panes
+                    .iter()
+                    .map(|p| p.iter().map(|&v| back(v)).collect::<Vec<_>>())
+                    .collect();
+            }
+            sheet
+        })
+        .collect()
+}
+
 fn should_enable_breakable(
     source_layout: &str,
     base: &blam_sbsp::ce::Collision,
@@ -1111,6 +1149,76 @@ fn set_field(file: &mut Vec<u8>, path: &str, value: &blam_tag::Scalar) -> Result
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+
+    #[test]
+    fn overlapping_ce_glass_emits_separate_polygons_in_staged_coordinates() {
+        let pane = |set, min, max, polygon| convert::BreakableSheet {
+            instance: 7,
+            set,
+            min,
+            max,
+            panes: vec![polygon],
+        };
+        let a = pane(
+            0,
+            [1., 2., 3.],
+            [5., 2.1, 4.],
+            vec![[1., 2., 4.], [5., 2., 4.], [4., 2.1, 3.]],
+        );
+        let b = pane(
+            1,
+            [1., 2., 3.],
+            [4., 2.1, 4.],
+            vec![[1., 2., 4.], [4., 2.1, 3.], [2., 2.1, 3.]],
+        );
+        let c = pane(
+            2,
+            [1., 2., 4.],
+            [5., 2., 5.],
+            vec![[1., 2., 4.], [5., 2., 4.], [5., 2., 5.]],
+        );
+        let sheets = [a, b, c];
+        for layout in ["h1_classic", "h1_mcc"] {
+            let result = glass_sheets(&sheets, layout, false, [1., 2., 3.]);
+            assert_eq!(result[0]["panes"][0][1], serde_json::json!([4., 0., 1.]));
+            assert_eq!(result[1]["panes"][0][2][0], 1.);
+            assert_eq!(result[1]["panes"][0][2][2], 0.);
+            assert_eq!(result[1]["set"], 1);
+            assert_eq!(result[1]["instance"], 7);
+            assert_eq!(
+                result[2],
+                serde_json::json!({"instance": 7, "set": 2, "min": [0., 0., 1.], "max": [4., 0., 2.]})
+            );
+        }
+        for layout in ["h2_mcc", "h3_mcc", "haloreach_mcc", "halo4_mcc", ""] {
+            let result = glass_sheets(&sheets, layout, false, [0.; 3]);
+            assert!(result.iter().all(|s| s.get("panes").is_none()));
+        }
+        let numbered = glass_sheets(&sheets, "h2_mcc", true, [0.; 3]);
+        assert!(numbered
+            .iter()
+            .all(|s| s["panes"].as_array().unwrap().len() == 1));
+    }
+
+    #[test]
+    fn flat_ce_glass_needs_area_overlap_not_edge_contact() {
+        let pane = |set, x| convert::BreakableSheet {
+            instance: 1,
+            set,
+            min: [x, 0., 0.],
+            max: [x + 2., 1., 0.],
+            panes: vec![vec![[x, 0., 0.], [x, 1., 0.], [x + 2., 1., 0.]]],
+        };
+        let flags = |x| {
+            glass_sheets(&[pane(0, 0.), pane(1, x)], "h1_classic", false, [0.; 3])
+                .iter()
+                .map(|s| s.get("panes").is_some())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flags(1.), [true, true]);
+        assert_eq!(flags(2.), [false, false]);
+        assert_eq!(flags(3.), [false, false]);
+    }
 
     #[test]
     fn shortened_pieces_keep_exact_tail_ranges_without_claiming_shed_order() {

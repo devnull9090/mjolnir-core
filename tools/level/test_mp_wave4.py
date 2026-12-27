@@ -22,6 +22,26 @@ import merge_ce_collision
 
 
 class WaveMp4Tests(unittest.TestCase):
+    def test_sloping_ce_glass_separates_both_faces_and_leaves_the_frame(self):
+        import split_breakable_glass as split
+
+        # Two wedges of an inclined sill. Both centers fall in both boxes.
+        a = np.array([[0., 0., 1.], [4., 0., 1.], [3., .1, 0.]])
+        b = np.array([[0., 0., 1.], [3., .1, 0.], [1., .1, 0.]])
+        frame = b + [0., .03, 0.]
+        triangles = np.array([a, a[::-1], b, b[::-1], frame])
+        centers = triangles.mean(axis=1)
+        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+        for order, expected in [([a, b], [0, 0, 1, 1, -1]), ([b, a], [1, 1, 0, 0, -1])]:
+            lo, hi = np.min(order, axis=1), np.max(order, axis=1)
+            pos = centers[:, None, :]
+            near = ((pos >= lo - split.PAD) & (pos <= hi + split.PAD)).all(axis=2)
+            self.assertTrue(near.all())
+            sheets = [{"panes": [pane.tolist()]} for pane in order]
+            result = split.on_shards(sheets, centers, normals, near)
+            self.assertEqual(result.tolist(), expected)
+
     def test_split_breakable_glass_thin_axis_guard_skips_perpendicular_wall(self):
         # Coplanar quad at Halo Y = 1.0 (glTF Z = -3.048) + perpendicular floor at Halo Z = 0.0 (glTF Y = 0.0)
         # Halo (x, y, z) -> glTF metres (x * 3.048, z * 3.048, -y * 3.048)
