@@ -6,6 +6,12 @@ For a migration from legacy Halo 2 start labels, add --h2-conversion DIR
 to compare the candidate against the completed conversion's MCC placement,
 spawn zones and BSP transform. Leave it off to see the raw label losses.
 
+Add --h2-decals DIR to check the candidate's scenario decals against a
+fresh Halo 2 conversion (staging/, scene.gltf and its buffers, and the
+BSP transform). This catches a stale conversion even when both packs have
+the same bug. It checks the transforms and texture references in the level.
+Check the actual cooked pictures in game.
+
 A rebuild starts from a conversion, and a map's later work may have gone into
 its published pack alone: its King, Oddball and Race placements, its scripted
 devices, a custom vehicle. Such a rebuild packs without them and nothing says
@@ -39,6 +45,7 @@ what the new one is asked for. Exits 1 when something is lost.
 """
 import argparse
 import json
+from pathlib import Path
 import re
 import sys
 import zipfile
@@ -144,13 +151,83 @@ def pack(path):
         return z.namelist(), json.loads(z.read("map/level.json"))
 
 
+def check_h2_decals(root, level):
+    """Check the packed quads independently of the conversion's level JSON."""
+    from gen_ce_level import decal_decor, h2_decal_warning
+    from b30_collision import rotator_matrix
+    import numpy as np
+
+    root = Path(root)
+    stage = root / "staging"
+    manifest = json.loads((stage / "manifest.json").read_bytes())
+    name = manifest["map_name"]
+    if not (re.fullmatch(r"[A-Za-z0-9_]+", name) and name == level["name"]
+            and manifest["source"] == "halo2_mcc" and manifest["game"] == level["game"] == "halo2"):
+        raise ValueError("expected the matching Halo 2 MCC conversion")
+    placement = json.loads((stage / "placement.json").read_bytes())
+    if len(placement["decals"]) != manifest["placements"]["decals"]:
+        raise ValueError("incomplete Halo 2 decal staging")
+    warning = h2_decal_warning(placement)
+    if warning:
+        raise ValueError(warning)
+
+    # Use the same scene as the converter. A placement without a nearby
+    # surface can be omitted, so compare by placement ID, not list position.
+    scene = root / "scene.gltf"
+    if not scene.is_file():
+        raise ValueError("expected scene.gltf in the conversion directory")
+    delta = json.loads((root / f"{name}.sbsp.transform.json").read_bytes())["delta"]
+    drawn = decal_decor(placement, scene, "/Textures", delta)
+    actual = {}
+    for item in level.get("decor") or []:
+        if not isinstance(item, dict) or not str(item.get("id", "")).startswith("h2_decal_"):
+            continue
+        key = item["id"]
+        if key in actual:
+            raise ValueError(f"duplicate decal {key}")
+        actual[key] = item
+    for expected in drawn:
+        key = expected["id"]
+        item = actual.pop(key, None)
+        if item is None:
+            raise ValueError(f"missing decal {key}")
+        if item.get("mesh") != expected["mesh"]:
+            raise ValueError(f"{key} needs the decal quad")
+        for field in ("scale", "pos"):
+            if item.get(field) != expected[field]:
+                raise ValueError(f"{key} {field} is {item.get(field)}, expected {expected[field]}")
+        # The same pose can have different Euler angles, e.g. at a vertical wall.
+        actual_axes = rotator_matrix(*item["rot"])
+        expected_axes = rotator_matrix(*expected["rot"])
+        if not np.allclose(actual_axes, expected_axes, atol=1e-6, rtol=0):
+            raise ValueError(f"{key} has the wrong rotation")
+        # Remaster materials change the mount and slot but retain the texture name.
+        texture = expected["materials"][0]["textures"]["Map0"].rsplit("/", 1)[-1]
+        first = (item.get("materials") or [{}])[0]
+        slots = first.get("textures") or {}
+        if not any(str(slots.get(slot, "")).rsplit("/", 1)[-1] == texture for slot in ("Map0", "Base")):
+            raise ValueError(f"{key} needs texture {texture}")
+    if actual:
+        raise ValueError(f"unexpected decal {next(iter(actual))}")
+    return len(drawn)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old")
     parser.add_argument("new")
     parser.add_argument("--h2-conversion", metavar="DIR", help="verify a migration to Halo 2 spawn zones")
+    parser.add_argument("--h2-decals", metavar="DIR", help="check projected decals against a fresh Halo 2 conversion")
     args = parser.parse_args()
-    missing = lost(*pack(args.old), *pack(args.new), h2_conversion=args.h2_conversion)
+    candidate = pack(args.new)
+    missing = lost(*pack(args.old), *candidate, h2_conversion=args.h2_conversion)
+    if args.h2_decals:
+        try:
+            count = check_h2_decals(args.h2_decals, candidate[1])
+        except (OSError, KeyError, TypeError, ValueError, IndexError, ArithmeticError, AttributeError) as exc:
+            missing.append(f"Halo 2 decal check failed: {exc}")
+        else:
+            print(f"verified {count} projected Halo 2 {'decal' if count == 1 else 'decals'}")
     for line in missing:
         print(f"lost: {line}")
     if missing:
