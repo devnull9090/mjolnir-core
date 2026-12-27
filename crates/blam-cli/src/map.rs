@@ -309,15 +309,77 @@ fn crate_assets(
     Ok(extra)
 }
 
-/// Stop the pack if it lacks a machine, crate or control the level places, or the
-/// actor that draws a turning part or door. The map would still load, with no
+/// Candidates only. A custom vehicle may instead come from another pack.
+fn vehicle_roots(level: &serde_json::Value, code: &str) -> BTreeSet<String> {
+    let folder = format!("objects/mjolnir/{}/", code.to_ascii_lowercase());
+    level
+        .pointer("/blam/vehicles")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.get("tag")?.as_str())
+        .map(|tag| tag.replace('\\', "/").to_ascii_lowercase())
+        .filter(|tag| tag.starts_with(&folder))
+        .map(|tag| format!("/tags/{tag}-vehicle"))
+        .collect()
+}
+
+/// Follow hard imports from vehicles this pack supplies. A gun is often a
+/// child of the model, with a weapon and projectile of its own. Stock and
+/// shared imports stay with their respective packs.
+fn vehicle_assets(
+    roots: BTreeSet<String>,
+    code: &str,
+    present: impl Fn(&str) -> bool,
+    mut read: impl FnMut(&str) -> Result<Option<ue_asset::package::ZenPackage>>,
+) -> Result<BTreeSet<String>> {
+    let prefix = format!("/game/tags/objects/mjolnir/{}/", code.to_ascii_lowercase());
+    let mut pending: Vec<_> = roots
+        .into_iter()
+        .filter(|root| present(&format!("{root}.uasset")) || present(&format!("{root}.ubulk")))
+        .collect();
+    let mut needed = BTreeSet::new();
+    while let Some(tag) = pending.pop() {
+        let wrapper = format!("{tag}.uasset");
+        if !needed.insert(wrapper.clone()) {
+            continue;
+        }
+        let Some(package) = read(&wrapper)? else {
+            continue; // Already included in the missing-file report.
+        };
+        // blam-pack writes no .ubulk for packages without a payload.
+        if package
+            .bulk
+            .iter()
+            .any(|b| b.flags == ue_asset::package::BULK_FLAGS && b.serial_size > 0)
+        {
+            needed.insert(format!("{tag}.ubulk"));
+        }
+        for (base, n) in package
+            .imported_package_names
+            .names
+            .iter()
+            .zip(package.imported_package_name_numbers)
+        {
+            let path = ue_asset::tagwrap::fname_join(base, n).to_ascii_lowercase();
+            if path.starts_with(&prefix) {
+                pending.push(path["/game".len()..].to_owned());
+            }
+        }
+    }
+    Ok(needed)
+}
+
+/// Stop the pack if it lacks a placed machine, crate, control, local vehicle
+/// dependency or actor drawing a door or gear. The map would still load, with no
 /// error, and with those objects simply gone: on Yoyorast that was every gate,
 /// button and shield, and a machine that held the containers loose in its Paks
 /// folder could not tell.
 fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> Result<()> {
     let mut wanted = own_machines(level, code);
     wanted.extend(level_actors(level));
-    if wanted.is_empty() {
+    let vehicles = vehicle_roots(level, code);
+    if wanted.is_empty() && vehicles.is_empty() {
         return Ok(());
     }
     let mut containers = Vec::new();
@@ -333,7 +395,7 @@ fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> R
         }
         containers.push(container);
     }
-    let extra = crate_assets(&wanted, code, |path| {
+    let read_package = |path: &str| -> Result<Option<ue_asset::package::ZenPackage>> {
         let Some((_, &(id, slot))) = index.iter().find(|(name, _)| name.ends_with(path)) else {
             return Ok(None);
         };
@@ -344,8 +406,14 @@ fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> R
             .with_context(|| format!("no chunk for {path}"))?;
         let data = ue_iostore::read_chunk(container, chunk, None, &[])
             .with_context(|| format!("reading {path}"))?;
-        let mut package = ue_asset::package::ZenPackage::parse(&data)
+        let package = ue_asset::package::ZenPackage::parse(&data)
             .with_context(|| format!("reading dependencies of {path}"))?;
+        Ok(Some(package))
+    };
+    let extra = crate_assets(&wanted, code, |path| {
+        let Some(mut package) = read_package(path)? else {
+            return Ok(None);
+        };
         package
             .names
             .names
@@ -353,7 +421,21 @@ fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> R
         Ok(Some(package.names.names))
     })?;
     wanted.extend(extra);
+    let vehicle_tags = vehicle_assets(
+        vehicles,
+        code,
+        |path| index.keys().any(|name| name.ends_with(path)),
+        read_package,
+    )?;
     let files: Vec<_> = index.into_keys().collect();
+    let missing = absent(&vehicle_tags, &files);
+    if !missing.is_empty() {
+        bail!(
+            "missing vehicle tag files: {}. Include the vehicle and its map-local \
+             dependencies in -{code}_P.utoc and -{code}_P.ucas pairs beside the scenario",
+            missing.join(", ")
+        );
+    }
     let missing = absent(&wanted, &files);
     if !missing.is_empty() {
         bail!(
@@ -1158,6 +1240,101 @@ mod tests {
     fn a_map_with_no_machines_wants_nothing() {
         assert!(own_machines(&serde_json::json!({ "blam": {} }), "BGL").is_empty());
         assert!(own_machines(&serde_json::json!({}), "BGL").is_empty());
+    }
+
+    #[test]
+    fn vehicle_dependencies_start_at_explicit_tags_supplied_by_this_pack() {
+        let level = serde_json::json!({"blam": {"vehicles": [
+            {"type": "warthog"},
+            {"tag": "objects/vehicles/human/warthog/warthog"},
+            {"tag": "objects/mjolnir/other/jeep"},
+            {"tag": "objects/mjolnir/abc_extra/jeep"},
+            {"tag": "objects\\mjolnir\\ABC\\Jeep"},
+            {"tag": "objects/mjolnir/abc/jeep"}
+        ]}});
+        let root = "/tags/objects/mjolnir/abc/jeep-vehicle";
+        let roots = vehicle_roots(&level, "ABC");
+        assert_eq!(roots, BTreeSet::from([root.to_owned()]));
+        // A separate vehicle pack can supply the whole tag, even under the
+        // same code. One half in this pack is evidence of an incomplete pair.
+        assert!(check_machines(&level, "ABC", &[]).is_ok());
+        let files = [format!("meteorite/content{root}.ubulk")];
+        let wanted =
+            vehicle_assets(roots, "ABC", |path| files[0].ends_with(path), |_| Ok(None)).unwrap();
+        assert_eq!(absent(&wanted, &files), [format!("{root}.uasset")]);
+    }
+
+    #[test]
+    fn a_vehicle_needs_only_the_payload_its_wrapper_declares() {
+        let root = "/tags/objects/mjolnir/abc/jeep-vehicle";
+        let mut package = ue_asset::package::ZenPackage::bare_tag("vehicle", root, 0);
+        package.imported_package_names.names = vec![format!("/Game{root}")];
+        package.imported_package_name_numbers = vec![3];
+        let wanted = vehicle_assets(
+            BTreeSet::from([root.to_owned()]),
+            "ABC",
+            |_| true,
+            |path| Ok((path == format!("{root}.uasset")).then(|| package.clone())),
+        )
+        .unwrap();
+        assert_eq!(
+            wanted,
+            BTreeSet::from([format!("{root}.uasset"), format!("{root}_2.uasset")])
+        );
+    }
+
+    #[test]
+    fn a_vehicle_requires_its_local_turret_weapon_and_projectile() {
+        let folder = "/tags/objects/mjolnir/abc/";
+        let tags = [
+            "jeep-vehicle",
+            "jeep-model",
+            "gun-vehicle",
+            "gun-weapon",
+            "round-projectile",
+        ];
+        let files: Vec<_> = tags
+            .iter()
+            .flat_map(|tag| ["uasset", "ubulk"].map(|ext| format!("{folder}{tag}.{ext}")))
+            .collect();
+        let required = |held: &[String]| {
+            let mut visited = BTreeSet::new();
+            let present = |path: &str| held.iter().any(|name| name == path);
+            vehicle_assets(
+                BTreeSet::from([format!("{folder}{}", tags[0])]),
+                "ABC",
+                present,
+                |path| {
+                    assert!(visited.insert(path.to_owned()), "cycle revisited {path}");
+                    if !present(path) {
+                        return Ok(None);
+                    }
+                    let mut imports = vec![
+                        "/Game/Tags/objects/vehicles/stock-model".to_owned(),
+                        "/Game/Tags/objects/mjolnir/xyz/round-projectile".to_owned(),
+                        "/Game/MJOLNIR/Vehicles/ABC/BP_Turret".to_owned(),
+                    ];
+                    for pair in tags.windows(2) {
+                        if path.ends_with(&format!("{}.uasset", pair[0])) {
+                            imports.push(format!("/Game/Tags/Objects/MJOLNIR/ABC/{}", pair[1]));
+                        }
+                    }
+                    imports.push(format!("/game{folder}{}", tags[0]));
+                    let mut package = ue_asset::package::ZenPackage::bare_tag("vehicle", path, 64);
+                    package.imported_package_name_numbers = vec![0; imports.len()];
+                    package.imported_package_names.names = imports;
+                    Ok(Some(package))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(required(&files), files.iter().cloned().collect());
+        for item in &files {
+            let mut held = files.clone();
+            held.retain(|file| file != item);
+            held.push(item.replace("/abc/", "/xyz/"));
+            assert_eq!(absent(&required(&held), &held), [item.as_str()]);
+        }
     }
 
     #[test]
