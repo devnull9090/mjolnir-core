@@ -119,6 +119,16 @@ end
 -- (a game type other than CTF or Assault), ten times a second while a CTF
 -- game has no flag near and on screen. Waving ones need UE4SS.
 FName = FName or function(s) return s end
+do
+    local ctf = { stands = {{team="blue", pos={0,0,0}}} }
+    eq(Teams.standsForMode(ctf, "assault"), ctf.stands, "an old map keeps its flag stand")
+    ctf.assault_stands = {{team="blue", pos={4100,0,0}}}
+    local homes = Teams.standsForMode(ctf, "Assault")
+    eq(Teams.homeStand(homes, "blue", {4100,0,5}, 50), homes[1], "blue objective pinned at the red pickup")
+    eq(Teams.homeStand(homes, "blue", {0,0,5}, 50), nil, "no pin on the old base")
+    eq(Teams.standsForMode(ctf, "ctf"), ctf.stands, "the CTF flag stays home")
+end
+
 local variantNow = "slayer"
 Teams.init({
     Current = { level = { ctf = { flag = { mesh = "/Game/Flag" } } } },

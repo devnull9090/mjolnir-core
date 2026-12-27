@@ -224,6 +224,36 @@ eq(marks.line, "ATTACK  /  SIDES SWAP IN 5:00", "and the clock from the first sw
 tick(mark, true)
 eq(marks.line, nil, "a hidden HUD hides the line")
 
+-- Carrying hides the marker over your own head. An authored Assault
+-- map can use it to show the nearest defending post instead.
+do
+    local posts = { Red = {{x=2500,y=0,z=0,r=200},{x=-1200,y=0,z=0,r=200}}, Blue = {{x=4800,y=0,z=0,r=200}} }
+    local parent = actor()
+    function parent:GetComponentByClass() return { BlamObjectIndex=81 } end
+    local was, mine = blue.GetAttachParentActor, true
+    function blue:GetAttachParentActor() return parent end
+    local carrier = function(index)
+        if index == 81 then return { X=3400,Y=0,Z=0 }, parent, mine end
+    end
+    local armed = FlagMark.new(Hill, {seconds=300, host=true, posts=posts}, nil, carrier)
+    at(armed, 61, "Blue")
+    eq(marks.Red.spot.x, -1200, "nearer of the two red posts")
+    eq(marks.Red.words, "PLANT 10 M", "distance to the edge of the plant zone")
+    eq(marks.tracked.Red, nil, "a static post stops following the carrier")
+    blue.variant = "Blue"
+    at(armed, 62, "Red")
+    eq(marks.Blue.spot.x, 4800, "the other post after a side swap")
+    mine = false
+    at(armed, 63, "Blue")
+    eq(marks.Blue.spot.x, 3400, "the other player sees the carrier")
+    eq(marks.tracked.Blue[1], parent, "moving marker follows the player again")
+    blue.GetAttachParentActor = was
+    at(armed, 64, "Red")
+    eq(marks.Blue.spot.x, 5000, "a drop shows the objective")
+    armed.hide()
+    blue.variant = "Default"
+end
+
 -- Handles: the salt (high half) counts up as a slot is reused, and wraps.
 eq(FlagMark.newer(0xe3660094, 0xe3650094), true, "a later object in the same slot")
 eq(FlagMark.newer(0xe3650094, 0xe3660094), false, "not an earlier one")

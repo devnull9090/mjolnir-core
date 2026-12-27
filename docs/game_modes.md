@@ -824,7 +824,7 @@ slot 6.
 | Slayer | `slayer` | a kill +1, a suicide -1 | 25 |
 | Team Slayer | `team_slayer` | as Slayer, a betrayal -1 | 50 |
 | CTF | `ctf` | | 3 |
-| Assault | `assault` | one flag: attackers carry the defender's to their own stand; a capture or 5 minutes swaps the sides; Blue defends first | 3 |
+| Assault | `assault` | carry one objective to a plant site on Halo 2 maps with Assault points, otherwise bring the defender's flag home. A score or 5 minutes swaps sides. Blue defends first | 3 |
 | Oddball | `oddball` | 1 a second while holding the ball | 120 |
 | Team Oddball | `team_oddball` | as Oddball, teams sum | 120 |
 | Juggernaut | `juggernaut` | first killer takes the slot; killing it passes it; +1 for killing it, for its kills and for a kill while nobody is it; it deals x1.5 damage | 15 |
@@ -848,8 +848,13 @@ Where these differ from CE (PC retail unconfirmed):
 - **Stalker** runs at 120%: the sim's speed table has no 125%. CE's motion tracker blip on the Stalker has no replacement, so hunters have only the feed line.
 - **Race vehicles**, section 3.5.
 
-- **Assault** swaps sides in its script, not with the sim's rounds (B8): the
-  defender is a global number and the match stays one round. Teams keep their
+- **Assault** swaps sides in its script during a single round (B8).
+  On rebuilt Halo 2 maps, the objective appears at the attacking base.
+  Its colour and pickup permissions still belong to the defending team.
+  Either post at the defending base can score. Crossing the boundary with
+  the objective awards a single point, even where the shapes overlap.
+  It still looks like a flag and scores immediately. There is no timed
+  arming or defusing phase. On older maps, teams keep their
   own stands, so the flag changes base and the players do not. The 5 minutes a
   side and 3 captures are this project's defaults, not read from CE. Run in game
   on Yoyorast: `flag_reset` came 5:00 after the first flag and 5:00 after a capture,

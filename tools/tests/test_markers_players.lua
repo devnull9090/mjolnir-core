@@ -106,6 +106,31 @@ eq(list[2].me, true, "local user 0 is")
 local unmarked = { seats = { [3] = { alive = true, at = { X = 0, Y = 0, Z = 0 } } } }
 eq(withRoster.fromRoster(match, unmarked, 3)[1].me, true, "the index when no seat is marked")
 
+-- One read for both Assault views, each with its own role clock.
+do
+    local views, reads = {}, 0
+    local marks = dofile("mods/MJOLNIRHud/Scripts/markers.lua").new({
+        Hill = dofile("mods/MJOLNIRHud/Scripts/hill.lua"),
+        readLevel = function(code)
+            eq(code, "TST", "Assault map")
+            reads = reads + 1
+            return '{"ctf":{"assault_red":[[1,2,3,4],[5,6,7,8]],"assault_blue":[[-1,-2,-3,4]]}}'
+        end,
+        FlagMark = { new = function(_, side)
+            views[#views+1] = side
+            return { tick = function() end }
+        end },
+    })
+    local round = { code="TST", mode={ family="ctf", teams=true, sideSeconds=300 },
+        players={ [0]={team="Red"}, [1]={team="Blue"} }, second={index=1} }
+    for i = 1, 3 do marks.tick(round, i, {}, false, 0, "TST", {}) end
+    eq(reads, 1, "read both teams' posts only once")
+    eq(#views, 2, "two local markers")
+    eq(views[1].posts, views[2].posts, "guest gets the same posts")
+    eq(views[1].posts.Red[2].x, 5, "alternate red post")
+    eq(views[2].posts.Blue[1].z, -3, "blue post")
+end
+
 -- The carrier's local seat can change as the roster fills in. Use the
 -- carrier's team for either objective, and no team in free-for-all.
 local function objective()

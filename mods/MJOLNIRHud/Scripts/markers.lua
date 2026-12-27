@@ -181,6 +181,11 @@ function Markers.new(deps)
         elseif family == "ctf" and not match.flags then
             local seconds = match.mode.sideSeconds
             local side = seconds and { seconds = seconds, host = match.host } or nil
+            if side and deps.readLevel then
+                local text = deps.readLevel(match.code)
+                match.posts = { Red = deps.Hill.parse(text, "assault_red"), Blue = deps.Hill.parse(text, "assault_blue") }
+                side.posts = match.posts
+            end
             match.grip = deps.OddballGrip and deps.FlagPose and deps.OddballGrip.new(deps.log, deps.FlagPose)
             match.flags = deps.FlagMark.new(deps.Hill, side, match.grip, carrierByUnit)
         elseif family == "oddball" and not match.ball then
@@ -214,7 +219,7 @@ function Markers.new(deps)
             view.juggernaut.screenOnly, view.juggernaut.it = true, match.juggernaut.it
         elseif match.flags and not view.flags then
             local seconds = match.mode.sideSeconds
-            local side = seconds and { seconds = seconds, host = match.host } or nil
+            local side = seconds and { seconds = seconds, host = match.host, posts = match.posts } or nil
             view.flags = deps.FlagMark.new(deps.Hill, side, nil, guestCarrier)
         elseif match.ball and not view.ball then
             view.ball = deps.FlagMark.ball(deps.Hill, nil, guestCarrier)
