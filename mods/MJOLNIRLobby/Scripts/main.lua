@@ -1059,7 +1059,7 @@ Live.toldRules = {}  -- host: [controller] = times it was told what this match r
 
 function Live.sendModCheck()
     if Net.isHost() then
-        Live.hostReport, Live.hostSeen, Live.sentMods = nil, nil, nil
+        Live.hostReport, Live.hostSeen, Live.sentMods, Live.departure = nil, nil, nil, nil
         return
     end
     local now, v = os.time(), Outdated.verdict()
@@ -3536,7 +3536,7 @@ function Live.showNotice()
     end
     n.seen = n.seen or os.clock()
     if os.clock() - n.seen < Live.NOTICE_DELAY then return end
-    Live.notice = nil
+    Live.notice, Live.departure = nil, nil
     log("left the fireteam: " .. tostring(n.text))
     local have = n.code and mapByCode(n.code)
     if n.code and (not have or MapLive.differs(n.code, n.release)) then
@@ -6071,21 +6071,31 @@ local function initialize()
     -- for the Blam game, which is not built yet) waits for the join to end:
     -- leaving mid-join crashed the joiner in the Blam engine's tick (a ban
     -- enforced as a banned player rejoined, two PCs 2026-10-03).
-    local function leaveHostsGame()
+    local function leaveHostsGame(notice)
+        -- Both peers can reject the same connection. Coalesce the local
+        -- verdict and the host's kick, including during a delayed leave.
+        local now = os.time()
+        if Live.departure and now < Live.departure.retry then return end
+        local request = { retry = now + 150 } -- world hold plus the travel delay
+        Live.departure = request
+        Live.notice = Live.newNotice(notice)
         -- In the lobby, LeaveGame does nothing (two PCs, 2026-10-09): the
         -- fireteam's own leave does it.
         if inFrontend() then
-            Live.leaveFireteam()
+            request.retry = now + (Live.leaveFireteam() and 30 or 5)
             return
         end
         local tries = 0
         local function leave()
+            if Live.departure ~= request or Net.isHost() then return end
             tries = tries + 1
             if Games.worldHeld() and tries < 240 then
                 ExecuteInGameThreadWithDelay(500, leave)
                 return
             end
             ExecuteInGameThreadWithDelay(tries > 1 and 10000 or 200, function()
+                if Live.departure ~= request or Net.isHost() then return end
+                request.retry = os.time() + 30
                 pcall(function()
                     local sub = FindFirstOf("BlamGameFlowSubsystem")
                     if sub and sub:IsValid() then
@@ -6103,8 +6113,7 @@ local function initialize()
         -- The host's reason, and the map it names (Live.removeLacking), on
         -- the main menu once this game is back there (Live.showNotice).
         local code = fields[2] and fields[2]:match("^[%w_]+$") or nil
-        Live.notice = Live.newNotice({ text = fields[1] or "The host sent you back to the main menu.", code = code })
-        leaveHostsGame()
+        leaveHostsGame({ text = fields[1] or "The host sent you back to the main menu.", code = code })
     end)
     -- The match this player is in, as the host runs it (Live.tellRules):
     -- mjolnir_theater.dll saves it with the film in place of this machine's
@@ -6117,11 +6126,7 @@ local function initialize()
         out:close()
     end)
     function Live.leaveIfBlocked(why)
-        if not why or os.time() - (Live.leftModdedHostAt or 0) < 30 then return end
-        Live.leftModdedHostAt = os.time()
-        log("mods: " .. why)
-        Live.notice = Live.newNotice({ text = why })
-        leaveHostsGame()
+        if why then leaveHostsGame({ text = why }) end
     end
     Net.on("hostcheck", function(f)
         if Net.isHost() then return end
