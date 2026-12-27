@@ -151,8 +151,12 @@ def pack(path):
         return z.namelist(), json.loads(z.read("map/level.json"))
 
 
-def check_h2_decals(root, level):
-    """Check the packed quads independently of the conversion's level JSON."""
+def h2_decal_updates(root, level):
+    """Match by placement ID. Return only the stale transform fields on each quad.
+
+    Validate the entire set, including the pictures, before handing back any edits.
+    A matching pose gets an empty dict so we can count and preserve it.
+    """
     from gen_ce_level import decal_decor, h2_decal_warning
     from b30_collision import rotator_matrix
     import numpy as np
@@ -177,8 +181,11 @@ def check_h2_decals(root, level):
     if not scene.is_file():
         raise ValueError("expected scene.gltf in the conversion directory")
     delta = json.loads((root / f"{name}.sbsp.transform.json").read_bytes())["delta"]
+    if len(delta) != 3 or not np.isfinite(delta).all():
+        raise ValueError("expected three finite BSP offsets")
     drawn = decal_decor(placement, scene, "/Textures", delta)
     actual = {}
+    updates = {}
     for item in level.get("decor") or []:
         if not isinstance(item, dict) or not str(item.get("id", "")).startswith("h2_decal_"):
             continue
@@ -193,23 +200,38 @@ def check_h2_decals(root, level):
             raise ValueError(f"missing decal {key}")
         if item.get("mesh") != expected["mesh"]:
             raise ValueError(f"{key} needs the decal quad")
-        for field in ("scale", "pos"):
-            if item.get(field) != expected[field]:
-                raise ValueError(f"{key} {field} is {item.get(field)}, expected {expected[field]}")
+        for field in ("scale", "pos", "rot"):
+            for quad in (item, expected):
+                value = quad.get(field)
+                if not isinstance(value, list) or len(value) != 3 or not np.isfinite(value).all():
+                    raise ValueError(f"{key} needs three finite values for {field}")
+        edits = {field: expected[field] for field in ("scale", "pos") if item[field] != expected[field]}
         # The same pose can have different Euler angles, e.g. at a vertical wall.
         actual_axes = rotator_matrix(*item["rot"])
         expected_axes = rotator_matrix(*expected["rot"])
         if not np.allclose(actual_axes, expected_axes, atol=1e-6, rtol=0):
-            raise ValueError(f"{key} has the wrong rotation")
+            edits["rot"] = expected["rot"]
         # Remaster materials change the mount and slot but retain the texture name.
         texture = expected["materials"][0]["textures"]["Map0"].rsplit("/", 1)[-1]
         first = (item.get("materials") or [{}])[0]
         slots = first.get("textures") or {}
         if not any(str(slots.get(slot, "")).rsplit("/", 1)[-1] == texture for slot in ("Map0", "Base")):
             raise ValueError(f"{key} needs texture {texture}")
+        updates[key] = edits
     if actual:
         raise ValueError(f"unexpected decal {next(iter(actual))}")
-    return len(drawn)
+    return updates
+
+
+def check_h2_decals(root, level):
+    """Check the packed quads independently of the conversion's level JSON."""
+    updates = h2_decal_updates(root, level)
+    for key, edits in updates.items():
+        if edits:
+            field = next(iter(edits))
+            what = "rotation" if field == "rot" else field
+            raise ValueError(f"{key} has the wrong {what}, expected {edits[field]}")
+    return len(updates)
 
 
 def main():
