@@ -19,7 +19,7 @@ class SkyRecaptureTest(unittest.TestCase):
         clear_start = source.index('local function clearActors()')
         clear_actors = source[clear_start:source.index('\n--------------------------------------------------------------------------------', clear_start)]
         self.lua.execute('''
-            Current = {}; pending = {}; logs = {}; captures = 0
+            Current = {dressGen=0}; pending = {}; logs = {}; captures = 0
             function object(address, name)
                 return {valid=true, address=address, name=name,
                         IsValid=function(self) return self.valid end,
@@ -94,6 +94,7 @@ class SkyRecaptureTest(unittest.TestCase):
         self.lua.execute('''
             assert(Current.recaptureSkyAfterDecor(world))
             clearActorsForTest()
+            assert(Current.dressGen == 1)
             assert(not sky.valid and Current.skyRecapture == nil)
             Current.level = {environment={skylight={recapture_after_load=true}}}
             sky = object(20, 'SkyLight TST.reloadedsky')

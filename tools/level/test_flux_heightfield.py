@@ -87,12 +87,20 @@ class FluxHeightfieldTest(unittest.TestCase):
                 upgrade.terrain_flux_spec("PWR",m,paths,level)
             m["flux"]["playback"]="simulate"
             result=upgrade.terrain_flux_spec("PWR",m,paths,level)
-            state=self.state(result["domains"][0]);self.exrs(state)
+            # Assembly reads and rewrites the border pixels. The header-only
+            # files used by the provenance tests cannot exercise that path.
+            from flux_wrap_safe import write
+            state=self.state(result["domains"][0])
+            for lane in ("height","velocity","ground"):
+                file=self.root/state[lane]
+                file.parent.mkdir(parents=True,exist_ok=True)
+                write(file,np.zeros((4,4,4),dtype=np.float32))
             (self.root/"flux_state/main/state.json").write_text(json.dumps(state))
             m["flux"]["playback"]="baked"
             shipped={"decor":[]}
             result=upgrade.terrain_flux_spec("PWR",m,paths,shipped)
             self.assertIn("height_sha256",result["domains"][0]["state"])
+            self.assertEqual(result["domains"][0]["state"]["height_sha256"],sha256(self.root/state["height"]))
             self.assertEqual(shipped["decor"],[],"Baked surfaces must not load the capture bed")
             before=result["domains"][0]["provenance"]
             m["flux"]["ocean_wave"]={"height_cm":18,"length_cm":1800,"choppiness":0,"offset_cm":0,"water_height_cm":5500}

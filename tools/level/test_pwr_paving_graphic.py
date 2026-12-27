@@ -57,6 +57,20 @@ class PavingGraphicTests(unittest.TestCase):
     def test_preparation_keeps_native_maps_exact_and_enables_every_owned_slot(self):
         source = graphic.ROOT / 'out/pwr/visual-v6/surface/paving'
         with tempfile.TemporaryDirectory() as folder:
+            if not source.exists():
+                # A clean checkout has no local cook. Exercise both native
+                # texture copies and both override slots with a small receipt.
+                source = Path(folder) / 'source'
+                (source / 'textures').mkdir(parents=True)
+                files, sources = {}, {}
+                for lane in ('normal', 'roughness'):
+                    texture = source / 'textures' / (lane + '.bin')
+                    texture.write_bytes(lane.encode())
+                    files[texture.relative_to(source).as_posix()] = graphic.digest(texture)
+                    sources[lane] = {'export': str(texture)}
+                recipes = {k: {'PavingParams': [1, .5, 0, 0]} for k in ('alloy', 'joint', 'floor', 'wall')}
+                graphic.dump(source / 'receipt.json', {'files': files, 'sources': sources, 'recipes': recipes})
+                graphic.dump(source / 'material-overrides.json', {'overrides': [{}, {}]})
             out = Path(folder) / 'candidate'
             report = graphic.prepare(source, out)
             previous = graphic.read(source / 'receipt.json')
@@ -65,6 +79,7 @@ class PavingGraphicTests(unittest.TestCase):
             materials = graphic.read(out / 'materials.json')
             self.assertEqual(len(materials), 2)
             overrides = graphic.read(out / 'material-overrides.json')['overrides'][:2]
+            self.assertEqual(len(overrides), 2)
             for row in materials + overrides:
                 self.assertEqual(row['vectors']['PavingGraphic'], [1200, 1, 1, .19])
                 self.assertEqual(row['textures']['PanelGraphic'], graphic.PACKAGE + '.T_PWR_PavingGraphic')
