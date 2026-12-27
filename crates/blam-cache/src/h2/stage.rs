@@ -1414,6 +1414,13 @@ fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
         })
         .collect();
     entry["lights"] = json!(lights);
+    sky_atmosphere(s, entry);
+    if let Some(f) = s.block(0x58, 0x10).get(0) {
+        entry["sky_fog"] = json!({"color": f.vec3(0x00), "density": f.f32(0x0C)});
+    }
+}
+
+fn sky_atmosphere(s: Struct<'_>, entry: &mut Value) {
     // Halo 2 stores the ambient as a colour alone; CE pairs its colour with
     // a power, about 0.2 on its maps (Blood Gulch's 0.2 is the level
     // generator's reference). Given as power 1, Ascension's (0.62, 0.64,
@@ -1427,9 +1434,6 @@ fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
             "color": f.vec3(0x00), "max_density": f.f32(0x0C),
             "start_distance": f.f32(0x10), "opaque_distance": f.f32(0x14),
         });
-    }
-    if let Some(f) = s.block(0x58, 0x10).get(0) {
-        entry["sky_fog"] = json!({"color": f.vec3(0x00), "density": f.f32(0x0C)});
     }
 }
 
@@ -2123,12 +2127,59 @@ fn bsp_weather(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Option<Value> {
     }))
 }
 
+/// The map can use one sky model under several lighting conditions.
+/// Keep the palette positions, including missing references. Only a sky
+/// sharing the first model can change the atmosphere without a mesh swap.
+struct ClusterSky {
+    direct_only: bool,
+    atmosphere: Option<Value>,
+}
+
+fn cluster_skies<'a>(cache: &'a Cache, scnr: &Tag<'a>) -> Vec<Option<ClusterSky>> {
+    let skies = scnr.root.block(0x08, 8);
+    if skies.count < 2 {
+        return Vec::new();
+    }
+    let lookup = |r: Struct<'a>| cache.follow(r.tagref(0)?);
+    // Compare resolved entries, since separate cache files can reuse a datum.
+    let model = |s: Tag<'a>| cache.follow(s.root.tagref(0)?).map(|m| m.entry);
+    let Some(first) = skies.get(0).and_then(lookup).and_then(model) else {
+        return Vec::new();
+    };
+    skies.iter().enumerate().map(|(index, r)| {
+        let sky = lookup(r)?;
+        let atmosphere = (index != 0 && model(sky).is_some_and(|m| std::ptr::eq(m, first))).then(|| {
+            let mut settings = json!({"index": index});
+            sky_atmosphere(sky.root, &mut settings);
+            settings
+        });
+        Some(ClusterSky { direct_only: sky.root.u32(0x10) & (1 << 4) != 0, atmosphere })
+    }).collect()
+}
+
+/// A sky seen through a portal supplies the atmosphere only in the
+/// absence of a direct sky. A BSP default, when enabled, is last.
+fn cluster_atmosphere(skies: &[Option<ClusterSky>], direct: i8, visible: i8, default: i16) -> Option<&Value> {
+    let get = |i: i16| skies.get(usize::try_from(i).ok()?)?.as_ref();
+    let chosen = if direct == -1 {
+        get(i16::from(visible)).filter(|sky| !sky.direct_only)
+    } else {
+        get(i16::from(direct))
+    };
+    chosen.or_else(|| get(default))?.atmosphere.as_ref()
+}
+
 /// Build `bsp/clusters_{bsp_idx}.json` for a Halo 2 structure BSP:
-/// clusters (`sbsp + 0x9C`, stride `0xB0`: bounds `+0x54..+0x6C`, fog `u8 +0x70`,
+/// clusters (`sbsp + 0x9C`, stride `0xB0`: bounds `+0x54..+0x6C`, direct sky
+/// `i8 +0x6C`, visible sky `i8 +0x6E`, fog `u8 +0x70`,
 /// background_sound `i16 +0x72`, sound_environment `i16 +0x74`, weather `i16 +0x76`,
 /// portals block `+0x8C` stride `2`) and cluster portals (`sbsp + 0x5C`, stride `0x24`:
 /// back `i16 +0`, front `i16 +2`, centroid `+8`, radius `+20`, flags `+24`, vertices `+0x1C`).
-fn build_h2_clusters_json(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Value {
+fn build_h2_clusters_json(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, bsp_idx: usize) -> Value {
+    let skies = cluster_skies(cache, scnr);
+    let default_sky = scnr.root.block(0x210, 0x44).get(bsp_idx)
+        .filter(|r| r.u16(0x3C) & 1 != 0)
+        .map_or(-1, |r| r.i16(0x40));
     let wx_pal: Vec<Option<String>> = sbsp
         .root
         .block(0x84, 0x88)
@@ -2218,6 +2269,9 @@ fn build_h2_clusters_json(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Valu
                 "sound_environment": senv,
                 "weather": wx,
             });
+            if let Some(sky) = cluster_atmosphere(&skies, c.u8(0x6C) as i8, c.u8(0x6E) as i8, default_sky) {
+                item["sky_override"] = sky.clone();
+            }
             if valid_b {
                 item["bounds_min"] = json!([b[0], b[2], b[4]]);
                 item["bounds_max"] = json!([b[1], b[3], b[5]]);
@@ -2432,7 +2486,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
             list.extend(decorators);
         }
         sounds.bsp(sbsp, bsp_idx);
-        let clusters_doc = build_h2_clusters_json(cache, sbsp, bsp_idx);
+        let clusters_doc = build_h2_clusters_json(cache, &scnr, sbsp, bsp_idx);
         write_json(&dir.join("bsp").join(format!("clusters_{bsp_idx}.json")), &clusters_doc)?;
         if let Some(wx) = bsp_weather(cache, sbsp, bsp_idx) {
             if let Some(sys) = wx["systems"].as_array() {
@@ -2735,6 +2789,27 @@ mod tests {
         assert_eq!(sanitize("__a__b__"), "a_b");
     }
 
+    #[test]
+    fn cluster_sky_keeps_palette_slots_and_respects_visibility_and_bsp_fallback() {
+        let slot = |index, direct_only| Some(ClusterSky {
+            direct_only,
+            atmosphere: (index != 0).then(|| json!({"index": index})),
+        });
+        let skies = [slot(0, false), None, slot(2, true), slot(3, false)];
+        let pick = |here, seen, default| {
+            cluster_atmosphere(&skies, here, seen, default).map(|v| v["index"].as_i64().unwrap())
+        };
+        assert_eq!(pick(0, 3, 3), None);
+        assert_eq!(pick(2, 3, -1), Some(2));
+        assert_eq!(pick(-1, 2, -1), None);
+        assert_eq!(pick(-1, 2, 3), Some(3));
+        assert_eq!(pick(-1, 3, 2), Some(3));
+        assert_eq!(pick(-1, -1, 2), Some(2));
+        assert_eq!(pick(1, 3, -1), None);
+        assert_eq!(pick(13, 3, 2), Some(2));
+        assert_eq!(pick(-1, -1, -1), None);
+    }
+
     /// A cache image holding one `sky` tag: its root (0xAC bytes) with one
     /// light at `light` (yaw, pitch) under the tag's `rotation`, and its
     /// atmospheric and sky fog blocks, a row of floats each.
@@ -2992,6 +3067,27 @@ mod tests {
 
         if dir.join("gemini.map").exists() {
             let (tmp, p, _) = stage_tmp("gemini.map", "gem_doors");
+            let graph: Value = serde_json::from_slice(&std::fs::read(tmp.join("bsp/clusters_0.json")).unwrap()).unwrap();
+            let clusters = graph["clusters"].as_array().unwrap();
+            assert_eq!(clusters.len(), 25);
+            let mut changed = Vec::new();
+            for (i, c) in clusters.iter().enumerate() {
+                if let Some(sky) = c.get("sky_override") {
+                    changed.push(i);
+                    assert_eq!(sky["index"], 1);
+                    for (j, expected) in [0.14902, 0.14902, 0.2].iter().enumerate() {
+                        assert!((sky["outdoor_ambient"]["color"][j].as_f64().unwrap() - expected).abs() < 1e-5);
+                    }
+                    for (j, expected) in [0.0823529, 0.145098, 0.168627].iter().enumerate() {
+                        assert!((sky["outdoor_fog"]["color"][j].as_f64().unwrap() - expected).abs() < 1e-5);
+                    }
+                    assert_eq!(sky["outdoor_fog"]["start_distance"], 0.0);
+                    assert!((sky["outdoor_fog"]["max_density"].as_f64().unwrap() - 0.2).abs() < 1e-5);
+                    assert_eq!(sky["outdoor_fog"]["opaque_distance"], 200.0);
+                }
+            }
+            assert_eq!(changed, [1, 2, 10, 14, 15, 18]);
+            assert_eq!(p["entries"].as_array().unwrap().iter().filter(|e| e["kind"] == "sky").count(), 1);
             let mut count = 0;
             for d in p["entries"].as_array().unwrap().iter().filter_map(|e| e.get("h2_door")) {
                 let machine = &d["machine"];
