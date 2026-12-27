@@ -343,7 +343,7 @@ impl EngineProfile {
                 max_terrain_layers: 3,
                 supports_decorators: true,
                 supports_projected_decals: false,
-                supports_world_scale_sky: false,
+                supports_world_scale_sky: true,
                 supports_jmad_codecs: true,
                 supports_play_zone_resources: false,
                 staging_status: StagingStatus::NativeBlamCache,
