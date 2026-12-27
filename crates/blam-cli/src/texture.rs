@@ -488,10 +488,10 @@ fn swap_one(
     let out = ue_texture::encode::swap_with_export(&tex, &uasset[header..], &ubulk, img)
         .map_err(|e| anyhow::anyhow!("{}: {e}", t.path))?;
     println!(
-        "  rewrote  {} mip(s), {} of {} payload bytes changed",
+        "  rewrote  {} mip(s), {} of {} bytes changed",
         out.mips,
         out.changed,
-        ubulk.len()
+        ubulk.len() + out.export.as_ref().map_or(0, Vec::len)
     );
     println!("  readback mean channel error {:.2} / 255", out.error);
 
@@ -520,7 +520,7 @@ fn swap_one(
         let mut patched = uasset[..header].to_vec();
         patched.extend_from_slice(&body);
         println!(
-            "  rewrote  the export too ({} inline mip bytes)",
+            "  rewrote  the export body ({} bytes including inline mips)",
             body.len()
         );
         edits.push(blam_pack::ChunkEdit {

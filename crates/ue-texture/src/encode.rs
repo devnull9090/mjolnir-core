@@ -184,7 +184,7 @@ pub struct Swap {
     pub ubulk: Vec<u8>,
     /// How many mips were rewritten.
     pub mips: u32,
-    /// How many payload bytes actually differ from the shipped ones.
+    /// Bytes changed across the bulk payload and any rewritten export body.
     pub changed: usize,
     /// Mean per-channel difference between the readback and the image that
     /// went in, out of 255.
@@ -204,8 +204,7 @@ pub struct Swap {
 /// This is `rewrite` plus the three checks that make a swap safe to ship, and
 /// it exists so the CLI and the tag editor cannot drift apart on them:
 ///
-/// 1. Inline-mip textures are refused — rewriting those needs a second chunk
-///    for the export blob, which nothing builds yet.
+/// 1. Inline mips require `swap_with_export` and the original export body.
 /// 2. The payload length must be unchanged, which is the invariant the whole
 ///    approach rests on.
 /// 3. The payload is decoded again through the ordinary reader and compared
@@ -250,11 +249,27 @@ pub fn swap_with_export(
             ubulk.len()
         ));
     }
-    let changed = (0..ubulk.len())
+    let mut changed = (0..ubulk.len())
         .filter(|i| ubulk[*i] != out.ubulk[*i])
         .count();
 
-    let decoded = crate::assemble_mip(tex, &out.ubulk, 0)?;
+    // Inline mips own a copy of their pixels in the parsed texture. Using
+    // the original here can reject a correct swap or preview stale pixels.
+    // Reopen the exact bytes being packed, including the inline tail.
+    let decoded = if let Some(body) = &out.export {
+        changed += body.iter().zip(export_body).filter(|(a, b)| a != b).count();
+        let revised = crate::parse_texture(body)?;
+        if revised.width != tex.width
+            || revised.height != tex.height
+            || revised.num_mips != tex.num_mips
+            || revised.format != tex.format
+        {
+            return Err("rewritten export has a different texture layout".into());
+        }
+        crate::assemble_mip(&revised, &out.ubulk, 0)?
+    } else {
+        crate::assemble_mip(tex, &out.ubulk, 0)?
+    };
     let want = img.resized(tex.width, tex.height);
     // Only the channels the format carries can come back: a BC5 normal map
     // stores two, BC4 one, and whatever the decoder puts in the rest is not
@@ -644,6 +659,76 @@ mod tests {
             ]),
         };
         (tex, vec![0u8; mip0 + mip1])
+    }
+
+    // A black 2x2 BGRA export with a 1x1 inline tail.
+    fn small_export(inline_top: bool) -> Vec<u8> {
+        let mut body = Vec::new();
+        let format = b"PF_B8G8R8A8\0";
+        for word in [2, 2, 1, format.len() as u32] {
+            body.extend_from_slice(&word.to_le_bytes());
+        }
+        body.extend_from_slice(format);
+        for word in [0u32, 2] {
+            body.extend_from_slice(&word.to_le_bytes());
+        }
+        for side in [2u32, 1] {
+            body.extend_from_slice(&0u32.to_le_bytes());
+            if inline_top || side == 1 {
+                body.extend_from_slice(&[0, 0, 0, 255].repeat((side * side) as usize));
+            }
+            for word in [side, side, 1] {
+                body.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        body
+    }
+
+    #[test]
+    fn an_inline_swap_previews_the_rewritten_export() {
+        let body = small_export(true);
+        let tex = crate::parse_texture(&body).unwrap();
+        for pixel in [[0, 0, 219, 100], [1, 2, 3, 255]] {
+            let img = Image::new(2, 2, pixel.repeat(4)).unwrap();
+            let out = swap_with_export(&tex, &body, &[], &img).unwrap();
+            assert!(out.ubulk.is_empty());
+            assert_eq!(out.mips, 2);
+            assert_eq!(out.error, 0.0);
+            assert_eq!(out.decoded.rgba, img.rgba);
+            let export = out.export.unwrap();
+            assert_eq!(export.len(), body.len());
+            assert_eq!(
+                out.changed,
+                export.iter().zip(&body).filter(|(a, b)| a != b).count()
+            );
+            assert!(out.changed > 0);
+            let packed = crate::parse_texture(&export).unwrap();
+            assert_eq!(crate::assemble_mip(&packed, &[], 1).unwrap().rgba, pixel);
+        }
+        assert!(swap_with_export(
+            &tex,
+            &body[..40],
+            &[],
+            &Image::new(1, 1, vec![1; 4]).unwrap()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn bulk_and_inline_mips_are_both_counted_and_decoded() {
+        let body = small_export(false);
+        let tex = crate::parse_texture(&body).unwrap();
+        let pixel = [30, 60, 90, 255];
+        let img = Image::new(2, 2, pixel.repeat(4)).unwrap();
+        let out = swap_with_export(&tex, &body, &[0, 0, 0, 255].repeat(4), &img).unwrap();
+        assert_eq!(out.changed, 5 * 3);
+        assert_eq!(out.error, 0.0);
+        assert_eq!(out.decoded.rgba, img.rgba);
+        let revised = crate::parse_texture(out.export.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            crate::assemble_mip(&revised, &out.ubulk, 1).unwrap().rgba,
+            pixel
+        );
     }
 
     #[test]
