@@ -365,8 +365,16 @@ units and axes, so every later step reads them unchanged:
   other games' vehicles still keep their yaw alone.
   Netgame flags take CE's names where CE has the thing (`CtfFlag`,
   `OddballSpawn`, `HillFlag` with its hill index, `TeleportFrom`/`TeleportTo`
-  paired by identifier); assault, territories and headhunter keep names the
-  tag map leaves out. Single-ball Oddball places only the first ball flag
+  paired by identifier). Territories and headhunter keep names the tag map
+  leaves out. One-sided Assault reads the scenario flags directly. Attackers
+  take the objective at their own pickup and score at either defending post.
+  The 25 maps supply 49 one-sided pickups and 51 posts, including both red
+  sites on Ivory Tower. Red on Relic only has a multi-bomb pickup, so when
+  the sides swap it uses the red flag position. The HUD directs a carrier
+  to the nearest valid post. A new conversion and updated Assault rules,
+  loader and HUD are needed together. Older maps keep their flag stands.
+
+  Single-ball Oddball places only the first ball flag
   in scenario order. All the other flags stay in the level's markers.
   In Oddball and Team Oddball a loose ball returns after 40 seconds
   continuously outside the stand's half-world-unit sphere. Holding it or
@@ -664,15 +672,23 @@ units and axes, so every later step reads them unchanged:
   (remove_placed_props.py, after the material spec has its slots), its type's
   mesh is built into the map's mesh container in the prop's own space, its
   crate tags go into the conversion's `machines` folder as
-  `pakchunk986-MJOLNIRMACH-<CODE>-PROP-<leaf>-<P|H|C>` (so the install and
+  `pakchunk986-MJOLNIRMACH-<CODE>-PROP-<leaf>-<P|H|C|D>` (so the install and
   `mjolnir map pack` carry them as they carry the machines), and
   gen_ce_level.py `--physics-props` places a crate at each prop and writes the
-  level's `dress`. A death with a damage effect (the fusion coil's
-  explosion) blows up as Zanzibar's coils do; a death without one (District
-  and Turf's pallets, Ivory Tower's benches, Headlong's barrel) breaks:
-  destroyed, with no blast (physics_prop_tags.py `--die`). A crate Halo 2
-  moves but never kills (District's 100-odd packing crates, Beaver Creek's
-  rocks) stays static, as before.
+  level's `dress`. District and Turf's pallets, Ivory Tower's benches and
+  Headlong's barrel break without dealing area damage.
+
+  A staged damage effect adds a fourth container (`D`). Its model
+  references the damage tag in the prop's own namespace. The radius
+  bounds, cutoff scale, core radius, edge damage, range of maximum
+  damage and instantaneous acceleration come from the destruction
+  response. A coil reaches 2 world units and a Containment core reaches
+  5. Simulation settings such as damage category and material response
+  still come from the donor. The previous shared damage effect remains
+  the fallback for older stages. Rebuild the prop tags together and
+  include the fourth container in both conversions and remasters.
+  Crates that move but never break in Halo 2, such as the packing crates
+  on District and rocks on Beaver Creek, stay static.
 
   For a private cooked conversion, `H2_JOINTS=1` adds staged props whose
   damage releases a hinge. Each assembly has one crate and one actor. In

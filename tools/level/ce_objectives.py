@@ -327,6 +327,55 @@ def h2_fall_markers(z, bounds, offset_z, hidden):
     return markers
 
 
+def h2_assault_points(flags, to_ue, yaw_ue, hidden):
+    """One-sided Assault. A side takes the objective at its own pickup
+    to either post at the other base. All geometry is in world units."""
+    def points(kind, side, order):
+        return [f for f in flags if f["type"] == kind and f["team"] == side
+                and f.get("identifier", 0) == order and (f.get("variant_mask", 0) & 2)]
+
+    markers, homes, used = [], [], []
+    info = {"assault_stands": homes}
+    for side, team in enumerate(("red", "blue")):
+        spawns = points("AssaultBombSpawn", side, 0)
+        posts = points("AssaultBombReturn", side, 0)
+        # One map has only a multi-bomb pickup for one team. Our variant
+        # swaps roles at the same bases, so use that team's flag if needed.
+        if not spawns:
+            spawns = points("CtfFlag", side, 0)
+        if not spawns or not posts:
+            return [], {}, []
+        start = spawns[0]
+        if start["type"] == "AssaultBombSpawn":
+            used.append(start)
+        pos, yaw = to_ue(start["pos"]), yaw_ue(start["facing"])
+        pickup = _marker_object(pos, "ctf_spawn_none", 110 + side, 0.5, 0.9, 0.1)
+        pickup["rot"][1] = yaw
+        markers.append(pickup)
+        # The defenders retain ownership of the object to keep its pickup
+        # permissions and colour. The loader pins it by that colour.
+        homes.append({"team": ("blue", "red")[side], "pos": pos, "yaw": yaw})
+        goals = info["assault_" + team] = []
+        for index, post in enumerate(posts[:2]):
+            used.append(post)
+            x, y, z = post["pos"]
+            radius, top, bottom = 0.5, 0.9, 0.1
+            for corner in points("AssaultBombReturn", side, index + 1):
+                used.append(corner)
+                a, b, c = corner["pos"]
+                radius = max(radius, math.hypot(a - x, b - y))
+                top = max(top, 0.9 + c - z)
+                bottom = max(bottom, 0.1 + z - c)
+            pos = to_ue(post["pos"])
+            order = 112 + 2 * index + side
+            markers.append(_marker_object(pos, "ctf_spawn_none", order,
+                                          round(radius, 5), round(top, 5), round(bottom, 5)))
+            goals.append([*pos, round(radius * CM_PER_WORLD_UNIT, 1)])
+    for obj in markers:
+        obj["set"]["multiplayer data.spawn flags"] = hidden
+    return markers, info, used
+
+
 def _lone_flag_corners(pos):
     """CE's square around a hill of one flag (cm)."""
     half = HILL_LONE_FLAG_HALF * CM_PER_WORLD_UNIT

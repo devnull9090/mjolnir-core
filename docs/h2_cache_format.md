@@ -164,6 +164,15 @@ vehicle's model variant, `gauss` for the Gauss Warthog), i16 spawn time in
 seconds 0x08. One permutation is that object; more are drawn from by weight
 at each spawn (halo2.dll 0x6ab640).
 
+For CTF and Assault flags the u16 at 0x16 selects variants. Bits 0, 1
+and 2 select multi, one-sided and neutral play respectively. An Assault
+pickup uses type 2 and identifier zero. A plant site uses type 3 and
+identifier zero. Additional type 3 points with identifier 1 extend the
+first site on the same team, those with identifier 2 the second site.
+For each site take the greatest horizontal distance to its points,
+with a minimum radius of 0.5 world units. The vertical range extends
+0.1 below the lowest point and 0.9 above the highest, including the site.
+
 Netgame flag types: 0 CTF flag spawn, 1 CTF flag return, 2 assault bomb
 spawn, 3 assault bomb return, 4 oddball, 5 unused, 6 race checkpoint, 7
 teleporter source, 8 teleporter destination (paired by identifier), 9
