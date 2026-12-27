@@ -44,7 +44,7 @@ interface VerifyResult {
 
 type Tab = "launch" | "install" | "support" | "about";
 
-export default function Settings() {
+export default function Settings({ onModsChanged }: { onModsChanged: () => Promise<void> }) {
   const [tab, setTab] = useState<Tab>("launch");
   const [settings, setSettings] = useState<LauncherSettings>({
     show_ue4ss_console: false,
@@ -148,6 +148,7 @@ export default function Settings() {
     try {
       await invoke("uninstall_modpack");
       setConfirmUninstall(false);
+      void onModsChanged();
       // Reload to reflect changes
       loadData();
     } catch (err) {
@@ -177,7 +178,7 @@ export default function Settings() {
       {consoleError && <ErrorNote>{consoleError}</ErrorNote>}
 
       <section hidden={tab !== "launch"}>
-        <LaunchMethod shown={tab === "launch"} onInstallation={() => setTab("install")} onChanged={() => void loadData()} />
+        <LaunchMethod shown={tab === "launch"} onInstallation={() => setTab("install")} onChanged={() => { void loadData(); void onModsChanged(); }} />
         <div className="setting-list">
           <div className="setting-row">
             <div>Skip intro videos<small>Open the main menu directly. This setting saves immediately.</small></div>
@@ -196,7 +197,7 @@ export default function Settings() {
         {/* ── Game Location ── */}
         <div className="mb-8">
           <GameLocation
-            onChanged={() => void loadData()}
+            onChanged={() => { void loadData(); void onModsChanged(); }}
           />
         </div>
         {/* ── Installation Management ── */}

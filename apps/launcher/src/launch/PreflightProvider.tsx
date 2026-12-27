@@ -48,6 +48,7 @@ type StepStatus = "pending" | "running" | "done" | "failed";
 
 type Phase =
   | { kind: "waiting-game" }
+  | { kind: "paused" }
   | { kind: "eac-blocked"; status: EacStatus; busy: boolean; error: string | null }
   | { kind: "checking" }
   | { kind: "review"; check: UpdateCheck; problems: Problem[] }
@@ -171,7 +172,7 @@ export function PreflightProvider({
   );
 
   const start = useCallback(
-    async (request: PreflightRequest) => {
+    async (request: PreflightRequest, keepPaused = false) => {
       const gen = ++generation.current;
       const live = () => gen === generation.current;
       setSetAside(true);
@@ -205,6 +206,10 @@ export function PreflightProvider({
         // preflight_check, and preflight_verify so online launches never put mod
         // files back into the EAC-protected game directory.
         return launch();
+      }
+      if (eacStatus.ue4ss_paused && !keepPaused) {
+        setPhase({ kind: "paused" });
+        return;
       }
       setChecks([]);
       setPhase({ kind: "checking" });
@@ -258,6 +263,23 @@ export function PreflightProvider({
   const retry = () => {
     const p = pending.current;
     if (p) void start(p.request);
+  };
+
+  const continuePaused = async (enable: boolean) => {
+    const p = pending.current;
+    if (phase?.kind !== "paused" || !p) return;
+    if (enable) {
+      setPhase({ kind: "checking" });
+      try {
+        await invoke("set_modpack_enabled", { enabled: true });
+        appliedRef.current();
+      } catch (e) {
+        if (pending.current === p) setPhase({ kind: "error", message: String(e) });
+        return;
+      }
+    }
+    // Both choices still run normal preflight against the selected game.
+    if (pending.current === p) void start(p.request, !enable);
   };
 
   const handleEacSetAside = async () => {
@@ -334,6 +356,7 @@ export function PreflightProvider({
                 void apply(steps);
               }}
               onRetry={retry}
+              onContinuePaused={(enable) => void continuePaused(enable)}
               onEacSetAside={() => void handleEacSetAside()}
             />
           </div>
@@ -353,6 +376,7 @@ function Body({
   onLaunch,
   onRetry,
   onEacSetAside,
+  onContinuePaused,
 }: {
   phase: Phase;
   checks: CheckStep[];
@@ -363,8 +387,23 @@ function Body({
   onLaunch: (update: boolean) => void;
   onRetry: () => void;
   onEacSetAside: () => void;
+  onContinuePaused: (enable: boolean) => void;
 }) {
   switch (phase.kind) {
+    case "paused":
+      return (
+        <>
+          <h2 className="text-lg font-bold">UE4SS is paused</h2>
+          <p className="text-sm text-text-secondary">
+            Multiplayer, the HUD and other script mods need UE4SS. Content mods can still load while it is paused.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <ActionButton onClick={() => onContinuePaused(true)}>Enable UE4SS and continue</ActionButton>
+            <ActionButton tone="neutral" onClick={() => onContinuePaused(false)}>Continue without scripts</ActionButton>
+            <ActionButton tone="neutral" onClick={onCancel}>Cancel</ActionButton>
+          </div>
+        </>
+      );
     case "eac-blocked": {
       return (
         <>

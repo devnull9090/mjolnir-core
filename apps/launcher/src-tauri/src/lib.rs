@@ -669,6 +669,20 @@ fn check_ue4ss_dll(bin_dir: &Path) -> (bool, bool) {
     (installed, enabled)
 }
 
+fn ue4ss_paused(bin: &Path) -> bool {
+    check_ue4ss_dll(bin) == (true, false)
+}
+
+// Pausing UE4SS renames its proxy. Verify and update the bytes under that
+// name, so a deliberate pause neither looks damaged nor gets silently undone.
+fn runtime_file(bin: &Path, path: &str, paused: bool) -> PathBuf {
+    if paused && path.eq_ignore_ascii_case("dwmapi.dll") {
+        bin.join("dwmapi.dll.disabled")
+    } else {
+        bin.join(path)
+    }
+}
+
 /// The UE4SS settings file the game will read: beside the chosen executable
 /// when the player launches one directly, else in the detected install.
 fn ue4ss_settings_file(settings: &LauncherSettings) -> Option<PathBuf> {
@@ -2107,6 +2121,7 @@ struct LaunchStatus {
     eac: eac::EacStatus,
     direct_launch: bool,
     prepare_mods: bool,
+    ue4ss_paused: bool,
 }
 
 #[tauri::command]
@@ -2116,6 +2131,7 @@ async fn get_eac_status() -> Result<LaunchStatus, String> {
         Ok(LaunchStatus {
             direct_launch: launch.direct(),
             prepare_mods: launch.prepare_mods(),
+            ue4ss_paused: launch.install.as_ref().is_some_and(|(root, _)| ue4ss_paused(&binaries_dir(root))),
             eac: launch.status,
         })
     })
@@ -2136,6 +2152,9 @@ async fn eac_set_aside_all_mods() -> Result<eac::EacSetAsideResult, String> {
 #[tauri::command]
 async fn eac_restore_mods() -> Result<eac::EacRestoreResult, String> {
     tauri::async_runtime::spawn_blocking(|| {
+        if game_running() {
+            return Err("Close Halo before restoring mods.".into());
+        }
         let (root, _) = find_game_install().ok_or("The game was not found.")?;
         eac::restore_all_from_online(&root)
     })
@@ -2165,8 +2184,8 @@ fn get_install_status() -> InstallStatus {
             let (dll_installed, dll_enabled) = check_ue4ss_dll(&bin_dir);
 
             let ue4ss_installed = dll_installed
-                && ue4ss_dir.exists()
-                && ue4ss_dir.join("UE4SS-settings.ini").exists();
+                && ue4ss_dir.join("UE4SS.dll").is_file()
+                && ue4ss_dir.join("UE4SS-settings.ini").is_file();
 
             InstallStatus {
                 game_found: true,
@@ -2268,6 +2287,11 @@ fn verify_install() -> Result<VerifyResult, String> {
         "No manifest found. Install the modpack first, or reinstall to generate a manifest.",
     )?;
 
+    Ok(verify_runtime(&bin_dir, &manifest))
+}
+
+fn verify_runtime(bin_dir: &Path, manifest: &ModpackManifest) -> VerifyResult {
+    let paused = ue4ss_paused(bin_dir);
     let mut checked = 0usize;
     let mut passed = 0usize;
     let mut failed = Vec::new();
@@ -2281,7 +2305,7 @@ fn verify_install() -> Result<VerifyResult, String> {
             continue;
         }
 
-        let file_path = bin_dir.join(&entry.path);
+        let file_path = runtime_file(bin_dir, &entry.path, paused);
         checked += 1;
 
         if !file_path.exists() {
@@ -2303,12 +2327,12 @@ fn verify_install() -> Result<VerifyResult, String> {
         }
     }
 
-    Ok(VerifyResult {
+    VerifyResult {
         checked,
         passed,
         failed,
         missing,
-    })
+    }
 }
 
 // The installers below take an optional `task`: the Updates screen names
@@ -2386,10 +2410,28 @@ async fn hub_install(
     task: Option<String>,
 ) -> Result<hub::HubState, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        hub::multiplayer::require_not_set_aside()?;
         transfer::scoped(&app, task, || hub::install(slug, release_id))
     })
         .await
         .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn multiplayer_status() -> Result<hub::multiplayer::Status, String> {
+    tauri::async_runtime::spawn_blocking(hub::multiplayer::status)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
+fn prepare_pack(app: &AppHandle, stage: &str) -> Result<(), String> {
+    emit_progress(app, stage, "Checking multiplayer requirements…", 0.0);
+    hub::multiplayer::prepare(|| {
+        emit_progress(app, stage, "Installing UE4SS and MJOLNIR Core…", 1.0);
+        install_modpack_blocking(app)?;
+        emit_progress(app, stage, "Installing the multiplayer mods and CE runtime…", 3.0);
+        Ok(())
+    })
 }
 
 /// Every official CE map, the CE runtime pack and the multiplayer mods, with
@@ -2398,8 +2440,9 @@ async fn hub_install(
 #[tauri::command]
 async fn hub_install_multiplayer(app: AppHandle) -> Result<hub::MultiplayerInstall, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        prepare_pack(&app, "multiplayer")?;
         hub::install_multiplayer(&|message, fraction| {
-            emit_progress(&app, "multiplayer", message, fraction * 100.0)
+            emit_progress(&app, "multiplayer", message, 5.0 + fraction * 95.0)
         })
     })
     .await
@@ -2411,8 +2454,9 @@ async fn hub_install_multiplayer(app: AppHandle) -> Result<hub::MultiplayerInsta
 #[tauri::command]
 async fn hub_install_halo2_maps(app: AppHandle) -> Result<hub::MultiplayerInstall, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        prepare_pack(&app, "halo2-maps")?;
         hub::install_halo2_maps(&|message, fraction| {
-            emit_progress(&app, "halo2-maps", message, fraction * 100.0)
+            emit_progress(&app, "halo2-maps", message, 5.0 + fraction * 95.0)
         })
     })
     .await
@@ -2560,7 +2604,10 @@ async fn code_mods_status() -> Result<hub::CodeModsStatus, String> {
 #[tauri::command]
 async fn repair_multiplayer(app: AppHandle, task: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        transfer::scoped(&app, task, hub::multiplayer::repair)
+        transfer::scoped(&app, task, || {
+            hub::multiplayer::prepare(|| install_modpack_blocking(&app))?;
+            hub::multiplayer::restore_maps()
+        })
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -2601,11 +2648,16 @@ fn emit_progress(app: &AppHandle, stage: &str, message: &str, percent: f32) {
 }
 
 fn install_modpack_blocking(app: &AppHandle) -> Result<(), String> {
+    if game_running() {
+        return Err("Close Halo before installing MJOLNIR.".into());
+    }
+    hub::multiplayer::require_not_set_aside()?;
     let bin_dir = get_bin_dir().ok_or(
         "Game not found. Install Halo Campaign Evolved (Steam or the Xbox app) first, or set \
          its folder in Settings.",
     )?;
 
+    let paused = ue4ss_paused(&bin_dir);
     // Ensure bin dir exists
     if !bin_dir.exists() {
         return Err(format!(
@@ -2743,7 +2795,7 @@ fn install_modpack_blocking(app: &AppHandle) -> Result<(), String> {
             return Err(format!("Refusing to extract a path with '..': {name}"));
         }
 
-        let out_path = bin_dir.join(&name);
+        let out_path = runtime_file(&bin_dir, &name, paused);
 
         if config_paths.contains(name.as_str()) && out_path.exists() {
             preserved.push(name.clone());
@@ -2781,7 +2833,7 @@ fn install_modpack_blocking(app: &AppHandle) -> Result<(), String> {
     let mut verify_failed = Vec::new();
 
     for (i, entry) in manifest.files.iter().enumerate() {
-        let file_path = bin_dir.join(&entry.path);
+        let file_path = runtime_file(&bin_dir, &entry.path, paused);
 
         // A preserved config file is *expected* not to match the manifest —
         // that is the point of preserving it. Checking it would report a
@@ -2811,6 +2863,10 @@ fn install_modpack_blocking(app: &AppHandle) -> Result<(), String> {
         );
     }
 
+    if !verify_failed.is_empty() {
+        return Err(format!("Runtime verification failed for {}. Try installing again.", verify_failed.join(", ")));
+    }
+
     // 5. Save manifest
     save_cached_manifest(&manifest)?;
 
@@ -2834,31 +2890,20 @@ fn install_modpack_blocking(app: &AppHandle) -> Result<(), String> {
         }
     };
 
-    if verify_failed.is_empty() {
-        let note = match preserved.len() {
-            0 => "Installation complete! All files verified.".to_string(),
-            1 => format!("Installation complete. Kept your {}.", preserved[0]),
-            n => format!("Installation complete. Kept your {n} existing config files."),
-        };
-        emit_progress(app, "done", &format!("{note}{mods_note}"), 100.0);
-        Ok(())
-    } else {
-        emit_progress(
-            app,
-            "done",
-            &format!(
-                "Installation complete with {} verification warning(s).{mods_note}",
-                verify_failed.len()
-            ),
-            100.0,
-        );
-        // Still succeed — files were extracted, just some checksums didn't match
-        Ok(())
-    }
+    let note = match preserved.len() {
+        0 => "Installation complete! All files verified.".to_string(),
+        1 => format!("Installation complete. Kept your {}.", preserved[0]),
+        n => format!("Installation complete. Kept your {n} existing config files."),
+    };
+    emit_progress(app, "done", &format!("{note}{mods_note}"), 100.0);
+    Ok(())
 }
 
 #[tauri::command]
 fn set_modpack_enabled(enabled: bool) -> Result<bool, String> {
+    if game_running() {
+        return Err("Close Halo before changing the UE4SS setting.".into());
+    }
     let bin_dir = get_bin_dir().ok_or("Game not found")?;
     let active = bin_dir.join("dwmapi.dll");
     let disabled = bin_dir.join("dwmapi.dll.disabled");
@@ -3075,6 +3120,7 @@ pub fn run() {
             hub_api,
             hub_install,
             hub_install_multiplayer,
+            multiplayer_status,
             hub_install_halo2_maps,
             hub_join_lobby,
             discord_launch_game,

@@ -1,11 +1,8 @@
 /**
  * Every update this launcher can perform, in one list.
  *
- * There are five sources — the launcher itself, the modpack/UE4SS core, hub
- * content mods, the signed code-mod set, and tools — and before this they
- * lived in five different corners of the UI, each with its own idea of what
- * "out of date" looked like. They are all the same question to a player, so
- * they get one shape here and one screen (`components/Updates.tsx`).
+ * Combine release checks with the local multiplayer requirements. A missing
+ * component can have no installed version at all.
  *
  * Each item carries how to apply itself. That keeps the manager dumb: it
  * selects, orders and reports, and never learns what a modpack is.
@@ -14,9 +11,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 import type { UpdateState } from "../components/UpdaterBanner";
+import type { MultiplayerStatus } from "../components/MultiplayerNotice";
 import type { UpdateInfo } from "../hub/library";
 
-export type UpdateKind = "launcher" | "modpack" | "content" | "code" | "tool";
+export type UpdateKind = "launcher" | "modpack" | "content" | "code" | "tool" | "multiplayer";
 
 export interface UpdateItem {
   /** Stable across refreshes; the selection is keyed on it. */
@@ -55,6 +53,7 @@ export interface UpdateProgress {
 }
 
 export interface UpdatesState {
+  multiplayer: MultiplayerStatus | null;
   items: UpdateItem[];
   loading: boolean;
   /** Sources that could not be checked, e.g. offline. Not an error state. */
@@ -115,6 +114,7 @@ export function useUpdates(
   onApplied?: (completed: UpdateItem[]) => void,
 ): UpdatesState {
   const [sourceItems, setSourceItems] = useState<UpdateItem[]>([]);
+  const [multiplayer, setMultiplayer] = useState<MultiplayerStatus | null>(null);
   const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<Record<string, UpdateProgress>>({});
@@ -136,16 +136,30 @@ export function useUpdates(
 
     // Sources are independent: one unreachable service must not hide the
     // updates the others found.
-    const [modpack, content, code, tools] = await Promise.allSettled([
+    const [modpack, content, code, tools, local] = await Promise.allSettled([
       invoke<ModpackUpdate>("check_modpack_update"),
       invoke<UpdateInfo[]>("hub_check_updates"),
       invoke<CodeModsStatus>("code_mods_status"),
       invoke<ToolStatus[]>("get_tools"),
+      invoke<MultiplayerStatus>("multiplayer_status").then((status) => {
+        if (id === sweep.current) setMultiplayer(status);
+        return status;
+      }),
     ]);
 
+    const status = local.status === "fulfilled" ? local.value : null;
+    if (!status) {
+      if (id === sweep.current) setMultiplayer(null);
+      failed.push("multiplayer requirements");
+    }
+
+    // A restart from an older launcher can hand us just the "modpack"
+    // key. When maps remain and the loader is gone, repair that install
+    // in one step, before updates that depend on the loader.
+    const restoreLoader = status?.kind === "repair" && status.loader_missing;
     if (modpack.status === "fulfilled") {
       const m = modpack.value;
-      if (m.update_available) {
+      if (!restoreLoader && (m.update_available || status?.kind === "setup")) {
         found.push({
           key: "modpack",
           kind: "modpack",
@@ -203,6 +217,25 @@ export function useUpdates(
       failed.push("the signed code-mod set");
     }
 
+    if (status?.kind === "repair") {
+      const key = restoreLoader ? "modpack" : "multiplayer";
+      const repair: UpdateItem = {
+        key,
+        kind: "multiplayer",
+        name: "Multiplayer requirements",
+        from: null,
+        to: "",
+        detail: status.detail,
+        repair: true,
+        apply: () => invoke("repair_multiplayer", { task: key }),
+      };
+      if (restoreLoader) found.unshift(repair);
+      else found.push(repair);
+    }
+    // Only tools and the launcher can update outside the game folder.
+    if (!status || status.kind === "setAside" || status.kind === "noGame") found.length = 0;
+    if (status?.kind === "noGame") failed.push("the game folder (select it in Launcher settings)");
+
     if (tools.status === "fulfilled") {
       for (const t of tools.value) {
         if (!t.update_available || !t.latest_version) continue;
@@ -221,6 +254,14 @@ export function useUpdates(
     }
 
     if (id !== sweep.current) return;
+    // If a completed item is offered again, its old success is no longer true.
+    setProgress((previous) => {
+      const next = { ...previous };
+      for (const item of found) {
+        if (next[item.key]?.status === "done") delete next[item.key];
+      }
+      return next;
+    });
     setSourceItems(found);
     setSourceWarnings(failed);
     setLoading(false);
@@ -313,12 +354,13 @@ export function useUpdates(
     await Promise.all([refresh(), recheckLauncher()]);
   }, [refresh, recheckLauncher]);
 
-  return { items, loading, warnings, progress, run, applying, refresh, checkAgain, apply };
+  return { items, multiplayer, loading, warnings, progress, run, applying, refresh, checkAgain, apply };
 }
 
 export const KIND_LABEL: Record<UpdateKind, string> = {
   launcher: "Launcher",
   modpack: "Core",
+  multiplayer: "Multiplayer",
   content: "Content mod",
   code: "Script mod",
   tool: "Tool",

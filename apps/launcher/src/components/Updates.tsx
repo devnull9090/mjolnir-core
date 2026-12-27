@@ -19,16 +19,20 @@ import {
   type TaskTransfer,
 } from "../updates/useTransfers";
 import TransferPanel from "./TransferPanel";
+import MultiplayerNotice from "./MultiplayerNotice";
 
 const KIND_TONE: Record<UpdateKind, "gold" | "blue" | "green" | "neutral"> = {
   launcher: "gold",
   modpack: "gold",
+  multiplayer: "blue",
   content: "neutral",
   code: "blue",
   tool: "green",
 };
 
-export default function Updates({ updates }: { updates: UpdatesState }) {
+export default function Updates({ updates, onChanged }: { updates: UpdatesState; onChanged: () => Promise<void> }) {
+  const { multiplayer } = updates;
+  const held = multiplayer?.kind === "setAside" || multiplayer?.kind === "paused";
   const { items, loading, warnings, progress, run, applying } = updates;
   const transfers = useTransfers(applying);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -65,7 +69,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
                   // source could not be reached; saying otherwise is a lie
                   // a player would only discover in game.
                   "Could not check every source"
-                : "Everything is up to date"}
+                : held ? "Mod updates" : "Everything is up to date"}
         </h2>
         <div className="flex items-center gap-2">
           <ActionButton
@@ -80,7 +84,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
           {items.length > 0 && (
             <ActionButton
               onClick={() => void updates.apply(chosen.map((i) => i.key))}
-              disabled={applying || chosen.length === 0}
+              disabled={loading || applying || chosen.length === 0}
             >
               {applying ? <Spinner className="w-3.5 h-3.5" /> : null}
               {applying
@@ -92,6 +96,8 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
           )}
         </div>
       </div>
+
+      {held && <MultiplayerNotice status={multiplayer} onChanged={onChanged} />}
 
       {(applying || transfers.received > 0) && (
         <TransferPanel stats={transfers} applying={applying} run={run} progress={progress} />
@@ -115,7 +121,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
         <p className="flex items-center gap-2 text-sm text-text-secondary">
           <Spinner /> Asking every source…
         </p>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && held ? null : items.length === 0 ? (
         <p className="text-sm text-text-secondary border border-dashed border-border-subtle rounded-xl p-6 text-center">
           {warnings.length > 0
             ? "Nothing out of date among the sources that answered."
@@ -156,7 +162,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
                       {item.repair && (
                         <Badge
                           tone="amber"
-                          title="Files are missing from this install; the same version is downloaded again."
+                          title={item.kind === "multiplayer" ? "Restore missing requirements" : "Download missing files again"}
                         >
                           repair
                         </Badge>
@@ -167,14 +173,16 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
                         </Badge>
                       )}
                     </div>
-                    <p className="text-xs text-text-secondary mt-0.5 font-mono">
+                    {item.kind === "multiplayer" ? (
+                      <p className="text-xs text-text-secondary mt-1">{item.detail}</p>
+                    ) : <p className="text-xs text-text-secondary mt-0.5 font-mono">
                       {item.from && !item.repair ? `v${item.from} → ` : ""}
                       <span className="text-mjolnir-gold">v{item.to}</span>
-                    </p>
+                    </p>}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {item.detail && (
+                    {item.detail && item.kind !== "multiplayer" && (
                       <button
                         onClick={() => setExpanded(isOpen ? null : item.key)}
                         className="text-xs text-text-secondary hover:text-text-primary cursor-pointer"
@@ -206,7 +214,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
                         disabled={applying}
                         onClick={() => void updates.apply([item.key])}
                       >
-                        Update
+                        {item.kind === "multiplayer" ? "Repair" : "Update"}
                       </ActionButton>
                     )}
                   </div>
