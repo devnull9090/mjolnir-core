@@ -175,6 +175,11 @@ units and axes, so every later step reads them unchanged:
   `default_transparent` (cube, mask, illumination, base). The repeated entry
   does not call for drawing the pane twice. The CE diffuse and reflection
   passes approximate the combined MCC shader.
+  For fixed glass, `merge_ce_scene.py` checks for reverse-wound faces
+  before adding the passes. All primitives sharing a slot must have matching
+  backs to use the single-sided master. This keeps the medical tent's narrow
+  windows clear without hiding the backs of single-face windows. Breakable
+  panes are checked again individually after splitting.
   `two_alpha_env_detail` (the Forerunner "invisible" glass)
   has only placeholders and draws nothing. Read through the transparent
   catch-all, slot 0's reflection cube was drawn as a picture: Turf's

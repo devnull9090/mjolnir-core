@@ -22,6 +22,24 @@ import merge_ce_collision
 
 
 class WaveMp4Tests(unittest.TestCase):
+    def test_fixed_glass_needs_backs_on_every_primitive_sharing_the_slot(self):
+        import merge_ce_scene as merge
+
+        tag = {"flags": 12, "perpendicular_brightness": 1, "reflection_map": {"faces": ["cube"]}}
+        shaders = {"g": {"shader_class": "sgla", "shader": {"h2_template": "one_alpha_env", "tag": tag}}}
+        shared = {"halo": {"material": "g", "shader_class": "sgla"}}
+        front = {"pos": np.eye(3), "idx": np.array([0, 1, 2]), "material": "mixed", "extras": shared}
+        both = {**front, "idx": np.array([0, 1, 2, 1, 0, 2])}
+        pane = {**both, "material": "pane"}
+        for prims in ([both, front, pane], [front, both, pane]):
+            out = merge.with_passes(prims, shaders)
+            self.assertEqual([p["extras"]["halo"].get("has_back_faces", False) for p in out],
+                             [False, False, False, False, True, True])
+            self.assertEqual(out[-2]["material"], "pane__reflection")
+        self.assertNotIn("has_back_faces", shared["halo"])
+        del shaders["g"]["shader"]["h2_template"]
+        self.assertTrue(all("has_back_faces" not in p["extras"]["halo"] for p in merge.with_passes([pane], shaders)))
+
     def test_glass_back_faces_require_a_complete_opposite_winding(self):
         import split_breakable_glass as split
 

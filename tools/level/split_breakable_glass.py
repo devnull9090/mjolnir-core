@@ -214,6 +214,8 @@ def main():
                 halo["breakable"] = {"sheet": k, "instance": sheets[k]["instance"], "set": sheets[k]["set"],
                                      "min": to_cm([sheets[k]["min"][0], sheets[k]["max"][1], sheets[k]["min"][2]]),
                                      "max": to_cm([sheets[k]["max"][0], sheets[k]["min"][1], sheets[k]["max"][2]])}
+                # Recheck the new slot independently of the unsplit material.
+                halo.pop("has_back_faces", None)
                 if halo.get("shader_class") == "sgla" and has_back_faces(tri[which == k]):
                     halo["has_back_faces"] = True
                 if precise[k]:
