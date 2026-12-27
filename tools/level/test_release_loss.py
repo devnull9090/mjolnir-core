@@ -4,12 +4,14 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
 
 import pack_remastered
 import release_loss
+import repair_h2_decals
 
 LABEL = "multiplayer data.megalo label"
 TEAM = "multiplayer data.owner team"
@@ -71,6 +73,65 @@ class ProjectedDecalTest(unittest.TestCase):
 
     def test_remounted_texture_and_equivalent_turn_pass(self):
         self.assertEqual(release_loss.check_h2_decals(self.root, self.level), 1)
+
+    def test_reprojection_keeps_materials_equivalent_turns_and_the_rest_of_the_level(self):
+        level = self.level | {"ctf": {"stands": [1]}, "decor": [
+            self.level["decor"][0], self.decal | {"scale": [0.85, 1.7, 1], "pos": [0, 1, 1], "custom": 7}]}
+        original = json.dumps(level)
+        updated, count = repair_h2_decals.corrected(self.root, level)
+        self.assertEqual(count, 1)
+        self.assertEqual(json.dumps(level), original)
+        self.assertEqual(updated, level | {"decor": [level["decor"][0], self.decal | {"custom": 7}]})
+        self.assertEqual(release_loss.check_h2_decals(self.root, updated), 1)
+        self.assertEqual(repair_h2_decals.corrected(self.root, updated), (updated, 0))
+
+    def test_reprojection_repairs_a_wrong_turn_but_never_guesses_a_picture(self):
+        stale = self.decal | {"rot": [0, 90, 0]}
+        level = self.level | {"decor": [stale]}
+        updated, count = repair_h2_decals.corrected(self.root, level)
+        self.assertEqual(count, 1)
+        self.assertEqual(release_loss.check_h2_decals(self.root, updated), 1)
+        self.assertEqual(updated["decor"][0] | {"rot": stale["rot"]}, stale)
+        for fault in ({"materials": []}, {"mesh": "plane"}, {"id": "h2_decal_2"},
+                      {"pos": [0, 1]}, {"rot": [0, float("nan"), 0]}):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                repair_h2_decals.corrected(self.root, level | {"decor": [stale | fault]})
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            repair_h2_decals.corrected(self.root, level | {"decor": [stale, stale]})
+
+    def test_invalid_bsp_transform_fails_before_projection(self):
+        (self.root / "example.sbsp.transform.json").write_text('{"delta": [NaN,0,0]}')
+        with self.assertRaisesRegex(ValueError, "finite"):
+            repair_h2_decals.corrected(self.root, self.level)
+
+    def test_matching_pack_creates_no_output(self):
+        archive = self.root / "example-1.0.0.mjolnir"
+        with zipfile.ZipFile(archive, "w") as output:
+            output.writestr("map/level.json", json.dumps(self.level))
+            output.writestr("mjolnir.json", json.dumps({"map": {"code": "TST", "game": "halo2"}}))
+        target = self.root / "rebuilt"
+        self.assertIsNone(repair_h2_decals.repair(archive, self.root, target))
+        self.assertFalse(target.exists())
+
+    def test_archive_comparison_rejects_unrelated_changes_and_stale_signatures(self):
+        def write(name, entries):
+            path = self.root / name
+            with zipfile.ZipFile(path, "w") as archive:
+                for k, v in entries.items():
+                    archive.writestr(k, json.dumps(v))
+            return path
+
+        before = {"mjolnir.json": {"version": "1.0.0", "deps": ["runtime"]},
+                  "map/level.json": {}, "signature.json": {}, "content/scenario.ucas": "data"}
+        after = {"mjolnir.json": {"version": "1.0.1", "deps": ["runtime"]},
+                 "map/level.json": self.level, "content/scenario.ucas": "data"}
+        with zipfile.ZipFile(write("before.zip", before)) as z:
+            original = SimpleNamespace(z=z, names=z.namelist(), manifest=before["mjolnir.json"], version="1.0.1")
+            repair_h2_decals.verify(original, write("after.zip", after), self.level)
+            for fault in ({"content/scenario.ucas": "edit"}, {"signature.json": {}}, {"map/level.json": {}},
+                          {"mjolnir.json": {"version": "1.0.1"}}):
+                with self.subTest(fault=fault), self.assertRaises(ValueError):
+                    repair_h2_decals.verify(original, write("after.zip", after | fault), self.level)
 
     def test_release_check_is_opt_in_and_rejects_stale_staging(self):
         archive = self.root / "candidate.mjolnir"
