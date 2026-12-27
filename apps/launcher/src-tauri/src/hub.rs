@@ -825,15 +825,13 @@ pub fn missing_files() -> Result<Vec<String>, String> {
         .filter(|m| !cache_complete(m))
         .map(|m| m.slug.clone())
         .collect();
-    if !state.installed.is_empty() {
+    if !state.installed.is_empty() && !crate::LaunchContext::detect().status.mods_set_aside() {
         missing.extend(paks_gaps(&mounts(&state)?, &paks_dir()?));
     }
     Ok(missing.into_iter().collect())
 }
 
-/// The enabled maps' data in `MJOLNIRMaps`, and the registration that lists
-/// them (`maps::sync`).
-fn sync_maps(state: &HubState, paks: &Path) -> Result<(), String> {
+fn enabled_maps(state: &HubState) -> Result<Vec<crate::maps::Enabled>, String> {
     let profile = state
         .profiles
         .iter()
@@ -851,6 +849,13 @@ fn sync_maps(state: &HubState, paks: &Path) -> Result<(), String> {
             })
         })
         .collect();
+    Ok(maps)
+}
+
+/// The enabled maps' data in `MJOLNIRMaps`, and the registration that lists
+/// them (`maps::sync`).
+fn sync_maps(state: &HubState, paks: &Path) -> Result<(), String> {
+    let maps = enabled_maps(state)?;
     crate::maps::sync(paks, &maps).map_err(|e| format!("Registering maps: {e}"))?;
     sync_forge_packs(state, paks)?;
     Ok(())

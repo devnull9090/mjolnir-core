@@ -88,6 +88,7 @@ export default function Library({
   onGoToUpdates,
   onGoToBrowse,
   onGoToSettings,
+  onModsChanged,
 }: {
   library: HubLibrary;
   /** The manager's total, so the launcher never shows two update counts. */
@@ -96,6 +97,7 @@ export default function Library({
   onGoToUpdates: () => void;
   onGoToBrowse: () => void;
   onGoToSettings: () => void;
+  onModsChanged: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<InstallStatus | null>(null);
   const [scripts, setScripts] = useState<ModEntry[]>([]);
@@ -144,6 +146,7 @@ export default function Library({
     setInstallError(null);
     try {
       await invoke("toggle_mod", { name, enabled });
+      void onModsChanged();
       setScripts((prev) => prev.map((m) => (m.name === name ? { ...m, enabled } : m)));
     } catch (err) {
       setInstallError(String(err));
@@ -157,6 +160,7 @@ export default function Library({
     setInstallError(null);
     try {
       await invoke("code_mods_install", { id });
+      void onModsChanged();
       await load();
     } catch (err) {
       setInstallError(`Could not install ${id}: ${String(err)}`);
@@ -174,6 +178,7 @@ export default function Library({
         enabled: !status.modpack_enabled,
       });
       setStatus((prev) => (prev ? { ...prev, modpack_enabled: next } : prev));
+      void onModsChanged();
     } catch (err) {
       setInstallError(String(err));
     } finally {
@@ -198,7 +203,7 @@ export default function Library({
           <h2>Mods set aside for protected play</h2>
           <p>Use play options to restore your mods before returning to MJOLNIR lobbies.</p>
           <PlayOptions status={setAside} onSettings={onGoToSettings}
-            onChanged={async () => { await Promise.all([load(), library.refresh()]); }} />
+            onChanged={async () => { await Promise.all([load(), library.refresh(), onModsChanged()]); }} />
         </div>
       </div>
     );
@@ -211,6 +216,7 @@ export default function Library({
         onInstallComplete={() => {
           setLoading(true);
           void load();
+          void onModsChanged();
         }}
       />
     );

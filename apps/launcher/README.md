@@ -33,10 +33,17 @@ before reordering so you can see all affected neighbors. **Script mods**
 controls UE4SS scripts. **Mod settings** appears when an installed mod
 declares a settings schema in `mod.json`.
 
-**Multiplayer** installs the official CE maps, their shared runtime and
-the code mods that add multiplayer to the main menu. The official Halo 2
-maps have a separate install button. Community maps install individually
-from **Browse Hub → Maps** or in game when a lobby requires them.
+**Multiplayer → Install multiplayer** sets up UE4SS, Core, Level Loader,
+Lobby, HUD, the shared CE runtime and the official CE maps in the selected
+game folder. The separate **Install Halo 2 maps** button also sets up
+the prerequisites. Community maps install individually from **Browse Hub →
+Maps** or in game when a lobby requires them.
+
+If the maps remain after uninstalling the mods, **Updates → Update all**
+restores the missing requirements and registers the maps again. When
+mods are set aside for protected play, choose **Restore Mods** first.
+If scripts are paused, choose **Enable UE4SS** to use multiplayer again.
+
 A `mjolnir://join/<lobby>` link opens Multiplayer. So does
 `mjolnir://look/<code>`, which hands a shared look to the game's Armory
 ([docs/armory.md](../../docs/armory.md)) and starts the game if needed; the

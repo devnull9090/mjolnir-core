@@ -301,7 +301,7 @@ pub fn run(a: CollisionArgs) -> Result<()> {
         .collision
         .bounds()
         .context("the collision BSP has no vertices")?;
-    let numbered_glass = number_glass(&staged.manifest.source_layout, a.whole_glass, &mut staged.collision);
+    let h2_panes = prepare_glass(&staged.manifest.source_layout, a.whole_glass, &mut staged.collision);
 
     let idx = index::build(&a.src.paks)?;
     let shipped_bsp = |leaf: &str| -> Result<Vec<u8>> {
@@ -413,7 +413,7 @@ pub fn run(a: CollisionArgs) -> Result<()> {
             let sheets = glass_sheets(
                 &r.breakable_sheets,
                 &staged.manifest.source_layout,
-                numbered_glass,
+                h2_panes,
                 delta,
             );
             let path = a.out.with_extension("sbsp.breakables.json");
@@ -937,12 +937,12 @@ fn glass_boxes_overlap(a: &convert::BreakableSheet, b: &convert::BreakableSheet)
 
 /// A sloping CE window can have two sheets with overlapping bounds, as
 /// on Prisoner. Send the collision polygons for both so the splitter and
-/// loader can distinguish them. Isolated sheets keep the box test, which
+/// loader can distinguish them. Isolated CE sheets keep the box test, which
 /// also catches trim and glow drawn slightly off the glass on Coldsnap.
 fn glass_sheets(
     sheets: &[convert::BreakableSheet],
     layout: &str,
-    numbered: bool,
+    h2_panes: bool,
     delta: [f32; 3],
 ) -> Vec<serde_json::Value> {
     let back = |v: [f32; 3]| [v[0] - delta[0], v[1] - delta[1], v[2] - delta[2]];
@@ -958,7 +958,7 @@ fn glass_sheets(
                     .iter()
                     .enumerate()
                     .any(|(j, other)| i != j && glass_boxes_overlap(s, other));
-            if numbered || overlapping_ce {
+            if h2_panes || overlapping_ce {
                 sheet["panes"] = s
                     .panes
                     .iter()
@@ -982,16 +982,16 @@ fn should_enable_breakable(
             .any(|p| p.surfaces.iter().any(|s| s.flags & 0x08 != 0))
 }
 
-/// Whether the collision's glass is numbered shard by shard, which
-/// `pack16::breakable_panes` then breaks one at a time. Only Halo 2's number
-/// is known to mean that (its BSP's render materials name the same shards), so
-/// every other source's is cleared and its glass breaks by the sheet, as all
-/// of it does with `whole` (`--whole-glass`).
-fn number_glass(source_layout: &str, whole: bool, collision: &mut blam_sbsp::ce::Collision) -> bool {
-    if whole || source_layout != "h2_mcc" {
-        collision.surfaces.iter_mut().for_each(|s| s.breakable = -1);
+/// Keep Halo 2's shard numbers for `pack16::breakable_panes` and send the
+/// collision polygons to the mesh splitter. Instanced glass has no numbers
+/// but needs the same precise outlines to keep nearby metal frames intact.
+/// Other sources and legacy meshes (`--whole-glass`) break by whole sheets.
+fn prepare_glass(source_layout: &str, whole: bool, collision: &mut blam_sbsp::ce::Collision) -> bool {
+    if source_layout == "h2_mcc" && !whole {
+        return true;
     }
-    collision.surfaces.iter().any(|s| s.flags & 0x08 != 0 && s.breakable != -1)
+    collision.surfaces.iter_mut().for_each(|s| s.breakable = -1);
+    false
 }
 
 /// The game material a CE shader `material type` becomes: the name of a
@@ -1194,8 +1194,8 @@ mod plan_tests {
             let result = glass_sheets(&sheets, layout, false, [0.; 3]);
             assert!(result.iter().all(|s| s.get("panes").is_none()));
         }
-        let numbered = glass_sheets(&sheets, "h2_mcc", true, [0.; 3]);
-        assert!(numbered
+        let precise = glass_sheets(&sheets, "h2_mcc", true, [0.; 3]);
+        assert!(precise
             .iter()
             .all(|s| s["panes"].as_array().unwrap().len() == 1));
     }
@@ -1351,15 +1351,27 @@ mod plan_tests {
             c
         };
         let mut h2 = glass(18);
-        assert!(number_glass("h2_mcc", false, &mut h2));
+        assert!(prepare_glass("h2_mcc", false, &mut h2));
         assert_eq!(h2.surfaces[0].breakable, 18);
-        assert!(!number_glass("h2_mcc", true, &mut h2));
+        assert!(!prepare_glass("h2_mcc", true, &mut h2));
         assert_eq!(h2.surfaces[0].breakable, -1);
-        // Halo 2's instanced glass, which has no number, breaks by the sheet.
-        assert!(!number_glass("h2_mcc", false, &mut glass(-1)));
+        // Instanced glass still breaks by the sheet. Its outline is precise
+        // even when there isn't a single numbered shard on the map.
+        let mut instanced = glass(-1);
+        let precise = prepare_glass("h2_mcc", false, &mut instanced);
+        assert_eq!(instanced.surfaces[0].breakable, -1);
+        let sheet = convert::BreakableSheet {
+            instance: 1,
+            set: 0,
+            min: [0.; 3],
+            max: [1., 1., 0.],
+            panes: vec![vec![[0.; 3], [1., 0., 0.], [1., 1., 0.]]],
+        };
+        let listed = glass_sheets(&[sheet], "h2_mcc", precise, [0.; 3]);
+        assert_eq!(listed[0]["panes"][0][1], serde_json::json!([1., 0., 0.]));
         for other in ["ce_pc_v7", "h1_mcc", "h1_classic", "h3_mcc", "haloreach_mcc", "halo4_mcc", "halo2a_mcc"] {
             let mut c = glass(18);
-            assert!(!number_glass(other, false, &mut c));
+            assert!(!prepare_glass(other, false, &mut c));
             assert_eq!(c.surfaces[0].breakable, -1, "{other}");
         }
     }

@@ -54,7 +54,9 @@ let config = { edition: "Windows", editions: ["Windows", "WinGDK"], fields, revi
   path: params.has("missing") ? null : "C:\\Example\\Windows\\GameUserSettings.ini" };
 let backup = fields;
 let aside = params.has("aside");
-let needsMultiplayer = params.has("coreOnly");
+let paused = params.has("paused");
+let fresh = params.has("fresh");
+let needsMultiplayer = params.has("coreOnly") || params.has("resumeCore");
 let repaired = false;
 let needsArmory = params.has("noArmory");
 let look = params.get("look");
@@ -81,7 +83,26 @@ mockIPC(async (cmd, raw) => {
   calls.push({ cmd, args });
   switch (cmd) {
     case "plugin:app|version": return "0.30.2";
-    case "hub_state": return library;
+    // Tauri deserializes each response into a new object, even if no maps changed.
+    case "hub_state": return fresh ? { ...library, installed: [] } : { ...library };
+    // Older launchers only knew there was a missing core, even with maps on disk.
+    case "resume_after_update_take":
+      return params.has("resumeCore") ? { launch: false, keys: ["modpack"] } : null;
+    case "multiplayer_status":
+      if (params.has("statusError")) throw Error("Cannot read the game folder.");
+      if (aside) return { kind: "setAside" };
+      if (paused) return { kind: "paused" };
+      if (!installed) return { kind: "noGame" };
+      if (fresh) return { kind: "setup" };
+      if (needsMultiplayer && params.has("resumeCore")) {
+        return { kind: "repair", loader_missing: true, detail: "Restore UE4SS and the multiplayer mods for your installed maps." };
+      }
+      return needsMultiplayer ? { kind: "repair", loader_missing: false, detail: "Install MJOLNIRLevelLoader, MJOLNIRLobby, MJOLNIRHud, CE runtime." } : { kind: "ready" };
+    case "set_modpack_enabled": paused = !args.enabled; return !paused;
+    case "hub_install_multiplayer":
+      if (params.has("installError") || params.has("offline")) throw Error("Cannot download the signed set.");
+      fresh = needsMultiplayer = false;
+      return { installed: entries.map(m => m.name), failed: [], current: [] };
     case "get_settings": return { show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true };
     case "get_launch_options": return launchOptions();
     case "set_launch_method":
@@ -108,7 +129,7 @@ mockIPC(async (cmd, raw) => {
       return;
     case "preflight_check": return { items: [], unsupported: [], unreachable: [], checked_at: 0 };
     case "hub_check_conflicts": return { pairs: [] };
-    case "check_modpack_update": return { update_available: false };
+    case "check_modpack_update": return { update_available: fresh || (params.has("resumeCore") && !repaired), installed_version: null, latest_version: "2.0.2", latest_ue4ss_version: "3.0.1", file_count: 15 };
     case "code_mods_status": return { mods: [], signature_verified: true };
     case "get_mods": return aside ? [] : ["MJOLNIRTheater", "MJOLNIRMaps", "Gameplay"].map((name, i) => ({
       name, enabled: i !== 2, version: "0.3.2", has_settings: i === 0, description: i === 0 ? "Record and review matches." : null,
@@ -121,11 +142,11 @@ mockIPC(async (cmd, raw) => {
       return { schema, values: args.values || defaults, defaults, mod_id: args.modId, file_path: "settings.json" };
     }
     case "get_install_status": return {
-      platform: "steam", source: "auto", game_found: installed, ue4ss_installed: installed && !aside, modpack_enabled: installed && !aside,
+      platform: "steam", source: "auto", game_found: installed, ue4ss_installed: installed && !aside && !fresh, modpack_enabled: installed && !aside && !fresh && !paused,
       ue4ss_version: "3.0.1", install_path: installed ? "C:\\Games\\Halo" : null,
     };
     case "get_eac_status": return {
-      eac_present: true, direct_launch: !aside && !params.has("blocked"), prepare_mods: !aside && !params.has("blocked"),
+      eac_present: true, ue4ss_paused: paused, direct_launch: !aside && !params.has("blocked"), prepare_mods: !aside && !params.has("blocked"),
       safe_for_online: aside, set_aside_active: aside,
       set_aside_count: aside ? 2462 : 0, set_aside_dir: "C:\\Example\\Backup",
       active_mod_paks: aside ? [] : Array.from({ length: 2460 }, (_, i) => `Meteorite/Content/Paks/packchunk-${i}.pak`),

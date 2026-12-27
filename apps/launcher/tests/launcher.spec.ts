@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 
-const open = async (page: Page, query = "") => {
+const open = async (page: Page, query = "", heading = /Halo/) => {
   await page.route("https://**/*", (route) => {
     const { pathname } = new URL(route.request().url());
     if (!pathname.startsWith("/fixtures/")) return route.abort();
@@ -11,7 +11,7 @@ const open = async (page: Page, query = "") => {
     return route.fulfill({ path: resolve("../../hub/public", folder, file) });
   });
   await page.goto("/tests/fixture.html?" + query);
-  await expect(page.getByRole("heading", { name: /Halo/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: heading })).toBeVisible({ timeout: 15_000 });
 };
 
 const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name, exact: true });
@@ -58,6 +58,91 @@ test("one launch action, crash report behind the bell, no automatic report", asy
   await button(page, "Launch Game").click();
   await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
   expect(await calls(page, "preflight_verify")).toHaveLength(1);
+});
+
+test("Install multiplayer sets up a clean game in one operation", async ({page}) => {
+  await open(page, "fresh");
+  await nav(page, "Multiplayer").click();
+  await expect(page.getByText(/Also installs UE4SS/)).toBeVisible();
+  await button(page, "Install multiplayer").click();
+  await expect(page.getByText(/All 5 maps are installed/)).toBeVisible();
+  expect(await calls(page, "hub_install_multiplayer")).toHaveLength(1);
+  expect(await calls(page, "hub_install_halo2_maps")).toHaveLength(0);
+  await nav(page, "Updates").click();
+  await expect(page.getByText("Everything is up to date")).toBeVisible();
+});
+
+test("installed maps still offer a repair when the required scripts are gone", async ({page}) => {
+  await open(page, "coreOnly");
+  await nav(page, "Multiplayer").click();
+  await expect(button(page, "Repair multiplayer")).toBeVisible();
+  await expect(page.getByText(/All 5 maps are installed/)).toHaveCount(0);
+  await nav(page, "Updates").click();
+  await expect(page.getByText("Multiplayer requirements")).toBeVisible();
+  await button(page, "Update all (1)").click();
+  await expect(page.getByText("Everything is up to date")).toBeVisible();
+  expect(await calls(page, "repair_multiplayer")).toHaveLength(1);
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+});
+
+test("an Update all handed over by the previous launcher restores the entire multiplayer install", async ({page}) => {
+  await open(page, "resumeCore", /Everything is up to date/);
+  await expect.poll(() => calls(page, "repair_multiplayer")).toHaveLength(1);
+  await expect(page.getByText("Everything is up to date")).toBeVisible();
+  expect(await calls(page, "install_modpack")).toHaveLength(0);
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+});
+
+test("failed setup and failed checks never show a clean bill of health", async ({page}) => {
+  await open(page, "fresh&installError");
+  await nav(page, "Multiplayer").click();
+  await button(page, "Install multiplayer").click();
+  await expect(page.getByText(/Cannot download the signed set/)).toBeVisible();
+  await expect(button(page, "Install multiplayer")).toBeEnabled();
+  await open(page, "statusError");
+  await nav(page, "Updates").click();
+  await expect(page.getByText("Could not check every source")).toBeVisible();
+});
+
+test("protected play offers to restore existing maps without redownloading", async ({page}) => {
+  await open(page, "aside&updates");
+  await nav(page, "Updates").click();
+  await expect(button(page, "Restore Mods")).toBeVisible();
+  await expect(page.getByText(/Update all/)).toHaveCount(0);
+  await nav(page, "Multiplayer").click();
+  await expect(button(page, "Install multiplayer")).toHaveCount(0);
+  await expect(page.getByText("Files missing")).toHaveCount(0);
+  expect(await calls(page, "eac_restore_mods")).toHaveLength(0);
+  await button(page, "Restore Mods").click();
+  await expect(page.getByText(/All 5 maps are installed/)).toBeVisible();
+  expect(await calls(page, "eac_restore_mods")).toHaveLength(1);
+  expect(await calls(page, "hub_install_multiplayer")).toHaveLength(0);
+});
+
+test("the pause is explicit and resuming still checks files without reinstalling", async ({page}) => {
+  await open(page, "paused");
+  await expect(page.getByText("Modded play")).toHaveCount(0);
+  await expect(page.getByText("Scripts paused")).toBeVisible();
+  await button(page, "Launch Game").click();
+  await expect(page.getByText("UE4SS is paused")).toBeVisible();
+  await button(page, "Cancel").click();
+  expect(await calls(page, "set_modpack_enabled")).toHaveLength(0);
+  await button(page, "Launch Game").click();
+  await button(page, "Enable UE4SS and continue").click();
+  await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+  await expect(page.getByText("Modded play")).toBeVisible();
+  expect(await calls(page, "set_modpack_enabled")).toHaveLength(1);
+  expect(await calls(page, "preflight_verify")).toHaveLength(1);
+  expect(await calls(page, "install_modpack")).toHaveLength(0);
+});
+
+test("keeping scripts paused checks the game without changing the switch", async ({page}) => {
+  await open(page, "paused");
+  await button(page, "Launch Game").click();
+  await button(page, "Continue without scripts").click();
+  await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+  expect(await calls(page, "preflight_verify")).toHaveLength(1);
+  expect(await calls(page, "set_modpack_enabled")).toHaveLength(0);
 });
 
 test("Launch Game repairs a Core-only install, rechecks, then starts once", async ({page}) => {

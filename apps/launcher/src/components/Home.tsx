@@ -30,13 +30,14 @@ function resolveMedia(url: string | null): string | null {
 }
 
 export default function Home({
-  library, pulse, onOpenMod, onJoinLobby, onNavigate,
+  library, pulse, onOpenMod, onJoinLobby, onNavigate, onModsChanged,
 }: {
   library: Library;
   pulse: HubPulse;
   onOpenMod: (slug: string) => void;
   onJoinLobby: (lobbyId: string) => void;
   onNavigate: (view: View) => void;
+  onModsChanged: () => Promise<void>;
 }) {
   const { openUrl } = useHub();
   const [install, setInstall] = useState<InstallStatus | null>(null);
@@ -113,7 +114,7 @@ export default function Home({
               {eac.eac_present ? (
                 <div className="mode-info">
                   <PlayOptions status={eac} onSettings={() => onNavigate("settings")} onChanged={async () => {
-                    await Promise.all([refreshInstall(), library.refresh()]);
+                    await Promise.all([refreshInstall(), library.refresh(), onModsChanged()]);
                   }} />
                   <span className="mode-hint">{eac.direct_launch
                     ? "Easy Anti-Cheat off"

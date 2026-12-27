@@ -416,9 +416,16 @@ pub fn verify(report: Report) -> Vec<Problem> {
         (n, 0) => step(report, "files", "files:code", CODE_FILES, "ok", Some(format!("{n} intact"))),
         (_, c) => step(report, "files", "files:code", CODE_FILES, "warn", Some(format!("{c} changed"))),
     }
-    if let Some(dir) = crate::LaunchContext::detect().multiplayer_mods() {
+    // Uninstall can leave a map library behind even when the proxy is gone.
+    // Only modded launches should offer to restore it.
+    let launch = crate::LaunchContext::detect();
+    if launch.prepare_mods() {
         let name = "Multiplayer requirements";
-        let detail = crate::hub::multiplayer::check(&dir).err();
+        let detail = match crate::hub::multiplayer::status_for(&launch) {
+            crate::hub::multiplayer::Status::Repair { detail, .. } => Some(detail),
+            crate::hub::multiplayer::Status::Ready => None,
+            _ => return out,
+        };
         let status = if detail.is_some() { "warn" } else { "ok" };
         step(report, "files", "files:multiplayer", name, status, detail.clone());
         if let Some(detail) = detail {

@@ -39,6 +39,30 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.32.2",
+      "tag": "launcher-v0.32.2",
+      "title": "Install multiplayer in one click",
+      "date": "2026-12-26",
+      "summary": "Install multiplayer now sets up everything needed for the official CE maps. Update all also repairs missing multiplayer mods when you already have maps.",
+      "body": "### Fixed\n\n- **Starting with a clean game.** Choose **Multiplayer → Install multiplayer**. The launcher installs UE4SS, MJOLNIR Core, Level Loader, Lobby, HUD, the shared CE runtime and the official CE maps. The optional Halo 2 pack has its own button and also installs the prerequisites.\n- **Maps installed but Multiplayer missing.** If you uninstalled the mods or lost a required script, use **Updates → Update all** to restore missing components and register your cached maps again. This also works after a launcher update or if the game's map list went missing. You can also choose **Repair multiplayer** from Multiplayer.\n- **Returning from protected play.** Multiplayer and Updates now offer **Restore Mods** when your files are set aside. You can leave them there for protected play.\n- **UE4SS paused.** The launcher recognizes a paused loader and keeps it paused through updates. When you launch, choose **Enable UE4SS and continue** for multiplayer or **Continue without scripts** to leave scripts off.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Starting with a clean game. Choose Multiplayer → Install multiplayer. The launcher installs UE4SS, MJOLNIR Core, Level Loader, Lobby, HUD, the shared CE runtime and the official CE maps. The optional Halo 2 pack has its own button and also installs the prerequisites.",
+            "Maps installed but Multiplayer missing. If you uninstalled the mods or lost a required script, use Updates → Update all to restore missing components and register your cached maps again. This also works after a launcher update or if the game's map list went missing. You can also choose Repair multiplayer from Multiplayer.",
+            "Returning from protected play. Multiplayer and Updates now offer Restore Mods when your files are set aside. You can leave them there for protected play.",
+            "UE4SS paused. The launcher recognizes a paused loader and keeps it paused through updates. When you launch, choose Enable UE4SS and continue for multiplayer or Continue without scripts to leave scripts off."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.32.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.32.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.32.2"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.87.2",

@@ -3,6 +3,138 @@
 //! folder has no version to update and no files left for the integrity pass.
 use super::*;
 
+/// A map record alone says nothing about the loader or the current game
+/// folder. Both the pack buttons and the update manager use this local check.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Status {
+    NoGame,
+    SetAside,
+    Paused,
+    Setup,
+    Repair { detail: String, loader_missing: bool },
+    Ready,
+}
+
+const ASIDE: &str = "Mods are set aside for protected play. Restore Mods before installing.";
+
+pub fn require_not_set_aside() -> Result<(), String> {
+    if crate::LaunchContext::detect().status.mods_set_aside() {
+        return Err(ASIDE.into());
+    }
+    Ok(())
+}
+
+fn loader_ready(bin: &Path, manifest: Option<&crate::ModpackManifest>) -> bool {
+    if !["dwmapi.dll", "ue4ss/UE4SS.dll", "ue4ss/UE4SS-settings.ini"]
+        .iter()
+        .all(|p| bin.join(p).is_file())
+        || !bin.join("ue4ss/Mods").is_dir()
+    {
+        return false;
+    }
+    manifest.is_none_or(|manifest| {
+        let result = crate::verify_runtime(bin, manifest);
+        result.missing.is_empty() && result.failed.is_empty()
+    })
+}
+
+fn status_at(
+    bin: &Path,
+    set_aside: bool,
+    manifest: Option<&crate::ModpackManifest>,
+    state: &HubState,
+) -> Status {
+    if set_aside {
+        return Status::SetAside;
+    }
+    if crate::ue4ss_paused(bin) {
+        return Status::Paused;
+    }
+    if !loader_ready(bin, manifest) {
+        return if state.installed.iter().any(|m| m.map_code.is_some() || m.slug == RUNTIME_SLUG) {
+            Status::Repair {
+                detail: "Restore UE4SS and the multiplayer mods for your installed maps.".into(),
+                loader_missing: true,
+            }
+        } else {
+            Status::Setup
+        };
+    }
+    let loader = bin.join("ue4ss");
+    let ready = needs(&loader.join("Mods"), state).check()
+        .and_then(|_| check_menu(&loader, state));
+    match ready {
+        Ok(()) => Status::Ready,
+        Err(detail) => Status::Repair { detail, loader_missing: false },
+    }
+}
+
+fn check_menu(loader: &Path, state: &HubState) -> Result<(), String> {
+    let active = enabled_maps(state)?;
+    let maps = loader.join(blam_pack::maps::MAPS_DIR);
+    if !crate::maps::menu_covers(&maps, active.iter().map(|m| m.code.as_str())) {
+        return Err("Restore the multiplayer map list from your installed maps.".into());
+    }
+    Ok(())
+}
+
+pub fn status() -> Status {
+    status_for(&crate::LaunchContext::detect())
+}
+
+pub(crate) fn status_for(launch: &crate::LaunchContext) -> Status {
+    let Some((root, _)) = &launch.install else {
+        return Status::NoGame;
+    };
+    status_at(
+        &crate::binaries_dir(root),
+        launch.status.mods_set_aside(),
+        crate::load_cached_manifest().as_ref(),
+        &load_state(),
+    )
+}
+
+/// Only a player's pack install or explicit repair can bootstrap a missing
+/// loader. Re-check after the download, including the selected game copy.
+pub fn prepare(install_loader: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let launch = crate::LaunchContext::detect();
+    let (root, _) = launch.install.ok_or("Choose the game folder in Launcher settings first.")?;
+    if crate::game_running() {
+        return Err("Close Halo before installing multiplayer.".into());
+    }
+    if launch.status.mods_set_aside() {
+        return Err(ASIDE.into());
+    }
+    let bin = crate::binaries_dir(&root);
+    if crate::ue4ss_paused(&bin) {
+        return Err("UE4SS is paused. Enable it in My Mods before installing multiplayer.".into());
+    }
+    if !loader_ready(&bin, crate::load_cached_manifest().as_ref()) {
+        install_loader()?;
+        if !loader_ready(&bin, crate::load_cached_manifest().as_ref()) {
+            return Err("UE4SS setup did not finish. Retry the installation.".into());
+        }
+    }
+    let dir = bin.join("ue4ss/Mods");
+    repair_at(|| {
+        if target()? != dir {
+            return Err("The game folder changed. Try again.".into());
+        }
+        Ok(dir.clone())
+    })
+}
+
+/// Re-create the map list too. Uninstall Mods removes it with UE4SS, even
+/// when the cached maps and all their mounted containers are still present.
+pub fn restore_maps() -> Result<(), String> {
+    let dir = target()?;
+    restore_paks(&paks_dir()?)?;
+    check(&dir)?;
+    check_menu(dir.parent().ok_or("UE4SS folder missing.")?, &load_state())?;
+    verify_runtime_mounts()
+}
+
 #[derive(Default, Debug, PartialEq)]
 struct Needs {
     install: Vec<&'static str>,
@@ -191,6 +323,67 @@ mod tests {
     fn put(path: PathBuf) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, b"fixture").unwrap();
+    }
+
+    #[test]
+    fn missing_loader_is_setup_for_new_players_and_repair_for_saved_maps() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path();
+        let mut state = HubState::default();
+        assert_eq!(status_at(bin, false, None, &state), Status::Setup);
+        state.installed.push(serde_json::from_value(serde_json::json!({
+            "slug": "test-map", "name": "Test map", "map_code": "TEST", "version": "1.0.0",
+            "release_id": "missing-map-test", "containers": [], "sha256": ""
+        })).unwrap());
+        assert!(matches!(status_at(bin, false, None, &state), Status::Repair { loader_missing: true, .. }));
+        // A set-aside folder looks exactly like an uninstall on disk.
+        assert_eq!(status_at(bin, true, None, &state), Status::SetAside);
+        put(bin.join("dwmapi.dll.disabled"));
+        assert_eq!(status_at(bin, false, None, &state), Status::Paused);
+        assert_eq!(status_at(bin, true, None, &state), Status::SetAside);
+        let launch = crate::LaunchContext::new(Default::default(), None);
+        assert_eq!(status_for(&launch), Status::NoGame);
+    }
+
+    #[test]
+    fn a_proxy_alone_is_not_a_loader_and_a_paused_proxy_is_still_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path();
+        put(bin.join("dwmapi.dll"));
+        put(bin.join("ue4ss/UE4SS-settings.ini"));
+        fs::create_dir_all(bin.join("ue4ss/Mods")).unwrap();
+        assert!(!loader_ready(bin, None));
+        put(bin.join("ue4ss/UE4SS.dll"));
+        let manifest = crate::ModpackManifest {
+            version: "test".into(),
+            ue4ss_version: "test".into(),
+            files: vec![
+                crate::ManifestFile {
+                    path: "dwmapi.dll".into(),
+                    sha256: crate::sha256_file(&bin.join("dwmapi.dll")).unwrap(),
+                    size: 7,
+                    config: false,
+                },
+                crate::ManifestFile {
+                    path: "ue4ss/UE4SS-settings.ini".into(),
+                    sha256: "user settings may change".into(),
+                    size: 7,
+                    config: true,
+                },
+            ],
+        };
+        assert!(loader_ready(bin, Some(&manifest)));
+        let disabled = bin.join("dwmapi.dll.disabled");
+        fs::rename(bin.join("dwmapi.dll"), &disabled).unwrap();
+        assert_eq!(crate::runtime_file(bin, "DWMAPI.dll", true), disabled);
+        let result = crate::verify_runtime(bin, &manifest);
+        assert_eq!((result.checked, result.passed), (1, 1));
+        assert!(result.missing.is_empty() && result.failed.is_empty());
+        fs::write(&disabled, b"damaged").unwrap();
+        assert_eq!(crate::verify_runtime(bin, &manifest).failed, ["dwmapi.dll"]);
+        assert!(!bin.join("dwmapi.dll").exists());
+        fs::rename(disabled, bin.join("dwmapi.dll")).unwrap();
+        assert!(!loader_ready(bin, Some(&manifest)));
     }
 
     #[test]

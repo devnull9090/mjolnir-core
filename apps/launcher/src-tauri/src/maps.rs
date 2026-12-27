@@ -46,6 +46,29 @@ pub fn valid_code(code: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
+/// A saved registration record survives a missing or incomplete menu file.
+/// Only require the profile's enabled maps. Hand-installed extras can coexist.
+pub(crate) fn menu_covers<'a>(maps: &Path, codes: impl Iterator<Item = &'a str>) -> bool {
+    let mut codes = codes.peekable();
+    if codes.peek().is_none() {
+        return true;
+    }
+    let Some(list) = fs::read(maps.join(blam_pack::maps::MENU_LIST))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Vec<serde_json::Value>>(&data).ok())
+    else {
+        return false;
+    };
+    let listed: std::collections::BTreeSet<_> =
+        list.iter().filter_map(|row| row["code"].as_str()).collect();
+    codes.all(|code| {
+        valid_code(code)
+            && listed.contains(code)
+            && maps.join(code).join("level.json").is_file()
+            && maps.join(code).join("registration.json").is_file()
+    })
+}
+
 /// One map pack the active profile has enabled: its code, and the folder in
 /// the hub cache holding its `level.json` and `registration.json`.
 pub struct Enabled {
@@ -265,7 +288,9 @@ pub fn sync(paks: &Path, enabled: &[Enabled]) -> Result<Vec<String>, String> {
         // The registration stands. An update to a map already installed can
         // still have changed its game types, which the menu reads from the
         // list, not from the container.
-        if previous.is_some_and(|p| p.levels != wanted.levels) {
+        if previous.is_some_and(|p| p.levels != wanted.levels)
+            || !menu_covers(&layout.maps, wanted.codes.iter().map(String::as_str))
+        {
             blam_pack::maps::write_menu_list(&layout)?;
             write_record(&wanted)?;
         }
@@ -674,7 +699,21 @@ mod tests {
         }];
         let log = sync(&paks, &enabled).expect("CU5 sync should succeed for in-memory registration");
         assert!(!log.is_empty());
-        assert!(layout.maps.join(blam_pack::maps::MENU_LIST).is_file());
+        let menu = layout.maps.join(blam_pack::maps::MENU_LIST);
+        assert!(menu_covers(&layout.maps, ["BGL"].into_iter()));
+        assert!(menu_covers(&layout.maps, std::iter::empty()));
+        // The registration fingerprint is unchanged. The menu itself must
+        // still be restored on the next sync, including a partial write.
+        for content in [None, Some("[]"), Some("[{")] {
+            if let Some(data) = content {
+                fs::write(&menu, data).unwrap();
+            } else {
+                fs::remove_file(&menu).unwrap();
+            }
+            assert!(!menu_covers(&layout.maps, ["BGL"].into_iter()));
+            sync(&paks, &enabled).unwrap();
+            assert!(menu_covers(&layout.maps, ["BGL"].into_iter()));
+        }
         for ext in ["utoc", "ucas", "pak", "sig"] {
             assert!(
                 !paks.join(format!("{REG_CONTAINER}.{ext}")).exists(),

@@ -82,6 +82,7 @@ export interface EacStatus {
   eac_present: boolean;
   direct_launch: boolean;
   prepare_mods: boolean;
+  ue4ss_paused: boolean;
   active_ue4ss_files: string[];
   active_mod_paks: string[];
   active_bytes: number;
