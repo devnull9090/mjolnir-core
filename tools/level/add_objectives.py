@@ -23,6 +23,10 @@ runtime than the range admits is refused (runtime_needs.py). Set MJOLNIR and EXT
 this tree's target folder.
 
 Work goes to <work>/<CODE>/; packs to <out>/<slug>-<version>.mjolnir.
+
+For an Assault-only update, pass one Halo 2 pack and --h2-assault DIR
+with fresh MCC staging and the pack's BSP transform. Keep the existing
+objectives, modes and all other edits. Check the two stands before baking.
 """
 import argparse
 import copy
@@ -37,6 +41,7 @@ import zipfile
 
 import ce_objectives
 import ce_place_vehicles
+import h2_assault
 import h2_spawns
 import runtime_needs
 from add_bots import BAKE_KEYS, BOTS, CLI, EXTRACT, MACHINE, REPO, bump, container_dir, flux_members, packages, run, sha
@@ -170,9 +175,30 @@ def with_hill_ids(level, fresh):
     return new
 
 
+def with_assault_points(level, root):
+    """Only add the missing Assault data. Keep an exact prior set intact."""
+    markers, info = h2_assault.expected(root, level)
+    if any(k in level["ctf"] for k in info) or any(map(h2_assault.is_point, level["blam"]["objects"])):
+        h2_assault.check(level, markers, info)
+        return level
+    new = copy.deepcopy(level)
+    new["ctf"].update(info)
+    new["blam"]["objects"].extend(markers)
+    return new
+
+
 def one(pack, a, bots):
     p = Pack(pack, a)
     shipped_level = p.level
+    if a.h2_assault:
+        try:
+            level = with_assault_points(shipped_level, a.h2_assault)
+        except (OSError, KeyError, TypeError, ValueError, IndexError, ArithmeticError, AttributeError) as exc:
+            sys.exit(f"{p.code}: Halo 2 Assault check failed: {exc}")
+        if level == shipped_level:
+            print(f"== {p.code}: already has its Assault points", flush=True)
+            return None
+        return repack(p, level, a, bots, preserve_bots=True)
     if a.hill_markers:
         with open(a.hill_markers, encoding="utf-8") as stream:
             try:
@@ -198,7 +224,7 @@ def one(pack, a, bots):
     return repack(p, level, a, bots)
 
 
-def repack(p, level, a, bots):
+def repack(p, level, a, bots, *, preserve_bots=False):
     """Rebake a pack's scenario from `level` and pack the next release: the
     map container's other packages must come out byte for byte, and the new
     pack may differ from the old only in that container, the level file and
@@ -278,8 +304,8 @@ def repack(p, level, a, bots):
         if not os.path.exists(bots_file):
             sys.exit(f"{code}: the bake wrote no {code}.bots.json")
         if sha(bots_file) != sha(os.path.join(unpacked, "map", "bots.json")):
-            if own_bots:
-                sys.exit(f"{code}: the level's own bots gave other starts than the shipped bots.json")
+            if own_bots or preserve_bots:
+                sys.exit(f"{code}: rebaked bot starts differ from the shipped bots.json")
             print(f"  note: the bots' starts changed; the new {code}.bots.json goes in the pack", flush=True)
 
     # Only the scenario may differ.
@@ -300,7 +326,8 @@ def repack(p, level, a, bots):
         os.remove(y)
         compared += 1
     print(f"  {compared} other package(s) of the map container unchanged", flush=True)
-    return release(p, level, a, os.path.join(w, "bake"), bots_file if has_bots else None)
+    return release(p, level, a, os.path.join(w, "bake"), bots_file if has_bots else None,
+                   bots_may_change=not preserve_bots)
 
 
 def same_member(first, second, name):
@@ -458,10 +485,15 @@ def main():
     ap.add_argument("--bake-only", action="store_true", help="rebake and check, pack nothing")
     ap.add_argument("--no-race", action="store_true", help="leave the map's race track out")
     ap.add_argument("--hill-markers", help="restore Halo 2 hill flag identifiers from a fresh level.json (one map)")
+    ap.add_argument("--h2-assault", metavar="DIR", help="add only the Assault markers from a Halo 2 conversion")
     ap.add_argument("--vehicle-plan", help="ce_place_vehicles.py's plan: take its vehicle labels (one map)")
     ap.add_argument("--map", help="with --vehicle-plan: the CE .map, whose scenario names the vehicles")
     ap.add_argument("--tags", help="with --vehicle-plan: the map's staging tags.json")
     a = ap.parse_args()
+    if a.h2_assault:
+        if len(a.packs) != 1 or a.hill_markers or a.vehicle_plan or a.no_race:
+            sys.exit("--h2-assault takes one pack and no other objective changes")
+        a.h2_assault = os.path.abspath(a.h2_assault)
     if a.hill_markers:
         if len(a.packs) != 1:
             sys.exit("--hill-markers takes one pack")
