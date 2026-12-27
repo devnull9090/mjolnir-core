@@ -76,7 +76,7 @@ Zanzibar’s bridge used to catch about 36 degrees above level. In two games, fi
 
 ### What you’ll see and hear
 
-The [level loader update](/changelog/mods/0.87.1) lets rain and snow stop under cover and broken glass leave a hole you can walk through. Sun glare now follows the sky on 22 maps and fades behind cover. Look for the red antenna lights on District, the seven buoys on Uplift and the team emblems on Warlock. The fog on Backwash no longer turns your weapon and gloves bright yellow.
+The [level loader update](/changelog/mods/0.87.1) lets rain and snow stop under cover and broken glass leave a hole you can walk through. Sun glare now follows the sky on 22 maps and fades behind cover. Look for the red antenna lights on District and the seven buoys on Uplift. The fog on Backwash no longer turns your weapon and gloves bright yellow.
 
 Room sounds fade as you move indoors. Doors, switches and explosions have their own audible ranges. On Backwash, the hum moves with the monitor. On Elongation, the belt hum dropped an octave. Listen for the crusher, elevator and teleporter sounds lining up with the moving parts. Tell us where the volume or timing sounds off.
 
@@ -93,7 +93,7 @@ Both test PCs now have the same 25 public versions. [Containment’s gate lights
 | [Coagulation](/mods/h2-coagulation) | 1.9.0 | CTF starts and cliff collision have been rebuilt. Three floating pines are back on the hillside. Each of the two powerup spots rolls independently every 95 seconds, with nine chances in 16 for overshield and seven for active camouflage. |
 | [Colossus](/mods/h2-colossus) | 1.6.0 | Team openings and ambient sounds have changed. All 62 original starts remain. |
 | [Containment](/mods/h2-containment) | 2.2.0 | Each gate has its own switch and lights. They stay dark while closed, flash during travel and stay lit when open. |
-| [Desolation](/mods/h2-desolation) | 1.6.0 | Team spawns and local sounds have changed. Weapon and equipment filters stay specific to each mode. |
+| [Desolation](/mods/h2-desolation) | 1.6.0 | The 20 team emblems now draw at full size. Team spawns and local sounds have changed. Each mode keeps its weapon and equipment filters. |
 | [District](/mods/h2-district) | 1.6.0 | Shots, melee and grenades break individual panes. Two players can drop through the same broken skylight. |
 | [Elongation](/mods/h2-elongation) | 1.5.0 | CTF openings, respawns and ambient sounds have changed. The belts still don’t carry players or crates. |
 | [Foundation](/mods/h2-foundation) | 1.7.0 | Team spawns, room sounds, fusion coils and machine placement have been updated. |
@@ -105,10 +105,10 @@ Both test PCs now have the same 25 public versions. [Containment’s gate lights
 | [Relic](/mods/h2-relic) | 1.6.0 | Both teleporter covers block entry until you press the switch. A new match locks them again. |
 | [Sanctuary](/mods/h2-sanctuary) | 1.5.0 | CTF starts and sound zones have been updated, with all 56 spawn positions preserved. |
 | [Terminal](/mods/h2-terminal) | 1.5.0 | The Wraith spawns under standard vehicle settings. Automatic trains are still missing. |
-| [Tombstone](/mods/h2-tombstone) | 1.7.0 | The outdoor lighting, decals, team spawns, fusion coils and ambient sounds have changed. |
+| [Tombstone](/mods/h2-tombstone) | 1.7.0 | Chips in the walls now show one mark apiece. The outdoor lighting, team spawns, fusion coils and ambient sounds have changed. |
 | [Turf](/mods/h2-turf) | 1.7.0 | A melee strike or grenade drops each metal walkway independently. Rifle fire alone won’t do it. |
 | [Uplift](/mods/h2-uplift) | 1.5.0 | CTF starts, lighting and sound placement have changed. All 61 starts remain. |
-| [Warlock](/mods/h2-warlock) | 1.6.0 | All four portals lead to their intended exits. Team starts, light rain and water effects have been updated. |
+| [Warlock](/mods/h2-warlock) | 1.6.0 | All four portals lead to their intended exits. Team starts, light rain and water effects have changed. The 28 team emblems are still too small. |
 | [Waterworks](/mods/h2-waterworks) | 1.6.0 | Both Wraiths appear with standard vehicle settings. CTF openings and sound zones have changed. |
 | [Zanzibar](/mods/h2-zanzibar) | 1.8.0 | Shoot the pin to lower the bridge. Both awnings drop separately and the terminal opens the base gate. |
 
