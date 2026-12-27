@@ -222,18 +222,29 @@ assert(observed.mpBlock() and observed.checking(), "a change must first get a ne
 eq(observed.verdict(), "unchecked", "do not send approval after a file change")
 generation = generation + 1
 answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
+local started = #requests
 observed.poll()
 eq(observed.verdict(), "unchecked", "discard an approval racing a live install")
+-- A join code lookup can finish between discarding this reply and the
+-- next poll. FIND GAMES must keep the invite waiting for a fresh answer.
+assert(observed.checking(), "the pending join survives a discarded file check")
+eq(#requests, started, "do not race the previous launcher process as it exits")
 os.remove(native .. "update_check.json")
 observed.poll()
+eq(#requests, started + 1, "the next poll requests one replacement")
+assert(observed.mpBlock(), "no approval while the replacement is pending")
 answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
 observed.poll()
+assert(not observed.checking(), "resume the pending join after verification")
 eq(observed.mpBlock(), nil, "a completed approved map install allows play")
 generation = generation + 1
 os.remove(native .. "update_check.json")
+assert(observed.checking(), "a change just before JOIN also waits for the next poll")
+eq(observed.verdict(), "unchecked", "JOIN saw the changed folder before the next tick")
 observed.poll()
 answer('"multiplayer_allowed":false,"unsupported":[{"kind":"hub","name":"Super Jump"}]', os.time())
 observed.poll()
+assert(not observed.checking(), "a denied join must show its reason without waiting")
 local before=#pushed
 inMenu = false
 assert(observed.mpBlock(), "a match cannot become public with loaded mods")
@@ -282,6 +293,7 @@ observed.tick(menu)
 eq(#pushed, afterSolo+3, "a different warning is shown automatically")
 local failed = fresh()
 generation = nil
+assert(not failed.checking(), "a broken watcher is a failure rather than a pending check")
 assert(failed.mpBlock() and failed.verdict()=="failed", "missing watcher cannot approve a guest")
 
 print("test_outdated: ok")
