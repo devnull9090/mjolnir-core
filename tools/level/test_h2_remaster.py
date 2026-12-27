@@ -192,6 +192,64 @@ class FreshRemasterTests(unittest.TestCase):
         self.write("test.level.json", self.level)
         self.assertTrue(self.bind()["conversion_containers"])
 
+    def keypad(self, name="entry"):
+        gate = {"name": name, "flags": 5, "initial_value": 0.0}
+        other = {"name": "once", "flags": 1, "initial_value": 1.0}
+        device = {"position_group": 0, "position_group_name": name}
+        groups = {"position": dict(gate, initial=0.0)}
+        door = {"h2_door": {"parts": [1]}, "h2_device": device, "device_groups": groups}
+        switch = {"tag_class": "ctrl", "device_groups": groups,
+                  "h2_device": dict(device, control={"type": 0, "trigger": 0})}
+        source = [gate, other]
+        self.level["blam"].update(device_groups=source, objects=[
+            {"group": "machines", "position_group": name}, {"group": "controls", "position_group": name}])
+        self.write("test.level.json", self.level)
+        return door, switch, source
+
+    def test_zanzibar_repeatable_keypad_changes_only_the_baked_position_group(self):
+        import upgrade_ce_map
+
+        door, switch, source = self.keypad("gate")
+        self.write("staging/placement.json", {"entries": [door, switch], "device_groups": source})
+        stock = h2_remaster.bind("TST", self.conf, self.root / "stock", self.conv)
+        self.assertNotIn("baked_device_groups", stock)
+        config = h2_remaster.read(Path(__file__).with_name("ce_upgrade_maps.json"))
+        self.conf["repeatable_toggles"] = config["ZAN"]["repeatable_toggles"]
+        recipe = self.bind()
+        paths = upgrade_ce_map.paths("TST", dict(recipe, bots=False), str(self.work))
+        level = json.loads(Path(paths["level"]).read_bytes())
+        self.assertEqual(level["blam"]["device_groups"], [dict(source[0], flags=4), source[1]])
+        base = self.conv / "test.level.json"
+        self.assertEqual(json.loads(base.read_bytes())["blam"]["device_groups"], source)
+        self.assertEqual(level["blam"]["objects"], self.level["blam"]["objects"])
+        output = self.work / "TST/level.json"
+        output.write_text(json.dumps(level), encoding="utf-8")
+        h2_remaster.bind("TST", self.conf, self.work, packing=True)
+        level["blam"]["device_groups"] = source
+        output.write_text(json.dumps(level), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "assembled device_groups"):
+            h2_remaster.bind("TST", self.conf, self.work, packing=True)
+
+    def test_repeatable_requires_a_matching_player_toggle(self):
+        self.conf["repeatable_toggles"] = ["entry"]
+        door, switch, source = self.keypad()
+
+        def changed(**fields):
+            return dict(switch, h2_device=dict(switch["h2_device"], **fields))
+
+        for entries in ([door], [switch], [door, changed(position_group=-1)], [door, changed(control={})],
+                        [door, changed(control={"type": 1, "trigger": 0})],
+                        [door, changed(control={"type": 0, "trigger": 1})]):
+            with self.subTest(entries=entries):
+                self.write("staging/placement.json", {"entries": entries, "device_groups": source})
+                with self.assertRaisesRegex(SystemExit, "repeatable_toggles"):
+                    self.bind()
+
+    def test_repeatable_toggle_cannot_supply_arbitrary_groups(self):
+        self.conf["baked_device_groups"] = [{"name": "entry", "flags": 0}]
+        with self.assertRaisesRegex(SystemExit, "derived from staging"):
+            self.bind()
+
     def test_pack_uses_the_levels_game_without_a_staging_directory(self):
         import pack_remastered
         from subprocess import CompletedProcess

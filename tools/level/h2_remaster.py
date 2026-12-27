@@ -24,10 +24,11 @@ def read(path):
 
 
 def check_device_groups(code, placement, level):
-    """A group index alone cannot tell the simulation to keep a gate open."""
+    """Return the doors and controls verified against each scenario group."""
     staged = placement.get("device_groups") or []
     groups = {g["name"]: g for g in level["blam"].get("device_groups") or []}
     objects = level["blam"]["objects"]
+    members = {}
     for i, entry in enumerate(placement["entries"]):
         if not entry.get("h2_door") and entry.get("tag_class") != "ctrl":
             continue
@@ -46,12 +47,33 @@ def check_device_groups(code, placement, level):
         kind = "controls" if entry.get("tag_class") == "ctrl" else "machines"
         if not any(o.get("group") == kind and o.get("position_group") == name for o in objects):
             raise SystemExit(f"{code}: missing {kind} for device group {name}")
+        members.setdefault(name, []).append(entry)
+    return members
+
+
+def repeatable_groups(code, members, level, names):
+    """Keep a remaster's repeatable keypads without changing the source scenario."""
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names):
+        raise SystemExit(f"{code}: repeatable_toggles must list position group names")
+    for name in names:
+        entries = members.get(name, [])
+        controls = [e["h2_device"].get("control") or {} for e in entries if e.get("tag_class") == "ctrl"]
+        if (not any(e.get("h2_door") for e in entries) or not controls
+                or any(c.get("type") != 0 or c.get("trigger") != 0 for c in controls)):
+            raise SystemExit(f"{code}: repeatable_toggles needs a door and player toggle on {name!r}")
+    # Only bit 0 prevents a second press. Preserve the starting value and every
+    # other flag, including those of groups used by scripts or one-way switches.
+    return [dict(g, flags=g["flags"] & ~1) if g["name"] in names else g
+            for g in level["blam"]["device_groups"]]
 
 
 def check_assembly(code, recipe, level, output):
     """Do not let stale remaster inputs replace gameplay at the pack step."""
     for key in ("player_starts", "device_groups", "objects", "weapons", "equipment"):
-        if output["blam"].get(key) != level["blam"].get(key):
+        expected = level["blam"].get(key)
+        if key == "device_groups":
+            expected = recipe.get("baked_device_groups", expected)
+        if output["blam"].get(key) != expected:
             raise SystemExit(f"{code}: assembled {key} differs from the fresh conversion")
     for key in ("starting_equipment", "markers", "doors", "vehicle_sets", "scenario_scripts"):
         if output.get(key) != level.get(key):
@@ -96,6 +118,8 @@ def container_stems(code, level, conv):
 
 def bind(code, recipe, work, conversion=None, *, packing=False):
     """Select a conversion once, then reuse it across --stages and packing."""
+    if "baked_device_groups" in recipe:
+        raise SystemExit(f"{code}: baked_device_groups is derived from staging. Use repeatable_toggles")
     folder = Path(work) / code
     marker = folder / MARKER
     saved = read(marker) if marker.is_file() else None
@@ -121,7 +145,7 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
     if recipe.get("doors") and not level.get("doors"):
         raise SystemExit(f"{code}: fresh level has no replacement for the old doors")
     placement = read(stage / "placement.json")
-    check_device_groups(code, placement, level)
+    members = check_device_groups(code, placement, level)
     plan = read(conv / "props/plan.json")
     redrawn = {f.stem: f for f in (folder / "redrawn").glob("*.png") if not f.name.endswith(".raw.png")}
     if saved is None and recipe.get("physics_props"):
@@ -147,6 +171,8 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
     # New cliffs, shells and Lumen cells travel with this map. A partial
     # rebuild must never replace the other maps' shared CETrial chunk.
     m.update(conversion=str(conv), map_mesh_chunk=True, retain_conversion_packages=True)
+    if "repeatable_toggles" in m:
+        m["baked_device_groups"] = repeatable_groups(code, members, level, m["repeatable_toggles"])
     if m.get("hub"):
         # Released outdoor remasters predate the giant-map density cap.
         # Matching ground includes distant cliffs outside the playable area.

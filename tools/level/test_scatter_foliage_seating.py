@@ -59,6 +59,35 @@ def _make_sloped_gltf(pts_unreal, tris):
 
 
 class ScatterFoliageSeatingTest(unittest.TestCase):
+    def test_fog_region_copies_still_protect_the_hallway_from_cladding(self):
+        # split_planar_fog adds a region to the material, including on dry floors.
+        from split_planar_fog import region_name
+
+        off = (0, 0, 0)
+        spec = {"textures": [], "slots": []}
+        pts = [(0, 0, 0), (0, 400, 0), (400, 400, 0), (400, 0, 0),
+               (0, 0, 400), (0, 400, 400), (400, 400, 400), (400, 0, 400)]
+        doc, data = _make_sloped_gltf(pts, [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6),
+                                            (0, 4, 5), (0, 5, 1)])
+        for region in (-1, 1, 12):
+            with self.subTest(region=region):
+                doc["materials"][0]["name"] = region_name("concrete__lm3", region)
+                walk = sf.WalkGrid(doc, data, off)
+                self.assertTrue(walk.blocks((200, 200, 160), 80))
+                self.assertTrue(sf.CoverGrid(doc, data, off).covered(200, 200, 0))
+                self.assertTrue(sf.WallGrid(doc, data, off).foot(40, 200, 0))
+                built = sf.PointGrid(sf.built_points(doc, data, spec, off))
+                self.assertTrue(built.near(np.array([40, 200, 200]), 150))
+
+    def test_fog_planes_and_water_still_do_not_count_as_floor(self):
+        pts = [(0, 0, 0), (0, 400, 0), (400, 400, 0), (400, 0, 0)]
+        doc, data = _make_sloped_gltf(pts, [(0, 1, 2), (0, 2, 3)])
+        for name in ("fog_plane__nofog__lm0", "water__fog1__lm2", "sky", "mist__fog_bank"):
+            with self.subTest(name=name):
+                doc["materials"][0]["name"] = name
+                self.assertFalse(sf.WalkGrid(doc, data, (0, 0, 0)).cells)
+                self.assertEqual(len(sf.built_points(doc, data, {"textures": [], "slots": []}, (0, 0, 0))), 0)
+
     def test_solid_quad_exact_diagonal_split_taper_and_settle(self):
         # 3x3 landscape grid at 100 cm spacing; central quad (0,0)-(100,100) has
         # bent diagonal: z00=0, z10=10, z01=10, z11=40.
