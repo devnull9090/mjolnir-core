@@ -960,7 +960,13 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         let scroll = slot_scroll(post, &slots);
         // A map by the shader bitmap its role is (the template's slot order).
         let bitmap_of = |r: &str| tpl.slots.iter().position(|s| *s == r).unwrap_or(0);
-        let map = |file: Option<String>, b: usize, function: i64| chicago_map(file, b, function, &transforms, &scroll);
+        let map = |file: Option<String>, b: usize, function: i64| {
+            let mut m = chicago_map(file, b, function, &transforms, &scroll);
+            if template_name.ends_with("_clamped") && m.get("rotation_animation_function").is_some() {
+                m["flags"] = json!(12); // clamp U and V past the rotated corners
+            }
+            m
+        };
         // plasma_alpha's own drawing (M_H2_PlasmaAlpha), beside the chicago
         // approximation the CE masters can draw.
         let mut plasma: Option<Value> = None;
@@ -975,6 +981,7 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             constants.len() > facing.max(glancing) && a(facing) > a(glancing)
         };
         let mut fade_mode = 0;
+        let mut additive_fade = None;
         let (maps, base, two_sided) = if template_name.contains("two_plus_two") {
             // mask * A * B, alpha the product of theirs (the compiled shader
             // multiplies all three, whatever the name says), two-sided.
@@ -991,21 +998,20 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             || template_name == "two_add_detail_masked"
         {
             // 2 x base x mask as CE's double multiply, or the base alone
-            // where the mask is default_multiplicative (2 x 50% grey). Pixel
-            // constant 0's alpha fades it: 0 (Colossus's and Triplicate's
-            // lightning, which flashes by an animation the conversion doesn't
-            // carry) draws nothing.
-            let fade = pixel.get(0).map(|c| c[3]).unwrap_or(1.0);
+            // where the mask is default_multiplicative (2 x 50% grey).
+            // A black first frame needn't mean an empty layer. Keep the
+            // textures and the dark resting state until the pulse is driven.
+            if pixel.first().is_some_and(|c| c[3] == 0.0) {
+                additive_fade = Some(0.0);
+            }
             let maps = match (role("base"), role("mask")) {
-                (_, _) if fade == 0.0 => vec![],
                 (Some(b), Some(m)) => vec![map(Some(b), bitmap_of("base"), 3), map(Some(m), bitmap_of("mask"), 0)],
                 (b, _) => vec![map(b, bitmap_of("base"), 0)],
             };
-            let base = if fade == 0.0 { None } else { role("base") };
             if template_name == "two_add_detail_masked" && fades(10, 11) {
                 fade_mode = 2;
             }
-            (maps, base, true)
+            (maps, role("base"), true)
         } else if ["sky_one_add_illum_detail", "one_add_illum_detail", "add_illum_detail"].contains(&template_name.as_str()) {
             // Compiled: 2 x tint (pixel constant 0) x vertex colour x mask.rgb
             // x mask.a x detail.rgb, added. The vertex colour fades from the
@@ -1166,13 +1172,14 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
                 (Some(t), Some(c)) if [c[0], c[1], c[2]] != [1.0; 3] => tex.stage_with(cache, t, 0, dir, notes, [c[0], c[1], c[2]], &tint_suffix([c[0], c[1], c[2]])),
                 _ => base,
             };
-            let mut stages = vec![json!({
-                "map": {"file": tinted},
-                "color_function": if template_name == "overlay" && role("detail").is_some() { 2 } else { 0 },
-                "alpha_function": if template_name == "overlay" && role("detail").is_some() { 2 } else { 0 },
-                "map_u_scale": base_scale[0],
-                "map_v_scale": base_scale[1],
-            })];
+            let b = bitmap_of("base");
+            let function = if template_name == "overlay" && role("detail").is_some() { 2 } else { 0 };
+            let mut stages = vec![if scroll.get(&b).is_some_and(|axes| axes.iter().any(Option::is_some)) {
+                map(tinted.clone(), b, function)
+            } else {
+                json!({"map": {"file": tinted}, "color_function": function, "alpha_function": function,
+                       "map_u_scale": base_scale[0], "map_v_scale": base_scale[1]})
+            }];
             if template_name == "overlay" {
                 if let Some(det) = role("detail") {
                     let ds = scale("detail");
@@ -1199,6 +1206,9 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         });
         if let Some(p) = plasma {
             s["h2_plasma"] = p;
+        }
+        if let Some(fade) = additive_fade {
+            s["h2_additive_fade"] = json!(fade);
         }
         if fade_mode > 0 {
             s["tag"]["framebuffer_fade_mode"] = json!(fade_mode);
@@ -1726,9 +1736,8 @@ fn env_constants(pixel: &[[f32; 4]]) -> Option<([f32; 4], [f32; 4], f32, f32)> {
     Some((pixel[k - 2], pixel[k - 1], pixel[k][3], pixel[k + 1][3]))
 }
 
-/// A map's scrolling, per axis: (period in seconds, repeats per period,
-/// phase in seconds).
-type Scroll = [Option<(f32, f32, f32)>; 2];
+/// U, V and rotation, each (seconds, repeats or turns per period, phase in seconds).
+type Scroll = [Option<(f32, f32, f32)>; 3];
 
 /// A shader overlay's motion as a slide: (period, repeats per period,
 /// phase), or `None` for one that does not slide. The engine's evaluator
@@ -1742,7 +1751,7 @@ type Scroll = [Option<(f32, f32, f32)>; 2];
 /// +0x24 + +0x28 (Ascension's sun shafts and grav beam run at slope -1).
 fn overlay_motion(period: f32, f: &[u8]) -> Option<(f32, f32, f32)> {
     let v = |k: usize| f.get(k..k + 4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
-    if period <= 0.0 {
+    if !period.is_finite() || period <= 0.0 {
         return None;
     }
     let span = v(8)? - v(4)?;
@@ -1767,7 +1776,8 @@ fn overlay_motion(period: f32, f: &[u8]) -> Option<(f32, f32, f32)> {
         return None;
     }
     let repeats = span * (f1 - f0);
-    (repeats != 0.0).then_some((period, repeats, phase))
+    (repeats != 0.0 && repeats.is_finite() && period.is_finite() && period > 0.0 && phase.is_finite())
+        .then_some((period, repeats, phase))
 }
 
 /// A template's texture slots: which shader bitmap each takes, and which
@@ -1813,12 +1823,12 @@ fn bitmap_transforms(slots: &Slots, constants: &[[f32; 4]]) -> BTreeMap<usize, [
     out
 }
 
-/// A transparent shader's animated texture translations, by shader bitmap,
+/// A shader's animated texture transforms, by shader bitmap,
 /// from its postprocess definition: animated parameter refs (+0x54, 4
 /// bytes: u16 descriptor, u8, i8 parameter; a descriptor below 8 is a
 /// texture slot), animated parameters (+0x4C, u16: count in the top 7
 /// bits, first in the low 9, a range of overlay refs), overlay refs (+0x44:
-/// i16 overlay, i16 transform type; 4 translation u, 5 translation v) and
+/// i16 overlay, i16 transform type; 4 translation u, 5 translation v, 7 rotation) and
 /// overlays (+0x3C, 0x14 bytes: f32 period at 8, the function at 0xC as
 /// {size, address}; `overlay_motion`). The slot names its bitmap through
 /// the template's remapping table (`template_slots`). The engine adds the
@@ -1831,6 +1841,10 @@ fn slot_scroll(post: Option<Struct<'_>>, slots: &Slots) -> BTreeMap<usize, Scrol
         .block(0x3C, 0x14)
         .iter()
         .map(|o| {
+            // An object input or a range selector isn't the material clock.
+            if !o.sid(0).is_empty() || !o.sid(4).is_empty() {
+                return None;
+            }
             let at = p.file.offset(o.u32(0x10))?;
             let f = p.file.data.get(at..at + (o.u32(0x0C) as usize).min(64))?;
             overlay_motion(o.f32(8), f)
@@ -1839,7 +1853,7 @@ fn slot_scroll(post: Option<Struct<'_>>, slots: &Slots) -> BTreeMap<usize, Scrol
     let refs: Vec<(i16, i16)> = p.block(0x44, 4).iter().map(|r| (r.i16(0), r.i16(2))).collect();
     let params: Vec<(usize, usize)> = p.block(0x4C, 2).iter().map(|r| ((r.u16(0) & 0x1FF) as usize, (r.u16(0) >> 9) as usize)).collect();
     for r in p.block(0x54, 4).iter() {
-        let (descriptor, param) = (r.u16(0), r.i16(3) as i8);
+        let (descriptor, param) = (r.u16(0), r.u8(3) as i8);
         if descriptor >= 8 || param < 0 {
             continue;
         }
@@ -1851,6 +1865,7 @@ fn slot_scroll(post: Option<Struct<'_>>, slots: &Slots) -> BTreeMap<usize, Scrol
             match transform {
                 4 => slot[0] = Some(*motion),
                 5 => slot[1] = Some(*motion),
+                7 if (motion.1 * 360.0).is_finite() => slot[2] = Some(*motion),
                 _ => {}
             }
         }
@@ -1881,6 +1896,15 @@ fn chicago_map(
                 m[format!("{axis}_animation_scale")] = json!(repeats);
                 x[2 + k] -= repeats * (phase / period).rem_euclid(1.0);
             }
+        }
+        // MCC rotates about the texture centre in turns. The transparent
+        // master takes signed degrees and uses seconds for both time fields.
+        if let Some((period, turns, phase)) = sc[2] {
+            m["rotation_animation_function"] = json!(6);
+            m["rotation_animation_period"] = json!(period);
+            m["rotation_animation_phase"] = json!(phase);
+            m["rotation_animation_scale"] = json!(turns * 360.0);
+            m["rotation_animation_center"] = json!([0.5, 0.5]);
         }
     }
     m["map_u_scale"] = json!(x[0]);
@@ -3224,6 +3248,43 @@ impl Gltf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_follows_the_remapped_bitmap_and_keeps_the_scroll() {
+        use crate::h2::testmap::TestMap;
+        let mut m = TestMap::new();
+        let (datum, root) = m.tag(b"shad", "storm", 0x28);
+        let post = m.block(root + 0x20, 1, 0x7c);
+        let overlay = m.block(post + 0x3c, 3, 0x14);
+        for (i, seconds, lo, hi) in [(0, 35.0f32, 1.0f32, 0.0f32), (1, 90., 0., 1.), (2, 1., 0., 1.)] {
+            let at = overlay + i * 0x14;
+            m.u32s(at + 8, &[seconds.to_bits()]);
+            let data = m.block(at + 0xc, 20, 1);
+            m.u32s(data + 4, &[lo.to_bits(), hi.to_bits()]);
+        }
+        m.string_id(overlay + 2 * 0x14, "power");
+        let refs = m.block(post + 0x44, 3, 4);
+        m.u32s(refs, &[7 << 16, (4 << 16) | 1, (5 << 16) | 2]);
+        let param = m.block(post + 0x4c, 1, 2);
+        m.put(param, &(3u16 << 9).to_le_bytes());
+        let desc = m.block(post + 0x54, 2, 4);
+        m.u32s(desc, &[3, 0xff000001]); // texture slot 3, then an unbound parameter
+        let cache = m.open();
+        let shad = cache.tag(&cache.map, datum).unwrap();
+        let slots = Slots { bitmap: [(3, 2)].into(), rows: BTreeMap::new() };
+        let scroll = slot_scroll(shad.root.block(0x20, 0x7c).get(0), &slots);
+        let stage = |b| chicago_map(Some("cloud.png".into()), b, 0, &BTreeMap::new(), &scroll);
+        let base = stage(2);
+        assert_eq!(base["rotation_animation_center"], json!([0.5, 0.5]));
+        assert_eq!(base["rotation_animation_function"], 6);
+        assert_eq!(base["rotation_animation_period"], 35.);
+        assert_eq!(base["rotation_animation_scale"], -360.);
+        assert_eq!(base["u_animation_period"], 90.);
+        assert_eq!(base["u_animation_scale"], 1.);
+        assert!(base.get("v_animation_period").is_none());
+        assert!(stage(1).get("rotation_animation_function").is_none());
+        assert!(stage(3).get("rotation_animation_function").is_none());
+    }
 
     #[test]
     fn two_colour_wave_keeps_black_phase_and_input() {

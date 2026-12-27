@@ -1505,6 +1505,10 @@ def chicago(entry, s, texture, cube):
         vec["Tint"] = [2.0, 2.0, 2.0, 1.0]
     if blend == 7:
         sc["Premultiply"] = 1.0
+    # Keep the real cloud textures bound when the additive layer is dark
+    # at rest. A missing texture otherwise samples the master's white map.
+    if blend == 3 and s.get("h2_additive_fade") == 0:
+        vec["Tint"] = [0.0, 0.0, 0.0, 1.0]
     if not any(tex.get(f"Map{i}") for i in range(len(maps))) and not tex.get("Map0Cube"):
         # No bitmap on any map (Danger Canyon's white_light: a null
         # reference). CE draws nothing there; the master's default white map
