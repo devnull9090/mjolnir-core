@@ -93,6 +93,8 @@ for _, body in ipairs({
     eq(Outdated.verdictFor(r), "failed", "missing or inconsistent result " .. body)
 end
 eq(Outdated.verdictFor({ multiplayer_policy = 1, unsupported = { {kind = "hub"} } }), "mods:1", "Hub gameplay pack")
+eq(Outdated.verdictFor({ multiplayer_policy = 1, multiplayer_error = "repair needed",
+    unsupported = { {kind = "hub"} } }), "mods:1", "a separate runtime error cannot hide loaded mods")
 eq(Outdated.rejection(clean), nil)
 eq(Outdated.rejection("unchecked"), nil)
 for _, invalid in ipairs({ "clean", "clean:2", "legacy", "unknown", "failed", "", "mods:1" }) do
@@ -125,8 +127,19 @@ eq(#pushed, 0, "nothing to show before the answer")
 
 eq(Outdated.verdict(), "unchecked", "no approval before a reply")
 assert(Outdated.mpBlock(), "join waits for check")
-write("update_check.json", '{"checked_at":1,"multiplayer_policy":1,"multiplayer_allowed":true,"items":[{"kind":"code","id":"MJOLNIRLobby","name":"MJOLNIRLobby",'
-    .. '"installed":"0.14.0","latest":"0.15.0","release_id":null,"repair":false}],"unreachable":[],"unsupported":[]}')
+-- A file still open in another process can survive the native cleanup.
+local function answer(fields, at)
+    local stamp = at and ('"checked_at":' .. at .. ',') or ''
+    write("update_check.json", '{' .. stamp .. '"multiplayer_policy":1,' .. fields .. '}')
+end
+for _, at in ipairs({ false, 1, os.time() + 600 }) do
+    answer('"multiplayer_allowed":true,"unsupported":[]', at)
+    Outdated.poll()
+    eq(Outdated.verdict(), "unchecked", "ignore approval outside the current request")
+    assert(Outdated.checking(), "continue waiting for the current reply")
+end
+answer('"multiplayer_allowed":true,"items":[{"kind":"code","id":"MJOLNIRLobby","name":"MJOLNIRLobby",'
+    .. '"installed":"0.14.0","latest":"0.15.0","release_id":null,"repair":false}],"unreachable":[],"unsupported":[]', os.time())
 Outdated.tick(menu)
 eq(Outdated.verdict(), clean, "explicit approval")
 eq(Outdated.mpBlock(), nil, "allowed to join")
@@ -164,15 +177,21 @@ os.remove(native .. "update_check.json")
 Outdated.tick(menu)
 eq(requests[#requests], "check", "a stale answer is asked for again")
 eq(Outdated.verdict(), "unchecked", "do not reuse stale approval during recheck")
+answer('"multiplayer_allowed":true,"unsupported":[]', realTime())
+os.time = function() return realTime() + 1200 end
+Outdated.poll()
+assert(not Outdated.checking(), "a leftover file does not prevent timeout")
+eq(Outdated.verdict(), "unchecked", "an expired check cannot approve play")
+assert(Outdated.mpBlock() and Outdated.checking(), "a new join requests another check")
 write("update_check.json", "{")
 Outdated.poll()
 assert(Outdated.mpBlock(), "an unreadable response is not a pass")
-write("update_check.json", '{"multiplayer_policy":1,"unsupported":[{"kind":"hub"}]}')
+answer('"multiplayer_error":"repair needed","unsupported":[{"kind":"hub"}]', os.time())
 Outdated.poll()
 eq(Outdated.verdict(), "mods:1")
 assert(Outdated.mpBlock():find("single%-player"), "active mods explain how to play")
 os.time = function() return realTime() + 2000 end
-write("update_check.json", '{"multiplayer_policy":1,"multiplayer_allowed":true,"unsupported":[]}')
+answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
 Outdated.tick(covered)
 eq(Outdated.verdict(), "mods:1", "changing files cannot unload a mod mid-session")
 os.time = realTime

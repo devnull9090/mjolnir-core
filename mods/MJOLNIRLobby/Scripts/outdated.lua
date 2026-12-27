@@ -202,10 +202,22 @@ function Outdated.poll()
         end
     end
     if not state.asked then return end
+    if now - state.asked > CHECK_TIMEOUT then
+        state.asked = nil
+        state.retryAt = now + 30
+        log("update check: no answer from the launcher")
+        return
+    end
     local raw = readFile(nativeDir .. "update_check.json")
     if raw then
-        state.asked = nil
         local ok, result = pcall(Json.decode, raw)
+        -- An open handle can keep the native half from removing an old
+        -- answer. Wait for this request's result, still subject to timeout.
+        if ok and type(result) == "table" and result.multiplayer_policy == 1 then
+            local at = result.checked_at
+            if type(at) ~= "number" or at < state.asked or at > os.time() then return end
+        end
+        state.asked = nil
         if ok and type(result) == "table" and result ~= Json.null then
             -- Once loaded, extra mods can affect the rest of this process
             -- even if their files later disappear. Only a restart clears it.
@@ -223,10 +235,6 @@ function Outdated.poll()
             state.retryAt = now + 30
             log("update check: unreadable answer")
         end
-    elseif now - state.asked > CHECK_TIMEOUT then
-        state.asked = nil
-        state.retryAt = now + 30
-        log("update check: no answer from the launcher")
     end
 end
 
@@ -268,9 +276,11 @@ function Outdated.verdictFor(r)
     if type(r) ~= "table" or r == Json.null then return "unchecked" end
     if r.multiplayer_policy ~= 1 then return "legacy" end
     local u = r.unsupported
-    if r.multiplayer_error ~= nil or type(u) ~= "table" or u == Json.null then return "failed" end
+    if type(u) ~= "table" or u == Json.null then return "failed" end
+    -- The launcher may also report a runtime repair. Keep the positive
+    -- finding latched for this process even if that repair later succeeds.
     if #u > 0 then return "mods:" .. #u end
-    if next(u) ~= nil or r.multiplayer_allowed ~= true then return "failed" end
+    if r.multiplayer_error ~= nil or next(u) ~= nil or r.multiplayer_allowed ~= true then return "failed" end
     return CLEAN
 end
 
@@ -335,9 +345,10 @@ function Outdated.mpBlock()
         return Outdated.rejection(v)
     end
     if not state.asked and nativeDir then
+        local now = os.time()
         local ok, why = askLauncher("check")
         if ok then
-            state.asked = os.time()
+            state.asked = now
         else
             log("update check: " .. tostring(why))
             return "MJOLNIR could not check your game folder for mods. Start Halo from the MJOLNIR launcher."
