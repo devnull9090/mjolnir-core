@@ -54,7 +54,7 @@ local modules = {
     maplive = { register = function() calls[#calls+1] = "register"; return true end, release = function() return {} end,
         worlds = function() return nil end },
     settings = { variantLine = function() return "" end, registerModes = function() end },
-    net = { on = function() end, toClients = function() calls[#calls+1] = "starting message" end },
+    net = { on = function() end, clients = function() return {} end, toClients = function() calls[#calls+1] = "starting message" end },
     json = { encode = function() return "{}" end },
     map_progress = dofile("mods/MJOLNIRLobby/Scripts/map_progress.lua"),
     -- Armed at module load; its own test is test_title_skip.lua.
@@ -161,6 +161,43 @@ eq(countdowns, 1, "one native countdown")
 local hosting
 for _, call in ipairs(calls) do hosting = call:match("^hosting:(%a+)") or hosting end
 eq(hosting, "false", "FORGE start keeps the shipped solo branch")
+-- Network starts use the same gate even for private fireteams and replays
+-- of the start action. Names may be identical on different controllers.
+do
+    local Live = upvalue(startGame, "Live")
+    local player = { GetPlayerName = function() return {ToString = function() return "Guest" end} end }
+    local guests = { {PlayerState = player, key = "a"}, {PlayerState = player, key = "b"} }
+    local policy = dofile("mods/MJOLNIRLobby/Scripts/outdated.lua")
+    modules.net.controllerKey = function(p) return p.key end
+    modules.net.clients = function() return guests end
+    modules.outdated.peerStatus, modules.outdated.rejection = policy.peerStatus, policy.rejection
+    modules.outdated.mpBlock = function() return "single-player only" end
+    modules.outdated.verdict = function() return "mods:1" end
+    eq(Live.startBlock(), "single-player only", "a private host with solo mods cannot start with peers")
+    local _, removed = Live.checkMembers({{pc=guests[1], name="Guest"}}, os.time())
+    eq(#removed, 1, "a Steam invite cannot keep a guest in a modded host's lobby")
+    modules.outdated.mpBlock = function() return nil end
+    modules.outdated.verdict = function() return "clean:1" end
+    Live.memberMods.a = {verdict = "clean:1", at = os.time()}
+    resetEffects()
+    eq(startGame(map, {id="slayer", slot=0}), false, "waiting for second guest prevents countdown")
+    eq(#calls, 0, "no side effects on a blocked start")
+    Live.memberMods.b = {verdict = "mods:1", at = os.time()}
+    local waiting, kicked = Live.checkMembers({{pc=guests[1], name="Guest"}, {pc=guests[2], name="Guest"}}, os.time())
+    assert(waiting)
+    eq(#kicked, 1)
+    eq(kicked[1].player.pc, guests[2], "only the player with extra mods is sent back")
+    Live.memberMods.b = {verdict = "clean:1", at = os.time()}
+    eq(Live.startBlock(), nil, "both players approved")
+    Live.checkMembers({}, os.time())
+    eq(Live.memberMods.a, nil, "forget a player who left")
+    modules.net.clients = function() return {} end
+    modules.outdated.mpBlock = function() return "single-player only" end
+    eq(Live.startBlock(), nil, "local play needs no approval")
+    modules.games.isPublic = function() return true end
+    eq(Live.startBlock(), "single-player only", "public start rechecks the host")
+    modules.games.isPublic = function() return false end
+end
 -- Our lobby overlays and post-game voting may hide/destroy the stock menu.
 widgets.WBP_MainMenu_C = nil
 eq(UI.startupReady(), true, "lobby overlay retains readiness")

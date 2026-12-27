@@ -57,7 +57,7 @@ function UpdateLinkRunner({ request }: { request: number }) {
   const preflight = usePreflight();
   useEffect(() => {
     if (request === 0) return;
-    preflight.run({ update: true, launch: () => invoke("launch_game") }).catch(console.error);
+    preflight.run({ update: true, launch: (setAside) => invoke("launch_game", { setAside }) }).catch(console.error);
     // Only a new request starts a run; `preflight` is stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
@@ -71,7 +71,7 @@ function DiscordLinkRunner({ request }: { request: number }) {
   const preflight = usePreflight();
   useEffect(() => {
     if (request === 0) return;
-    preflight.run({ launch: () => invoke("discord_launch_game") }).catch(console.error);
+    preflight.run({ multiplayer: true, launch: (setAside) => invoke("discord_launch_game", { setAside }) }).catch(console.error);
     // Only a new Discord launch request starts a run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);

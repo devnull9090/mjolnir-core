@@ -1,15 +1,15 @@
-# Update checks, the launch check and unsupported mods
+# Launch checks and multiplayer mods
 
 Three pieces keep a player's game in step with what the hub ships, so a
 fireteam is never split by versions or by somebody else's mods:
 
 1. **The launch check.** Launch in the launcher checks for updates, checks
-   the installed files, looks for mods MJOLNIR did not install, and only
+   the installed files, identifies active single-player mods, and only
    then starts the game.
 2. **The in-game prompt.** At the main menu, the game asks the launcher what
    is out of date. If anything is, it offers UPDATE AND RESTART.
-3. **Unsupported mods.** Pak and UE4SS mods from elsewhere are found and,
-   on the player's say-so, moved aside for the session and moved back after.
+3. **Single-player mods.** The launcher offers to set these aside for a
+   multiplayer session and restores them after Halo exits.
 
 ## What counts as out of date
 
@@ -136,8 +136,7 @@ picks up skips it, since nothing can change under a running game.
 3. When nothing is found, it launches. Otherwise a dialog lists:
    - the updates;
    - the damaged installs (a repair reinstalls the same release);
-   - the unsupported mods, with *Move them aside while the game runs*
-     ticked;
+   - single-player mods, with *Set these mods aside for this session* checked;
    - any source it could not check.
 
    **Repair and launch** restores missing multiplayer requirements after
@@ -148,8 +147,9 @@ picks up skips it, since nothing can change under a running game.
    Otherwise the buttons are **Update and launch** (**Update the launcher** when the
    launcher is behind: see above) and **Cancel**. There is no launching
    out of date: one player on old versions splits the fireteam. When only
-   unsupported mods or unreachable sources were found, the button is
-   **Launch**.
+   single-player mods or unreachable sources were found, choose **Launch**.
+   Uncheck the box for **Play single-player**. A join request requires the
+   temporary move. Cancelling before launch keeps the files where they are.
 4. The steps run one at a time, since they write to the same game folder,
    each with its download's bytes as they arrive. A failure stops the launch
    and offers **Try again**, which runs the whole check again.
@@ -157,10 +157,11 @@ picks up skips it, since nothing can change under a running game.
    by item, before the game starts. A file that still differs offers
    **Try again** too.
 
-The gate covers launches through the launcher. A game started from Steam
-directly gets the in-game prompt below, which can be put off, but cannot
-play multiplayer with unsupported mods (see "Multiplayer needs an
-unmodified game").
+After any repairs and Hub reconciliation, the native launch moves the
+selected files, scans again and starts Halo. A failed move, recheck or
+launch restores the files if Halo is closed. Local replay playback uses
+its own helper and does not ask for a multiplayer join. A game started
+directly from Steam still needs in-game approval for network play.
 
 While it checks, the dialog shows every item it looks at as a live
 checklist under one progress bar (`launch/Checklist.tsx`): the core, each
@@ -232,6 +233,8 @@ as the path.
       "installed": "0.14.0", "latest": "0.15.0", "release_id": null, "repair": false }
   ],
   "unreachable": ["the hub: ..."],
+  "multiplayer_policy": 1,
+  "multiplayer_allowed": false,
   "unsupported": [
     { "kind": "pak", "name": "z_Mod_P", "files": ["Meteorite/Content/Paks/z_Mod_P.pak"], "bytes": 123 }
   ]
@@ -242,40 +245,46 @@ as the path.
 release to install, for `content`. MJOLNIR Lobby shows a kind it does not
 know by its name alone.
 
-## Unsupported mods
+The launcher includes `multiplayer_error` if a local check fails. Missing
+results, an old policy and failed scans cannot approve multiplayer. An
+unreachable update service is independent of the local file check.
 
-`apps/launcher/src-tauri/src/unsupported.rs`.
+## Which mods can stay in multiplayer
 
-**In `Meteorite/Content/Paks`**, every `.pak`, `.utoc`, `.ucas` and `.sig`
-is looked at, subfolders included: the engine mounts `~mods` and `LogicMods`
-too. Names are compared case-insensitively. These are known:
+The scanner in `apps/launcher/src-tauri/src/unsupported.rs` uses the active
+profile and the mount plan in `hub/online.rs`. Installing a gameplay mod
+through the Hub confirms the download but gives it no multiplayer exemption.
 
-- **the game's own:** `pakchunk<N>[optional]-Windows` or `-WinGDK`, and
-  `global.utoc`/`global.ucas`, in Paks itself only. No store puts a file list
-  in the install, so this is a name rule, and both stores' paks follow it.
-- **MJOLNIR's:** `pakchunk<N>-MJOLNIR…`, in Paks itself only (MJOLNIR
-  installs and mounts nothing in a subfolder; a `pakchunk1-MJOLNIRx` in
-  `~mods` used to pass). That covers the hub's containers
-  (`pakchunk9NN-MJOLNIRHUB-<slug>-<j>_P`, and their `_<n>_P` patch names)
-  and those MJOLNIR's tools place (MJOLNIRREG, MJOLNIRMENU, MJOLNIRLAND, …).
+- **Maps and required content.** The roots are enabled packs with a map
+  code from the validated archive, the shared CE runtime and compatible
+  Forge kits required by saved layouts. The launcher follows their transitive
+  dependencies and checks that each is enabled and version compatible.
+  Standalone content and unused kits are grouped by pack for the dialog.
+- **Mounted files.** The check covers `.pak`, `.utoc`, `.ucas` and `.sig`
+  files in Paks and its subfolders. Stock containers use the game's naming
+  rules in the root folder. Hub files must match the planned chunk number,
+  pack, position and sidecars. The online check compares the data file's
+  size and timestamp to the cached copy and checks the generated sidecars
+  against their bytes. A live map patch must match the installed release.
+  The legacy registration container is eligible only on builds that use it.
+- **Scripts.** Enabled UE4SS folders are checked against the installed
+  records for Core, Level Loader, Lobby, HUD, Armory, Forge, HUD Color and
+  Theater. Runtime helpers come from the cached UE4SS bundle. The check
+  verifies shipped files while preserving user settings. Disabled folders
+  stay in place. Developer tools and extra scripts require solo play.
+- **Install selection.** The native Lobby writes its request alongside
+  its DLL. The launcher checks that the destination for the response
+  belongs to the same game install it scanned.
 
-Everything else is unsupported. A container's files are grouped by name.
-
-**In `ue4ss/Mods`**, a folder UE4SS would start (`mods.txt` says `1`, or
-it has `enabled.txt`) is unsupported unless it is one of these:
-
-- named `MJOLNIR…`;
-- a code mod this launcher installed;
-- a folder of the runtime bundle (from the cached manifest);
-- one of the mods UE4SS itself ships (BPModLoaderMod, Keybinds, shared, …).
+The separate protected-play scan keeps its own rules.
 
 **Moving aside** is a rename into
 `<install>/MJOLNIR-set-aside/<unix time>/<same relative path>`:
 
 - It stays on the game's own volume, so it is instant and cannot half-copy a
   large container. Nothing in the game reads that folder.
-- Each move is written to `set_aside.json` in the launcher's config folder
-  (`%APPDATA%\com.devnull9090.mjolnir-launcher`) before the next one, and
+- Before each rename the launcher writes the move to `set_aside.json` in
+  `%APPDATA%\com.devnull9090.mjolnir-launcher`. The outcome is
   logged to `set_aside.log` there.
 - A file the game holds open is left in place and reported.
 - Nothing is ever deleted.
@@ -296,40 +305,37 @@ mod back by hand) keeps the set-aside copy and its ledger entry, and says
 so. Folders the moves emptied are removed with `remove_dir`, which only ever
 removes an empty folder.
 
-## Multiplayer needs an unmodified game
+## Multiplayer approval
 
-A mod works in a match: in the 2026-11-21 playtest players with a
-faster-firing weapon mod fired faster in matches. So in game the unsupported-mods
-finding is a gate (`mods/MJOLNIRLobby/Scripts/outdated.lua`,
-`Outdated.mpBlock`):
+The November 21 playtest showed a guest firing faster with a weapon mod.
+Players have also seen a guest jump higher on the host's screen. The
+launcher and Lobby apply the same check to hosts and guests.
 
-- **No joining and no public listing** (`Games.join`, `Games.setPublic`)
-  while the last check found unsupported mods, or before a check has
-  answered. The check is asked for if none is running; one that cannot run
-  (no launcher) keeps the player out with a line saying to start from the
-  launcher.
-- **The host sends back** (its 5 s watch, `Live.modsToRemove`) a member
-  whose game reports mods, one that sends no report for 90 s, and one still
-  "unchecked" after 240 s. Every client sends its verdict (`modcheck|clean`,
-  `modcheck|unchecked`, `modcheck|mods:<n>`) each 20 s and whenever it
-  changes. This is what covers joins that skip FIND GAMES (Steam invites).
-- **A client leaves a host with mods.** The host tells each member its own
-  verdict (`hostcheck|…`) when it changes.
-
-Limits: the kick is the lobby's own (the kicked game's MJOLNIR Lobby leaves),
-and the verdict is what the player's game says about itself. This stops
-paks and UE4SS mods dropped into the game folder, which is what the launcher
-sets aside. It does not stop someone who edits MJOLNIR Lobby's scripts or
-its answer file, or changes the game's memory.
+- **Joining and hosting.** `Outdated.mpBlock` gates FIND GAMES, public
+  listings and private join codes. Launches from a website link and Discord
+  use the native scanner. A local session with no remote players can keep
+  single-player mods. A running game that reported extra mods needs a restart
+  even if those files subsequently disappear.
+- **Private fireteams and invites.** A network start waits for the host and
+  every guest. Reports belong to a controller so two players with the same
+  name are checked separately. Each side sends its verdict on change and at
+  least every 20 seconds. `clean:1` is the current approval. Earlier versions
+  that only report `clean` must update. A peer that reports extra mods or a
+  failed check is sent back. Silence expires after 90 seconds. A pending
+  launcher check has up to 240 seconds to finish.
+- **Scope.** This checks ordinary installs using each player's own launcher
+  and Lobby. The host cannot independently verify remote files, movement
+  or weapon timing. The Lobby relies on the other game to honor a removal.
 
 ## Testing
 
 - `cargo test` in `apps/launcher/src-tauri`. The `unsupported` tests cover
-  the name rules against this PC's real Paks listing, a scan, and a move
-  aside and back that will not overwrite (with a scratch ledger).
+  container scans, temporary moves, failed starts and non-overwriting
+  restoration. The online tests cover dependency and runtime selection.
   `links` covers `mjolnir://update`.
 - `lua5.4 tools/tests/test_outdated.lua`. It checks when the prompt asks,
   what it shows, that it shows once a visit and not over another screen,
-  and the update request.
+  the update request and the approval rules. `test_lobby_startup.lua`
+  and `test_lobby_net.lua` exercise network starts and report ownership.
 - By hand: run `mjolnir-launcher.exe --check-updates --out check.json` and
   read the file.

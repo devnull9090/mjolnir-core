@@ -37,7 +37,6 @@ import {
   type EacSetAsideResult,
   type EacStatus,
   repairsNotCovered,
-  setAsideStep,
   type PreflightRequest,
   type Problem,
   type Step,
@@ -108,13 +107,13 @@ export function PreflightProvider({
     setPhase(null);
   }, []);
 
-  const launch = useCallback(async () => {
+  const launch = useCallback(async (move = false) => {
     const p = pending.current;
     if (!p) return;
     setPhase({ kind: "launching" });
     pending.current = null;
     try {
-      await p.request.launch();
+      await p.request.launch(move || undefined);
       p.resolve(true);
       setPhase(null);
     } catch (e) {
@@ -126,8 +125,8 @@ export function PreflightProvider({
   }, []);
 
   const apply = useCallback(
-    async (steps: Step[]) => {
-      if (steps.length === 0) return launch();
+    async (steps: Step[], move = false) => {
+      if (steps.length === 0) return launch(move);
       const status: Record<string, StepStatus> = Object.fromEntries(steps.map((s) => [s.key, "pending"]));
       const errors: Record<string, string> = {};
       const show = () => setPhase({ kind: "applying", steps, status: { ...status }, errors: { ...errors } });
@@ -145,7 +144,7 @@ export function PreflightProvider({
             // further. Anywhere it does, the next start picks the run up.
             return setPhase({ kind: "restarting" });
           }
-          if (step.key !== "set-aside") installed = true;
+          installed = true;
         } catch (e) {
           status[step.key] = "failed";
           errors[step.key] = String(e);
@@ -166,7 +165,7 @@ export function PreflightProvider({
           return setPhase({ kind: "error", message: `Could not verify the repair. ${e}` });
         }
       }
-      return launch();
+      return launch(move);
     },
     [launch],
   );
@@ -218,7 +217,7 @@ export function PreflightProvider({
       await invoke("unsupported_restore").catch(() => undefined);
       const [check, problems] = await Promise.all([
         invoke<UpdateCheck>("preflight_check").catch(
-          (e): UpdateCheck => ({ checked_at: 0, items: [], unreachable: [String(e)], unsupported: [] }),
+          (e): UpdateCheck => ({ checked_at: 0, items: [], unreachable: [String(e)], unsupported: [], multiplayer_error: "Could not check the game folder." }),
         ),
         invoke<Problem[]>("preflight_verify").catch((e) => {
           if (live()) setPhase({ kind: "error", message: `Could not check the game files. ${e}` });
@@ -226,12 +225,21 @@ export function PreflightProvider({
         }),
       ]);
       if (!live() || problems === null) return;
+      // Local playback needs its own helper. It never requests an online join.
+      if (request.replay) {
+        check.unsupported = [];
+        check.multiplayer_error = null;
+      }
       const repairs = repairsNotCovered(problems, check.items);
       const found = check.items.length + repairs.length + check.unsupported.length;
-      if (found === 0) return launch();
+      if (found === 0 && !check.multiplayer_error) return launch();
+      if (request.multiplayer && check.multiplayer_error && found === 0) {
+        setPhase({ kind: "error", message: check.multiplayer_error });
+        return;
+      }
       // The player already said "update" in game; only mods of theirs to
       // move need asking about.
-      if (request.update && check.unsupported.length === 0) {
+      if (request.update && check.unsupported.length === 0 && !check.multiplayer_error) {
         return apply(fixSteps(check.items, repairs, installLauncherNow, true));
       }
       setPhase({ kind: "review", check, problems: repairs });
@@ -339,6 +347,7 @@ export function PreflightProvider({
               phase={phase}
               checks={checks}
               transfers={transfers.tasks}
+              joining={!!pending.current?.request.multiplayer}
               setAside={setAside}
               onSetAside={setSetAside}
               onCancel={cancel}
@@ -346,14 +355,9 @@ export function PreflightProvider({
                 if (phase.kind !== "review") return;
                 const { check, problems } = phase;
                 const fixes = update ? fixSteps(check.items, problems, installLauncherNow, true, pending.current?.request.replay) : [];
-                // A launcher update ends the run; the restarted launcher
-                // asks about the unsupported mods itself.
-                const restarts = fixes.some((s) => s.restarts);
-                const steps = [
-                  ...fixes,
-                  ...(!restarts && setAside && check.unsupported.length > 0 ? [setAsideStep(check.unsupported)] : []),
-                ];
-                void apply(steps);
+                // The native launch moves files after repairing the profile. A
+                // launcher restart runs the check and asks for consent again.
+                void apply(fixes, setAside && check.unsupported.length > 0);
               }}
               onRetry={retry}
               onContinuePaused={(enable) => void continuePaused(enable)}
@@ -370,6 +374,7 @@ function Body({
   phase,
   checks,
   transfers,
+  joining,
   setAside,
   onSetAside,
   onCancel,
@@ -381,6 +386,7 @@ function Body({
   phase: Phase;
   checks: CheckStep[];
   transfers: Record<string, TaskTransfer>;
+  joining: boolean;
   setAside: boolean;
   onSetAside: (v: boolean) => void;
   onCancel: () => void;
@@ -564,6 +570,7 @@ function Body({
       const multiplayer = problems.find((p) => p.kind === "multiplayer");
       const damaged = problems.filter((p) => p.kind !== "multiplayer");
       const fixes = check.items.length + problems.length;
+      const solo = !joining && (!!check.multiplayer_error || (!setAside && check.unsupported.length > 0));
       const launcherFirst = check.items.some((o) => o.kind === "launcher");
       return (
         <>
@@ -613,21 +620,23 @@ function Body({
             </section>
           )}
 
+          {check.multiplayer_error && (
+            <ErrorNote>Multiplayer verification failed. {check.multiplayer_error}</ErrorNote>
+          )}
           {check.unsupported.length > 0 && (
             <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 space-y-2">
               <h3 className="text-sm font-semibold text-amber-400">
-                {check.unsupported.length} mod{check.unsupported.length === 1 ? "" : "s"} MJOLNIR did not
-                install
+                Single-player mods ({check.unsupported.length})
               </h3>
               <p className="text-xs text-text-secondary">
-                Mods from elsewhere change the game for you alone, which can stop a multiplayer game
-                from starting or desync it for the whole fireteam.
+                Multiplayer allows maps, required content and approved runtime mods.
+                Other mods can change movement or weapons for just one player.
               </p>
               <ul className="text-xs text-text-secondary space-y-0.5 max-h-32 overflow-y-auto">
                 {check.unsupported.map((m) => (
                   <li key={m.files[0]} title={m.files.join("\n")}>
                     <span className="font-mono">{m.name}</span>{" "}
-                    ({m.kind === "pak" ? "pak" : "UE4SS mod"}, {formatSize(m.bytes)})
+                    ({m.kind === "hub" ? "Hub mod" : m.kind === "pak" ? "pak" : "UE4SS mod"}, {formatSize(m.bytes)})
                   </li>
                 ))}
               </ul>
@@ -635,12 +644,13 @@ function Body({
                 <input
                   type="checkbox"
                   className="mt-1"
+                  disabled={joining}
                   checked={setAside}
                   onChange={(e) => onSetAside(e.target.checked)}
                 />
                 <span>
-                  Move them aside while the game runs. Nothing is deleted: they go to
-                  MJOLNIR-set-aside in the game folder and come back when the game closes.
+                  Set these mods aside for this session. They come back when Halo closes.
+                  {joining ? " Required to join." : " Uncheck to keep them for single-player."}
                 </span>
               </label>
             </section>
@@ -663,10 +673,10 @@ function Body({
               // No "launch without updating": an out-of-date player splits
               // the fireteam. Being offline still launches (nothing found).
               <ActionButton onClick={() => onLaunch(true)}>
-                {launcherFirst ? "Update the launcher" : multiplayer ? "Repair and launch" : "Update and launch"}
+                {launcherFirst ? "Update the launcher" : solo ? "Update and play single-player" : multiplayer ? "Repair and launch" : "Update and launch"}
               </ActionButton>
             ) : (
-              <ActionButton onClick={() => onLaunch(false)}>Launch</ActionButton>
+              <ActionButton onClick={() => onLaunch(false)}>{solo ? "Play single-player" : "Launch"}</ActionButton>
             )}
             <ActionButton tone="neutral" onClick={onCancel}>
               Cancel

@@ -20,7 +20,7 @@ export interface Outdated {
 }
 
 export interface UnsupportedMod {
-  kind: "pak" | "ue4ss";
+  kind: "pak" | "hub" | "ue4ss";
   name: string;
   files: string[];
   bytes: number;
@@ -31,6 +31,7 @@ export interface UpdateCheck {
   items: Outdated[];
   unreachable: string[];
   unsupported: UnsupportedMod[];
+  multiplayer_error?: string | null;
 }
 
 /** One line of the live checklist (`preflight-progress`, preflight.rs `Step`). */
@@ -71,11 +72,6 @@ export interface Problem {
   name: string;
   detail: string;
   release_id: string | null;
-}
-
-export interface SetAsideResult {
-  moved: number;
-  failed: string[];
 }
 
 export interface EacStatus {
@@ -198,21 +194,6 @@ export function repairStep(p: Problem): Step {
   };
 }
 
-export function setAsideStep(mods: UnsupportedMod[]): Step {
-  return {
-    key: "set-aside",
-    label: `Move ${mods.length} unsupported mod${mods.length === 1 ? "" : "s"} aside`,
-    run: async () => {
-      const r = await invoke<SetAsideResult>("unsupported_set_aside");
-      if (r.failed.length > 0) {
-        throw new Error(
-          `${r.failed.length} file${r.failed.length === 1 ? "" : "s"} could not be moved (is the game running?): ${r.failed[0]}`,
-        );
-      }
-    },
-  };
-}
-
 /**
  * Problems an update already fixes: reinstalling a mod that is about to be
  * updated would download it twice.
@@ -231,7 +212,9 @@ export interface PreflightRequest {
   /** Preserve the exact film across a launcher update without storing a path. */
   replay?: ReplaySelection;
   /** Starts the game (or hands a join over); runs once the checks pass. */
-  launch: () => Promise<void>;
+  launch: (setAside?: boolean) => Promise<void>;
+  /** A join cannot continue with single-player additions active. */
+  multiplayer?: boolean;
   /**
    * The game asked for this (`mjolnir://update`): wait for it to close,
    * apply every update and repair without asking, and start it again.

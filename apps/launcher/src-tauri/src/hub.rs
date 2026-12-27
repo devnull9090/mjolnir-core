@@ -38,6 +38,7 @@ use sha2::{Digest, Sha256};
 use crate::forge_packs::{self, Dependency, ForgePack};
 
 pub(crate) mod multiplayer;
+pub(crate) mod online;
 
 /// Where a release's cache keeps banks, by container: `banks/<container>/<id>.bnk`.
 const BANKS_DIR: &str = "banks";
@@ -3027,7 +3028,7 @@ impl From<RawRecord> for InstallRecord {
     }
 }
 
-fn load_installed_versions() -> std::collections::HashMap<String, InstallRecord> {
+pub(crate) fn load_installed_versions() -> std::collections::HashMap<String, InstallRecord> {
     fs::read_to_string(installed_versions_path())
         .ok()
         .and_then(|s| serde_json::from_str::<std::collections::HashMap<String, RawRecord>>(&s).ok())
@@ -3035,11 +3036,6 @@ fn load_installed_versions() -> std::collections::HashMap<String, InstallRecord>
         .into_iter()
         .map(|(k, v)| (k, v.into()))
         .collect()
-}
-
-/// The code mods this launcher has installed, by id.
-pub(crate) fn installed_code_mod_ids() -> Vec<String> {
-    load_installed_versions().into_keys().collect()
 }
 
 /// `shipped`: the release's files, when known; None keeps what the record
@@ -5052,6 +5048,17 @@ mod tests {
                  "sha256":"b".repeat(64),"containers":[],"deps":[{"slug":"alloy","range":"1.0.0"}]}
             ]
         })).unwrap()
+    }
+
+    #[test]
+    fn only_a_compatible_saved_layout_makes_a_standalone_kit_an_online_requirement() {
+        let state = forge_test_state();
+        let pin = |version: &str| forge_packs::LayoutPin {
+            slug: "alloy".into(), version: version.into(), sha256: "a".repeat(64),
+        };
+        assert!(online::permitted_slugs(&state, &[]).unwrap().is_empty());
+        assert!(online::permitted_slugs(&state, &[pin("2.0.0")]).unwrap().is_empty());
+        assert_eq!(online::permitted_slugs(&state, &[pin("1.0.0")]).unwrap(), BTreeSet::from(["alloy".to_owned()]));
     }
 
     #[test]

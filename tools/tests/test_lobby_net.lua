@@ -190,4 +190,24 @@ eq(start[4], "kit=1;time_limit=10", "the settings line comes with the start")
 eq(deliver(c.received[sent + 2])[4], "", "an empty line arrives empty, not missing")
 eq(deliver(c.received[sent + 3])[4], nil, "a start without the field has none")
 
+-- Verdict reports use the RPC sender's controller, even for identical names.
+guestPc.GetWorld = function() return {AuthorityGameMode = { IsValid = function() return true end }} end
+local peerKey
+Guest.on("modcheck", function(f, name, key)
+    eq(name, "guest")
+    eq(f[1], "clean:1")
+    peerKey = key
+end)
+local function check(key)
+    local remote = {
+        PlayerState = { GetPlayerName = function() return {ToString = function() return "guest" end} end },
+        GetAddress = function() return key end,
+    }
+    hooks["/Script/Engine.PlayerController:ServerExecRPC"]({ get = function() return remote end }, boxed("MJOLNIR|modcheck|clean:1"))
+    eq(peerKey, Guest.controllerKey(remote), "the host and RPC agree on controller identity")
+    eq(peerKey, tostring(key))
+end
+check(123)
+check(456)
+
 print("test_lobby_net: ok")

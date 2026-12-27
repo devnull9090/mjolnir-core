@@ -75,9 +75,46 @@ for i = 1, 8 do many.items[i] = { kind = "content", name = "Map " .. i, installe
 local title, text = Outdated.describe(Outdated.findings(many))
 eq(title, "UPDATE AVAILABLE", "title with updates")
 assert(text:find("and 2 more", 1, true), "lists six and counts the rest")
-assert(text:find("1 mod MJOLNIR did not install is", 1, true), "mentions the unsupported mod")
+assert(text:find("1 single-player mod active", 1, true), "mentions the unsupported mod")
 title = Outdated.describe(Outdated.findings({ items = {}, unsupported = many.unsupported }))
-eq(title, "UNSUPPORTED MODS", "title with only unsupported mods")
+eq(title, "SINGLE-PLAYER MODS", "title with only unsupported mods")
+
+-- Approval must be explicit and from a launcher which checks Hub content.
+local clean = Outdated.verdictFor(Json.decode('{"multiplayer_policy":1,"multiplayer_allowed":true,"unsupported":[]}'))
+eq(clean, "clean:1", "policy version on the wire")
+eq(Outdated.verdictFor({ unsupported = {} }), "legacy", "an earlier launcher cannot approve multiplayer")
+for _, body in ipairs({
+    '{}', '{"unsupported":null}', '{"unsupported":[]}', '{"multiplayer_allowed":true}',
+    '{"multiplayer_allowed":true,"unsupported":{"item":"unknown"}}',
+    '{"multiplayer_allowed":true,"unsupported":[],"multiplayer_error":"unreadable"}'
+}) do
+    local r = Json.decode(body)
+    r.multiplayer_policy = 1
+    eq(Outdated.verdictFor(r), "failed", "missing or inconsistent result " .. body)
+end
+eq(Outdated.verdictFor({ multiplayer_policy = 1, unsupported = { {kind = "hub"} } }), "mods:1", "Hub gameplay pack")
+eq(Outdated.rejection(clean), nil)
+eq(Outdated.rejection("unchecked"), nil)
+for _, invalid in ipairs({ "clean", "clean:2", "legacy", "unknown", "failed", "", "mods:1" }) do
+    assert(Outdated.rejection(invalid) and Outdated.rejection(invalid, true), "cannot approve " .. invalid)
+end
+local function peer(verdict, at, now, ready, rejected)
+    for _, host in ipairs({true, false}) do
+        local report = verdict and {verdict = verdict, at = at}
+        local approved, why = Outdated.peerStatus(report, 100, now, host)
+        eq(approved, ready, "peer ready " .. tostring(verdict))
+        eq(why ~= nil, rejected, "peer rejection " .. tostring(verdict))
+    end
+end
+peer(nil, nil, 100, false, false)
+peer(nil, nil, 191, false, true)
+peer("unchecked", 130, 150, false, false)
+peer("unchecked", 330, 341, false, true)
+peer(clean, 110, 120, true, false)
+peer(clean, 110, 201, false, true)
+peer("mods:1", 101, 101, false, true)
+peer("clean", 101, 101, false, true)
+peer("failed", 101, 101, false, true)
 
 -- At the main menu: the first tick asks, the answer shows once.
 local menu = { IsActivated = function() return true end }
@@ -86,9 +123,13 @@ eq(#requests, 1, "the first visit asks the launcher")
 eq(requests[1], "check", "for a check")
 eq(#pushed, 0, "nothing to show before the answer")
 
-write("update_check.json", '{"checked_at":1,"items":[{"kind":"code","id":"MJOLNIRLobby","name":"MJOLNIRLobby",'
+eq(Outdated.verdict(), "unchecked", "no approval before a reply")
+assert(Outdated.mpBlock(), "join waits for check")
+write("update_check.json", '{"checked_at":1,"multiplayer_policy":1,"multiplayer_allowed":true,"items":[{"kind":"code","id":"MJOLNIRLobby","name":"MJOLNIRLobby",'
     .. '"installed":"0.14.0","latest":"0.15.0","release_id":null,"repair":false}],"unreachable":[],"unsupported":[]}')
 Outdated.tick(menu)
+eq(Outdated.verdict(), clean, "explicit approval")
+eq(Outdated.mpBlock(), nil, "allowed to join")
 eq(#pushed, 1, "the answer shows")
 eq(pushed[1].spec.title, "UPDATE AVAILABLE", "titled")
 eq(pushed[1].spec.buttons[1].label, "UPDATE AND RESTART", "first button")
@@ -122,6 +163,18 @@ os.time = function() return realTime() + 1000 end
 os.remove(native .. "update_check.json")
 Outdated.tick(menu)
 eq(requests[#requests], "check", "a stale answer is asked for again")
+eq(Outdated.verdict(), "unchecked", "do not reuse stale approval during recheck")
+write("update_check.json", "{")
+Outdated.poll()
+assert(Outdated.mpBlock(), "an unreadable response is not a pass")
+write("update_check.json", '{"multiplayer_policy":1,"unsupported":[{"kind":"hub"}]}')
+Outdated.poll()
+eq(Outdated.verdict(), "mods:1")
+assert(Outdated.mpBlock():find("single%-player"), "active mods explain how to play")
+os.time = function() return realTime() + 2000 end
+write("update_check.json", '{"multiplayer_policy":1,"multiplayer_allowed":true,"unsupported":[]}')
+Outdated.tick(covered)
+eq(Outdated.verdict(), "mods:1", "changing files cannot unload a mod mid-session")
 os.time = realTime
 
 print("test_outdated: ok")

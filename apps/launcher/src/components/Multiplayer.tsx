@@ -453,11 +453,11 @@ function JoinPanel({
       // cannot change anything under it.
       const running = await invoke<boolean>("game_is_running").catch(() => false);
       let started: JoinStart | null = null;
-      const hand = async () => {
-        started = await invoke<JoinStart>("hub_join_lobby", { lobby });
+      const hand = async (setAside?: boolean) => {
+        started = await invoke<JoinStart>("hub_join_lobby", { lobby, setAside });
       };
       if (running) await hand();
-      else if (!(await preflight.run({ launch: hand }))) {
+      else if (!(await preflight.run({ multiplayer: true, launch: hand }))) {
         setPhase({ kind: "error", message: "Cancelled before the game started." });
         return;
       }
