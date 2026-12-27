@@ -194,7 +194,7 @@ def generated_mesh(code, m, suffix):
     return f"{root}/{name}.{name}"
 
 
-def moved_level(path, moves, extra=None, groups=None, bots=None, gone=None):
+def moved_level(path, moves, extra=None, groups=None, bots=None, gone=None, baked_device_groups=None):
     """`vehicle_moves` ({megalo label: [x, y, z] cm, or {"pos", "yaw"}}): the base level with
     those vehicles placed again, written beside it as <stem>.moved.level.json
     (the bake reads files beside the level). Zanzibar's east Shade spawned
@@ -238,7 +238,11 @@ def moved_level(path, moves, extra=None, groups=None, bots=None, gone=None):
     botted = bool(bots) and "bots" not in blam
     if botted:
         blam["bots"] = bots
-    if not (moves or extra or groups or parked or botted or dropped or placed):
+    if baked_device_groups is not None:
+        # A fresh remaster may allow repeated presses of a staged toggle.
+        # Both the simulation bake and the shipped level read this copy.
+        blam["device_groups"] = baked_device_groups
+    if not (moves or extra or groups or parked or botted or dropped or placed or baked_device_groups is not None):
         return path
     found = set()
     for v in (level.get("blam") or {}).get("vehicles") or []:
@@ -593,7 +597,7 @@ def paths(code, m, work):
             groups += (door.get("blam") or {}).get("device_groups") or []
     if m.get("vehicle_moves") or objects or os.path.isfile(level):
         level = moved_level(level, m.get("vehicle_moves") or {}, objects, groups, map_bots(m),
-                            m.get("remove_teleporters"))
+                            m.get("remove_teleporters"), m.get("baked_device_groups"))
         script_beside(level)
     result = {"conv": conv, "scene": scene, "work": w, "land": os.path.join(w, "land"),
               "foliage": os.path.join(w, "foliage"), "bake": os.path.join(w, "bake"),

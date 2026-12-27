@@ -54,6 +54,7 @@ import json
 import math
 import os
 import random
+import re
 import struct
 import sys
 
@@ -790,18 +791,25 @@ PLAYER_H = 220.0
 FLUSH = [8.0, 20.0]
 
 
+def _skip_surface(name):
+    """Ignore effects, but keep solid surfaces split into planar fog regions."""
+    # split_planar_fog adds __nofog or __fog<N> before the lightmap suffix.
+    # Testing those as shader names hid entire corridors from rock clearance.
+    shader = re.sub(r"__(?:nofog|fog\d+)(?=__|$)", "", name)
+    return any(word in shader for word in ("water", "sky", "fog", "wave", "flare", "light"))
+
+
 def built_points(doc, data, spec, off, step=100.0):
     """Points (Unreal cm, n x 3) over every surface that is not natural ground
     or cliff: CE's ladders, walkways, bases, bridges; a cladding rock keeps
     clear of them. Every triangle sampled about every `step` cm."""
     natural = set(cliff_slots(spec)) | set(ground_slots(spec))
-    skip = ("water", "sky", "fog", "wave", "flare", "light")
     pts = []
     for mesh in doc["meshes"]:
         for prim in mesh["primitives"]:
             name = doc["materials"][prim["material"]]["name"].lower()
             key = next((k for k in natural if name.startswith(k.lower())), None)
-            if key or any(w in name for w in skip):
+            if key or _skip_surface(name):
                 continue
             pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
             pos = np.stack([pos[:, 0] * 100.0, pos[:, 2] * 100.0, pos[:, 1] * 100.0], 1) + np.array(off)
@@ -822,13 +830,13 @@ MAX_TRI_GRID_CELLS = 200_000
 NORMAL_GROUND_AREA_M2 = 350_000.0
 
 
-def _adaptive_grid_cell(doc, data, skip, exclude_suffix, sign_z, min_z, default_cell, label):
+def _adaptive_grid_cell(doc, data, exclude_suffix, sign_z, min_z, default_cell, label):
     """Choose a cell size (cm) keeping expected grid cells within MAX_GRID_CELLS."""
     area_m2 = 0.0
     for mesh in doc["meshes"]:
         for prim in mesh["primitives"]:
             name = doc["materials"][prim["material"]]["name"].lower()
-            if any(w in name for w in skip) or (exclude_suffix and name.endswith(exclude_suffix)):
+            if _skip_surface(name) or (exclude_suffix and name.endswith(exclude_suffix)):
                 continue
             pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
             idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3)
@@ -866,14 +874,13 @@ class CoverGrid:
     models, `__lmobj`: its trees' canopies took the grass from a circle
     under each) over each `cell` cm square, sampled at the cell's centre."""
     def __init__(self, doc, data, off, cell=None):
-        skip = ("water", "sky", "fog", "wave", "flare", "light")
         if cell is None:
-            cell = _adaptive_grid_cell(doc, data, skip, "__lmobj", 1.0, 0.2, 100.0, "CoverGrid")
+            cell = _adaptive_grid_cell(doc, data, "__lmobj", 1.0, 0.2, 100.0, "CoverGrid")
         self.cell, self.top = cell, {}
         for mesh in doc["meshes"]:
             for prim in mesh["primitives"]:
                 name = doc["materials"][prim["material"]]["name"].lower()
-                if any(w in name for w in skip) or name.endswith("__lmobj"):
+                if _skip_surface(name) or name.endswith("__lmobj"):
                     continue
                 pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
                 pos = np.stack([pos[:, 0] * 100.0, pos[:, 2] * 100.0, pos[:, 1] * 100.0], 1) + np.array(off)
@@ -1050,14 +1057,13 @@ class WalkGrid:
     shader but water and sky), by 1 m cell, sampled at each cell's centre:
     a cladding rock keeps out of the space above them (`blocks`)."""
     def __init__(self, doc, data, off, cell=None):
-        skip = ("water", "sky", "fog", "wave", "flare", "light")
         if cell is None:
-            cell = _adaptive_grid_cell(doc, data, skip, None, -1.0, WALK_Z, 50.0, "WalkGrid")
+            cell = _adaptive_grid_cell(doc, data, None, -1.0, WALK_Z, 50.0, "WalkGrid")
         self.cell, self.cells, self.planes = cell, {}, {}
         for mesh in doc["meshes"]:
             for prim in mesh["primitives"]:
                 name = doc["materials"][prim["material"]]["name"].lower()
-                if any(w in name for w in skip):
+                if _skip_surface(name):
                     continue
                 pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
                 pos = np.stack([pos[:, 0] * 100.0, pos[:, 2] * 100.0, pos[:, 1] * 100.0], 1) + np.array(off)
@@ -1161,11 +1167,10 @@ class WallGrid:
     `lip`: (x, y, z) stands over a drop, a wall falling away below it."""
     def __init__(self, doc, data, off, step=60.0, cell=100.0):
         self.cell, self.cells = cell, {}
-        skip = ("water", "sky", "fog", "wave", "flare", "light")
         for mesh in doc["meshes"]:
             for prim in mesh["primitives"]:
                 name = doc["materials"][prim["material"]]["name"].lower()
-                if any(w in name for w in skip):
+                if _skip_surface(name):
                     continue
                 pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
                 pos = np.stack([pos[:, 0] * 100.0, pos[:, 2] * 100.0, pos[:, 1] * 100.0], 1) + np.array(off)

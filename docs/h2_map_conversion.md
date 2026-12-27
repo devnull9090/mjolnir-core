@@ -967,13 +967,19 @@ units and axes, so every later step reads them unchanged:
   the scenario), so a player pressing the keypad opens the gate, collision
   and all, for everyone in the match. The install stage installs every
   machine's containers (machine_containers.py).
-  `device_group_set none gate 1` opens it from the console. The group
-  starts at Halo 2's value and keeps its flags, staged on each machine and
-  control as `device_groups`: Zanzibar's `gate` and Relic's `shrouds` may
-  change only once (bit 0), so the gate, once open, stays open and the
-  keypad takes no second press; Gemini's `lift_power` starts at 1. A level
-  built before this named the group `zan_group0`, with neither, beside an
-  unused `gate` that had both.
+  `device_group_set none gate 1` opens it from the console. The source
+  conversion keeps Halo 2's initial values and flags on each machine and
+  control in `device_groups`. Zanzibar's `gate` and Relic's `shrouds`
+  have bit 0 set (one change only). Gemini's `lift_power` starts at 1.
+
+  Zanzibar's remaster lets players open **and close** the gate from the
+  keypad. Its `repeatable_toggles` list in `ce_upgrade_maps.json` names
+  `gate`. A fresh remaster verifies that the group connects a door to a
+  player toggle, then clears only bit 0 in the copy used for the scenario
+  bake and packaged level. Version 1.8.0 kept that bit, so the prompt
+  disappeared after one use. To test, press the keypad, let the gate
+  finish moving, then press twice more, waiting between presses. Check
+  that the gate opens, closes and reopens with its collision.
 
   What a press does is the Halo 2 control tag's own (type 0x11C, trigger
   0x11E, call value 0x120, staged as `h2_device.control`): Zanzibar's
@@ -1636,6 +1642,12 @@ and the level takes the map's name.
   antennas turn in step and draw their cooked instances; a frame takes a
   median 11 ms at 4K. A ground with no grass class had crashed the scatter
   where a cliff's turf met it (scatter_foliage.py).
+- **Keep corridors clear.** `split_planar_fog.py` labels solid surfaces
+  with `__nofog` or `__fog<N>` before their lightmap suffix. The scatter
+  ignores these labels when filtering out fog planes, so walls, floors
+  and ceilings still keep cliff rocks out. Rebuild foliage, collision and
+  the cooked world together. Check both ends of Zanzibar's seawall stairs
+  and the side corridors inside the base.
 - **Cladding only within reach.** Ascension first loaded in 4.2 s solo and
   7.3 s on a client (the hub copy: 0.7 and 2.3 s). The loader dresses each
   cladding rock, a mesh actor, with its group's material, and Ascension had
