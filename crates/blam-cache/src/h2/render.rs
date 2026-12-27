@@ -481,6 +481,48 @@ fn multiply_texel(c: [f32; 3], gain: f32) -> ([f32; 3], f32) {
     ([0.0; 3], (1.0 - m).max(0.0))
 }
 
+/// A coloured stencil carries its shape in alpha. Keep a strong tint
+/// when the coverage-weighted mean colour spans more than half the RGB
+/// range. Decide once at full resolution: per-pixel tests can turn small
+/// compression differences in a grey scuff into coloured fringes.
+fn coloured_stencil(image: &Image) -> bool {
+    let mut ink = [0u64; 3];
+    let mut weight = 0u64;
+    let mut clear = false;
+    for p in image.rgba.chunks_exact(4) {
+        if p[3] == 0 {
+            clear = true;
+            continue;
+        }
+        let a = u64::from(p[3]);
+        weight += a;
+        for i in 0..3 {
+            ink[i] += a * u64::from(p[i]);
+        }
+    }
+    let [r, g, b] = ink;
+    clear && 2 * (r.max(g).max(b) - r.min(g).min(b)) > weight * 255
+}
+
+/// Approximate a placed decal's per-channel multiply on the alpha master.
+/// It cannot sample the background in the game's separate translucency pass.
+/// Match the result over mid-grey, retaining the smallest opacity that puts
+/// every channel in [0, 1]. Greys still darken any background exactly. Drop
+/// only the brightening common to all three channels (a light grey border
+/// must stay clear). A luminance-only mask erased green and yellow paint.
+fn placed_multiply_texel(rgba: [u8; 4], gain: f32) -> [u8; 4] {
+    let [r, g, b, coverage] = rgba;
+    let factor = [r, g, b].map(|v| gain * v as f32 / 255.0);
+    let excess = (factor[0].min(factor[1]).min(factor[2]) - 1.0).max(0.0);
+    let delta = factor.map(|v| v - 1.0 - excess);
+    let strength = delta[0].abs().max(delta[1].abs()).max(delta[2].abs());
+    if strength == 0.0 {
+        return [0; 4];
+    }
+    let [r, g, b] = delta.map(|d| (127.5 * (1.0 + d / strength)).round() as u8);
+    [r, g, b, (coverage as f32 * strength).round() as u8]
+}
+
 fn decal_crop(image: &Image, [x0, y0, x1, y1]: [u32; 4]) -> Result<Image, Error> {
     if x0 >= x1 || y0 >= y1 || x1 > image.width || y1 > image.height {
         return Err(Error::Format("invalid decal rectangle".into()));
@@ -2776,7 +2818,7 @@ impl<'c> Renderer<'c> {
 
     /// Stage a decal's bitmap for its layer (`deca` +0x04): a multiply (3)
     /// or double multiply (2) decal with the multiply baked for alpha
-    /// blending (`multiply_texel`, times the bitmap's own alpha), as
+    /// blending (including the bitmap's own alpha), as
     /// `<stem>__mul<gain>.png`, since multiply blends draw nothing on
     /// these maps; the rest as they are. Its PNG's name and size.
     pub fn stage_decal(&mut self, tag: &Tag<'c>, layer: u16) -> Option<(String, u32, u32)> {
@@ -2807,12 +2849,17 @@ impl<'c> Renderer<'c> {
                 *mips = vec![frame];
             }
             if gain > 0.0 {
+                let painted = coloured_stencil(&mips[0]);
                 for m in mips.iter_mut() {
                     for p in m.rgba.chunks_exact_mut(4) {
-                        let (c, a) = multiply_texel([p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0], gain);
-                        let a = a * p[3] as f32 / 255.0;
-                        p.copy_from_slice(&[(c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8,
-                                            (c[2] * 255.0).round() as u8, (a * 255.0).round() as u8]);
+                        if painted {
+                            let texel = placed_multiply_texel([p[0], p[1], p[2], p[3]], gain);
+                            p.copy_from_slice(&texel);
+                        } else {
+                            let (_, a) = multiply_texel([p[0], p[1], p[2]].map(|v| v as f32 / 255.0), gain);
+                            let alpha = a * p[3] as f32 / 255.0;
+                            p.copy_from_slice(&[0, 0, 0, (alpha * 255.0).round() as u8]);
+                        }
                     }
                 }
             }
@@ -3412,6 +3459,50 @@ mod tests {
         assert!((a - 0.5).abs() < 1e-6);
         assert_eq!(overlay_texel([0.506, 0.502, 0.506]).1, 0.0);
         assert_eq!(overlay_texel([1.0, 0.5, 0.5]).1, 0.0);
+    }
+
+    #[test]
+    fn coloured_stencils_use_coverage_and_a_consistent_tint() {
+        let stencil = |rgba: [[u8; 4]; 3]| coloured_stencil(&Image { width: 3, height: 1, rgba: rgba.concat() });
+        assert!(stencil([[0; 4], [98, 255, 96, 255], [110, 162, 123, 42]]));
+        assert!(stencil([[255, 255, 255, 0], [156, 0, 13, 128], [225, 105, 107, 255]]));
+        assert!(!stencil([[0; 4]; 3]));
+        assert!(!stencil([[60, 80, 200, 255]; 3]));
+        assert!(!stencil([[0; 4], [57, 60, 57, 90], [140, 138, 140, 255]]));
+        assert!(!stencil([[0; 4], [120, 90, 50, 255], [206, 162, 151, 210]]));
+        assert!(!stencil([[0; 4], [173, 130, 82, 255], [253, 11, 0, 1]]));
+        assert!(!stencil([[0; 4], [255, 0, 0, 128], [0, 255, 255, 128]]));
+    }
+
+    #[test]
+    fn placed_multiply_preserves_masked_colours_over_mid_grey() {
+        // Four team colours, in both multiply modes. The brightest two
+        // formerly had zero opacity even at full coverage.
+        for (rgb, gain) in [([98, 255, 96], 2.0), ([255, 213, 27], 2.0), ([0, 0, 219], 2.0), ([225, 0, 13], 1.0)] {
+            for coverage in [0, 1, 63, 128, 255] {
+                let out = placed_multiply_texel([rgb[0], rgb[1], rgb[2], coverage], gain);
+                assert_eq!(out[3], coverage);
+                for i in 0..3 {
+                    let alpha = out[3] as f32 / 255.0;
+                    let actual = 127.5 + alpha * (out[i] as f32 - 127.5);
+                    let expected = 127.5 + coverage as f32 * 0.5 * (gain * rgb[i] as f32 / 255.0 - 1.0);
+                    assert!((actual - expected).abs() <= 0.51, "{rgb:?} at {coverage}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn placed_greys_keep_their_shadow_and_clear_borders() {
+        for grey in 0..=255 {
+            for gain in [1.0, 2.0] {
+                for coverage in [0, 93, 255] {
+                    let expected = (coverage as f32 * (1.0f32 - gain * grey as f32 / 255.0).max(0.0)).round() as u8;
+                    assert_eq!(placed_multiply_texel([grey, grey, grey, coverage], gain), [0, 0, 0, expected]);
+                }
+            }
+        }
+        assert_eq!(placed_multiply_texel([64, 96, 128, 0], 1.0)[3], 0);
     }
 
     /// Uneven tiling becomes a repeated copy: the palm bark's 2 x 12 is six
