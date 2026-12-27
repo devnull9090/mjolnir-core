@@ -29,6 +29,20 @@ class CookChunkTest(unittest.TestCase):
 
 
 class TransparentMasterTest(unittest.TestCase):
+    def test_h2_glass_with_back_faces_draws_once_per_pass(self):
+        tag = {"flags": 12, "diffuse_map": {"file": "window.png"}}
+        h2 = {"h2_template": "two_alpha_env_illum", "tag": tag}
+        for shader, paired, side in [(h2, True, ""), (h2, False, "TwoSided"),
+                                     ({"tag": tag}, True, "TwoSided")]:
+            for name, master in [("reflection", "Reflection"), ("tint", "Tint"), (None, "Diffuse")]:
+                entry = {"scalars": {}, "vectors": {}, "textures": {}}
+                halo = {"pass": name, "has_back_faces": paired}
+                ce_material_spec.glass(entry, shader, lambda f, **kw: f, lambda f: f, halo)
+                self.assertEqual(entry["parent"], ce_material_spec.master("M_CE_Glass" + master + side))
+                if name == "reflection":
+                    self.assertEqual(entry["scalars"]["GlassFlags"], 12 if side else 8)
+        self.assertEqual(tag["flags"], 12)
+
     def spec(self, shaders):
         """Run the spec over one staging whose glTF has a material per shader;
         the parents by material name."""

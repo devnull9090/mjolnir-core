@@ -233,7 +233,8 @@ pub fn template(name: &str) -> Template {
         // The two-layer glass (Turf's storefront and stairwell doors,
         // Triplicate's glass rails, the medical tent's panels): the same
         // slots and pixel constants as one_alpha_env (0 env tint, 1 albedo
-        // tint), a second glass layer in slot 4. `two_alpha_env_detail` is
+        // tint). Turf's slot 4 repeats the base. The MCC remap binds
+        // slots 0, 1, 3, 2 to default_transparent's t0-t3. `two_alpha_env_detail` is
         // the Forerunner "invisible" glass, placeholders but for its cube.
         // Through the alpha catch-all, the reflection cube in slot 0 was
         // drawn as a picture: a dark sheet filling Turf's stairwell door.
