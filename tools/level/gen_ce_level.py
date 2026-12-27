@@ -2002,12 +2002,50 @@ def _blam_plane_to_ue(plane, to_ue, convention="dot_minus_d_le_0"):
     return [n_ue[0], n_ue[1], n_ue[2], d_ue]
 
 
+def cluster_sky_override(sky):
+    """A second sky sharing the main model. Keep fog in the same units and
+    colour space as the distance fog in ce_material_spec. The light changes
+    the sky's fill only. It must not change the baked sun or the sky mesh."""
+    if (not isinstance(sky, dict) or type(sky.get("index")) is not int
+            or not 0 < sky["index"] <= 0x7fff):
+        return None
+
+    def number(v):
+        # These are single-precision fields in the source. Reject malformed
+        # staging before computing luminance or converting world units to cm.
+        return type(v) in (int, float) and abs(v) <= 3.4028235e38
+
+    def rgb(v):
+        return isinstance(v, list) and len(v) == 3 and all(number(x) and x >= 0 for x in v)
+
+    out = {"index": sky["index"]}
+    ambient = sky.get("outdoor_ambient")
+    if isinstance(ambient, dict):
+        color, power = ambient.get("color"), ambient.get("power")
+        if rgb(color) and max(color) > 0 and number(power) and power > 0:
+            out["skylight"] = {
+                "color": [round(x / max(color), 5) for x in color],
+                "scale": round(ambient_scale(color, power), 6),
+            }
+    fog = sky.get("outdoor_fog")
+    if isinstance(fog, dict):
+        color, opacity = fog.get("color"), fog.get("max_density")
+        near, far = fog.get("start_distance"), fog.get("opaque_distance")
+        if (rgb(color) and number(opacity) and 0 < opacity <= 1
+                and number(near) and number(far) and 0 <= near < far):
+            out["fog"] = {"color": color, "density": opacity,
+                          "start_cm": near * WU_CM, "opaque_cm": far * WU_CM}
+    return out if len(out) > 1 else None
+
+
 def staged_cluster_graph(staging, placement, to_ue):
     """Build `cluster_graph` in Unreal cm relative to canvas origin for clusters.lua."""
     fj = _read_optional_json(os.path.join(staging, "fog.json"))
     sj = _read_optional_json(os.path.join(staging, "sounds_out", "sounds.json"))
     by_idx = {}
     portals_out = []
+    skies = {}
+    source = None
 
     def ensure(idx, bsp_idx=0):
         key = (int(bsp_idx), int(idx))
@@ -2033,6 +2071,14 @@ def staged_cluster_graph(staging, placement, to_ue):
                 node["sound_environment"] = c["sound_environment"]
             if isinstance(c.get("weather"), str) and c["weather"]:
                 node["weather"] = c["weather"]
+            if "sky_override" in c and source is None:
+                source = staging_source(staging)
+            if "sky_override" in c and source == "halo2_mcc":
+                sky = cluster_sky_override(c["sky_override"])
+                if sky:
+                    key = str(sky.pop("index"))
+                    node["sky"] = key
+                    skies[key] = sky
             mn, mx = c.get("bounds_min"), c.get("bounds_max")
             if isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
                 u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
@@ -2177,6 +2223,7 @@ def staged_cluster_graph(staging, placement, to_ue):
     return {
         "units": "ue_cm",
         "clusters": clusters_out,
+        **({"skies": skies} if skies else {}),
         "portals": portals_out,
         "sound_environments": senvs,
         "weather_polyhedra": polys_out,
@@ -2864,6 +2911,11 @@ def ctf_section(stands):
 REFERENCE_AMBIENT = 0.2 * (0.2126 * 0.871 + 0.7152 * 0.843 + 0.0722 * 0.753)
 
 
+def ambient_scale(color, power):
+    lum = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]
+    return power * lum / REFERENCE_AMBIENT
+
+
 def sky_sun(placement):
     """CE's sun from the sky tag (halo2ue's placement.json, the sky entry's
     `lights`): the exterior light with the narrowest diameter (the sky's
@@ -3136,8 +3188,7 @@ def environment(template, placement, scene=None, staging=None, bake=None, root=N
     color, power = amb.get("color"), amb.get("power")
     if not color or not power:
         return env
-    lum = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]
-    k = power * lum / REFERENCE_AMBIENT
+    k = ambient_scale(color, power)
     # Where the level has a real sun, the sunlit lightmap's colour: CE lit an
     # object by the lightmap under it. Otherwise the sky's ambient colour,
     # unless that is no colour of light at all (Infinity's test sky is
