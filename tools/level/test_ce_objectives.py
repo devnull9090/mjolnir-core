@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 import copy
+import json
 import math
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
+import zipfile
 
 import add_objectives as ao
 import ce_objectives as co
+import release_loss
 
 
 def corner(x, y, z=0.0, team=0):
@@ -77,6 +83,122 @@ class Halo2Assault(unittest.TestCase):
         for f in self.flags:
             del f["variant_mask"]
         self.assertEqual(self.build(), ([], {}, []))
+
+
+class AssaultRebake(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        (self.root / "staging").mkdir()
+        self.bounds = {"delta": [1, 2, -1]}
+        self.flags = [dict(type=kind, team=team, identifier=0, variant_mask=3,
+                           pos=[team, y, 1], facing=0)
+                      for team in (0, 1) for kind, y in (("CtfFlag", 0), ("AssaultBombSpawn", 1),
+                                                         ("AssaultBombReturn", 2))]
+        self.manifest = dict(map_name="example", source="halo2_mcc", game="halo2",
+                             map_type="Multiplayer", placements=dict(netgame_flags=len(self.flags)))
+        self.save()
+        self.old = {"game": "halo2", "name": "example", "ctf": {"stands": [
+            {"team": "red", "pos": [304.8, -609.6, 0], "yaw": 0},
+            {"team": "blue", "pos": [609.6, -609.6, 0], "yaw": 0}]},
+            "blam": {"objects": [{"set": {co.LABEL: "ctf_spawn_none", "multiplayer data.spawn order": "101"}}]},
+            "modes": ["slayer", "ctf"], "decor": [{"id": "custom"}]}
+
+    def save(self):
+        for name, data in [("staging/manifest.json", self.manifest),
+                           ("staging/placement.json", {"netgame_flags": self.flags}),
+                           ("example.sbsp.transform.json", self.bounds)]:
+            (self.root / name).write_text(json.dumps(data))
+
+    def test_only_adds_verified_markers_and_display_data(self):
+        original = copy.deepcopy(self.old)
+        new = ao.with_assault_points(self.old, self.root)
+        self.assertEqual(self.old, original)
+        self.assertEqual(new["ctf"]["assault_red"], [[304.8, -1219.2, 0, 152.4]])
+        self.assertEqual(new["blam"]["objects"][1]["pos"], [304.8, -914.4, 0])
+        self.assertEqual(release_loss.check_h2_assault(self.root, new), 4)
+        self.assertEqual(ao.with_assault_points(new, self.root), new)
+        for key in ("assault_red", "assault_blue", "assault_stands"):
+            del new["ctf"][key]
+        del new["blam"]["objects"][1:]
+        self.assertEqual(new, original)
+
+    def test_wrong_map_old_staging_and_wrong_alignment_fail_closed(self):
+        for field, value in (("map_name", "other"), ("game", "halo1"), ("source", "halo3_mcc")):
+            old = self.manifest[field]
+            self.manifest[field] = value
+            self.save()
+            with self.assertRaises(ValueError):
+                ao.with_assault_points(self.old, self.root)
+            self.manifest[field] = old
+        self.bounds["delta"][1] += 1
+        self.save()
+        with self.assertRaisesRegex(ValueError, "stand"):
+            ao.with_assault_points(self.old, self.root)
+        self.bounds["delta"][1] -= 1
+        del self.flags[1]["variant_mask"]
+        self.save()
+        with self.assertRaisesRegex(ValueError, "staging"):
+            ao.with_assault_points(self.old, self.root)
+
+    def test_existing_edits_are_never_overwritten(self):
+        for fault in ("missing", "extra", "moved", "owner", "radius", "pickup", "HUD"):
+            new = ao.with_assault_points(self.old, self.root)
+            objects = new["blam"]["objects"]
+            if fault == "missing":
+                objects.pop()
+            elif fault == "extra":
+                objects.append(objects[-1])
+            elif fault == "moved":
+                objects[-1]["pos"][2] += 1
+            elif fault == "owner":
+                objects[-1]["set"]["multiplayer data.owner team"] = "neutral"
+            elif fault == "radius":
+                objects[-1]["set"]["multiplayer data.boundary width or radius"] = "10"
+            elif fault == "pickup":
+                new["ctf"]["assault_stands"][0]["team"] = "red"
+            else:
+                new["ctf"]["assault_red"][0][-1] += 1
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                ao.with_assault_points(new, self.root)
+
+    def test_missing_sites_and_invalid_geometry_refuse_a_bake(self):
+        for key, bad in (("identifier", None), ("pos", [0, 1, math.inf]), ("facing", math.nan),
+                         ("pos", [0, 1]), ("variant_mask", 0)):
+            with self.subTest(key=key, bad=bad):
+                post = self.flags[2]
+                old, post[key] = post[key], bad
+                self.save()
+                with self.assertRaises(ValueError):
+                    ao.with_assault_points(self.old, self.root)
+                post[key] = old
+        self.flags.pop()
+        self.save()
+        with self.assertRaisesRegex(ValueError, "staging"):
+            ao.with_assault_points(self.old, self.root)
+
+    def test_release_loss_detects_a_single_missing_site_even_without_staging(self):
+        level = ao.with_assault_points(self.old, self.root)
+        retained = copy.deepcopy(level)
+        retained["blam"]["objects"].reverse()
+        self.assertEqual(ao.with_assault_points(retained, self.root), retained)
+        self.assertEqual(release_loss.lost([], level, [], retained), [])
+        retained["blam"]["objects"].pop(0)
+        self.assertEqual(release_loss.lost([], level, [], retained), ["Assault marker 113"])
+        for key in ("assault_stands", "assault_red", "assault_blue"):
+            candidate = copy.deepcopy(level)
+            candidate["ctf"][key] = []
+            self.assertEqual(release_loss.lost([], level, [], candidate), [f"HUD data in `ctf.{key}`"])
+
+    def test_release_check_rejects_a_stale_pack_even_against_itself(self):
+        path = self.root / "candidate.mjolnir"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("map/level.json", json.dumps(self.old))
+        args = ["release_loss.py", str(path), str(path), "--h2-assault", str(self.root)]
+        with patch("sys.argv", args), self.assertRaises(SystemExit) as error:
+            release_loss.main()
+        self.assertEqual(error.exception.code, 1)
 
 
 class Halo2Falls(unittest.TestCase):
