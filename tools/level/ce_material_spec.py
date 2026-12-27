@@ -337,6 +337,10 @@ def glass(entry, s, texture, cube, halo):
     t = s["tag"]
     sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
     flags = t.get("flags", 0)
+    # Halo 2 glass defaults to two-sided. On a sheet with authored backs
+    # that would blend both the diffuse and reflection passes twice.
+    if s.get("h2_template") and halo.get("has_back_faces"):
+        flags &= ~4
     side = "TwoSided" if flags & 4 else ""
     pas = halo.get("pass")
     if pas == "tint":

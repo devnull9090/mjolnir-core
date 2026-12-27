@@ -167,11 +167,20 @@ units and axes, so every later step reads them unchanged:
   and the emblems solid bars. Glass (`one_alpha_env`) becomes CE's glass shader: the base
   map tinted by the albedo and facing tints, blended by its alpha, unlit, and
   the environment cube map reflected through the specular mask with the
-  environment tint; the cube's six faces are staged in D3D order. The
-  two-layer glass (`two_alpha_env_illum`: Turf's storefront and stairwell
-  doors, Triplicate's glass rails, the medical tent's panels) has the same
-  slots and pixel constants, a second glass layer in slot 4, and goes in
-  the same way; `two_alpha_env_detail` (the Forerunner "invisible" glass)
+  environment tint. The cube's six faces are staged in D3D order.
+  `two_alpha_env_illum` (Turf's storefront and stairwell doors, Terminal's
+  glass rails, the medical tent's panels) uses the same glass passes.
+  On Turf, `windows_basic_glass` repeats `glass_smudged` in bitmap slots 2
+  and 4. The MCC template maps slots 0, 1, 3, 2 to the four samplers of
+  `default_transparent` (cube, mask, illumination, base). The repeated entry
+  does not call for drawing the pane twice. The CE diffuse and reflection
+  passes approximate the combined MCC shader.
+  For fixed glass, `merge_ce_scene.py` checks for reverse-wound faces
+  before adding the passes. All primitives sharing a slot must have matching
+  backs to use the single-sided master. This keeps the medical tent's narrow
+  windows clear without hiding the backs of single-face windows. Breakable
+  panes are checked again individually after splitting.
+  `two_alpha_env_detail` (the Forerunner "invisible" glass)
   has only placeholders and draws nothing. Read through the transparent
   catch-all, slot 0's reflection cube was drawn as a picture: Turf's
   stairwell door was an opaque dark sheet with nothing behind it to stop
@@ -1443,12 +1452,14 @@ hard, then breaks and lets players through, as in Halo 2.
 - **Drawing.** The sheets go beside the BSP (`<map>.sbsp.breakables.json`,
   world units); `tools/level/split_breakable_glass.py` moves each sheet's
   transparent triangles into mesh slots of their own, and the level entry
-  lists them (`breakables`: sheet, box in cm, slots). Shards interlock, so
-  their boxes overlap: a numbered sheet also lists its polygons (`panes`, in
-  cm), and takes only the triangles that lie on them. That is two slots
-  a shard, its glass and its reflection: 196 on District, 38 on Ivory Tower.
-  Each slot has vertices of its own, as the mesh writer writes a slot's whole
-  list.
+  lists the sheet, bounds in cm, polygons (`panes`) and slots in `breakables`.
+  The splitter takes only triangles on the collision polygons. This separates
+  interlocking shards and keeps metal frames intact around unnumbered panes
+  such as Turf's stairwell doors and Terminal's rails. Each shard has a slot
+  for glass and another for reflection (196 slots on District, 38 on Ivory
+  Tower). Each slot has its own vertices. When every triangle in a glass
+  slot has a reverse-wound copy, each pass draws only front faces. A sheet
+  modelled on one side still needs the two-sided material.
   The glass Halo 2 leaves in the frame stays drawn, and stays solid.
   The level loader hooks the game's break effect
   (`BP_BaseBreakableSurfaceEffect_C:Spawn`, which names the point it broke

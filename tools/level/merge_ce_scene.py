@@ -1564,9 +1564,25 @@ def with_passes(prims, shaders):
     """Each primitive preceded by a copy per extra pass (`extra_passes`),
     named <material>__<pass> with `pass` in its halo extras: sections of one
     mesh draw in order, so a pass drawn first comes first."""
+    from split_breakable_glass import has_back_faces
+
+    # A fixed window can have authored backs just like a breakable pane.
+    # All primitives sharing a slot must agree before we can cull back faces.
+    paired = {}
+    for p in prims:
+        halo = p["extras"].get("halo", {})
+        shader = shaders.get(halo.get("material", "")) or {}
+        if shader.get("shader_class") == "sgla" and (shader.get("shader") or {}).get("h2_template"):
+            slot = p["material"]
+            if paired.get(slot, True):
+                paired[slot] = has_back_faces(p["pos"][p["idx"].reshape(-1, 3)])
+
     out = []
     for p in prims:
         halo = p["extras"].get("halo", {})
+        if paired.get(p["material"]):
+            halo = {**halo, "has_back_faces": True}
+            p = {**p, "extras": {**p["extras"], "halo": halo}}
         for name in extra_passes(shaders.get(halo.get("material", ""))):
             out.append({**p, "material": f"{p['material']}__{name}",
                         "extras": {**p["extras"], "halo": {**halo, "pass": name}}})
