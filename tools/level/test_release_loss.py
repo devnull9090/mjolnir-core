@@ -1,8 +1,11 @@
 """A rebuilt pack is refused when it has none of something its last release has."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import pack_remastered
@@ -36,6 +39,98 @@ def full():
                                   placed("machines"), placed("machines"), placed("controls")],
                       "vehicles": [{"type": "warthog"}, {"type": "warthog", "tag": "objects\\mjolnir\\aaa\\mongoose"}]}}
     return names, level
+
+
+class ProjectedDecalTest(unittest.TestCase):
+    def setUp(self):
+        import numpy as np
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.stage = self.root / "staging"
+        self.stage.mkdir()
+        self.manifest = dict(source="halo2_mcc", map_name="example", game="halo2", placements={"decals": 2})
+        self.picture = dict(pos=[0, 0, 0], texture="picture.png", aspect=2.0, radius=0.28,
+                            projection=dict(size=[0.56, 1.12], center=[0, 0], cast=[1, 0, -1], turn=None))
+        # Skipping a placement without a texture does not renumber the next picture.
+        self.save_stage()
+        (self.root / "example.sbsp.transform.json").write_text('{"delta": [0,0,0]}')
+        (self.root / "scene.gltf").touch()
+        wall = np.array([[[-4, 0, -4], [-4, 0, 4], [4, 0, 0]]], dtype=float)
+        triangles = patch("upgrade_ce_map.scene_triangles", return_value=wall)
+        triangles.start()
+        self.addCleanup(triangles.stop)
+        self.decal = dict(id="h2_decal_1", mesh="/Engine/BasicShapes/Plane.Plane",
+                          pos=[0, 0, 1], rot=[0, 360, 0], scale=[1.707, 3.414, 1],
+                          materials=[{"textures": {"Base": "/Game/Remaster/T_picture.T_picture"}}])
+        self.level = dict(game="halo2", name="example", decor=[{"id": "tree"}, self.decal])
+
+    def save_stage(self):
+        (self.stage / "manifest.json").write_text(json.dumps(self.manifest))
+        (self.stage / "placement.json").write_text(json.dumps({"decals": [{}, self.picture]}))
+
+    def test_remounted_texture_and_equivalent_turn_pass(self):
+        self.assertEqual(release_loss.check_h2_decals(self.root, self.level), 1)
+
+    def test_release_check_is_opt_in_and_rejects_stale_staging(self):
+        archive = self.root / "candidate.mjolnir"
+        with zipfile.ZipFile(archive, "w") as output:
+            output.writestr("map/level.json", json.dumps(self.level))
+        args = ["release_loss.py", str(archive), str(archive)]
+        with patch("sys.argv", args), contextlib.redirect_stdout(io.StringIO()) as out:
+            args.extend(["--h2-decals", str(self.root)])
+            release_loss.main()
+            self.assertIn("verified 1 projected Halo 2 decal", out.getvalue())
+            del self.picture["projection"]
+            self.save_stage()
+            del args[-2:]
+            release_loss.main()
+            args.extend(["--h2-decals", str(self.root)])
+            with self.assertRaises(SystemExit) as failed:
+                release_loss.main()
+        self.assertEqual(failed.exception.code, 1)
+        self.assertIn("Missing projection data for 1 Halo 2 decal", out.getvalue())
+        self.assertIn("mjolnir cache stage", out.getvalue())
+
+    def test_an_empty_stage_cannot_justify_a_leftover_decal(self):
+        self.manifest["placements"]["decals"] = 0
+        self.save_stage()
+        (self.stage / "placement.json").write_text('{"decals":[]}')
+        empty = self.level | {"decor": []}
+        self.assertEqual(release_loss.check_h2_decals(self.root, empty), 0)
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            release_loss.check_h2_decals(self.root, self.level)
+
+    def test_missing_scene_cannot_hide_expected_decals(self):
+        (self.root / "scene.gltf").unlink()
+        with self.assertRaisesRegex(ValueError, "scene.gltf"):
+            release_loss.check_h2_decals(self.root, self.level | {"decor": []})
+
+    def test_mismatched_map_and_incomplete_stage_are_refused(self):
+        for field, value in (("game", "halo3"), ("name", "other")):
+            with self.assertRaisesRegex(ValueError, "matching Halo 2"):
+                release_loss.check_h2_decals(self.root, self.level | {field: value})
+        self.manifest["placements"]["decals"] = 3
+        self.save_stage()
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            release_loss.check_h2_decals(self.root, self.level)
+
+    def test_missing_duplicate_and_unexpected_quads_are_refused(self):
+        other = self.decal | {"id": "h2_decal_0"}
+        for error, items in (("missing", []), ("duplicate", [self.decal] * 2), ("unexpected", [self.decal, other])):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                release_loss.check_h2_decals(self.root, self.level | {"decor": items})
+
+    def test_stale_size_turn_anchor_and_picture_are_refused(self):
+        for field, value, error in (("scale", [0.853, 1.707, 1], "scale"),
+                                    ("rot", [0, 90, 0], "rotation"),
+                                    ("pos", [0, 8, 0], "pos"),
+                                    ("mesh", "/Engine/BasicShapes/Cube.Cube", "quad"),
+                                    ("materials", [{"textures": {"Base": "/Game/T_other.T_other",
+                                                                 "Mask": "/Game/T_picture.T_picture"}}], "texture")):
+            changed = self.decal | {field: value}
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "h2_decal_1 .*" + error):
+                release_loss.check_h2_decals(self.root, self.level | {"decor": [changed]})
 
 
 class KindsTest(unittest.TestCase):

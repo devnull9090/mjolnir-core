@@ -2610,6 +2610,16 @@ def ray_hit(v0, e1, e2, origin, d):
     return k, float(t[k])
 
 
+def h2_decal_warning(placement):
+    """Old stages can still be previewed, but they lost the projection in the tag."""
+    missing = sum(1 for d in placement.get("decals") or [] if d.get("texture") and not d.get("projection"))
+    if missing:
+        noun = "decal" if missing == 1 else "decals"
+        return (f"Missing projection data for {missing} Halo 2 {noun}. Size, turn or picture may be wrong. "
+                "Run `mjolnir cache stage` with a CLI that exports decal projections, "
+                "then rebuild the level and textures.")
+
+
 def h2_decal_axis(projection, normal):
     """Picture U on a surface. Do the turn in Halo space before mirroring Y."""
     import numpy as np
@@ -5268,6 +5278,10 @@ def main():
     with open(a.transform) as _fh:
         t = json.load(_fh)
     source = staging_source(a.staging)
+    if source == "halo2_mcc":
+        warning = h2_decal_warning(placement)
+        if warning:
+            print(f"warning: {warning}", file=sys.stderr)
     tag_map_path = a.tag_map or {
         "halo2_mcc": H2_TAG_MAP,
         "halo3_mcc": H3_TAG_MAP,
