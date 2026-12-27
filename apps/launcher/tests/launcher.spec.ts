@@ -145,6 +145,71 @@ test("keeping scripts paused checks the game without changing the switch", async
   expect(await calls(page, "set_modpack_enabled")).toHaveLength(0);
 });
 
+test("single-player mods stay in place on cancel or an explicit solo launch", async ({page}) => {
+  await open(page, "soloMods");
+  await button(page, "Launch Game").click();
+  await expect(page.getByText("Single-player mods (1)")).toBeVisible();
+  await expect(page.getByText("Training", { exact: true })).toBeVisible();
+  const consent = page.getByRole("checkbox", { name: /Set these mods aside/ });
+  await expect(consent).toBeChecked();
+  await button(page, "Cancel").click();
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+  await button(page, "Launch Game").click();
+  await consent.uncheck();
+  await button(page, "Play single-player").click();
+  await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+  expect((await calls(page, "launch_game"))[0].args).not.toHaveProperty("setAside", true);
+  expect(await calls(page, "unsupported_set_aside")).toHaveLength(0);
+});
+
+test("the launcher passes consent for temporary moves only after a successful repair", async ({page}) => {
+  await open(page, "soloMods&coreOnly");
+  await button(page, "Launch Game").click();
+  await button(page, "Repair and launch").click();
+  await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+  expect((await calls(page, "launch_game"))[0].args).toEqual({ setAside: true });
+  expect(await calls(page, "preflight_verify")).toHaveLength(2);
+  expect(await calls(page, "unsupported_set_aside")).toHaveLength(0);
+});
+
+test("Discord multiplayer requests require setting aside single-player mods", async ({page}) => {
+  await open(page, "soloMods&discord");
+  await expect(page.getByRole("checkbox", { name: /Set these mods aside/ })).toBeDisabled();
+  await expect(button(page, "Play single-player")).toHaveCount(0);
+  await button(page, "Launch").click();
+  await expect.poll(() => calls(page, "discord_launch_game")).toHaveLength(1);
+  expect((await calls(page, "discord_launch_game"))[0].args).toEqual({ setAside: true });
+});
+
+test("a private website link asks before handing the join to Halo", async ({page}) => {
+  await open(page, "join&soloMods");
+  await expect(page.getByRole("checkbox", { name: /Set these mods aside/ })).toBeDisabled();
+  expect(await calls(page, "hub_join_lobby")).toHaveLength(0);
+  await button(page, "Launch").click();
+  await expect(page.getByText(/Starting Halo.*joins Test host/)).toBeVisible();
+  const handoff = await calls(page, "hub_join_lobby");
+  expect(handoff.map(c => c.args)).toEqual([{ lobby: "private-lobby", setAside: true }]);
+});
+
+test("a running solo session cannot take a join or change its files", async ({page}) => {
+  await open(page, "join&running&dirtySession");
+  await expect(page.getByText(/Could not join.*Single-player mods are active/)).toBeVisible();
+  expect(await calls(page, "preflight_check")).toHaveLength(0);
+  expect(await calls(page, "unsupported_restore")).toHaveLength(0);
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+});
+
+test("an unreadable profile blocks joining but allows explicit single-player", async ({page}) => {
+  await open(page, "discord&scanError");
+  await expect(page.getByText("Cannot read the active profile.")).toBeVisible();
+  expect(await calls(page, "discord_launch_game")).toHaveLength(0);
+  await open(page, "scanError");
+  await button(page, "Launch Game").click();
+  await expect(page.getByText(/Multiplayer verification failed/)).toBeVisible();
+  await button(page, "Play single-player").click();
+  await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+});
+
 test("Launch Game repairs a Core-only install, rechecks, then starts once", async ({page}) => {
   await open(page, "coreOnly");
   await button(page, "Launch Game").click();

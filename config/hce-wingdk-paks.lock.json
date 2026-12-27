@@ -1,0 +1,435 @@
+{
+  "version": "1.117.4353.0",
+  "files": [
+    {
+      "path": "Meteorite/Content/Paks/global.ucas",
+      "size": 3715456,
+      "sha256": "38e2368879e3663a946bfcf06bf4d4071c9f9df42cea3812f80f89f687794422"
+    },
+    {
+      "path": "Meteorite/Content/Paks/global.utoc",
+      "size": 878,
+      "sha256": "39826a0383b9ec4683d37e4d623676f377c90f873e21bd77c6ac7af4962196ac"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk0-WinGDK.pak",
+      "size": 2284380586,
+      "sha256": "9bc9446aa7ea6450623f7f49272556fd9fa45a01bb65987850b17b5f47cfc3dd"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk0-WinGDK.ucas",
+      "size": 38911894384,
+      "sha256": "b8ab44d88070a32bd74b8c9c3fb43805bd22a99ad933edfb3fc8e3b83d16a3f7"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk0-WinGDK.utoc",
+      "size": 28216187,
+      "sha256": "734aa2a63be0ef50608e044c63c40ca7562fde48768e3561ae75e3e0d569babb"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk1-WinGDK.pak",
+      "size": 339805231,
+      "sha256": "f16462abe0bc34336f5012c887ee004dbaf7b8462ae3f6c9c1127c447ab268d2"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk1-WinGDK.ucas",
+      "size": 48,
+      "sha256": "a0c2b94615709209b69adc7177cbc8fcdc8d170e404caa550154762c6cb213a0"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk1-WinGDK.utoc",
+      "size": 240,
+      "sha256": "1c268c34518cf927efc7d531e5cbf0990b73e81e0e791d3b25ae713bd2a402ce"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk10-WinGDK.pak",
+      "size": 326331419,
+      "sha256": "e2343262774eb41b4af6cdaa672230d02c0e3bb3d66afd541b4a21baf41bbfe6"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk10-WinGDK.ucas",
+      "size": 48,
+      "sha256": "1f902d5ae6537b4a86a5f6583656dac10dcc200b67e26453fdf2d31f133694d0"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk10-WinGDK.utoc",
+      "size": 240,
+      "sha256": "b50dcc3f451f719191458e4896eae109cfaf1765fa924740e727b893d3ad0ef9"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk115-WinGDK.pak",
+      "size": 339,
+      "sha256": "28dc417b0a30dad256e34ffefb16a878e158ce8b170733abfbf4e51158e5569f"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk115-WinGDK.ucas",
+      "size": 372737760,
+      "sha256": "6bb1fcbbffdb20217f2bb28097073d1b4553490d0013cfaeb3503a330e9f742b"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk115-WinGDK.utoc",
+      "size": 327849,
+      "sha256": "1612476196e912dd1e460f9ce0a38848c0ab5c5ed2972612beb9bacb19980957"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk12-WinGDK.pak",
+      "size": 325184125,
+      "sha256": "1b3e938051a98926d8843cedbefcc52b833fd2b4d0ff1e92be19f29943e95ec1"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk12-WinGDK.ucas",
+      "size": 48,
+      "sha256": "15adeffcd51867a48810319632e4827753e427e236c73d90365f3eba56087e30"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk12-WinGDK.utoc",
+      "size": 240,
+      "sha256": "dccafc3e6d7535f8f1db417ec0fd201cc9af742587ac4130005b4d8a51957a32"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk13-WinGDK.pak",
+      "size": 319152077,
+      "sha256": "33e34371fcab0f10f62d3441c2ae1175f3c14df43796e91f938901934f495343"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk13-WinGDK.ucas",
+      "size": 48,
+      "sha256": "11938d9e55f558ca11704db5573edf4e87eab8b2c3dd58135fa9707c10e9426e"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk13-WinGDK.utoc",
+      "size": 240,
+      "sha256": "e82d7f1b2c2c682660ae1e20b59216420a8c117ee61f87b41229494f382f9195"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk130-WinGDK.pak",
+      "size": 339,
+      "sha256": "3e57c608975a6bb6d398c2afce9d360ac45bf8cafd2f6459de7c114520aef1bd"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk130-WinGDK.ucas",
+      "size": 1149244032,
+      "sha256": "3f9ae6f67aea7fdda63dc4d5e49c7a292696f0691eb917d4179344ce0d5d6b3d"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk130-WinGDK.utoc",
+      "size": 620545,
+      "sha256": "2e720f841eca01aaf81a3a56f34d197e34e0e0dd18d206f7ec00d38dcc5c57c5"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk150-WinGDK.pak",
+      "size": 339,
+      "sha256": "fe691ab98f43dc2a50f60681c93907e95edf81ca60902d9e7490275a454577ba"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk150-WinGDK.ucas",
+      "size": 1703528272,
+      "sha256": "3f2ef76d94674400e299534c791d64fe0af8fa44135e8bc24115c0dff3ebdccd"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk150-WinGDK.utoc",
+      "size": 881465,
+      "sha256": "8a31cbf8026893a1bd1cd312d230ac0a9d653dc15b35d36ae2c4cd2dba4c7887"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk2-WinGDK.pak",
+      "size": 325184372,
+      "sha256": "a194311544dad7a64f9f5a431a30120c42fe0dcd72d9568f18b5f3bbfe592982"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk2-WinGDK.ucas",
+      "size": 48,
+      "sha256": "b4ff6fe4a45a691a6a5aff371bbc96939d5df3c85c03155856999f3ee1539c18"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk2-WinGDK.utoc",
+      "size": 240,
+      "sha256": "dd6c8b836d85e9df64e4ad08e680399edd0d12e8a4f6fe5b307cec69f4e4fb65"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk230-WinGDK.pak",
+      "size": 339,
+      "sha256": "b89515f29ccd6c30b1f2910e2ec273aebb41af09836f86609cc4876d59704b25"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk230-WinGDK.ucas",
+      "size": 949389088,
+      "sha256": "2f23b2265ac29a8469e1a4e9fb0369aafd78cdff19b9c05e4ff08716da9b609a"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk230-WinGDK.utoc",
+      "size": 576835,
+      "sha256": "214724973df40321a1af8fd2f3add80efafa09f7d5db658d56803d45ed6fb933"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk240-WinGDK.pak",
+      "size": 339,
+      "sha256": "9cce793eeea5cf3279e46f58eb9299f7f178675b5d4213f0c4ba9ec4e7548690"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk240-WinGDK.ucas",
+      "size": 2982385264,
+      "sha256": "407e893af9275110661fcb95c62b55fcb0d35b792891f33072ead617281b49e2"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk240-WinGDK.utoc",
+      "size": 1921660,
+      "sha256": "5ed008a0d919135407a044504cc70845dbca1bc24b86feebe23bdc456c62782f"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk3-WinGDK.pak",
+      "size": 347829963,
+      "sha256": "40abe3cac0a1891ad407b616faba4a3e549333f8675a6af61dc8bc5869beab9f"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk3-WinGDK.ucas",
+      "size": 48,
+      "sha256": "af52c45d6074c6d62e01230a3aa290e89969cc002964f1e137a1ec316807418c"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk3-WinGDK.utoc",
+      "size": 240,
+      "sha256": "3c7d5d9e7724d54d5a8098daaf143a3251af70d88bc0457ffa0943096ff8f55d"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk310-WinGDK.pak",
+      "size": 339,
+      "sha256": "4a3a90b8532c5211e52510e8a7eb5ebe99d586ef69deaedfa027d093e3dd84af"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk310-WinGDK.ucas",
+      "size": 1358401200,
+      "sha256": "8073ec0d7078c5c3e87250108340eeb97a35433222edcbe0d58c6023eb4f0f16"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk310-WinGDK.utoc",
+      "size": 832640,
+      "sha256": "efcaf9c37d44ed7e36b36d4db221850a5209ae472aaba34a262022013d6f6656"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk320-WinGDK.pak",
+      "size": 339,
+      "sha256": "d9a3b78ef15086151872e71e5eb4ca707cc4aa731409b7ad516cd09fb073daac"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk320-WinGDK.ucas",
+      "size": 626219376,
+      "sha256": "70b9bf88fdec673553d82b6849098a35d8130a40f50095f1c44692e5db23872e"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk320-WinGDK.utoc",
+      "size": 415008,
+      "sha256": "93692aace18058a95d929bee36db9508204ce842a8e9ab096ec6e9ba6cde1926"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk340-WinGDK.pak",
+      "size": 339,
+      "sha256": "94df9070ae85f17316a149617c704060a76fc422257724ea18d9e6d8940b38c0"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk340-WinGDK.ucas",
+      "size": 12208,
+      "sha256": "3e4a3517622878ce76fa2467e662b4d0715daba6cf2c6ac904f2441e42db3791"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk340-WinGDK.utoc",
+      "size": 630,
+      "sha256": "cae4e543556cdd2301e9e42a7c039c886e594f3ae4192a50ccc79343f02223b7"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk345-WinGDK.pak",
+      "size": 339,
+      "sha256": "a84a2a9d35cd463188682992badb39431069f6e1f9cbac8345eb73f7f1042a41"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk345-WinGDK.ucas",
+      "size": 1663771504,
+      "sha256": "d7e3be2bcb267c4bd6c80f1fe021a10d10b2e82ee1453ee153d1733ec3baf60b"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk345-WinGDK.utoc",
+      "size": 933403,
+      "sha256": "796ccb709d89e70427003585d697dd72cd843a7b00e4578d96bea3f5b55d1ca3"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk4-WinGDK.pak",
+      "size": 340750327,
+      "sha256": "0050ac3bf12e73514d56c4e0c337a1afb250ac5646966d7560670afb3524b312"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk4-WinGDK.ucas",
+      "size": 48,
+      "sha256": "e2971f5019cf64720dcc1c83cf513e9c4d2c68f10f939d22eb52fddb3767d422"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk4-WinGDK.utoc",
+      "size": 240,
+      "sha256": "f1b577b390ca538cf195d950d17cbfa07b489cf2c95856a7e0e9d582a310c923"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk420-WinGDK.pak",
+      "size": 339,
+      "sha256": "973b71fefc3db111f0968e40d9797a2ba1f14569b82db6bc9be0934d8d4c32af"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk420-WinGDK.ucas",
+      "size": 1524170624,
+      "sha256": "3ba5f3000c030ef8f3d78fb81b5f9996390fe1fc91149aa927dcbd64fd9a7322"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk420-WinGDK.utoc",
+      "size": 725355,
+      "sha256": "4ec1bc34073907e25f3b3cbaf6e80593857b7d0eb465f509aeded4cae9ac84bc"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk440-WinGDK.pak",
+      "size": 339,
+      "sha256": "cd2966f03bf0821ebcabcdcad9043fdfd45cb3306b61eb08374cf47cc87beda9"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk440-WinGDK.ucas",
+      "size": 1677116832,
+      "sha256": "3923aa7ad46c8af9d5cb9eea24b16b3fe7f4168b4ed84405f4565197c68f2d74"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk440-WinGDK.utoc",
+      "size": 878846,
+      "sha256": "041a2dccaa603539c002f0195d70c4a8e40c3440a6311da1f5ac27629150c730"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk5-WinGDK.pak",
+      "size": 319002311,
+      "sha256": "c5598f6af8144d548804e1ed2c4ec76830f9b3ee1026ecbf3132a15549fd1d62"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk5-WinGDK.ucas",
+      "size": 48,
+      "sha256": "6eb44ffa0af0e5f9a953c2b0252319b109ee09faf3e16d85a62af1bffead234a"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk5-WinGDK.utoc",
+      "size": 240,
+      "sha256": "280733f3605231130de285f49eac157dc1841524928d2bc97b3ebb7d74f3dfbc"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk510-WinGDK.pak",
+      "size": 339,
+      "sha256": "5b5a08ca6f81b3feb61212a683513fbcf80b972712dc27e3cc0b5bc2759cd522"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk510-WinGDK.ucas",
+      "size": 272520624,
+      "sha256": "168fe88fee948941192cb0cf4da1edc07859419a013473cab99d95cf5a8e868c"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk510-WinGDK.utoc",
+      "size": 210406,
+      "sha256": "e8552eab7742e1a3564bed01928a2c24c107bfcc00871a6be75209393b2c516f"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk520-WinGDK.pak",
+      "size": 339,
+      "sha256": "fa526ef3edb013e1d69ac2e6429932c6e6cb26251371f60db3f717deb85d307a"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk520-WinGDK.ucas",
+      "size": 2822435408,
+      "sha256": "d67d53ced547360734b1cf6ffdfe7b5d4a2f54d6875d0fc2ca45bd590d05c998"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk520-WinGDK.utoc",
+      "size": 1476158,
+      "sha256": "584bd3ad8639df9eae94719eaf38eafdfd916097dfcaaf75503a24c2169267ce"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk530-WinGDK.pak",
+      "size": 339,
+      "sha256": "a741226a03e93531552351b2eba5852b1b7d53a66f677da65892c6f2ef0f305c"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk530-WinGDK.ucas",
+      "size": 418328480,
+      "sha256": "73777ca73d1f66253616647d242bdcc39043b43b59df8f3dc5b8583d108bba44"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk530-WinGDK.utoc",
+      "size": 249426,
+      "sha256": "752498ebe6858cdae94879560183d0a19489cdd2e609f890ff7c0cc66f46bbbd"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk6-WinGDK.pak",
+      "size": 356141462,
+      "sha256": "b3d161af2a436c3debce66418e25c9fea3c774b2a7a3fab3eb5b8d919dcc1b76"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk6-WinGDK.ucas",
+      "size": 48,
+      "sha256": "fe697200e8fda18aa9ed2ea32d6f30fd3908bfe7320b590a3117646458248058"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk6-WinGDK.utoc",
+      "size": 240,
+      "sha256": "4f173e9b3445d5883437027793b08add3aab8220e2ebfb0a9405ce87c7e7e6c8"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk600-WinGDK.pak",
+      "size": 339,
+      "sha256": "b1cebb2e1385baadbc1ac220baa0eaaa8bef579e6ce5dc4b3a2a8ce00f054ffc"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk600-WinGDK.ucas",
+      "size": 847940304,
+      "sha256": "59a159beaea0ec5e060422df0b74188c11fafb2b68821c88f343b3e258070d7f"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk600-WinGDK.utoc",
+      "size": 458062,
+      "sha256": "ff964ce7cc88016d3f06ea8f2db3a6d7f4079a5a22e958a710b28b3e56be4317"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk7-WinGDK.pak",
+      "size": 294674458,
+      "sha256": "390f9d574726d049c3df9346dac7c8221a0ef13317b46ba72c2bf73d170be45c"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk7-WinGDK.ucas",
+      "size": 48,
+      "sha256": "6280070e9d3f0b15210a370b94d99c6cd44104f3c1c0d4802882dd0a17e69b3f"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk7-WinGDK.utoc",
+      "size": 240,
+      "sha256": "20792d717b00b4926db4d28fd271ad52bc9d8c9800af2429d43ae8329b8f4291"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk8-WinGDK.pak",
+      "size": 318604229,
+      "sha256": "3482e35237bf28a6a2a0f6c08aac0f32d157d7c59e562b60934331beb803f590"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk8-WinGDK.ucas",
+      "size": 48,
+      "sha256": "0ca19a165a8923ded9cb753be76c8bbb52e89c56d876b87455562727fea9b590"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk8-WinGDK.utoc",
+      "size": 240,
+      "sha256": "5e0690b12a133d853dd65422a22f662a79bae9d38406b0f9206243ec5b1bdcba"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk9-WinGDK.pak",
+      "size": 326319914,
+      "sha256": "bcdda6cd9c91350a7147c0814535436cb61171b451395d23f76548f31f78f6ec"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk9-WinGDK.ucas",
+      "size": 48,
+      "sha256": "fd0bb8293aa58a3830518623b7899cc2db423f2f75580fb94fcaa0ebf3088eba"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk9-WinGDK.utoc",
+      "size": 240,
+      "sha256": "94884f94e9d840e413453c11181225082bf835933ef15f2ebc1270bef0d674b8"
+    }
+  ]
+}

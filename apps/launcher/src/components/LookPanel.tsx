@@ -55,9 +55,9 @@ export default function LookPanel({
       if (!live.current) return;
       let launched = false;
       let notReady: string | null = null;
-      const hand = async () => {
+      const hand = async (setAside?: boolean) => {
         try {
-          launched = (await invoke<{ launched: boolean }>("hub_open_look", { code })).launched;
+          launched = (await invoke<{ launched: boolean }>("hub_open_look", { code, setAside })).launched;
         } catch (e) {
           // Answered here with a button, not by the launch dialog's error.
           const message = String(e);

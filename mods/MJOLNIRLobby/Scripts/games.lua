@@ -111,6 +111,15 @@ local function native(name)
     return ok
 end
 
+-- The generation is stable until Windows sees gameplay content change.
+-- The DLL returns nil if it could not monitor the game directory.
+function Games.contentGeneration()
+    local fn = export("mjolnir_content_generation")
+    if not fn then return nil end
+    local ok, value = pcall(fn)
+    if ok and type(value) == "number" then return value end
+end
+
 --- The viewport setting covers menus. Gameplay has its own per-seat input.
 function Games.splitPad(on)
     local fn = export("mjolnir_split_pad")

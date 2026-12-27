@@ -311,6 +311,8 @@ do
         readFile(MODS_DIR .. "\\mods.txt"), fileExists(MODS_DIR .. "\\SplitScreenMod\\enabled.txt"), root))
 end
 
+local Live = { states = {}, prompted = {}, hostIndex = {}, hostRelease = {}, DOWNLOAD_WAIT = 180 }
+
 local function startGame(map, mode)
     if not UI.startupReady() then
         return false, "finish the title-screen sign-in and wait for the main menu before hosting"
@@ -321,7 +323,7 @@ local function startGame(map, mode)
             .. (rem and (" (" .. tostring(rem) .. " remaining)") or "")
             .. " — wait for Loading Shaders to finish before starting a match"
     end
-    local blocked = UI.split.startError(mode)
+    local blocked = UI.split.startError(mode) or Live.startBlock()
     if blocked then return false, blocked end
     local pc = UI.playerController()
     local helpers = StaticFindObject(HELPERS)
@@ -759,7 +761,6 @@ end
 -- hostIndex: code -> the host's index for it in the campaign list, as its
 -- lobby and vote messages give it (MapLive.follow).
 -- hostRelease: code -> { id, version } of the release the host runs.
-local Live = { states = {}, prompted = {}, hostIndex = {}, hostRelease = {}, DOWNLOAD_WAIT = 180 }
 Live.progress = dofile(MOD_DIR .. "\\Scripts\\map_progress.lua")
 Live.peers = {}
 do
@@ -1049,56 +1050,65 @@ Net.on("maps", function(f, sender)
     Live.memberMaps[sender or "?"] = { has = set, at = os.time() }
 end)
 
--- Mods (outdated.lua, "Multiplayer needs an unmodified game"): each client
--- tells the host what its mod check said, from the identity loop (each
--- second, sent when it changes and at least every 20 s; not tied to the
--- hub roster, so a hub outage does not get honest players sent back); the host keeps each member's verdict and when it first saw them,
--- and its watch sends back a member that reports mods, or reports nothing
--- or only "unchecked" for longer than the grace below. The host tells each
--- member its own verdict, and a member leaves a host with mods.
-Live.memberMods = {}       -- host: [name] = { verdict, at }
-Live.memberSeen = {}       -- host: [name] = os.time() first seen this session
-Live.toldHost = {}         -- host: [name] = the verdict this host last told them
-Live.toldRules = {}        -- host: [controller] = times it was told what this match runs
-local MODS_SILENT_GRACE = 90      -- seconds a member may send no verdict
-local MODS_UNCHECKED_GRACE = 240  -- seconds a member may stay "unchecked"
+-- Both sides report their local launcher's policy every 20 seconds. Use
+-- controller keys, not display names, to keep two players' reports apart.
+Live.memberMods = {}
+Live.memberSeen = {}
+Live.toldHost = {}
+Live.toldRules = {}  -- host: [controller] = times it was told what this match runs
 
 function Live.sendModCheck()
-    if Net.isHost() then return end
-    local v = Outdated.verdict()
-    if v == Live.sentMods and os.time() - (Live.sentModsAt or 0) < 20 then return end
-    Live.sentMods, Live.sentModsAt = v, os.time()
-    Net.toHost("modcheck", v)
+    if Net.isHost() then
+        Live.hostReport, Live.hostSeen, Live.sentMods, Live.departure = nil, nil, nil, nil
+        return
+    end
+    local now, v = os.time(), Outdated.verdict()
+    if v ~= Live.sentMods or now - (Live.sentModsAt or 0) >= 20 then
+        Live.sentMods, Live.sentModsAt = v, now
+        Net.toHost("modcheck", v)
+    end
+    -- Only a connected guest has a remote host. Title screens, loading
+    -- screens and local sessions must never be sent back for silence.
+    local pc = UI.playerController()
+    if not (UI.valid(pc) and UI.valid(pc:GetWorld().NetDriver) and UI.valid(pc.PlayerState)) then return end
+    Live.hostSeen = Live.hostSeen or now
+    local _, why = Outdated.peerStatus(Live.hostReport, Live.hostSeen, now, true)
+    Live.leaveIfBlocked(why or Outdated.rejection(v))
 end
 
-Net.on("modcheck", function(f, sender)
-    if not Net.isHost() then return end
-    Live.memberMods[sender or "?"] = { verdict = f[1] or "", at = os.time() }
+Net.on("modcheck", function(f, _, key)
+    if not Net.isHost() or not key then return end
+    local old = Live.memberMods[key]
+    local now = os.time()
+    if old and old.verdict ~= "unchecked" and f[1] == "unchecked" then Live.memberSeen[key] = now end
+    Live.memberMods[key] = { verdict = f[1] or "", at = now }
 end)
 
---- The host watch's mod pass over `players` (remotePlayers()): who to send
---- back, as { player, why }. Forgets members who left.
-function Live.modsToRemove(players, now)
-    local out, present = {}, {}
+--- One pass over the current guests. Do not start a match during the
+--- startup grace period. A blocked host cannot accept Steam invites either.
+function Live.checkMembers(players, now)
+    local present, remove, waiting = {}, {}, nil
+    local mine = Outdated.verdict()
+    local hostBlock = Outdated.rejection(mine, true)
     for _, p in ipairs(players) do
-        present[p.name] = true
-        Live.memberSeen[p.name] = Live.memberSeen[p.name] or now
-        local seen = now - Live.memberSeen[p.name]
-        local m = Live.memberMods[p.name]
-        if m and Outdated.verdictHasMods(m.verdict) then
-            out[#out + 1] = { player = p, why = Outdated.modsLine(m.verdict:match("%d+")) }
-        elseif not m and seen > MODS_SILENT_GRACE then
-            out[#out + 1] = { player = p, why = "Your MJOLNIR Lobby did not say whether your game has mods. Update MJOLNIR from the launcher and join again." }
-        elseif m and m.verdict ~= "clean" and seen > MODS_UNCHECKED_GRACE then
-            out[#out + 1] = { player = p, why = "Your game could not check itself for mods. Start it from the MJOLNIR launcher and join again." }
+        local key = Net.controllerKey(p.pc)
+        local ready, why
+        if key then
+            present[key] = true
+            Live.memberSeen[key] = Live.memberSeen[key] or now
+            ready, why = Outdated.peerStatus(Live.memberMods[key], Live.memberSeen[key], now)
+        else
+            why = "Could not verify your multiplayer connection. Please rejoin."
+        end
+        if not ready then waiting = "Waiting for " .. p.name .. " to verify their multiplayer mods." end
+        if hostBlock or why then remove[#remove + 1] = { player = p, why = hostBlock or why } end
+    end
+    for key in pairs(Live.memberSeen) do
+        if not present[key] then
+            Live.memberSeen[key], Live.memberMods[key], Live.toldHost[key] = nil, nil, nil
         end
     end
-    for name in pairs(Live.memberSeen) do
-        if not present[name] then
-            Live.memberSeen[name], Live.memberMods[name], Live.toldHost[name] = nil, nil, nil
-        end
-    end
-    return out
+    return waiting, remove
 end
 
 local function draw()
@@ -3526,7 +3536,7 @@ function Live.showNotice()
     end
     n.seen = n.seen or os.clock()
     if os.clock() - n.seen < Live.NOTICE_DELAY then return end
-    Live.notice = nil
+    Live.notice, Live.departure = nil, nil
     log("left the fireteam: " .. tostring(n.text))
     local have = n.code and mapByCode(n.code)
     if n.code and (not have or MapLive.differs(n.code, n.release)) then
@@ -5206,7 +5216,7 @@ local function watchMainMenu()
             if entry.signedIn then
                 local picked, why = pcall(pickUpJoin, hookScreenEvents)
                 if not picked then log("join link: " .. tostring(why)) end
-                -- Out of date, or mods MJOLNIR did not install: said over
+                -- Show updates and active single-player mods over
                 -- the main menu (Scripts/outdated.lua).
                 local checked, err = pcall(Outdated.tick, menu)
                 if not checked then log("update check: " .. tostring(err)) end
@@ -5319,12 +5329,20 @@ end
 local function remotePlayers()
     local out = {}
     for _, pc in ipairs(Net.clients()) do
-        pcall(function()
-            out[#out + 1] = { name = pc.PlayerState:GetPlayerName():ToString(), pc = pc }
-        end)
+        local ok, name = pcall(function() return pc.PlayerState:GetPlayerName():ToString() end)
+        out[#out + 1] = { name = ok and name or "player", pc = pc }
     end
     table.sort(out, function(a, b) return a.name < b.name end)
     return out
+end
+
+--- All launch paths (including a post-game vote) come through startGame.
+function Live.startBlock()
+    local players = remotePlayers()
+    if #players == 0 and not Games.isPublic() then return nil end
+    local reason = Outdated.mpBlock()
+    if reason then return reason end
+    return (Live.checkMembers(players, os.time()))
 end
 
 --- Send a player back to their main menu: a kick message over the lobby's
@@ -5593,8 +5611,13 @@ openHostMenu = function()
                 or "List this match in FIND GAMES, so anyone can join it now.")
                 .. ((Games.status() or "") ~= "" and ("\n\nNow: " .. Games.status()) or ""),
             onClick = function()
+                local ok, why = Games.setPublic(not public)
+                if ok == false then
+                    if hostMenuOpen then UI.describe(hostMenuOpen, why) end
+                    log("host: listing refused: " .. tostring(why))
+                    return
+                end
                 closeHostMenu()
-                Games.setPublic(not public)
                 log("host: made the match " .. (public and "private" or "public"))
             end }
     end
@@ -5773,14 +5796,20 @@ local function watchHost()
                     if bans[string.lower(p.name)] then kick(p, "You are banned from this host's games.") end
                 end
             end
-            -- Mods: send back members whose game has them (or will not
-            -- say), and tell each the host's own verdict once it changes.
-            local players = remotePlayers()
-            for _, r in ipairs(Live.modsToRemove(players, os.time())) do kick(r.player, r.why) end
+            local players, now = remotePlayers(), os.time()
+            local _, remove = Live.checkMembers(players, now)
+            for _, r in ipairs(remove) do kick(r.player, r.why) end
             local mine = Outdated.verdict()
+            if Outdated.rejection(mine) then
+                if Games.isPublic() then Games.setPublic(false, true) end
+                Games.invite(false)
+            end
             for _, p in ipairs(players) do
-                if Live.toldHost[p.name] ~= mine and Net.toClient(p.pc, "hostcheck", mine) then
-                    Live.toldHost[p.name] = mine
+                local key = Net.controllerKey(p.pc)
+                local last = key and Live.toldHost[key]
+                if key and (not last or last.verdict ~= mine or now - last.at >= 20)
+                    and Net.toClient(p.pc, "hostcheck", mine) then
+                    Live.toldHost[key] = { verdict = mine, at = now }
                 end
             end
             Live.tellRules(players)
@@ -6047,21 +6076,31 @@ local function initialize()
     -- for the Blam game, which is not built yet) waits for the join to end:
     -- leaving mid-join crashed the joiner in the Blam engine's tick (a ban
     -- enforced as a banned player rejoined, two PCs 2026-10-03).
-    local function leaveHostsGame()
+    local function leaveHostsGame(notice)
+        -- Both peers can reject the same connection. Coalesce the local
+        -- verdict and the host's kick, including during a delayed leave.
+        local now = os.time()
+        if Live.departure and now < Live.departure.retry then return end
+        local request = { retry = now + 150 } -- world hold plus the travel delay
+        Live.departure = request
+        Live.notice = Live.newNotice(notice)
         -- In the lobby, LeaveGame does nothing (two PCs, 2026-10-09): the
         -- fireteam's own leave does it.
         if inFrontend() then
-            Live.leaveFireteam()
+            request.retry = now + (Live.leaveFireteam() and 30 or 5)
             return
         end
         local tries = 0
         local function leave()
+            if Live.departure ~= request or Net.isHost() then return end
             tries = tries + 1
             if Games.worldHeld() and tries < 240 then
                 ExecuteInGameThreadWithDelay(500, leave)
                 return
             end
             ExecuteInGameThreadWithDelay(tries > 1 and 10000 or 200, function()
+                if Live.departure ~= request or Net.isHost() then return end
+                request.retry = os.time() + 30
                 pcall(function()
                     local sub = FindFirstOf("BlamGameFlowSubsystem")
                     if sub and sub:IsValid() then
@@ -6079,11 +6118,8 @@ local function initialize()
         -- The host's reason, and the map it names (Live.removeLacking), on
         -- the main menu once this game is back there (Live.showNotice).
         local code = fields[2] and fields[2]:match("^[%w_]+$") or nil
-        Live.notice = Live.newNotice({ text = fields[1] or "The host sent you back to the main menu.", code = code })
-        leaveHostsGame()
+        leaveHostsGame({ text = fields[1] or "The host sent you back to the main menu.", code = code })
     end)
-    -- The host's own verdict. A host with mods sends its guests home; a guest
-    -- of an older host hears nothing and stays.
     -- The match this player is in, as the host runs it (Live.tellRules):
     -- mjolnir_theater.dll saves it with the film in place of this machine's
     -- own note, and the loader clears it as the next match starts.
@@ -6094,14 +6130,17 @@ local function initialize()
         out:write(f[1], "\t", f[2], "\t", f[3], "\n")
         out:close()
     end)
+    function Live.leaveIfBlocked(why)
+        if why then leaveHostsGame({ text = why }) end
+    end
     Net.on("hostcheck", function(f)
-        if Net.isHost() or not Outdated.verdictHasMods(f[1]) then return end
-        -- Once per leave: the host repeats itself only when its verdict changes.
-        if os.time() - (Live.leftModdedHostAt or 0) < 30 then return end
-        Live.leftModdedHostAt = os.time()
-        log("mods: the host's game reports " .. tostring(f[1]) .. "; leaving")
-        Live.notice = Live.newNotice({ text = "The host's game has mods MJOLNIR did not install, so you were taken out of their game." })
-        leaveHostsGame()
+        if Net.isHost() then return end
+        local now = os.time()
+        if Live.hostReport and Live.hostReport.verdict ~= "unchecked" and f[1] == "unchecked" then
+            Live.hostSeen = now
+        end
+        Live.hostReport = { verdict = f[1] or "", at = now }
+        Live.leaveIfBlocked(Outdated.rejection(f[1], true) or Outdated.rejection(Outdated.verdict()))
     end)
 
     -- The host leaving its match by hand: the standings that leaves behind
@@ -6276,7 +6315,8 @@ local function initialize()
         end
     end
     ExecuteInGameThreadWithDelay(2000, function() registerInstalled(0) end)
-    Outdated.init({ json = Json, ui = UI, log = log, nativeDir = MOD_DIR .. "\\native\\", games = Games })
+    Outdated.init({ json = Json, ui = UI, log = log, nativeDir = MOD_DIR .. "\\native\\",
+        games = Games, inFrontend = inFrontend })
     -- No joining or public listing while the mod check finds mods or has
     -- not answered (outdated.lua).
     Games.gate = function() return UI.split.onlineBlock() or Outdated.mpBlock() end

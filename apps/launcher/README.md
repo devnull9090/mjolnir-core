@@ -137,10 +137,16 @@ update last, because that one restarts the process.
 **Launch** checks first (`src/launch/PreflightProvider.tsx`, Rust side in
 `src-tauri/src/preflight.rs` and `unsupported.rs`): updates to the installed
 code mods, runtime and hub mods, the installed files against the hashes
-recorded at install, and pak or UE4SS mods MJOLNIR did not install, which it
-offers to move aside until the game exits. The game's own out-of-date prompt
-asks the same check through `--check-updates` and opens `mjolnir://update` to
-update and restart ([docs/update_check.md](../../docs/update_check.md)).
+recorded at install, and active mods outside the multiplayer set. Enabled
+maps, their dependencies, saved layout requirements and approved runtime
+mods can stay. The launcher offers to set the others aside until the game
+exits. Uncheck that option for single-player. Lobby requests a background
+file check through `--check-updates` before it lets you host or join. The
+first check reads the active map files and, on recognized builds, the
+game's containers. This can take several minutes. Repeat checks reuse
+verified files until they change. The in-game prompt can open
+`mjolnir://update` to update and restart
+([docs/update_check.md](../../docs/update_check.md)).
 
 **Launcher settings → Launch** picks which copy of the game to start, Steam
 or Game Pass, and shows where each was found. The mods in that copy's folder
@@ -220,7 +226,8 @@ Neither path downloads executable code from a community pack.
 | `src-tauri/src/forge_packs.rs` | Namespaced Forge catalogs, dependency ranges, and saved-layout fingerprint validation |
 | `src-tauri/src/links.rs` | `mjolnir://mod/<slug>`, `mjolnir://map/<CODE>`, `mjolnir://join/<lobby>` and `mjolnir://look/<code>` links from the website, and `mjolnir://update` from the game (the scheme is registered in `tauri.conf.json`) |
 | `src-tauri/src/preflight.rs` | What a launch checks first, and `--check-updates` for the game ([docs/update_check.md](../../docs/update_check.md)) |
-| `src-tauri/src/unsupported.rs` | Mods MJOLNIR did not install, moved aside into `MJOLNIR-set-aside` for a session and back, with a ledger |
+| `src-tauri/src/hub/online.rs` | Multiplayer content and runtime checks for the active profile |
+| `src-tauri/src/unsupported.rs` | Temporary moves and restoration of single-player mods, recorded in a ledger |
 | `src-tauri/src/crash.rs`, `minidump.rs` | Crash reports: watches the folders UE's crash handler writes into, keeps the log, and sends a small bundle to the hub when the player says so; a slimmed dump follows only if the hub wants it and the player agrees again ([docs/crash_reports.md](../../docs/crash_reports.md)) |
 | `src-tauri/src/transfer.rs` | Byte counts for the Updates screen's progress bars and speed graph |
 | `src-tauri/src/tools.rs` | Companion tools such as the tag editor, installed on demand from their own manifests |

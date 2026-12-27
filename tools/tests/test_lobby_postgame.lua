@@ -1059,4 +1059,24 @@ do
     eq(pushes, 2, "an empty stack too")
     UI.layout, UI.addressOf, env.os, host = kept.layout, kept.addressOf, nil, true
 end
+-- The guest's own check and the host's watch can both request a leave
+-- during the same poll. Only one engine leave may run for that departure.
+do
+    local policy = dofile("mods/MJOLNIRLobby/Scripts/outdated.lua")
+    modules.outdated.rejection = policy.rejection
+    modules.outdated.verdict = function() return "clean:1" end
+    host, worldName = true, "Frontend"
+    Live.sendModCheck()
+    local before = left
+    host = false
+    handlers.hostcheck({"mods:1"})
+    handlers.kick({"The host has single-player mods."})
+    eq(left - before, 1, "host verdict and kick leave only once")
+    host = true
+    Live.sendModCheck()
+    host = false
+    handlers.kick({"Previous launcher version."})
+    handlers.hostcheck({"clean"})
+    eq(left - before, 2, "a new connection can still be refused, in either order")
+end
 print("Lobby after a match: " .. checks .. " checks passed")

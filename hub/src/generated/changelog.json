@@ -41,6 +41,30 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.33.0",
+      "tag": "launcher-v0.33.0",
+      "title": "Keep single-player mods for solo play",
+      "date": "2026-12-26",
+      "summary": "Launch with your full mod collection for single-player or set extra mods aside for a multiplayer session.",
+      "body": "### Changed\n\n- **Before you play** lists active mods outside the multiplayer set, including gameplay packs installed from the Hub. Multiplayer accepts enabled maps, their required content, the shared runtime and approved scripts.\n- **Launch** sets the listed mods aside after repairs and restores them when Halo closes. Your profile, load order and disabled mods stay as you left them. Uncheck the option and choose **Play single-player** to keep extras active.\n- **Joining a game** requires a successful check. If the launcher cannot verify the selected install, repair it before joining. Update MJOLNIR Lobby as well so hosts and guests use the same check.\n- **File verification** checks installed map content and known Steam and Xbox app game containers in the background. The first check can take several minutes. Later checks reuse verified files until they change.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Before you play lists active mods outside the multiplayer set, including gameplay packs installed from the Hub. Multiplayer accepts enabled maps, their required content, the shared runtime and approved scripts.",
+            "Launch sets the listed mods aside after repairs and restores them when Halo closes. Your profile, load order and disabled mods stay as you left them. Uncheck the option and choose Play single-player to keep extras active.",
+            "Joining a game requires a successful check. If the launcher cannot verify the selected install, repair it before joining. Update MJOLNIR Lobby as well so hosts and guests use the same check.",
+            "File verification checks installed map content and known Steam and Xbox app game containers in the background. The first check can take several minutes. Later checks reuse verified files until they change."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.33.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.33.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.33.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.32.2",
       "tag": "launcher-v0.32.2",
       "title": "Install multiplayer in one click",
@@ -61,6 +85,37 @@
       "path": "/changelog/launcher/0.32.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.32.2.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.32.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.88.0",
+      "tag": "mods-v0.88.0",
+      "title": "Hosts and guests check multiplayer mods",
+      "date": "2026-12-26",
+      "summary": "MJOLNIR Lobby checks the multiplayer mod set for both sides of a game, including private fireteams and Steam invites.",
+      "body": "### Changed\n\n- Update MJOLNIR Launcher and Lobby together. Earlier launchers could count gameplay packs from the Hub as safe for multiplayer. An older check can no longer approve a network match.\n- Hosts wait for each connected player to confirm their mods before starting. If a player has single-player mods active, restart Halo through the launcher and let it set those mods aside for the session.\n- Lobby watches for changes to files during play. When a check finds an unsupported mod, the warning names it and offers to reopen the launcher or keep playing solo.\n- You can still play locally with your own mods. The check relies on each player's launcher and Lobby. It does not validate movement or weapon behavior on the host.\n\n### Fixed\n\n- **One-sided Assault** uses the map's attacking pickup and defending plant site on supported Halo 2 maps. Level Loader places the objective at the pickup, and HUD markers point players to the correct site.\n- **Assault's side timer** pauses with a solo match. Opening the host menu no longer leaves the countdown at zero while you wait for the sides to switch.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Update MJOLNIR Launcher and Lobby together. Earlier launchers could count gameplay packs from the Hub as safe for multiplayer. An older check can no longer approve a network match.",
+            "Hosts wait for each connected player to confirm their mods before starting. If a player has single-player mods active, restart Halo through the launcher and let it set those mods aside for the session.",
+            "Lobby watches for changes to files during play. When a check finds an unsupported mod, the warning names it and offers to reopen the launcher or keep playing solo.",
+            "You can still play locally with your own mods. The check relies on each player's launcher and Lobby. It does not validate movement or weapon behavior on the host."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "One-sided Assault uses the map's attacking pickup and defending plant site on supported Halo 2 maps. Level Loader places the objective at the pickup, and HUD markers point players to the correct site.",
+            "Assault's side timer pauses with a solo match. Opening the host menu no longer leaves the countdown at zero while you wait for the sides to switch."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.88.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.88.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.88.0"
     },
     {
       "product": "mods",

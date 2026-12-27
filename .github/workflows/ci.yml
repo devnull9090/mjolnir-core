@@ -287,6 +287,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\build.ps1
 
+      - name: Test multiplayer content change notifications
+        shell: pwsh
+        run: .\native\lobby\test-content-watch.ps1
+
       - name: Test Discord RPC with an isolated named pipe
         shell: pwsh
         run: .\native\lobby\test-discord.ps1

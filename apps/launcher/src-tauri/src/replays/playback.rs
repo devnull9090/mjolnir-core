@@ -494,7 +494,7 @@ pub async fn play_local_replay(
         let ctx = context()?;
         let request = resolve(&selection)?;
         ensure_helper(&ctx.mods, ctx.setup, enable_helper)?;
-        let started = send(&ctx.mods.join(MOD), request, ctx.running, crate::start_game)?;
+        let started = send(&ctx.mods.join(MOD), request, ctx.running, || crate::start_game(false, || Ok(())))?;
         let result = Started {
             id: started.id.clone(),
             launched: !ctx.running,

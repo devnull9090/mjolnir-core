@@ -1775,19 +1775,19 @@ fn direct_exe_needs_steam_env(exe: &Path, platform: &str) -> bool {
 }
 
 #[tauri::command]
-async fn launch_game() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(start_game)
+async fn launch_game(set_aside: Option<bool>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || start_game(set_aside.unwrap_or(false), || Ok(())))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
 
-fn start_game() -> Result<(), String> {
+fn start_game(set_aside: bool, ready: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let launch = LaunchContext::detect();
     let mut command = launch.command(steam::ensure_ready)?;
     // A direct spawn would start a second copy if the game was already
     // open or started while Steam was signing in.
     if launch.direct() && game_running() {
-        return Ok(());
+        return ready();
     }
     let settings = &launch.settings;
 
@@ -1838,21 +1838,27 @@ fn start_game() -> Result<(), String> {
         }
     }
 
-    // Mods moved aside for this session (unsupported.rs) go back when the game
-    // exits. They may have been the only ones, which makes this a protected
-    // start.
+    let spawn = || {
+        ready()?;
+        if let Some(root) = launch.in_package.clone() {
+            run_package_command(command)?;
+            retry_package_start(root);
+            return Ok(());
+        }
+        command.spawn().map_err(|e| {
+            format!("Failed to launch {}: {e}", command.get_program().to_string_lossy())
+        })?;
+        Ok(())
+    };
+    if set_aside && launch.prepare_mods() {
+        let (root, _) = launch.install.as_ref().ok_or("The game was not found.")?;
+        unsupported::start_without_extras(root, spawn)?;
+    } else {
+        spawn()?;
+    }
     if !unsupported::status().is_empty() {
         unsupported::restore_after_game();
     }
-
-    if let Some(root) = launch.in_package.clone() {
-        run_package_command(command)?;
-        retry_package_start(root);
-        return Ok(());
-    }
-    command.spawn().map_err(|e| {
-        format!("Failed to launch {}: {e}", command.get_program().to_string_lossy())
-    })?;
     Ok(())
 }
 
@@ -1936,17 +1942,21 @@ pub struct JoinStart {
 /// An error starting `not_ready:` means multiplayer is not installed
 /// (`hub::multiplayer_ready`); the webview offers Install multiplayer.
 #[tauri::command]
-async fn hub_join_lobby(lobby: String) -> Result<JoinStart, String> {
+async fn hub_join_lobby(lobby: String, set_aside: Option<bool>) -> Result<JoinStart, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !links::valid_lobby(&lobby) {
             return Err(format!("{lobby:?} is not a lobby id"));
         }
         let lobby_dir = hub::multiplayer_ready().map_err(|e| format!("not_ready:{e}"))?;
-        hub::write_pending_join(&lobby_dir, &lobby)?;
+        let queue = || {
+            unsupported::require_clean()?;
+            hub::write_pending_join(&lobby_dir, &lobby)
+        };
         if game_running() {
+            queue()?;
             return Ok(JoinStart { launched: false });
         }
-        start_game()?;
+        start_game(set_aside.unwrap_or(false), queue)?;
         Ok(JoinStart { launched: true })
     })
     .await
@@ -1958,9 +1968,10 @@ async fn hub_join_lobby(lobby: String) -> Result<JoinStart, String> {
 /// Check again after preflight: a second invite or a Steam launch may have
 /// started the game while the launcher was checking the installation.
 #[tauri::command]
-async fn discord_launch_game() -> Result<JoinStart, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let launched = start_game_once(|| {
+async fn discord_launch_game(set_aside: Option<bool>) -> Result<JoinStart, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let launched = start_game_once(set_aside.unwrap_or(false), || {
+            unsupported::require_clean()?;
             hub::multiplayer_ready()
                 .map(|_| ())
                 .map_err(|e| format!("Multiplayer is not ready: {e}"))
@@ -1973,14 +1984,11 @@ async fn discord_launch_game() -> Result<JoinStart, String> {
 
 /// Start the game unless it runs or was started moments ago. `ready` is
 /// asked only when it is about to start. Whether it started.
-fn start_game_once(ready: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+fn start_game_once(set_aside: bool, ready: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
     static START: std::sync::Mutex<discord_launch::LaunchGuard> =
         std::sync::Mutex::new(discord_launch::LaunchGuard::new());
     let mut guard = START.lock().unwrap_or_else(|e| e.into_inner());
-    guard.start(std::time::Instant::now, game_running, || {
-        ready()?;
-        start_game()
-    })
+    guard.start(std::time::Instant::now, game_running, || start_game(set_aside, ready))
 }
 
 /// Open a shared look (`mjolnir://look/<code>`): leave its code for the game
@@ -1992,7 +2000,7 @@ fn start_game_once(ready: impl FnOnce() -> Result<(), String>) -> Result<bool, S
 /// the webview offers `hub_prepare_look`. Play without mods, or with UE4SS
 /// off, is the player's own choice and is refused without that offer.
 #[tauri::command]
-async fn hub_open_look(code: String) -> Result<JoinStart, String> {
+async fn hub_open_look(code: String, set_aside: Option<bool>) -> Result<JoinStart, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let code = links::look_code(&code).ok_or_else(|| format!("{code:?} is not a look code"))?;
         let launch = LaunchContext::detect();
@@ -2001,7 +2009,7 @@ async fn hub_open_look(code: String) -> Result<JoinStart, String> {
         }
         let lobby_dir = hub::look_ready().map_err(|e| format!("not_ready:{e}"))?;
         hub::write_pending_look(&lobby_dir, &code)?;
-        let launched = start_game_once(|| Ok(()))?;
+        let launched = start_game_once(set_aside.unwrap_or(false), || Ok(()))?;
         Ok(JoinStart { launched })
     })
     .await
@@ -2091,14 +2099,6 @@ fn resume_after_update_take() -> Option<ResumeAfterUpdate> {
 #[tauri::command]
 async fn unsupported_mods() -> Result<Vec<unsupported::UnsupportedMod>, String> {
     tauri::async_runtime::spawn_blocking(unsupported::scan)
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?
-}
-
-/// Move every unsupported mod aside until the game exits.
-#[tauri::command]
-async fn unsupported_set_aside() -> Result<unsupported::SetAsideResult, String> {
-    tauri::async_runtime::spawn_blocking(unsupported::set_aside)
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
@@ -3102,7 +3102,6 @@ pub fn run() {
             resume_after_update_set,
             resume_after_update_take,
             unsupported_mods,
-            unsupported_set_aside,
             unsupported_restore,
             set_aside_status,
             get_eac_status,

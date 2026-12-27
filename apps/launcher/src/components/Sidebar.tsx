@@ -44,7 +44,7 @@ export function LaunchButton({ compact, disabled }: { compact?: boolean; disable
       title="Launch Game"
       aria-label="Launch Game"
       disabled={disabled}
-      onClick={() => void preflight.run({ launch: () => invoke("launch_game") }).catch(console.error)}
+      onClick={() => void preflight.run({ launch: (setAside) => invoke("launch_game", { setAside }) }).catch(console.error)}
     >
       <Play size={17} fill="currentColor" aria-hidden />
       <span>Launch Game</span>

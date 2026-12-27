@@ -1,28 +1,8 @@
-//! Mods MJOLNIR did not install, and moving them out of the game's way.
+//! Single-player mods and reversible session isolation.
 //!
-//! Playtesters often have other people's pak mods in `Meteorite/Content/Paks`
-//! (or UE4SS mods in `ue4ss/Mods`). They change packages the fireteam has to
-//! agree on, so a game with them can desync or fail to start for everyone.
-//! This finds them, and on the player's say-so moves them into a folder the
-//! game never reads, for one session, then moves them back.
-//!
-//! What counts as known, in Paks (by file name, case-insensitively):
-//!
-//!   the game's own   `pakchunk<N>[optional]-Windows|WinGDK.pak/utoc/ucas/sig`
-//!                    and `global.utoc/ucas`, in Paks itself
-//!   MJOLNIR's        `pakchunk<N>-MJOLNIR…`, any number: hub containers
-//!                    (`pakchunk<N>-MJOLNIRHUB-<slug>-<j>_<v>_P`) and the
-//!                    ones MJOLNIR's own tools place (MJOLNIRREG, …)
-//!
-//! Anything else with a container extension, anywhere under Paks (the engine
-//! mounts subfolders such as `~mods` and `LogicMods` too), is unsupported.
-//! The game's own list is a name rule rather than a file list because no
-//! store puts one in the install; every pak either store ships follows it.
-//!
-//! In `ue4ss/Mods`, a folder UE4SS would start (`mods.txt` says 1, or it has
-//! `enabled.txt`) is unsupported unless it is MJOLNIR's (`MJOLNIR…`, a code
-//! mod this launcher installed), part of the runtime bundle, or one of the
-//! mods UE4SS itself ships.
+//! Multiplayer checks the actual mounted files against the enabled maps,
+//! dependencies and approved runtime scripts. The separate store/EAC scan
+//! still identifies every mod container regardless of online eligibility.
 //!
 //! Moving aside is a rename into `<install>/MJOLNIR-set-aside/<unix time>/`,
 //! on the same volume as the game, so it is instant and cannot half-copy a
@@ -41,21 +21,8 @@ use std::path::{Path, PathBuf};
 /// The folder beside `Meteorite` that holds set-aside mods.
 pub const SET_ASIDE_DIR: &str = "MJOLNIR-set-aside";
 
-/// Mods UE4SS's own release carries. Harmless to a multiplayer game, and a
-/// player who installed UE4SS by hand has them switched on.
-const STOCK_UE4SS_MODS: &[&str] = &[
-    "ActorDumperMod",
-    "BPML_GenericFunctions",
-    "BPModLoaderMod",
-    "CheatManagerEnablerMod",
-    "ConsoleCommandsMod",
-    "ConsoleEnablerMod",
-    "jsbLuaProfilerMod",
-    "Keybinds",
-    "LineTraceMod",
-    "shared",
-    "SplitScreenMod",
-];
+// Only the helpers distributed with the runtime bundle.
+const RUNTIME_HELPERS: &[&str] = &["BPML_GenericFunctions", "BPModLoaderMod", "Keybinds", "shared"];
 
 const CONTAINER_EXTS: &[&str] = &["pak", "utoc", "ucas", "sig"];
 
@@ -63,7 +30,7 @@ const CONTAINER_EXTS: &[&str] = &["pak", "utoc", "ucas", "sig"];
 /// UE4SS mod folder.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UnsupportedMod {
-    /// `"pak"` or `"ue4ss"`.
+    /// `"pak"`, `"hub"` or `"ue4ss"`.
     pub kind: String,
     /// The container's name without extension, or the mod folder's name.
     pub name: String,
@@ -166,7 +133,7 @@ pub(crate) fn split_ext(name: &str) -> Option<(&str, String)> {
 
 /// `pakchunk<digits>` at the start of `stem`, and what follows it.
 fn after_chunk_number(stem: &str) -> Option<(&str, &str)> {
-    let lower_ok = stem.len() > 8 && stem[..8].eq_ignore_ascii_case("pakchunk");
+    let lower_ok = stem.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("pakchunk"));
     if !lower_ok {
         return None;
     }
@@ -176,7 +143,7 @@ fn after_chunk_number(stem: &str) -> Option<(&str, &str)> {
 }
 
 /// A container the game itself ships. Only in Paks itself, never a subfolder.
-fn is_game_container(stem: &str, ext: &str) -> bool {
+pub(crate) fn is_game_container(stem: &str, ext: &str) -> bool {
     if stem.eq_ignore_ascii_case("global") {
         return ext == "utoc" || ext == "ucas";
     }
@@ -196,7 +163,7 @@ pub(crate) fn is_mjolnir_container(stem: &str) -> bool {
     let Some((_, rest)) = after_chunk_number(stem) else {
         return false;
     };
-    rest.len() >= 8 && rest[..8].eq_ignore_ascii_case("-MJOLNIR")
+    rest.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("-MJOLNIR"))
 }
 
 /// Whether a container file is unsupported. `rel` is its path below Paks,
@@ -219,21 +186,19 @@ pub fn pak_file_unsupported(rel: &str) -> bool {
     !(is_mjolnir_container(stem) || is_game_container(stem, &ext))
 }
 
-/// What a UE4SS mod folder needs to be left alone: `known` holds the runtime
-/// bundle's folders and the code mods this launcher installed.
-pub fn ue4ss_mod_unsupported(name: &str, enabled: bool, known: &BTreeSet<String>) -> bool {
-    enabled
-        && !name.starts_with("MJOLNIR")
-        && !known.contains(name)
-        && !STOCK_UE4SS_MODS.iter().any(|m| m.eq_ignore_ascii_case(name))
+type HelperFiles = BTreeMap<String, BTreeSet<String>>;
+
+fn ue4ss_mod_unsupported(name: &str, enabled: bool, known: &HelperFiles) -> bool {
+    enabled && !crate::hub::online::runtime_script(name) && !known.contains_key(name)
 }
 
 /// Every file below `dir`, as paths relative to it, `/`-separated.
 pub(crate) fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
+    // Store cleanup and diagnostics still collect every readable entry.
     let Ok(rd) = fs::read_dir(dir) else { return };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let path = if rel.is_empty() { name } else { format!("{rel}/{name}") };
         match entry.file_type() {
             Ok(t) if t.is_dir() => walk(&entry.path(), &path, out),
             Ok(t) if t.is_file() => {
@@ -244,22 +209,54 @@ pub(crate) fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
     }
 }
 
+fn walk_checked(dir: &Path, rel: &str, out: &mut Vec<(String, u64)>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().into_string()
+            .map_err(|_| std::io::Error::other("Cannot read a game file name"))?;
+        let path = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            walk_checked(&entry.path(), &path, out)?;
+        } else if kind.is_file() {
+            out.push((path, entry.metadata()?.len()));
+        } else {
+            return Err(std::io::Error::other("Cannot verify a linked game folder or file"));
+        }
+    }
+    Ok(())
+}
+
 /// The unsupported containers under `paks`, grouped by directory and name.
 pub(crate) fn scan_paks(paks: &Path, paks_rel: &str) -> Vec<UnsupportedMod> {
     let mut files = Vec::new();
     walk(paks, "", &mut files);
+    group_containers(files, paks_rel, None)
+}
+
+/// The store scan keeps its own policy. Multiplayer only accepts a container
+/// at its planned location, including the local chunk number and load order.
+pub(crate) fn group_containers(
+    files: Vec<(String, u64)>,
+    paks_rel: &str,
+    inventory: Option<&crate::hub::online::Inventory>,
+) -> Vec<UnsupportedMod> {
     let mut groups: BTreeMap<String, UnsupportedMod> = BTreeMap::new();
     for (rel, size) in files {
-        if !pak_file_unsupported(&rel) {
+        let Some((stem, ext)) = split_ext(&rel) else { continue };
+        let root_file = !stem.contains('/');
+        if root_file && is_game_container(stem, &ext) { continue; }
+        if let Some(online) = inventory {
+            if root_file && online.permits(stem, &ext) { continue; }
+        } else if !pak_file_unsupported(&rel) {
             continue;
         }
-        let key = rel.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| rel.clone());
-        let name = key.rsplit('/').next().unwrap_or(&key).to_string();
-        let group = groups.entry(key.to_ascii_lowercase()).or_insert_with(|| UnsupportedMod {
-            kind: "pak".into(),
-            name,
-            files: Vec::new(),
-            bytes: 0,
+        let (key, name, kind) = match inventory.and_then(|i| i.extra(stem)) {
+            Some((slug, name)) => (format!("hub:{slug}"), name.clone(), "hub"),
+            None => (stem.to_ascii_lowercase(), stem.rsplit('/').next().unwrap_or(stem).to_string(), "pak"),
+        };
+        let group = groups.entry(key).or_insert_with(|| UnsupportedMod {
+            kind: kind.into(), name, files: Vec::new(), bytes: 0,
         });
         group.files.push(format!("{paks_rel}/{rel}"));
         group.bytes += size;
@@ -267,62 +264,92 @@ pub(crate) fn scan_paks(paks: &Path, paks_rel: &str) -> Vec<UnsupportedMod> {
     groups.into_values().collect()
 }
 
-/// `name : 1` lines of `mods.txt`.
-fn enabled_in_mods_txt(mods: &Path) -> BTreeSet<String> {
-    fs::read_to_string(mods.join("mods.txt"))
-        .unwrap_or_default()
-        .lines()
+fn enabled_in_mods_txt(mods: &Path) -> std::io::Result<BTreeSet<String>> {
+    let text = match fs::read_to_string(mods.join("mods.txt")) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) => return Err(e),
+    };
+    Ok(text.trim_start_matches('\u{feff}').lines()
         .filter(|l| !l.trim_start().starts_with(';'))
         .filter_map(|l| l.split_once(':'))
-        .filter(|(_, v)| v.trim() == "1")
-        .map(|(n, _)| n.trim().to_string())
-        .collect()
+        .filter(|(_, v)| v.split([';', '#']).next().is_some_and(|s| s.trim() == "1"))
+        .map(|(n, _)| n.trim().to_ascii_lowercase())
+        .collect())
 }
 
-/// The folders under `ue4ss/Mods` the runtime bundle puts there, and the code
-/// mods this launcher installed.
-fn known_ue4ss_mods() -> BTreeSet<String> {
-    let mut known: BTreeSet<String> = crate::hub::installed_code_mod_ids().into_iter().collect();
+fn known_ue4ss_mods() -> HelperFiles {
+    let mut known = HelperFiles::new();
     if let Some(manifest) = crate::load_cached_manifest() {
         for f in manifest.files {
-            let mut parts = f.path.split(['/', '\\']);
-            if let (Some("ue4ss"), Some("Mods"), Some(dir), Some(_)) =
-                (parts.next(), parts.next(), parts.next(), parts.next())
-            {
-                known.insert(dir.to_string());
+            let path = f.path.replace('\\', "/");
+            let Some((dir, file)) = path.strip_prefix("ue4ss/Mods/").and_then(|p| p.split_once('/'))
+                else { continue };
+            if RUNTIME_HELPERS.contains(&dir) {
+                known.entry(dir.to_owned()).or_default().insert(file.to_ascii_lowercase());
             }
         }
     }
     known
 }
 
-fn scan_ue4ss(mods: &Path, mods_rel: &str, known: &BTreeSet<String>) -> Vec<UnsupportedMod> {
-    let listed = enabled_in_mods_txt(mods);
-    let Ok(rd) = fs::read_dir(mods) else { return Vec::new() };
-    let mut out: Vec<UnsupportedMod> = rd
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| {
-            let enabled = listed.contains(name) || mods.join(name).join("enabled.txt").is_file();
-            ue4ss_mod_unsupported(name, enabled, known)
-        })
-        .map(|name| {
-            let mut files = Vec::new();
-            walk(&mods.join(&name), "", &mut files);
-            UnsupportedMod {
-                kind: "ue4ss".into(),
-                files: vec![format!("{mods_rel}/{name}")],
-                bytes: files.iter().map(|(_, s)| s).sum(),
-                name,
+fn scan_ue4ss(mods: &Path, mods_rel: &str, known: &HelperFiles) -> Result<Vec<UnsupportedMod>, String> {
+    let failure = |e: std::io::Error| format!("Cannot check UE4SS mods: {e}");
+    let listed = enabled_in_mods_txt(mods).map_err(failure)?;
+    let rd = match fs::read_dir(mods) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failure(e)),
+    };
+    let mut out = Vec::new();
+    let installed = crate::hub::load_installed_versions();
+    for entry in rd {
+        let entry = entry.map_err(failure)?;
+        let ty = entry.file_type().map_err(failure)?;
+        if ty.is_symlink() { return Err("Cannot verify linked UE4SS mods.".into()); }
+        if !ty.is_dir() { continue; }
+        let name = entry.file_name().into_string().map_err(|_| "Unreadable mod folder name")?;
+        let enabled = listed.contains(&name.to_ascii_lowercase())
+            || entry.path().join("enabled.txt").try_exists().map_err(failure)?
+            || (name == "shared" && known.contains_key(&name));
+        if !enabled { continue; }
+        let mut files = Vec::new();
+        walk_checked(&entry.path(), "", &mut files).map_err(failure)?;
+        if ue4ss_mod_unsupported(&name, enabled, known) {
+            out.push(UnsupportedMod {
+                kind: "ue4ss".into(), files: vec![format!("{mods_rel}/{name}")],
+                bytes: files.iter().map(|(_, s)| s).sum(), name,
+            });
+            continue;
+        }
+        let shipped;
+        let allowed = match known.get(&name) {
+            Some(paths) => paths,
+            None => {
+                shipped = crate::hub::online::verify_script(&entry.path(), &name, installed.get(&name))?;
+                &shipped
             }
-        })
-        .collect();
+        };
+        // A trusted folder can still hold a second entry point. Keep its
+        // settings, runtime data and the approved mod itself in place.
+        files.retain(|(file, _)| {
+            let file = file.to_ascii_lowercase();
+            file.rsplit_once('.').is_some_and(|(_, ext)| matches!(ext, "lua" | "luac" | "dll"))
+                && !allowed.contains(&file)
+        });
+        if !files.is_empty() {
+            out.push(UnsupportedMod {
+                kind: "ue4ss".into(), name: format!("Extra scripts in {name}"),
+                bytes: files.iter().map(|(_, s)| s).sum(),
+                files: files.into_iter().map(|(file, _)| format!("{mods_rel}/{name}/{file}")).collect(),
+            });
+        }
+    }
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
+    Ok(out)
 }
 
-pub(crate) fn rel_to(root: &Path, path: &Path) -> String {
+fn rel_to(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
@@ -330,17 +357,36 @@ pub(crate) fn rel_to(root: &Path, path: &Path) -> String {
 }
 
 /// Every unsupported mod in an install.
-pub fn scan_install(root: &Path) -> Vec<UnsupportedMod> {
+fn scan_install(root: &Path) -> Result<Vec<UnsupportedMod>, String> {
+    scan_at(root, false)
+}
+
+fn scan_at(root: &Path, verify: bool) -> Result<Vec<UnsupportedMod>, String> {
     let paks = root.join("Meteorite/Content/Paks");
     let mods = crate::mods_dir(root);
-    let mut out = scan_paks(&paks, &rel_to(root, &paks));
-    out.extend(scan_ue4ss(&mods, &rel_to(root, &mods), &known_ue4ss_mods()));
-    out
+    let inventory = crate::hub::online::inventory(&paks, verify)?;
+    let mut files = Vec::new();
+    walk_checked(&paks, "", &mut files).map_err(|e| format!("Cannot check game containers: {e}"))?;
+    let mut out = group_containers(files, &rel_to(root, &paks), Some(&inventory));
+    out.extend(scan_ue4ss(&mods, &rel_to(root, &mods), &known_ue4ss_mods())?);
+    // Tell players about active solo mods without first reading a new
+    // installation's entire library. An empty scan must also pass integrity.
+    if verify && out.is_empty() {
+        inventory.verify_files(root)?;
+    }
+    Ok(out)
 }
 
 pub fn scan() -> Result<Vec<UnsupportedMod>, String> {
     let (root, _) = crate::find_game_install().ok_or("The game was not found.")?;
-    Ok(scan_install(&root))
+    scan_install(&root)
+}
+
+/// Only an in-game check or an explicit join can approve multiplayer.
+/// Before a launch, missing files may still be restored during repair.
+pub fn scan_online() -> Result<Vec<UnsupportedMod>, String> {
+    let (root, _) = crate::find_game_install().ok_or("The game was not found.")?;
+    scan_at(&root, true)
 }
 
 // ─── Moving aside and back ──────────────────────────────────────────────
@@ -363,25 +409,26 @@ pub fn set_aside_in(root: &Path, mods: &[UnsupportedMod]) -> SetAsideResult {
         for rel in &m.files {
             let from = root.join(rel);
             let to = dest_root.join(rel);
-            let moved = to
-                .parent()
-                .map_or(Ok(()), fs::create_dir_all)
+            // Record the destination before the rename. On a crash between
+            // the two, restore simply finds no set-aside file at this path.
+            ledger.entries.push(Moved {
+                from: from.clone(), to: to.clone(), kind: m.kind.clone(), at,
+            });
+            if let Err(e) = save_ledger(&ledger) {
+                ledger.entries.pop();
+                result.failed.push(format!("Cannot record {rel} for restoration: {e}"));
+                return result;
+            }
+            let moved = to.parent().map_or(Ok(()), fs::create_dir_all)
                 .and_then(|_| fs::rename(&from, &to));
             match moved {
                 Ok(()) => {
                     log(&format!("moved {} -> {}", from.display(), to.display()));
-                    ledger.entries.push(Moved {
-                        from,
-                        to,
-                        kind: m.kind.clone(),
-                        at,
-                    });
-                    if let Err(e) = save_ledger(&ledger) {
-                        log(&format!("cannot record the move: {e}"));
-                    }
                     result.moved += 1;
                 }
                 Err(e) => {
+                    ledger.entries.pop();
+                    let _ = save_ledger(&ledger);
                     log(&format!("could not move {}: {e}", from.display()));
                     result.failed.push(format!("{rel}: {e}"));
                 }
@@ -391,10 +438,36 @@ pub fn set_aside_in(root: &Path, mods: &[UnsupportedMod]) -> SetAsideResult {
     result
 }
 
-pub fn set_aside() -> Result<SetAsideResult, String> {
-    let (root, _) = crate::find_game_install().ok_or("The game was not found.")?;
-    let mods = scan_install(&root);
-    Ok(set_aside_in(&root, &mods))
+/// A running game's mounts cannot safely be changed underneath it.
+pub fn require_clean() -> Result<(), String> {
+    if scan_online()?.is_empty() { return Ok(()); }
+    Err("Single-player mods are active. Close Halo and start it again with those mods set aside.".into())
+}
+
+/// Run last, after Hub repair and mount reconciliation, or those steps
+/// would put the player's single-player mods straight back into the game.
+pub fn start_without_extras(root: &Path, start: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    start_checked(root, start, crate::game_running)
+}
+
+fn start_checked(
+    root: &Path,
+    start: impl FnOnce() -> Result<(), String>,
+    running: impl Fn() -> bool,
+) -> Result<(), String> {
+    if running() { return Err("Close Halo before setting mods aside.".into()); }
+    let mods = scan_install(root)?;
+    let result = set_aside_in(root, &mods);
+    let launched = if let Some(error) = result.failed.first() {
+        Err(format!("Could not set mods aside: {error}"))
+    } else {
+        scan_install(root).and_then(|left| {
+            if !left.is_empty() { return Err("Mods changed during launch. Please try again.".into()); }
+            start()
+        })
+    };
+    if launched.is_err() && !running() { restore(); }
+    launched
 }
 
 /// Move everything in the ledger back where it came from. An entry whose
@@ -544,13 +617,16 @@ mod tests {
 
     #[test]
     fn ue4ss_mods_are_judged_by_name_and_whether_they_run() {
-        let known: BTreeSet<String> = ["SomeCodeMod".to_string()].into();
+        let known = HelperFiles::new();
         assert!(ue4ss_mod_unsupported("InfiniteAmmo", true, &known));
         assert!(!ue4ss_mod_unsupported("InfiniteAmmo", false, &known));
         assert!(!ue4ss_mod_unsupported("MJOLNIRLobby", true, &known));
-        assert!(!ue4ss_mod_unsupported("SomeCodeMod", true, &known));
-        assert!(!ue4ss_mod_unsupported("BPModLoaderMod", true, &known));
-        assert!(!ue4ss_mod_unsupported("keybinds", true, &known));
+        assert!(ue4ss_mod_unsupported("SomeCodeMod", true, &known));
+        assert!(ue4ss_mod_unsupported("MJOLNIRUnknown", true, &known));
+        assert!(ue4ss_mod_unsupported("MJOLNIRBlamConsole", true, &known));
+        assert!(ue4ss_mod_unsupported("BPModLoaderMod", true, &known));
+        let bundle = HelperFiles::from([("Keybinds".to_string(), BTreeSet::new())]);
+        assert!(!ue4ss_mod_unsupported("Keybinds", true, &bundle));
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -580,6 +656,17 @@ mod tests {
     }
 
     #[test]
+    fn standalone_hub_content_is_not_a_multiplayer_map() {
+        let root = scratch("standalone");
+        let paks = root.join("Meteorite/Content/Paks");
+        for ext in ["utoc", "ucas", "pak"] {
+            fs::write(paks.join(format!("pakchunk10000-MJOLNIRHUB-training-0_1000_P.{ext}")), b"fixture").unwrap();
+        }
+        let found = scan_install(&root).unwrap();
+        assert!(found.iter().any(|m| m.files.len() == 3 && m.files[0].contains("training")));
+    }
+
+    #[test]
     fn a_scan_groups_a_containers_files_and_finds_running_ue4ss_mods() {
         let root = scratch("scan");
         let paks = root.join("Meteorite/Content/Paks");
@@ -589,10 +676,29 @@ mod tests {
         assert_eq!(names, ["z_Mod_P", "Other"]);
         assert_eq!(found[0].files.len(), 3);
         assert_eq!(found[0].bytes, 3);
-        let ue = scan_ue4ss(&mods, "Meteorite/Binaries/Win64/ue4ss/Mods", &BTreeSet::new());
+        let ue = scan_ue4ss(&mods, "Meteorite/Binaries/Win64/ue4ss/Mods", &HelperFiles::new()).unwrap();
         assert_eq!(ue.len(), 1);
         assert_eq!(ue[0].name, "InfiniteAmmo");
         assert_eq!(ue[0].files, ["Meteorite/Binaries/Win64/ue4ss/Mods/InfiniteAmmo"]);
+    }
+
+    #[test]
+    fn extra_code_inside_a_helper_is_separate_from_settings_and_shipped_scripts() {
+        let root = scratch("helper");
+        let mods = crate::mods_dir(&root);
+        let dir = mods.join("Keybinds");
+        fs::create_dir_all(dir.join("Scripts")).unwrap();
+        fs::write(dir.join("Scripts/main.lua"), b"-- main").unwrap();
+        fs::write(dir.join("Scripts/other.LUA"), b"-- extra").unwrap();
+        fs::write(dir.join("settings.json"), b"{}").unwrap();
+        fs::write(mods.join("mods.txt"), "\u{feff}KEYBINDS : 1 ; enabled\nOffMod : 0\n").unwrap();
+        let known = HelperFiles::from([("Keybinds".into(), BTreeSet::from(["scripts/main.lua".into()]))]);
+        let found = scan_ue4ss(&mods, "Mods", &known).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].files, ["Mods/Keybinds/Scripts/other.LUA"]);
+        assert_eq!(found[0].bytes, 8);
+        fs::write(mods.join("mods.txt"), [0xff, 0xfe, 0x0]).unwrap();
+        assert!(scan_ue4ss(&mods, "Mods", &known).is_err());
     }
 
     /// The only test that writes the ledger (a scratch one, `state_dir`).
@@ -600,13 +706,29 @@ mod tests {
     fn set_aside_then_restore_round_trips_and_never_overwrites() {
         let _ = fs::remove_dir_all(state_dir());
         let root = scratch("roundtrip");
+        let initial = scan_install(&root).unwrap();
+        assert!(start_checked(&root, || panic!("must not start twice"), || true).is_err());
+        assert_eq!(scan_install(&root).unwrap(), initial);
+        let failed = start_checked(&root, || {
+            assert!(scan_install(&root).unwrap().is_empty());
+            assert!(crate::mods_dir(&root).join("OffMod/Scripts/main.lua").is_file());
+            Err("test launch failed".into())
+        }, || false);
+        assert_eq!(failed, Err("test launch failed".into()));
+        assert!(status().is_empty());
+        assert_eq!(scan_install(&root).unwrap(), initial);
+        start_checked(&root, || Ok(()), || false).unwrap();
+        assert!(scan_install(&root).unwrap().is_empty());
+        assert!(!status().is_empty());
+        restore();
+        assert_eq!(scan_install(&root).unwrap(), initial);
         let paks = root.join("Meteorite/Content/Paks");
         let mut mods = scan_paks(&paks, "Meteorite/Content/Paks");
         mods.extend(scan_ue4ss(
             &root.join("Meteorite/Binaries/Win64/ue4ss/Mods"),
             "Meteorite/Binaries/Win64/ue4ss/Mods",
-            &BTreeSet::new(),
-        ));
+            &HelperFiles::new(),
+        ).unwrap());
         let r = set_aside_in(&root, &mods);
         assert_eq!(r.moved, 5);
         assert!(r.failed.is_empty());

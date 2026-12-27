@@ -54,6 +54,11 @@ pub struct UpdateCheck {
     /// date, and not up to date either.
     pub unreachable: Vec<String>,
     pub unsupported: Vec<UnsupportedMod>,
+    /// The in-game gate requires an explicit, successful local inventory.
+    pub multiplayer_policy: u8,
+    pub multiplayer_allowed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multiplayer_error: Option<String>,
 }
 
 /// One thing on disk that is not what was installed.
@@ -112,7 +117,7 @@ fn plural(n: usize, word: &str) -> String {
 const LAUNCHER_NAME: &str = "MJOLNIR Launcher";
 const CORE_NAME: &str = "MJOLNIR core (UE4SS)";
 const CODE_NAME: &str = "Code mods (the signed set)";
-const UNSUPPORTED_NAME: &str = "Mods MJOLNIR did not install";
+const UNSUPPORTED_NAME: &str = "Mods outside the multiplayer set";
 
 /// What the Tauri updater reads (tauri.conf.json `plugins.updater`).
 /// `MJOLNIR_LAUNCHER_LATEST_URL` points it elsewhere, for testing.
@@ -273,6 +278,10 @@ fn check_hub(
 /// Everything out of date, with the sources that could not be checked, each
 /// item reported as it is checked. The four sources run side by side.
 pub fn check(report: Report) -> UpdateCheck {
+    check_with(report, crate::unsupported::scan)
+}
+
+fn check_with(report: Report, scan: fn() -> Result<Vec<UnsupportedMod>, String>) -> UpdateCheck {
     let hub_mods = crate::hub::installed_mods();
     step(report, "updates", "launcher", LAUNCHER_NAME, "pending", None);
     step(report, "updates", "core", CORE_NAME, "pending", None);
@@ -294,8 +303,13 @@ pub fn check(report: Report) -> UpdateCheck {
     });
 
     step(report, "mods", "unsupported", UNSUPPORTED_NAME, "running", None);
-    let unsupported = crate::unsupported::scan().unwrap_or_default();
-    if unsupported.is_empty() {
+    let (unsupported, multiplayer_error) = match scan() {
+        Ok(mods) => (mods, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    if let Some(e) = &multiplayer_error {
+        step(report, "mods", "unsupported", UNSUPPORTED_NAME, "warn", Some(e.clone()));
+    } else if unsupported.is_empty() {
         step(report, "mods", "unsupported", UNSUPPORTED_NAME, "ok", Some("none".into()));
     } else {
         step(report, "mods", "unsupported", UNSUPPORTED_NAME, "warn", Some(format!("{} found", unsupported.len())));
@@ -315,7 +329,10 @@ pub fn check(report: Report) -> UpdateCheck {
         checked_at: now(),
         items,
         unreachable: unreachable.into_inner().unwrap_or_else(|e| e.into_inner()),
+        multiplayer_policy: 1,
+        multiplayer_allowed: multiplayer_error.is_none() && unsupported.is_empty(),
         unsupported,
+        multiplayer_error,
     }
 }
 
@@ -446,7 +463,11 @@ pub fn verify(report: Report) -> Vec<Problem> {
 /// Exits 0 when the answer was written.
 pub fn run_check(out: &Path) -> i32 {
     crate::hub::record_exe_path();
-    let result = check(&no_report);
+    let mut result = check_with(&no_report, crate::unsupported::scan_online);
+    if let Err(why) = crate::hub::online::verify_lobby(out) {
+        result.multiplayer_allowed = false;
+        result.multiplayer_error.get_or_insert(why);
+    }
     let Ok(text) = serde_json::to_string(&result) else {
         return 1;
     };

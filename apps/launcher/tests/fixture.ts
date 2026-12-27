@@ -60,6 +60,8 @@ let needsMultiplayer = params.has("coreOnly") || params.has("resumeCore");
 let repaired = false;
 let needsArmory = params.has("noArmory");
 let look = params.get("look");
+let discord = params.has("discord");
+let join = params.has("join");
 let about: ProfileAbout = { bio: null, links: [] };
 const stats = { mods_published: 0, downloads_received: 0, views_received: 0, ratings_received: 0, rating_mean: null,
   mods_downloaded: 4, ratings_given: 0, comments_posted: 0, media_contributed: 0, player_reports: 0 };
@@ -127,7 +129,13 @@ mockIPC(async (cmd, raw) => {
       repaired = true;
       needsMultiplayer = params.has("partial");
       return;
-    case "preflight_check": return { items: [], unsupported: [], unreachable: [], checked_at: 0 };
+    case "preflight_check": return {
+      items: [], unreachable: [], checked_at: 0, multiplayer_policy: 1,
+      unsupported: params.has("soloMods") ? [
+        { kind: "hub", name: "Training", files: ["training.pak", "training.ucas", "training.utoc"], bytes: 1024 },
+      ] : [],
+      multiplayer_error: params.has("scanError") ? "Cannot read the active profile." : null,
+    };
     case "hub_check_conflicts": return { pairs: [] };
     case "check_modpack_update": return { update_available: fresh || (params.has("resumeCore") && !repaired), installed_version: null, latest_version: "2.0.2", latest_ue4ss_version: "3.0.1", file_count: 15 };
     case "code_mods_status": return { mods: [], signature_verified: true };
@@ -162,7 +170,18 @@ mockIPC(async (cmd, raw) => {
       missing_scopes: oldKey ? ["looks:write"] : [] };
     case "hub_auth_start": return { user_code: "ABCD", verification_url: "https://mjolnircore.com/link", interval: 1, expires_in: 600 };
     case "hub_auth_poll": oldKey = false; return { status: "approved", user: account };
+    case "hub_join_lobby":
+      if (params.has("dirtySession")) throw "Single-player mods are active. Close Halo and restart.";
+      return { launched: !running };
     case "take_pending_link": {
+      if (join) {
+        join = false;
+        return { kind: "join", lobby: "private-lobby" };
+      }
+      if (discord) {
+        discord = false;
+        return { kind: "discordlaunch" };
+      }
       const code = look;
       look = null;
       return code ? { kind: "look", code } : null;
@@ -189,6 +208,10 @@ mockIPC(async (cmd, raw) => {
       if (path === "/auth/me" && !signedIn) return { status: 401, body: {} };
       const api: Record<string, unknown> = {
         "/auth/me": { ...account },
+        "/lobbies/private-lobby": { lobby: {
+          id: "private-lobby", name: "Private test", host: "Test host", map_code: "BGL",
+          map_title: "Blood Gulch", game_type: "slayer", players: 1, max_players: 16,
+        } },
         ["/users/" + account.id]: { user: { ...account, trust_level: 0, ...about }, stats, mods: [] }, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
         "/matches": { matches: [] }, "/matches/replays": { replays: [publicFilm], next: null },
       };

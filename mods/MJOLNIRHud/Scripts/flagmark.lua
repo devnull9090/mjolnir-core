@@ -348,16 +348,34 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
         end
     end
 
+    -- Megalo stops on a solo pause. The HUD's normal clock keeps running
+    -- while a player is in the host menu, so use world time for this line.
+    local kismet
+    local function gameSeconds(pc)
+        local world = pc:GetWorld()
+        if not valid(world) then return nil end
+        if not valid(kismet) then kismet = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary") end
+        if valid(kismet) then return kismet:GetGameTimeInSeconds(world) end
+    end
+
     --- Assault's line. Only one flag is out, and its team defends. Between a
     --- flag going and the next being made there is none: keep what was said.
     local function sayRole(now, pc, flags, mine)
         local defender = flags.Red and "Red" or flags.Blue and "Blue" or nil
+        local ok, t = pcall(gameSeconds, pc)
+        if not ok or type(t) ~= "number" then t = nil end
         if defender and defender ~= self.defender then
-            if self.defender or side.host then self.swapAt = now + side.seconds end
+            if self.defender or side.host then
+                self.worldClock = t ~= nil
+                self.swapAt = (t or now) + side.seconds
+            end
             self.defender = defender
         end
         if not self.defender then return end
-        local words = FlagMark.sideLine(self.defender, mine, self.swapAt and self.swapAt - now or nil)
+        -- Never subtract a wall clock from a world-time deadline. If the
+        -- world is unavailable for a tick, the player's role still shows.
+        if self.worldClock then now = t end
+        local words = FlagMark.sideLine(self.defender, mine, self.swapAt and now and self.swapAt - now or nil)
         if words then
             line.ensureLine(pc)
             line.say(words)

@@ -81,7 +81,14 @@ local function compose(verb, ...)
     return PREFIX .. table.concat(parts, "|")
 end
 
-local function dispatch(text, sender)
+--- A connection's controller identity. Capture only its key before leaving
+--- the RPC. Names may be shared or reused by players who rejoin.
+function Net.controllerKey(pc)
+    local ok, address = pcall(function() return pc:GetAddress() end)
+    if ok and address then return tostring(address) end
+end
+
+local function dispatch(text, sender, controllerKey)
     if type(text) ~= "string" or text:sub(1, #PREFIX) ~= PREFIX then return end
     local fields = {}
     for field in (text:sub(#PREFIX + 1) .. "|"):gmatch("([^|]*)|") do fields[#fields + 1] = field end
@@ -95,12 +102,12 @@ local function dispatch(text, sender)
     lastReceived[verb] = now
     -- Off the RPC: screens must not be pushed from inside the call.
     ExecuteInGameThread(function()
-        local ok, err = pcall(handler, fields, sender)
+        local ok, err = pcall(handler, fields, sender, controllerKey)
         if not ok then log("message " .. tostring(verb) .. ": " .. tostring(err)) end
     end)
 end
 
---- Handle `verb`: fn(fields, sender), sender being the player's name for a
+--- Handle `verb`: fn(fields, sender, controllerKey), sender being the player's name for a
 --- message to the host, nil for one from the host.
 function Net.on(verb, fn)
     handlers[verb] = fn
@@ -112,9 +119,13 @@ function Net.hook()
         RegisterHook("/Script/Engine.PlayerController:ServerExecRPC", function(self, msg)
             local okM, text = pcall(function() return msg:get():ToString() end)
             if not okM or not handled(text) or not Net.isHost() then return end
-            local sender = "?"
-            pcall(function() sender = self:get().PlayerState:GetPlayerName():ToString() end)
-            dispatch(text, sender)
+            local sender, key = "?", nil
+            pcall(function()
+                local pc = self:get()
+                key = Net.controllerKey(pc)
+                sender = pc.PlayerState:GetPlayerName():ToString()
+            end)
+            dispatch(text, sender, key)
         end)
         RegisterHook("/Script/Engine.PlayerController:ClientMessage", function(_, s, kind)
             local okK, name = pcall(function() return kind:get():ToString() end)
