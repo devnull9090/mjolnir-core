@@ -12,6 +12,10 @@ BSP transform). This catches a stale conversion even when both packs have
 the same bug. It checks the transforms and texture references in the level.
 Check the actual cooked pictures in game.
 
+For Halo 2 Assault, use --h2-assault DIR with the matching conversion to
+check scenario marker positions, scoring boundaries and HUD points even
+when both releases have the old flag stands. Check the bake in game too.
+
 A rebuild starts from a conversion, and a map's later work may have gone into
 its published pack alone: its King, Oddball and Race placements, its scripted
 devices, a custom vehicle. Such a rebuild packs without them and nothing says
@@ -28,6 +32,7 @@ is named. The kinds:
 - a group of `blam.objects` (`machines`, `controls`, `crates`), a Megalo label
   among them (`koth_hill`), and a team a label's objects stand on (health
   pack spots on the eighth team);
+- each Halo 2 Assault marker's reserved order and the three HUD fields;
 - a vehicle's own tag;
 - a type of weapon or pickup placed (`battle_rifle`: a rebuild through a
   stale tag map turns a map's battle rifles back into assault rifles), and
@@ -81,6 +86,9 @@ def kinds(names, level):
         out[("mode", mode)] = f"the game type {mode}"
     for key in level:
         out[("level", key)] = f"`{key}` in the level file"
+    if level.get("game") == "halo2":
+        import h2_assault
+        out.update(h2_assault.kinds(level))
     blam = level.get("blam") or {}
     for key in blam:
         if key not in UNCOMPARED_BLAM:
@@ -234,15 +242,29 @@ def check_h2_decals(root, level):
     return len(updates)
 
 
+def check_h2_assault(root, level):
+    """Compare the shipped level with the MCC flags and BSP transform."""
+    import h2_assault
+    return h2_assault.check(level, *h2_assault.expected(root, level))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old")
     parser.add_argument("new")
     parser.add_argument("--h2-conversion", metavar="DIR", help="verify a migration to Halo 2 spawn zones")
     parser.add_argument("--h2-decals", metavar="DIR", help="check projected decals against a fresh Halo 2 conversion")
+    parser.add_argument("--h2-assault", metavar="DIR", help="check Assault points against a fresh Halo 2 conversion")
     args = parser.parse_args()
     candidate = pack(args.new)
     missing = lost(*pack(args.old), *candidate, h2_conversion=args.h2_conversion)
+    if args.h2_assault:
+        try:
+            count = check_h2_assault(args.h2_assault, candidate[1])
+        except (OSError, KeyError, TypeError, ValueError, IndexError, ArithmeticError, AttributeError) as exc:
+            missing.append(f"Halo 2 Assault check failed: {exc}")
+        else:
+            print(f"verified {count} Halo 2 Assault markers and their HUD data")
     if args.h2_decals:
         try:
             count = check_h2_decals(args.h2_decals, candidate[1])
