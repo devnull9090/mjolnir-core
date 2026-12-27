@@ -23,7 +23,7 @@ We play every Saturday at this time, so if you can't make this one, come to the 
 2. **Choose Updates → Update all.** If the launcher restarts, let it check again. Look for launcher **0.32.1**, mods **0.87.2** and CE runtime **1.39.0**. The runtime is about 374 MB. Everyone needs the same rifle damage, including the host.
 3. **Open Multiplayer.** On a fresh install, run **Install multiplayer**. Then choose **Install Halo 2 maps** or **Update Halo 2 maps** in the separate Halo 2 section. The full Halo 2 download is about **1.28 GB**. Check for [Zanzibar 1.8.0](/mods/h2-zanzibar), [Turf 1.7.0](/mods/h2-turf) and [Coagulation 1.9.0](/mods/h2-coagulation).
 4. **Get [Snow Gulch](/mods/ce-snow-gulch)** (about 92 MB) and its required map, [Blood Gulch](/mods/ce-blood-gulch) (about 66 MB). Check for [Battle Creek](/mods/ce-battle-creek) too (about 20 MB).
-5. **Pick Steam or Game Pass under Launcher settings → Launch.** Start with **Launch Game** in the launcher so the game uses the modded launch path. Give it time to build shaders once before 6 PM.
+5. **Pick Steam or Game Pass under Launcher settings → Launch.** Start with **Launch Game** in the launcher so the game uses the modded launch path. Give the game time to build shaders on the first launch.
 
 ### What to test
 
@@ -66,15 +66,31 @@ Zanzibar’s bridge used to catch about 36 degrees above level. In two games, fi
 
 ![Zanzibar from above, with the wheel beside the sea wall.](/blog-images/halo-2-maps/zanzibar.jpg)
 
-The [level loader update](/changelog/mods/0.87.1) lets weather stop at doorways, room sounds fade as you move, and broken glass leave a hole you can actually walk through. King of the Hill can show the scoring boundary. We checked all 2,538 spawn positions across the 25 packs. Both test PCs now have the same 25 public versions. [Containment’s gate lights](/changelog/mods/0.87.2) need the new map and code mods together.
+### Spawns, scoring and teleporters
+
+- **Capture the Flag.** Each team starts in its own base zone. Once you die, the game can use ordinary respawn points, including ones both teams share. We checked all 2,538 spawn positions across the 25 packs. The spawn system still assumes both flags are at home.
+- **Oddball.** Each map starts with one skull at its first ball marker. Drop it away from home and it returns after 40 seconds. Pick it up and the clock starts fresh on the next drop. A skull sitting at home stays put.
+- **Off the edge.** On 24 maps a loose flag or skull should return as soon as it falls below the map’s reset height. District has no such limit. We checked the rules offline. If you knock one over a ledge, tell us whether it returns for both players.
+- **King of the Hill.** The wall on your HUD follows the scoring area. We fitted 89 boxes and 42 cylinders to the outlines of all 131 hills. Try standing just inside the wall and then stepping outside. Your score should stop climbing.
+- **Teleporters.** Step onto a pad a little off center and it should still work. The radius grew from about 1.07 m to 1.52 m at 40 teleporter ends on nine maps.
+
+### What you’ll see and hear
+
+The [level loader update](/changelog/mods/0.87.1) lets rain and snow stop under cover and broken glass leave a hole you can walk through. Sun glare now follows the sky on 22 maps and fades behind cover. Look for the red antenna lights on District, the seven buoys on Uplift and the team emblems on Warlock. The fog on Backwash no longer turns your weapon and gloves bright yellow.
+
+Room sounds fade as you move indoors. Doors, switches and explosions have their own audible ranges. On Backwash, the hum moves with the monitor. On Elongation, the belt hum dropped an octave. Listen for the crusher, elevator and teleporter sounds lining up with the moving parts. Tell us where the volume or timing sounds off.
+
+### Map versions
+
+Both test PCs now have the same 25 public versions. [Containment’s gate lights](/changelog/mods/0.87.2) need the new map and code mods together.
 
 | Map | Version | What changed |
 | --- | --- | --- |
 | [Ascension](/mods/h2-ascension) | 2.2.0 | The antenna moves with its sound. Team starts and the terrain around the cliffs have been updated. |
-| [Backwash](/mods/h2-backwash) | 1.6.0 | All four original lifts work. Light rain, fog, lighting and room sounds have changed. |
+| [Backwash](/mods/h2-backwash) | 1.6.0 | All four original lifts work. Light rain and its background sound return to the swamp. |
 | [Beaver Creek](/mods/h2-beaver-creek) | 1.5.0 | Team starts and multiplayer objectives follow the map’s placements. |
 | [Burial Mounds](/mods/h2-burial-mounds) | 1.5.0 | Team starts, objectives, ambient sounds and lighting have been updated. |
-| [Coagulation](/mods/h2-coagulation) | 1.9.0 | CTF starts and cliff collision have been rebuilt. Each of the two powerup spots rolls independently every 95 seconds, with nine chances in 16 for overshield and seven for active camouflage. |
+| [Coagulation](/mods/h2-coagulation) | 1.9.0 | CTF starts and cliff collision have been rebuilt. Three floating pines are back on the hillside. Each of the two powerup spots rolls independently every 95 seconds, with nine chances in 16 for overshield and seven for active camouflage. |
 | [Colossus](/mods/h2-colossus) | 1.6.0 | Team openings and ambient sounds have changed. All 62 original starts remain. |
 | [Containment](/mods/h2-containment) | 2.2.0 | Each gate has its own switch and lights. They stay dark while closed, flash during travel and stay lit when open. |
 | [Desolation](/mods/h2-desolation) | 1.6.0 | Team spawns and local sounds have changed. Weapon and equipment filters stay specific to each mode. |
@@ -92,11 +108,11 @@ The [level loader update](/changelog/mods/0.87.1) lets weather stop at doorways,
 | [Tombstone](/mods/h2-tombstone) | 1.7.0 | The outdoor lighting, decals, team spawns, fusion coils and ambient sounds have changed. |
 | [Turf](/mods/h2-turf) | 1.7.0 | A melee strike or grenade drops each metal walkway independently. Rifle fire alone won’t do it. |
 | [Uplift](/mods/h2-uplift) | 1.5.0 | CTF starts, lighting and sound placement have changed. All 61 starts remain. |
-| [Warlock](/mods/h2-warlock) | 1.6.0 | All four portals lead to their intended exits. Team starts and water effects have been updated. |
+| [Warlock](/mods/h2-warlock) | 1.6.0 | All four portals lead to their intended exits. Team starts, light rain and water effects have been updated. |
 | [Waterworks](/mods/h2-waterworks) | 1.6.0 | Both Wraiths appear with standard vehicle settings. CTF openings and sound zones have changed. |
 | [Zanzibar](/mods/h2-zanzibar) | 1.8.0 | Shoot the pin to lower the bridge. Both awnings drop separately and the terminal opens the base gate. |
 
-**Flying a Banshee?** The old [flight-limit issue](https://github.com/devnull9090/mjolnir-core/issues/675) is still open. On Coagulation you can fly high enough to see bare terrain beyond the cliffs. Ascension is affected too.
+**Vehicle limits.** Containment, Headlong, Terminal and Zanzibar still use a [chaingun Warthog in the Gauss slots](https://github.com/devnull9090/mjolnir-core/issues/468). The old [flight-limit issue](https://github.com/devnull9090/mjolnir-core/issues/675) is still open. On Coagulation you can fly high enough to see bare terrain beyond the cliffs. Ascension is affected too.
 
 ## Snow Gulch and the Halo 1 maps
 
@@ -121,10 +137,10 @@ During the match you’ll see more of [Firefight’s HUD](/changelog/mods/0.85.0
 
 - **Killed by.** The panel names your killer, their weapon and the damage they did. The host needs this update too.
 - **Medals** come up in the game's medal row, with its art, names and sounds. The big text in the middle of the screen is gone, except in split screen.
-- **The map's name** sits under the motion tracker.
+- **The map’s name** sits under the motion tracker. The score bars sit below the visor between the grenade and ammo counters.
 - **Assists** are counted on both scoreboards, and leave your Slayer score alone ([0.80.0](/changelog/mods/0.80.0)).
 
-Oddball scores again for every second you hold the skull. It sits lower in your view, and the flag now rests in both hands. Your gloves match your team. The objective arrows are clearer and the pickup prompt follows a dropped flag. We also fixed repeated medal announcements, long names overrunning the results and some styled names appearing as question marks.
+Oddball scores again for every second you hold the skull. It sits lower in your view, and both hands grip the rebuilt flagpole. Your gloves match your team and stay visible in shadow. The objective arrows are clearer and the pickup prompt follows a dropped flag. We also fixed repeated medal announcements, long names overrunning the results and some styled names appearing as question marks.
 
 ![A Red player holding the Blue flag with both hands on Blood Gulch.](/blog-images/cu5-multiplayer-is-back/flag.webp)
 
@@ -132,7 +148,10 @@ For AI kills, try `/pve grouped` or `/pve all` to choose how much appears in you
 
 ## Multiplayer on CU5, and staying in the match
 
-We've told the CU5 story in [three](/blog/cu5-firefight-under-the-hood) [earlier](/blog/cu5-december-17-steam-update) [posts](/blog/cu5-multiplayer-is-back). Since the last of them, we’ve kept working on joins and returns to the lobby.
+The [Firefight update](/blog/cu5-firefight-under-the-hood) changed how the game starts. We got solo custom maps and Forge running again, restored solo play after the [December 17 Steam patch](/blog/cu5-december-17-steam-update) and [brought multiplayer back](/blog/cu5-multiplayer-is-back) two days later.
+
+- **Starting the game.** The launcher [waits for Steam sign-in](/changelog/launcher/0.29.2) and explains when to set mods aside for protected play. We fixed the white box that hid the CU5 menu and shader progress bar.
+- **Launcher controls.** Press **Ctrl+K** to search. With Halo closed you can [change the resolution, frame limit, graphics and audio](/changelog/launcher/0.30.0) or restore your previous settings.
 
 - **The Xbox app version works too.** It can host or join Steam players ([mods 0.72.0](/changelog/mods/0.72.0)). As of Christmas Day, maps install on it again and the launcher asks which copy you play ([launcher 0.32.1](/changelog/launcher/0.32.1)).
 - **One player leaving no longer drops another.** Someone else could be sent to the main menu with them. Every player needs the update for their own game to stay in ([0.79.3](/changelog/mods/0.79.3)).
@@ -161,15 +180,15 @@ Preview a shared look before you equip it. FlyCam works with the different armor
 
 ![Mark V in a custom green with another set’s helmet, beside the Armory color controls.](/blog-images/the-armory/custom-color.webp)
 
-In Theater, bookmark highlights, browse saved films and install shared films from the hub. The launcher shows the map, mode and roster. Late joiners now record the host’s settings too. Older films keep the original jump. Playback uses the installed runtime’s weapon tuning. Review films before you share them. The launcher removes recorder details, but player names and bookmarks travel with the film.
+In [Theater](/docs/guides/theater-guide), bookmark highlights, change cameras and install shared films from the hub. The launcher finds films across your save folders and shows the map, mode and roster. We also fixed a crash when closing the game. Late joiners now record the host’s settings too. Older films keep the original jump. Playback uses the installed runtime’s weapon tuning. Review films before you share them. The launcher removes recorder details, but player names and bookmarks travel with the film.
 
 ## On the website
 
 - **Live game pages.** Open a public match on the [games page](/games) to see its human players, teams and score, refreshed about every 30 seconds ([0.81.0](/changelog/mods/0.81.0)).
 - **Your profile.** Add a short bio and links to your channels, on the site or in the launcher ([launcher 0.32.0](/changelog/launcher/0.32.0)).
 - **Fairer leaderboards.** Kills on bots no longer count on the [leaderboards](/leaderboards) or towards K/D, and a match needs at least three hub accounts to count. Your numbers may have dropped because of it.
-- **[Director](/director).** Watch our two Grass Detail films, compare their shots and copy the camera commands. Then [make your first film](/docs/guides/director-first-film).
-- **[Firefight](/docs/firefight).** Look up waves, reinforcements and AI tasks, and review saved events.
+- **[Director](/director).** Compare the wide and portrait shots in Grass Detail and [Blood Gulch Lager](/docs/guides/director-overlook). Copy the camera commands, download the shot list or [make your first film](/docs/guides/director-first-film).
+- **[Firefight](/docs/firefight).** Look up waves, reinforcements and AI tasks, then [review the events from a match](/docs/guides/firefight-match-review).
 
 ## For map makers and modders
 
@@ -178,6 +197,7 @@ In Theater, bookmark highlights, browse saved films and install shared films fro
 - **Your mod in the menu.** Mods can add their own actions to the new MJOLNIR panel on the main menu. [The guide](/docs/guides/mod-menu).
 - **Signal** is a short cutscene you play as your own Spartan, with a sample Unreal project behind it ([0.76.0](/changelog/mods/0.76.0)). [The workshop](/docs/guides/signal-workshop).
 - **More creator tools.** Browse maps, preview lightmaps, edit fields in batches and clone dependencies in the tag editor. The CLI can [inspect films and replay them offline](/changelog/cli/0.15.0), compare assets, check encounters and [export textures in batches](/changelog/cli/0.17.0). Both tools check packages for private metadata before sharing.
+- **Building maps.** We updated the [Halo 2 conversion notes](/docs/notes/h2-map-conversion) to explain how the tools place scenery, fit hills and draw decals. We fixed missing materials on Backwash’s monitor and Gemini’s machinery. Our map builds now stop if a shader fails and Unreal substitutes the default material.
 
 ## Versions
 
@@ -193,4 +213,4 @@ The code mods include HUD 0.42.0, Level Loader 0.32.12 and Lobby 0.55.2. They up
 
 ## See you Saturday
 
-Open the [launcher](/download) well before 6 PM, choose **Update all**, then check **Multiplayer → Halo 2 maps** and start the game from the launcher. Then [join the event](https://discord.gg/AQnRCHbmXq?event=1556902193548886056) and come play Snow Gulch with us. If you can't play, [watch on Twitch](https://www.twitch.tv/devnull9090) and tell us what you spot in our [Discord](https://discord.gg/9gxYZsByW9). If something breaks, Send developer logs from the launcher and tell us there.
+Open the [launcher](/download), choose **Update all**, then check **Multiplayer → Halo 2 maps** and start the game from the launcher. Then [join the event](https://discord.gg/AQnRCHbmXq?event=1556902193548886056) and come play Snow Gulch with us. If you can't play, [watch on Twitch](https://www.twitch.tv/devnull9090) and tell us what you spot in our [Discord](https://discord.gg/9gxYZsByW9). If something breaks, choose **Send developer logs** in the launcher and tell us there.
