@@ -17,6 +17,7 @@ pub mod animation;
 pub mod bitmap;
 pub mod geometry;
 mod joints;
+pub mod light;
 pub mod phantom;
 pub mod props;
 pub mod render;

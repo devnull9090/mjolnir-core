@@ -3320,15 +3320,13 @@ def scene_triangles(p):
 def h2_lights(code, m, p):
     """`h2_map` (an MCC Halo 2 .map): its scenario's placed lights, written by
     blam-cache's h2_lights example to <work>/scene_lights.json in the
-    scene_lights format (the Halo 2 stager does not read lights). None
-    without `h2_map`."""
+    scene_lights format. None without `h2_map`."""
     if not m.get("h2_map"):
         return None
     out = os.path.join(p["work"], "scene_lights.json")
-    exe = os.path.join(REPO, "target", "release", "examples", "h2_lights.exe")
-    if not os.path.exists(exe):
-        run(["cargo", "build", "--release", "-p", "blam-cache", "--example", "h2_lights"])
-    print("  " + run([exe, m["h2_map"], out]).strip().splitlines()[-1])
+    # Let Cargo check freshness. A pre-existing exporter may predate cone data.
+    print("  " + run(["cargo", "run", "--quiet", "--release", "-p", "blam-cache",
+                      "--example", "h2_lights", "--", m["h2_map"], out]).strip())
     return out
 
 
@@ -3337,32 +3335,49 @@ def ce_lights(p, path=None):
     level's own terms: position (Unreal cm), colour, candela, radius. A
     fixture's marker points into the wall for some models and out of the
     fixture for others, so each light steps out along whichever way of its
-    axis has more room before the scene's geometry."""
+    axis has more room before the scene's geometry. Scenario projectors
+    have a world-space aim and must stay at their authored origin."""
     path = path or os.path.join(p["scene"], "scene_lights.json")
     if not os.path.exists(path):
         return []
-    lights = [l for l in json.load(open(path, encoding="utf-8")).get("lights") or []
+    lights = [l for l in json.loads(Path(path).read_bytes()).get("lights") or []
               if l.get("intensity", 0) > 0 and max(l.get("colour") or [0]) > 0]
     if not lights:
         return []
     import numpy as np
-    tris = scene_triangles(p)
-    v0, e1, e2 = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
-
-    def room(origin, d):
-        return ray_room(v0, e1, e2, origin, d)
+    geometry = None
 
     out = []
     for l in lights:
         g = np.asarray(l["pos"], dtype=np.float64)
         d = np.asarray(l.get("dir") or [0.0, -1.0, 0.0], dtype=np.float64)
         d = d / max(np.linalg.norm(d), 1e-9)
-        if room(g, -d) > room(g, d):
-            d = -d
-        g = g + d * (LIGHT_STEP / 100.0)
-        out.append({"name": l.get("name"), "pos": [round(float(g[0]) * 100, 1), round(float(g[2]) * 100, 1), round(float(g[1]) * 100, 1)],
+        radius = LIGHT_RADIUS
+        projection = {}
+        if l.get("type") == "spot":
+            # glTF +Y is up, +Z becomes Unreal +Y. Match the Lumen writer's
+            # half angles and range clamps. Halo 2's falloff is a distance.
+            dx, dz, dy = d
+            horiz = math.hypot(dx, dy)
+            yaw = math.degrees(math.atan2(dy, dx)) if horiz > 1e-6 else 0.0
+            pitch = math.degrees(math.atan2(dz, horiz))
+            fov = l.get("fov_rad") or 0.0
+            outer = 0.5 * math.degrees(fov) if fov > 0 else 44.0
+            outer = round(max(5.0, min(80.0, outer)), 2)
+            projection = {"type": "spot", "rot": [round(pitch, 2), round(yaw, 2), 0.0],
+                          "outer_cone": outer, "inner_cone": round(outer * 0.5, 2)}
+            if (l.get("radius") or 0.0) > 0.0:
+                radius = round(max(0.5, min(60.0, l["radius"])) * 304.8, 1)
+        else:
+            if geometry is None:
+                tris = scene_triangles(p)
+                geometry = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+            if ray_room(*geometry, g, -d) > ray_room(*geometry, g, d):
+                d = -d
+            g = g + d * (LIGHT_STEP / 100.0)
+        out.append({"name": l.get("name"), "pos": [round(float(g[i]) * 100, 1) for i in (0, 2, 1)],
                     "colour": [round(c, 3) for c in l["colour"]], "intensity": round(l["intensity"] * LIGHT_UNITS, 3),
-                    "falloff": LIGHT_FALLOFF, "radius": LIGHT_RADIUS})
+                    "falloff": LIGHT_FALLOFF, "radius": radius, **projection})
     return out
 
 
