@@ -15,6 +15,54 @@ import gen_ce_level
 
 
 class ClusterWeatherReverbTests(unittest.TestCase):
+    def test_shared_sky_model_keeps_the_alternate_atmosphere_local_to_its_clusters(self):
+        secondary = {
+            "index": 1,
+            "outdoor_ambient": {"color": [0.14902, 0.14902, 0.2], "power": 0.2},
+            "outdoor_fog": {"color": [0.082, 0.145, 0.169], "max_density": 0.2,
+                            "start_distance": 0.0, "opaque_distance": 200.0},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, "bsp"))
+            for bsp, count in [(0, 25), (1, 3)]:
+                nodes = [{"index": i, "bounds_min": [0, 0, 0], "bounds_max": [1, 1, 1]} for i in range(count)]
+                if not bsp:
+                    for i in [1, 2, 10, 14, 15, 18]:
+                        nodes[i]["sky_override"] = secondary
+                with open(os.path.join(tmp, "bsp", f"clusters_{bsp}.json"), "w", encoding="utf-8") as f:
+                    json.dump({"clusters": nodes}, f)
+
+            for source in ("halo_ce", "halo3_mcc", "halo2_mcc"):
+                with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                    json.dump({"source": source}, f)
+                graph = gen_ce_level.staged_cluster_graph(tmp, {}, lambda p: p)
+                picked = [(c["bsp_index"], c["index"]) for c in graph["clusters"] if "sky" in c]
+                if source != "halo2_mcc":
+                    self.assertNotIn("skies", graph)
+                    self.assertFalse(picked)
+                    continue
+                self.assertEqual(picked, [(0, i) for i in [1, 2, 10, 14, 15, 18]])
+                self.assertEqual(list(graph["skies"]), ["1"])
+                sky = graph["skies"]["1"]
+                self.assertEqual(sky["fog"], {"color": [0.082, 0.145, 0.169], "density": 0.2,
+                                              "start_cm": 0.0, "opaque_cm": 60960.0})
+                self.assertEqual(sky["skylight"]["color"], [0.7451, 0.7451, 1.0])
+                self.assertAlmostEqual(sky["skylight"]["scale"], 0.181, delta=0.002)
+
+    def test_bad_cluster_sky_fields_never_reach_the_renderer(self):
+        make = gen_ce_level.cluster_sky_override
+        fog = {"color": [0.0, 0.1, 0.1], "max_density": 0.3, "start_distance": 1.5, "opaque_distance": 20.0}
+        for index in [True, 0, None, -1, "1", 0x8000]:
+            self.assertIsNone(make({"index": index, "outdoor_fog": fog}))
+        for change in [{"color": [0, 1]}, {"color": [1, -1, 1]}, {"max_density": 1.5},
+                       {"opaque_distance": 1.5}, {"start_distance": math.nan},
+                       {"opaque_distance": 1e308}, {"color": [0, 1, 10**500]}]:
+            self.assertIsNone(make({"index": 1, "outdoor_fog": {**fog, **change}}))
+        for bad in [None, [], {"color": [0, 0, 0], "power": 1.0}, {"color": [1, 1, 1], "power": math.inf}]:
+            override = make({"index": 2, "outdoor_ambient": bad, "outdoor_fog": fog})
+            self.assertNotIn("skylight", override)
+            self.assertAlmostEqual(override["fog"]["start_cm"], 457.2)
+
     def test_blam_plane_to_ue_preserves_tilted_half_space_under_offset_and_y_flip(self):
         # Canvas delta shift + Blam Y flip.
         delta = (2.0, -3.5, 1.25)
