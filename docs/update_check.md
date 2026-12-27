@@ -42,6 +42,9 @@ deleted) by the next launcher at startup (App.tsx):
   what is still out of date and starts the game.
 - `{ "launch": false, "keys": [...] }` from the Updates screen: it opens
   Updates and applies the rest of what was selected, if still offered.
+  If the player kept maps but lost UE4SS, the `modpack` key now restores
+  the loader, multiplayer scripts and map list as a single repair. This
+  includes requests passed along by older launchers.
 
 It is never a replay: what is out of date is checked afresh. A failed
 launcher install deletes the note, and a note older than an hour is ignored.
@@ -122,7 +125,14 @@ picks up skips it, since nothing can change under a running game.
      `hub::multiplayer` checks the map code mods even if a folder was
      deleted or never installed. It checks the script entry points, Lobby and
      Level Loader libraries, UE4SS registration and CE runtime cache and
-     profile. A player who kept only Core gets a list of the missing pieces.
+     profile. It checks that the menu lists the maps enabled in that profile
+     and that their level and registration files exist. **Update all** can
+     restore missing components and rebuild the menu before the next launch.
+   - **Paused scripts and protected play.** A paused proxy is verified under
+     its `.disabled` name. Updates preserve the pause. The player chooses
+     whether to enable UE4SS or launch without scripts. When files are set
+     aside for protected play, Multiplayer and Updates offer **Restore Mods**
+     and leave the game folder alone until the player accepts.
 3. When nothing is found, it launches. Otherwise a dialog lists:
    - the updates;
    - the damaged installs (a repair reinstalls the same release);

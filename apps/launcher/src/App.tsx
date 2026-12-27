@@ -167,9 +167,8 @@ function AppBody({
   }, [resumeKeys, updatesLoading, updateItems, applyUpdates]);
   // A launch's own updates (launch/PreflightProvider.tsx) install outside
   // the update manager: the same refreshes it would make.
-  const announceInstalled = () => {
-    void updates.refresh();
-    void refreshLibrary().then(checkLibraryUpdates);
+  const announceInstalled = async () => {
+    await Promise.all([updates.refresh(), refreshLibrary().then(checkLibraryUpdates)]);
   };
 
   // A profile opens over whatever is already there, so Back from it reveals
@@ -323,6 +322,7 @@ function AppBody({
                     <>
                       {activeView === "home" && (
                         <Home
+                          onModsChanged={updates.refresh}
                           library={library}
                           pulse={pulse}
                           onOpenMod={showMod}
@@ -332,6 +332,7 @@ function AppBody({
                       )}
                       {activeView === "mods" && (
                         <Library
+                          onModsChanged={updates.refresh}
                           library={library}
                           updateCount={updates.items.length}
                           onOpenMod={showMod}
@@ -342,9 +343,10 @@ function AppBody({
                       )}
                       {activeView === "multiplayer" && (
                         <Multiplayer
+                          status={updates.multiplayer}
                           library={library}
                           pulse={pulse}
-                          onInstalled={() => void updates.refresh()}
+                          onInstalled={updates.refresh}
                           onBrowseMaps={() => {
                             setBrowseTab("maps");
                             goTo("browse");
@@ -369,8 +371,8 @@ function AppBody({
                           onTab={setBrowseTab}
                         />
                       )}
-                      {activeView === "updates" && <Updates updates={updates} />}
-                      {activeView === "settings" && <Settings />}
+                      {activeView === "updates" && <Updates updates={updates} onChanged={announceInstalled} />}
+                      {activeView === "settings" && <Settings onModsChanged={announceInstalled} />}
                     </>
                   )}
                 </Suspense>

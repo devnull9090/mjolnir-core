@@ -7,6 +7,7 @@ import { usePreflight } from "../launch/preflight";
 import type { Library } from "../hub/library";
 import type { HubPulse } from "../hub/useHubPulse";
 import { LiveLobbyCard } from "./Home";
+import MultiplayerNotice, { type MultiplayerStatus } from "./MultiplayerNotice";
 import LookPanel, { type LookRequest } from "./LookPanel";
 import { MapTile, isHaloCeMap, mapGame, mapStatus, type MapStatus } from "./hub/MapTile";
 
@@ -59,9 +60,12 @@ function usePackInstall(command: string, stage: string, after: () => Promise<voi
       setError(String(e));
       return false;
     } finally {
-      setRunning(false);
       setProgress(null);
-      await after();
+      try {
+        await after();
+      } finally {
+        setRunning(false);
+      }
     }
   }
 
@@ -80,6 +84,7 @@ function usePackInstall(command: string, stage: string, after: () => Promise<voi
  * Browse Hub's Maps tab, or in game when a lobby needs one.
  */
 export default function Multiplayer({
+  status,
   library,
   pulse,
   onInstalled,
@@ -94,7 +99,8 @@ export default function Multiplayer({
   library: Library;
   pulse?: HubPulse;
   /** Lets the Updates tab drop what this run just installed. */
-  onInstalled?: () => void;
+  onInstalled: () => Promise<void>;
+  status: MultiplayerStatus | null;
   /** Browse Hub's Maps tab, where community maps are found. */
   onBrowseMaps?: () => void;
   /** Opens a map's mod detail page inside the launcher. */
@@ -131,8 +137,7 @@ export default function Multiplayer({
   const halo2Size = (halo2 ?? []).reduce((sum, m) => sum + (m.release?.file_size ?? 0), 0);
 
   const after = async () => {
-    await library.refresh();
-    onInstalled?.();
+    await Promise.all([library.refresh(), onInstalled()]);
   };
   const ce = usePackInstall("hub_install_multiplayer", "multiplayer", after);
   const h2 = usePackInstall("hub_install_halo2_maps", "halo2-maps", after);
@@ -176,6 +181,21 @@ export default function Multiplayer({
       ))}
     </div>
   );
+
+  if (!status || status.kind === "noGame" || status.kind === "setAside" || status.kind === "paused") {
+    return (
+      <div className="collection-page">
+        <h1 className="page-title">Multiplayer</h1>
+        {!status ? (
+          <button className="text-link" onClick={() => void onInstalled()}>Check multiplayer requirements again</button>
+        ) : status.kind === "noGame" ? (
+          <p>Choose your Halo folder in Launcher settings → Installation first.</p>
+        ) : (
+          <MultiplayerNotice status={status} onChanged={after} />
+        )}
+      </div>
+    );
+  }
 
   const resolveCover = (code: string) => {
     const raw = pulse?.coversByCode.get(code) ?? null;
@@ -261,6 +281,7 @@ export default function Multiplayer({
       )}
 
       <h2 className="font-semibold text-lg">Halo CE maps</h2>
+      {loadError && <button className="text-link" onClick={() => void load()}>Retry map list</button>}
       <PackPanel
         maps={maps}
         loadError={loadError}
@@ -269,7 +290,8 @@ export default function Multiplayer({
         busy={busy}
         installLabel="Install multiplayer"
         updateLabel="Update maps"
-        missingNote="The launcher also installs the shared CE runtime and the multiplayer mods."
+        repair={status.kind === "repair" || status.kind === "setup"}
+        missingNote="Also installs UE4SS, Core, Lobby, HUD, Level Loader and the shared CE runtime as needed."
       />
 
       {maps && maps.length > 0 && tiles(maps)}
@@ -314,6 +336,7 @@ function PackPanel({
   installLabel,
   updateLabel,
   missingNote,
+  repair = false,
 }: {
   maps: MapListing[] | null;
   loadError: string | null;
@@ -324,6 +347,7 @@ function PackPanel({
   installLabel: string;
   updateLabel: string;
   missingNote?: ReactNode;
+  repair?: boolean;
 }) {
   const missing = (maps ?? []).filter((m) => statusOf(m) !== "installed");
   const download = missing.reduce((sum, m) => sum + (m.release?.file_size ?? 0), 0);
@@ -337,6 +361,8 @@ function PackPanel({
             <p className="text-sm text-text-secondary">
               {loadError ? `Cannot reach the hub: ${loadError}` : "Checking the hub…"}
             </p>
+          ) : !missing.length && repair ? (
+            <p className="text-sm">Your maps are installed. Repair multiplayer to play them.</p>
           ) : missing.length === 0 ? (
             <p className="text-sm">All {maps.length} maps are installed and up to date.</p>
           ) : (
@@ -370,9 +396,10 @@ function PackPanel({
             </p>
           ))}
         </div>
-        {(running || missing.length > 0) && (
+        {(running || (maps && (repair || missing.length > 0))) && (
           <button onClick={() => void run.install()} disabled={busy || !maps} className="gold-button shrink-0">
-            {running ? "Installing…" : maps && missing.length < maps.length ? updateLabel : installLabel}
+            {running ? "Installing…" : !missing.length && repair ? "Repair multiplayer"
+              : maps && missing.length < maps.length ? updateLabel : installLabel}
           </button>
         )}
       </div>

@@ -313,8 +313,14 @@ installed when missing, updated when the launcher installed it and nobody
 edited it, and switched on in `mods.txt`. A map whose code another
 installed map holds is refused.
 
-**Install multiplayer** (the launcher's Multiplayer page,
-`hub::install_multiplayer`) runs this for every official map of a game (`GET
+**Install multiplayer** sets up UE4SS, the four signed multiplayer mods and
+the shared CE runtime before it installs the official CE maps. The optional
+**Install Halo 2 maps** button does the same setup for Halo 2. Both commands
+check the selected game folder first. A player with mods set aside can
+choose **Restore Mods**. A player who paused scripts can choose **Enable
+UE4SS**. Neither pack changes those settings on its own.
+
+The launcher runs the install for each official map of the selected game (`GET
 /maps?official=1&game=<game>`), then materializes and registers once. Maps already at
 their newest release are skipped, so running it again is an update. Since
 launcher 0.14.1 a map whose cache lacks a file its level names (its foliage

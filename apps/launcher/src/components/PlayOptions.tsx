@@ -23,7 +23,8 @@ export default function PlayOptions({
   const blocked = protectedRoute && !status.safe_for_online;
   const restore = status.safe_for_online && status.set_aside_active;
   const Icon = blocked ? ShieldAlert : protectedRoute ? ShieldCheck : Shield;
-  const mode = blocked ? "Mods need attention" : protectedRoute ? "Protected play" : "Modded play";
+  const mode = blocked ? "Mods need attention" : protectedRoute ? "Protected play"
+    : status.ue4ss_paused ? "Scripts paused" : "Modded play";
   const changeFiles = async () => {
     setBusy(true);
     setError("");
@@ -71,6 +72,8 @@ export default function PlayOptions({
                 <p>{blocked
                   ? "The store launch is blocked while mod files are in the game folder. Set them aside to use Easy Anti-Cheat."
                   : "Launch Game starts through the store with Easy Anti-Cheat. No active mod files were found in the game folder."}</p>
+              ) : status.ue4ss_paused ? (
+                <p>UE4SS is paused. Turn it on in My Mods to use Multiplayer and script mods. Set aside all mods before protected play.</p>
               ) : (
                 <p>Launch Game starts with Easy Anti-Cheat off (<code>-noeac</code>) for MJOLNIR lobbies. For Firefight and other protected modes, set aside your mods.</p>
               )}
