@@ -24,6 +24,35 @@
 //! which validates itself), since the effect layout is not decoded here.
 use super::{Cache, CacheFile, Group, Tag};
 
+/// Area damage of a prop's destruction response, in world units and
+/// unmodified damage points. The inner amount is itself a range.
+#[derive(Debug, serde::Serialize)]
+pub(super) struct Blast {
+    radius: [f32; 2],
+    cutoff: f32,
+    core: f32,
+    edge: f32,
+    damage: [f32; 2],
+    acceleration: f32,
+}
+
+pub(super) fn blast(tag: &Tag<'_>) -> Option<Blast> {
+    let r = tag.root;
+    if tag.group() != Group::new(b"jpt!") || (tag.entry.size != 0 && tag.entry.size < 0x44)
+        || r.at + 0x44 > r.file.data.len()
+    {
+        return None;
+    }
+    let values = [0, 4, 8, 0x18, 0x1C, 0x20, 0x24, 0x40].map(|off| r.f32(off));
+    let [near, far, cutoff, core, edge, low, high, acceleration] = values;
+    if !values.iter().all(|v| v.is_finite()) || near < 0.0 || far < near || far <= 0.0
+        || !(0.0..=1.0).contains(&cutoff) || core < 0.0 || edge < 0.0 || low < 0.0 || high < low
+    {
+        return None;
+    }
+    Some(Blast { radius: [near, far], cutoff, core, edge, damage: [low, high], acceleration })
+}
+
 /// A prop's rigid bodies, when any of them moves.
 #[derive(Debug, Clone)]
 pub struct Physics {
@@ -146,4 +175,30 @@ pub fn references<'c>(cache: &'c Cache, tag: &Tag<'c>, group: &[u8; 4]) -> Vec<T
         }
     }
     out
+}
+
+#[cfg(test)]
+mod blast_tests {
+    use super::*;
+
+    #[test]
+    fn prop_blast_retains_both_damage_endpoints_and_the_impulse() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (id, at) = map.tag(b"jpt!", "area", 0x44);
+        map.u32s(at, &[3.0f32, 5.0, 0.25].map(f32::to_bits));
+        map.u32s(at + 0x18, &[0.5f32, 50.0, 600.0, 800.0].map(f32::to_bits));
+        map.u32s(at + 0x40, &[1.75f32.to_bits()]);
+        let (reversed, at) = map.tag(b"jpt!", "bad", 0x44);
+        map.u32s(at, &[2.0f32, 1.0].map(f32::to_bits));
+        let (short, _) = map.tag(b"jpt!", "short", 4);
+        let cache = map.open();
+        let read = |i| blast(&cache.tag(&cache.map, i).unwrap());
+        let b = read(id).unwrap();
+        assert_eq!(b.radius, [3.0, 5.0]);
+        assert_eq!((b.cutoff, b.core, b.edge), (0.25, 0.5, 50.0));
+        assert_eq!(b.damage, [600.0, 800.0]);
+        assert_eq!(b.acceleration, 1.75);
+        assert!(read(reversed).is_none());
+        assert!(read(short).is_none());
+    }
 }
