@@ -26,7 +26,7 @@ local Outdated = {}
 
 local RECHECK_SECONDS = 600   -- a result this old is asked for again
 local ARRIVAL_GAP = 10        -- seconds without a frontend poll: a new visit
-local CHECK_TIMEOUT = 180     -- no answer in this long: give up until next visit
+local CHECK_TIMEOUT = 900     -- allow a slow disk's first full verification
 local QUIT_DELAY_MS = 2500    -- time for the launcher to start before the game goes
 local SHOWN_ITEMS = 6
 
@@ -79,8 +79,9 @@ function Outdated.findings(result)
     if type(result) ~= "table" then return nil end
     local items = type(result.items) == "table" and result.items or {}
     local unsupported = type(result.unsupported) == "table" and result.unsupported or {}
-    if #items == 0 and #unsupported == 0 then return nil end
-    return { items = items, unsupported = unsupported }
+    local failed = result.multiplayer_policy == 1 and result.multiplayer_error ~= nil
+    if #items == 0 and #unsupported == 0 and not failed then return nil end
+    return { items = items, unsupported = unsupported, failed = failed }
 end
 
 local KIND_NOTE = { core = "MJOLNIR core", code = "mod", content = "hub" }
@@ -109,13 +110,28 @@ function Outdated.describe(found)
     if u > 0 then
         if #lines > 0 then lines[#lines + 1] = "" end
         lines[#lines + 1] = string.format(
-            "You have %d single-player mod%s active. Multiplayer allows maps, required content and approved runtime mods. The launcher can set other mods aside until you close Halo.",
+            "You have %d single-player mod%s active. Restart Halo through the launcher and set these mods aside for multiplayer. They return when you close Halo.",
             u, u == 1 and "" or "s")
+        for i = 1, math.min(u, 3) do
+            local entry = found.unsupported[i]
+            if type(entry) == "table" and type(entry.name) == "string" then
+                local name = entry.name:gsub("%c", " ")
+                if #name > 70 then
+                    -- The launcher supplies UTF-8. Keep a whole last character on LuaJIT too.
+                    local cut = 68
+                    while cut > 1 and name:byte(cut) >= 128 and name:byte(cut) < 192 do cut = cut - 1 end
+                    name = name:sub(1, cut - 1) .. "..."
+                end
+                lines[#lines + 1] = name
+            end
+        end
+    elseif found.failed then
+        lines[#lines + 1] = "Your game files could not be verified. Repair your install and restart Halo to play multiplayer."
     end
     lines[#lines + 1] = ""
     lines[#lines + 1] = (n > 0 and "UPDATE AND RESTART" or "OPEN LAUNCHER AND RESTART")
         .. " closes the game, lets the MJOLNIR launcher fix it, and starts it again."
-    local title = n > 0 and "UPDATE AVAILABLE" or "SINGLE-PLAYER MODS"
+    local title = u > 0 and "UNSUPPORTED MULTIPLAYER MODS" or (found.failed and "CHECK GAME FILES" or "UPDATE AVAILABLE")
     return title, table.concat(lines, "\n")
 end
 
@@ -135,11 +151,12 @@ end
 
 local function show(found)
     local title, text = Outdated.describe(found)
+    local blocked = #found.unsupported > 0 or found.failed
     local updating = false
     local rec
     rec = UI.push({
         title = title,
-        subtitle = "MJOLNIR",
+        subtitle = blocked and "RESTART HALO FOR MULTIPLAYER" or "MJOLNIR",
         description = text,
         buttons = {
             {
@@ -161,7 +178,7 @@ local function show(found)
                 end,
             },
             {
-                label = "NOT NOW",
+                label = blocked and "KEEP PLAYING SOLO" or "NOT NOW",
                 description = text,
                 onClick = function()
                     if rec then UI.pop(rec) end
@@ -171,7 +188,33 @@ local function show(found)
         },
     })
     state.screen = rec
+    if blocked and rec then
+        -- Opening the campaign panel over the custom lobby can clear its
+        -- text at the end of the transition. Restore it after activation.
+        ExecuteInGameThreadWithDelay(450, function()
+            if state.screen == rec and not updating and UI.valid(rec.screen) then
+                UI.describe(rec, text)
+            end
+        end)
+    end
     log(string.format("out of date: %d update(s), %d unsupported mod(s)", #found.items, #found.unsupported))
+end
+
+-- A live map install can legitimately change the files. Pause approval
+-- until a fresh launcher check sees the finished installation. Never reuse
+-- an answer that raced a change, even if its timestamp looks current.
+local function observeContent()
+    if not Games or not Games.contentGeneration then return end
+    local generation = Games.contentGeneration()
+    if generation == nil then
+        state.watchFailed = true
+        return
+    end
+    if state.generation and generation ~= state.generation then
+        state.result, state.retryAt, state.shownVisit = nil, nil, false
+        if state.asked then state.changedDuringCheck = true end
+    end
+    state.generation = generation
 end
 
 --- The main menu is the screen on top: nothing of ours, the post-game or a
@@ -191,6 +234,7 @@ end
 --- once, and again after a check that timed out.
 function Outdated.poll()
     if not nativeDir then return end
+    observeContent()
     local now = os.time()
     if not state.asked and not state.result and now >= (state.retryAt or 0) then
         local ok, why = askLauncher("check")
@@ -203,7 +247,7 @@ function Outdated.poll()
     end
     if not state.asked then return end
     if now - state.asked > CHECK_TIMEOUT then
-        state.asked = nil
+        state.asked, state.changedDuringCheck = nil, nil
         state.retryAt = now + 30
         log("update check: no answer from the launcher")
         return
@@ -217,12 +261,18 @@ function Outdated.poll()
             local at = result.checked_at
             if type(at) ~= "number" or at < state.asked or at > os.time() then return end
         end
-        state.asked = nil
+        local changed = state.changedDuringCheck
+        state.asked, state.changedDuringCheck = nil, nil
         if ok and type(result) == "table" and result ~= Json.null then
             -- Once loaded, extra mods can affect the rest of this process
             -- even if their files later disappear. Only a restart clears it.
             local verdict = Outdated.verdictFor(result)
-            if Outdated.verdictHasMods(verdict) then state.loadedMods = verdict end
+            if Outdated.verdictHasMods(verdict) then
+                state.loadedMods, state.loadedResult = verdict, result
+            elseif changed then
+                log("multiplayer files changed during verification, checking again")
+                return
+            end
             result.got = now
             state.result = result
             local found = Outdated.findings(result)
@@ -285,7 +335,7 @@ function Outdated.verdictFor(r)
 end
 
 function Outdated.verdict()
-    return state.loadedMods or Outdated.verdictFor(state.result)
+    return state.loadedMods or (state.watchFailed and "failed") or Outdated.verdictFor(state.result)
 end
 
 function Outdated.checking()
@@ -338,10 +388,19 @@ end
 --- Why this game may not join or list a multiplayer game now, or nil when
 --- it may. The menu check also runs for external invites.
 function Outdated.mpBlock()
+    observeContent()
     local v = Outdated.verdict()
     if v == CLEAN then return nil end
     if v ~= "unchecked" then
-        state.shownVisit = false
+        if v == "failed" or Outdated.verdictHasMods(v) then
+            local found = Outdated.findings(state.loadedResult or state.result)
+            if UI and UI.push and (not state.screen or not UI.valid(state.screen.screen)) then
+                state.shownVisit = true
+                show(found or { items = {}, unsupported = {}, failed = true })
+            end
+        else
+            state.shownVisit = false
+        end
         return Outdated.rejection(v)
     end
     if not state.asked and nativeDir then
@@ -354,13 +413,14 @@ function Outdated.mpBlock()
             return "MJOLNIR could not check your game folder for mods. Start Halo from the MJOLNIR launcher."
         end
     end
-    return "Checking your game folder for mods. Try again in a moment."
+    return "Verifying multiplayer files. The first check can take a few minutes."
 end
 
 --- deps: { json, ui, log, nativeDir }.
 function Outdated.init(deps)
     Json, UI, log, nativeDir = deps.json, deps.ui, deps.log, deps.nativeDir
     Games = deps.games
+    observeContent()
 end
 
 return Outdated

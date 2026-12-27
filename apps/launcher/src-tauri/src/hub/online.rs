@@ -9,9 +9,14 @@ pub(crate) struct Inventory {
     allowed: BTreeSet<String>,
     /// Group a pack's containers into one choice in the launch dialog.
     extras: BTreeMap<String, (String, String)>,
+    files: integrity::Plan,
 }
 
 impl Inventory {
+    pub(crate) fn verify_files(self, root: &Path) -> Result<(), String> {
+        self.files.verify(root)
+    }
+
     pub(crate) fn permits(&self, stem: &str, ext: &str) -> bool {
         matches!(ext, "utoc" | "ucas" | "pak") && self.allowed.contains(&stem.to_ascii_lowercase())
     }
@@ -63,6 +68,11 @@ fn inventory_for(state: &HubState, paks: &Path, verify: bool) -> Result<Inventor
     let cu5 = is_cu5_or_newer(paks);
     let allowed = permitted_slugs(state, &saved_layout_pins(paks)?)?;
     let mut inventory = Inventory::default();
+    if verify {
+        for pack in state.installed.iter().filter(|m| allowed.contains(&m.slug)) {
+            inventory.files.pack(pack, paks)?;
+        }
+    }
     if !cu5
         && state
             .installed
@@ -78,7 +88,13 @@ fn inventory_for(state: &HubState, paks: &Path, verify: bool) -> Result<Inventor
         if allowed.contains(&mount.slug) {
             inventory.allowed.insert(stem);
             if verify {
-                verify_mount(&mut inventory, &mount, paks)?;
+                let base = verify_mount(&mut inventory, &mount, paks)?;
+                let pack = state
+                    .installed
+                    .iter()
+                    .find(|m| m.slug == mount.slug)
+                    .ok_or("Missing installed pack")?;
+                inventory.files.mounted(pack, &mount, paks, &base)?;
             }
         } else if let Some(item) = state.installed.iter().find(|m| m.slug == mount.slug) {
             inventory
@@ -92,15 +108,15 @@ fn inventory_for(state: &HubState, paks: &Path, verify: bool) -> Result<Inventor
 /// Prefer the installed copy. A live map update may need the next patch
 /// number because Halo still holds the base open. A patch-like filename
 /// alone is never sufficient. Stale, unverified copies require a restart.
-fn verify_mount(inventory: &mut Inventory, mount: &Mount, paks: &Path) -> Result<(), String> {
+fn verify_mount(inventory: &mut Inventory, mount: &Mount, paks: &Path) -> Result<String, String> {
     if mounted_copy(mount, paks, &mount.base)? {
-        return Ok(());
+        return Ok(mount.base.clone());
     }
     if crate::game_running() {
         let patch = patch_name(&mount.base, 1);
         if mounted_copy(mount, paks, &patch)? {
             inventory.allowed.insert(patch.to_ascii_lowercase());
-            return Ok(());
+            return Ok(patch);
         }
     }
     Err(format!("Restart Halo and repair {} from the launcher. Its mounted files differ from the installed pack.", mount.slug))

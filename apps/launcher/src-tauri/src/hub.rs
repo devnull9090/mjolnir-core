@@ -37,6 +37,7 @@ use sha2::{Digest, Sha256};
 
 use crate::forge_packs::{self, Dependency, ForgePack};
 
+mod integrity;
 pub(crate) mod multiplayer;
 pub(crate) mod online;
 

@@ -180,8 +180,8 @@ puts them back from the cache anyway (`hub::prepare_launch`).
 ## The in-game prompt
 
 `mods/MJOLNIRLobby/Scripts/outdated.lua` runs from the main menu's poll in
-`main.lua`. That poll runs every 1.5 s in the frontend and not at all in a
-match.
+`main.lua` and the identity loop. The menu polls every 1.5 seconds in the
+frontend. The identity loop also checks for file changes during play.
 
 - **When it checks.** A poll after a gap of more than 10 s starts a new
   visit: the first main menu after start, or the return from a match. A visit
@@ -191,13 +191,15 @@ match.
   launcher with no window: `--check-updates --out
   native\update_check.json`. The launcher writes the `preflight::check`
   answer there, whole (a temporary file renamed over it). The game polls for
-  it and gives up after 180 s.
+  it and allows 15 minutes for a first scan on a slow disk. A network match
+  waits for positive approval.
 - **What it shows.** When there are updates or unsupported mods, it pushes
   a screen with the campaign-menu kit (`UI.push`, no cooked widget needed),
-  at most once a visit, and only while the main menu is the top screen. The
-  screen lists up to six items and counts the rest. Its buttons are
-  **UPDATE AND RESTART** (**OPEN LAUNCHER AND RESTART** when only unsupported
-  mods were found) and **NOT NOW**.
+  once per visit when the menu is on top. A blocked multiplayer action can
+  reopen the warning. It lists up to six updates and three single-player
+  mods. Choose **UPDATE AND RESTART** or **OPEN LAUNCHER AND RESTART** to
+  return to the launcher. **KEEP PLAYING SOLO** dismisses a mod warning
+  without approving multiplayer. Update-only prompts offer **NOT NOW**.
 - **UPDATE AND RESTART.** It writes `update` and calls `mjolnir_launcher`,
   which starts the launcher with the link `mjolnir://update`. That reaches a
   launcher that is already open too (the single-instance hand-over). The
@@ -261,12 +263,18 @@ through the Hub confirms the download but gives it no multiplayer exemption.
   dependencies and checks that each is enabled and version compatible.
   Standalone content and unused kits are grouped by pack for the dialog.
 - **Mounted files.** The check covers `.pak`, `.utoc`, `.ucas` and `.sig`
-  files in Paks and its subfolders. Stock containers use the game's naming
-  rules in the root folder. Hub files must match the planned chunk number,
-  pack, position and sidecars. The online check compares the data file's
-  size and timestamp to the cached copy and checks the generated sidecars
-  against their bytes. A live map patch must match the installed release.
+  files in Paks and its subfolders. Hub files must match the planned chunk
+  number, pack, position and sidecars. The online check verifies the mounted
+  data, cached table of contents, sound banks and installed map data against
+  the SHA-256 hashes recorded at installation. It recreates the renumbered
+  sidecars and compares their bytes. A live patch must match the release.
   The legacy registration container is eligible only on builds that use it.
+- **Game files.** Steam build 27436018 and Xbox app build 1.117.4353.0 have
+  separate lists of stock containers under `config/`. Steam also checks the
+  game executable and simulation DLL. An unexpected stock container on
+  these builds requires investigation in the game store. The launcher
+  leaves stock files in place. Other builds retain the stock naming
+  checks until their file lists are available.
 - **Scripts.** Enabled UE4SS folders are checked against the installed
   records for Core, Level Loader, Lobby, HUD, Armory, Forge, HUD Color and
   Theater. Runtime helpers come from the cached UE4SS bundle. The check
@@ -277,6 +285,23 @@ through the Hub confirms the download but gives it no multiplayer exemption.
   belongs to the same game install it scanned.
 
 The separate protected-play scan keeps its own rules.
+
+### How Lobby rechecks files
+
+The first online check can take several minutes. The launcher reads files
+outside the game process. After a successful scan it saves the expected
+digest, volume, file ID, length, modification time and Windows change time
+in `multiplayer_hashes.json`. A missing cache or changed record requires a
+new read. Scripts and generated sidecars are checked on each scan.
+
+The Lobby DLL watches the game's Meteorite folder with an asynchronous
+Windows directory read. Lobby polls it during play and immediately before
+online actions, including a network match start. Relevant changes or a
+lost batch invalidate approval. A fresh launcher check must finish before
+multiplayer can proceed. A clean result that raced a change is discarded.
+This lets an approved live map install finish without reading the whole
+game at every match. If monitoring fails, restart Halo. If the check finds
+single-player mods, removing the files alone cannot clear that session.
 
 **Moving aside** is a rename into
 `<install>/MJOLNIR-set-aside/<unix time>/<same relative path>`:
@@ -311,8 +336,9 @@ The November 21 playtest showed a guest firing faster with a weapon mod.
 Players have also seen a guest jump higher on the host's screen. The
 launcher and Lobby apply the same check to hosts and guests.
 
-- **Joining and hosting.** `Outdated.mpBlock` gates FIND GAMES, public
-  listings and private join codes. Launches from a website link and Discord
+- **Joining and hosting.** You can browse FIND GAMES before verification.
+  `Outdated.mpBlock` checks joins, public hosting and requests for private
+  join codes. Launches from a website link and Discord
   use the native scanner. A local session with no remote players can keep
   single-player mods. A running game that reported extra mods needs a restart
   even if those files subsequently disappear.
@@ -324,10 +350,15 @@ launcher and Lobby apply the same check to hosts and guests.
   failed check is sent back. Silence expires after 90 seconds. A pending
   launcher check has up to 240 seconds to finish.
 - **Scope.** This checks ordinary installs using each player's own launcher
-  and Lobby. The host cannot independently verify remote files, movement
-  or weapon timing. The Lobby relies on the other game to honor a removal.
+  and Lobby. Local installation records, the cache and peer reports are
+  trusted. This does not inspect process memory. The host cannot independently
+  verify remote files, movement or weapon timing. The Lobby relies on the
+  other game to honor a removal.
 
 ## Testing
+
+- On Windows, run `native/lobby/test-content-watch.ps1` to verify file
+  notifications, overflow handling, ignored log writes and idle polling.
 
 - `cargo test` in `apps/launcher/src-tauri`. The `unsupported` tests cover
   container scans, temporary moves, failed starts and non-overwriting

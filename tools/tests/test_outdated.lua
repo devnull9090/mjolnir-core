@@ -73,11 +73,14 @@ eq(Outdated.itemLine({ kind = "content", name = "Wizard", latest = "1.0.0", repa
 local many = { items = {}, unsupported = { { kind = "pak", name = "z_Mod_P" } } }
 for i = 1, 8 do many.items[i] = { kind = "content", name = "Map " .. i, installed = "1.0.0", latest = "1.1.0" } end
 local title, text = Outdated.describe(Outdated.findings(many))
-eq(title, "UPDATE AVAILABLE", "title with updates")
+eq(title, "UNSUPPORTED MULTIPLAYER MODS", "blocked multiplayer takes priority over updates")
+assert(text:find("z_Mod_P", 1, true) and text:find("Restart Halo", 1, true))
 assert(text:find("and 2 more", 1, true), "lists six and counts the rest")
 assert(text:find("1 single-player mod active", 1, true), "mentions the unsupported mod")
 title = Outdated.describe(Outdated.findings({ items = {}, unsupported = many.unsupported }))
-eq(title, "SINGLE-PLAYER MODS", "title with only unsupported mods")
+eq(title, "UNSUPPORTED MULTIPLAYER MODS", "title with only unsupported mods")
+eq(Outdated.describe(Outdated.findings({multiplayer_policy=1, multiplayer_error="file mismatch"})),
+    "CHECK GAME FILES", "failed verification has a repair prompt")
 
 -- Approval must be explicit and from a launcher which checks Hub content.
 local clean = Outdated.verdictFor(Json.decode('{"multiplayer_policy":1,"multiplayer_allowed":true,"unsupported":[]}'))
@@ -178,7 +181,7 @@ Outdated.tick(menu)
 eq(requests[#requests], "check", "a stale answer is asked for again")
 eq(Outdated.verdict(), "unchecked", "do not reuse stale approval during recheck")
 answer('"multiplayer_allowed":true,"unsupported":[]', realTime())
-os.time = function() return realTime() + 1200 end
+os.time = function() return realTime() + 1950 end
 Outdated.poll()
 assert(not Outdated.checking(), "a leftover file does not prevent timeout")
 eq(Outdated.verdict(), "unchecked", "an expired check cannot approve play")
@@ -190,10 +193,65 @@ answer('"multiplayer_error":"repair needed","unsupported":[{"kind":"hub"}]', os.
 Outdated.poll()
 eq(Outdated.verdict(), "mods:1")
 assert(Outdated.mpBlock():find("single%-player"), "active mods explain how to play")
-os.time = function() return realTime() + 2000 end
+os.time = function() return realTime() + 3000 end
 answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
 Outdated.tick(covered)
 eq(Outdated.verdict(), "mods:1", "changing files cannot unload a mod mid-session")
 os.time = realTime
+
+-- Exercise the same native invalidation used at a join, when the host
+-- makes a code and before the next match, without touching a game install.
+local generation = 0
+local game = { contentGeneration=function() return generation end,
+    put=function() return nil end, reply=function() return nil end }
+local function fresh()
+    os.remove(native .. "update_check.json")
+    local check = dofile("mods/MJOLNIRLobby/Scripts/outdated.lua")
+    check.init({json=Json, ui=UI, nativeDir=native, log=function() end, games=game})
+    check.poll()
+    answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
+    check.poll()
+    eq(check.mpBlock(), nil, "clean launch")
+    return check
+end
+local observed = fresh()
+generation = generation + 1
+os.remove(native .. "update_check.json")
+assert(observed.mpBlock() and observed.checking(), "a change must first get a new verdict")
+eq(observed.verdict(), "unchecked", "do not send approval after a file change")
+generation = generation + 1
+answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
+observed.poll()
+eq(observed.verdict(), "unchecked", "discard an approval racing a live install")
+os.remove(native .. "update_check.json")
+observed.poll()
+answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
+observed.poll()
+eq(observed.mpBlock(), nil, "a completed approved map install allows play")
+generation = generation + 1
+os.remove(native .. "update_check.json")
+observed.poll()
+answer('"multiplayer_allowed":false,"unsupported":[{"kind":"hub","name":"Super Jump"}]', os.time())
+observed.poll()
+local before=#pushed
+assert(observed.mpBlock(), "blocked after a live mod install")
+eq(#pushed, before+1)
+eq(pushed[#pushed].spec.title, "UNSUPPORTED MULTIPLAYER MODS")
+eq(pushed[#pushed].spec.subtitle, "RESTART HALO FOR MULTIPLAYER")
+pushed[#pushed].spec.description = "" -- the campaign panel finished opening
+delayed[#delayed]()
+assert(pushed[#pushed].spec.description:find("Super Jump",1,true))
+eq(pushed[#pushed].spec.buttons[2].label, "KEEP PLAYING SOLO")
+local _, longName = Outdated.describe({items={}, unsupported={{name=("a"):rep(66).."雪山"}}})
+assert(longName:find(("a"):rep(66).."...",1,true), "truncate only between UTF-8 characters")
+assert(observed.mpBlock())
+eq(#pushed, before+1,"the prompt is not stacked")
+pushed[#pushed].spec.buttons[2].onClick()
+pushed[#pushed].spec.description = ""
+delayed[#delayed]()
+eq(pushed[#pushed].spec.description, "", "the dismissed prompt is not restored")
+local failed = fresh()
+generation = nil
+assert(failed.mpBlock() and failed.verdict()=="failed", "missing watcher cannot approve a guest")
 
 print("test_outdated: ok")

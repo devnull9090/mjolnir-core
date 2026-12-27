@@ -57,6 +57,9 @@ tempfile = "3"
 # (keys/mod-signing.pub); see src/hub.rs.
 ed25519-dalek = "2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 # Mirrors the root workspace: the stock oozextract mishandles two unaligned
 # tail reads and cannot decode five of the shipped Oodle blocks. This workspace
 # is separate, so it needs the patch stated again. Keep the rev in step with the

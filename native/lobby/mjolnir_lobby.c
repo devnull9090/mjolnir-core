@@ -8424,6 +8424,20 @@ static void sound_trace_arm(void) {
 #include "spatial_runtime.h"
 #include "bots_runtime.h"
 #include "medals_runtime.h"
+#include "content_watch.h"
+
+/* Called by the Lobby's game-thread poll and immediately before an online
+   action. A nil result means the game could not track installed content. */
+__declspec(dllexport) int mjolnir_content_generation(void *L) {
+    static ContentWatch watch;
+    lc_frame frame;
+    if (!lc_begin(&frame, L)) return 0;
+    if (!watch.directory && !watch.failed && !content_start(&watch)) watch.failed = 1;
+    if (content_poll(&watch)) lc_push_number(&frame, (double)watch.generation);
+    else lc_push_nil(&frame);
+    lc_end(&frame);
+    return 1;
+}
 
 /* Lua: mjolnir_lobby_connection_get() -> the text mjolnir_lobby_connection
    writes to lobby_connection.txt. */

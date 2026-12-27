@@ -140,9 +140,13 @@ code mods, runtime and hub mods, the installed files against the hashes
 recorded at install, and active mods outside the multiplayer set. Enabled
 maps, their dependencies, saved layout requirements and approved runtime
 mods can stay. The launcher offers to set the others aside until the game
-exits. Uncheck that option for single-player. The game's out-of-date prompt
-asks the same check through `--check-updates` and opens `mjolnir://update` to
-update and restart ([docs/update_check.md](../../docs/update_check.md)).
+exits. Uncheck that option for single-player. Lobby requests a background
+file check through `--check-updates` before it lets you host or join. The
+first check reads the active map files and, on recognized builds, the
+game's containers. This can take several minutes. Repeat checks reuse
+verified files until they change. The in-game prompt can open
+`mjolnir://update` to update and restart
+([docs/update_check.md](../../docs/update_check.md)).
 
 **Launcher settings → Launch** picks which copy of the game to start, Steam
 or Game Pass, and shows where each was found. The mods in that copy's folder

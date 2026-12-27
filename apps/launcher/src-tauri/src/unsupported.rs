@@ -143,7 +143,7 @@ fn after_chunk_number(stem: &str) -> Option<(&str, &str)> {
 }
 
 /// A container the game itself ships. Only in Paks itself, never a subfolder.
-fn is_game_container(stem: &str, ext: &str) -> bool {
+pub(crate) fn is_game_container(stem: &str, ext: &str) -> bool {
     if stem.eq_ignore_ascii_case("global") {
         return ext == "utoc" || ext == "ucas";
     }
@@ -369,6 +369,11 @@ fn scan_at(root: &Path, verify: bool) -> Result<Vec<UnsupportedMod>, String> {
     walk_checked(&paks, "", &mut files).map_err(|e| format!("Cannot check game containers: {e}"))?;
     let mut out = group_containers(files, &rel_to(root, &paks), Some(&inventory));
     out.extend(scan_ue4ss(&mods, &rel_to(root, &mods), &known_ue4ss_mods())?);
+    // Tell players about active solo mods without first reading a new
+    // installation's entire library. An empty scan must also pass integrity.
+    if verify && out.is_empty() {
+        inventory.verify_files(root)?;
+    }
     Ok(out)
 }
 
