@@ -13,10 +13,9 @@ awning stays still) gets:
 - its model copied out of the staging, its materials named as the merged
   scene's object-lit slots (`__lmobj`), and its copies taken out of the
   merged scene and translucent meshes (remove_placed_props.py);
-- three crate tags (physics_prop_tags.py): a physics shape of the model's
-  box, a mass scale from Halo 2's mass, and, when Halo 2's damage info gives
-  it vitality and a response that kills it, that vitality and our death
-  response (Zanzibar's fusion coils: 15);
+- three crate tags with a shape fitted to the box, scaled mass, and
+  vitality and a death response where the prop can die. A staged blast
+  adds a local damage effect.
 - its mesh, built with the scene's into the map's mesh container
   (build_terrain_meshes.py);
 - a `physics_props.json` entry: the crate tag, the shared crate actor class
@@ -39,6 +38,7 @@ import subprocess
 import sys
 
 from h2_sound_events import event_group, prop_waves
+from physics_prop_tags import blast_args, prop_parts
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WU = 3.048
@@ -331,12 +331,12 @@ def main():
                 "--height", f"{max(top, 0.05):.4f}", "--bottom", f"{bottom:.4f}", "--blueprint", CRATE_ACTOR,
                 "--mass-scale", str(mass_scale), "--cli", a.cli]
         if death:
-            args += ["--explode", str(dmg["vitality"])]
+            args += ["--explode", str(dmg["vitality"]), *blast_args(death)]
         print("  " + run(*args, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*")).strip().splitlines()[-1])
         spec = {"asset": asset, "crate": tag, "actor_class": f"{CRATE_ACTOR}.{CRATE_ACTOR.rsplit('/', 1)[-1]}_C",
                 "mesh": f"/Game/MJOLNIR/Maps/{code}/{mesh_name}.{mesh_name}",
                 "terrain": os.path.join(out, "terrain.json").replace("\\", "/"),
-                "tags": [f"pakchunk996-MJOLNIRPROP-{leaf}-{p}_P" for p in "PHC"]}
+                "tags": [f"pakchunk996-MJOLNIRPROP-{leaf}-{p}_P" for p in prop_parts(death)]}
         if e.get("h2_glow_inputs"):
             spec["h2_glow_inputs"] = e["h2_glow_inputs"]
         if death:
@@ -347,6 +347,8 @@ def main():
             spec["death_fx"] = fx
             spec["h2_death"] = {"effect": death["effect"], "damage_effect": death.get("damage_effect"),
                                 "decals": death.get("decals")}
+            if death.get("blast") is not None:
+                spec["h2_death"]["blast"] = death["blast"]
         specs.append(spec)
         assets.append(asset)
         donor = "basicshapes/cylinder" if abs(hx - hy) < 0.05 * max(hx, hy) else "basicshapes/cube"

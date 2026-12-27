@@ -664,15 +664,23 @@ units and axes, so every later step reads them unchanged:
   (remove_placed_props.py, after the material spec has its slots), its type's
   mesh is built into the map's mesh container in the prop's own space, its
   crate tags go into the conversion's `machines` folder as
-  `pakchunk986-MJOLNIRMACH-<CODE>-PROP-<leaf>-<P|H|C>` (so the install and
+  `pakchunk986-MJOLNIRMACH-<CODE>-PROP-<leaf>-<P|H|C|D>` (so the install and
   `mjolnir map pack` carry them as they carry the machines), and
   gen_ce_level.py `--physics-props` places a crate at each prop and writes the
-  level's `dress`. A death with a damage effect (the fusion coil's
-  explosion) blows up as Zanzibar's coils do; a death without one (District
-  and Turf's pallets, Ivory Tower's benches, Headlong's barrel) breaks:
-  destroyed, with no blast (physics_prop_tags.py `--die`). A crate Halo 2
-  moves but never kills (District's 100-odd packing crates, Beaver Creek's
-  rocks) stays static, as before.
+  level's `dress`. District and Turf's pallets, Ivory Tower's benches and
+  Headlong's barrel break without dealing area damage.
+
+  A staged damage effect adds a fourth container (`D`). Its model
+  references the damage tag in the prop's own namespace. The radius
+  bounds, cutoff scale, core radius, edge damage, range of maximum
+  damage and instantaneous acceleration come from the destruction
+  response. A coil reaches 2 world units and a Containment core reaches
+  5. Simulation settings such as damage category and material response
+  still come from the donor. The previous shared damage effect remains
+  the fallback for older stages. Rebuild the prop tags together and
+  include the fourth container in both conversions and remasters.
+  Crates that move but never break in Halo 2, such as the packing crates
+  on District and rocks on Beaver Creek, stay static.
 
   For a private cooked conversion, `H2_JOINTS=1` adds staged props whose
   damage releases a hinge. Each assembly has one crate and one actor. In

@@ -36,7 +36,7 @@ of the staging (its materials named as the merged scene's object-lit slots,
 - collision.json: those indices as merge_ce_collision.py's `--extra
   skip_entries`, so the static collision leaves them out.
 
-`tags` writes three crate tags a type (physics_prop_tags.py) into the
+`tags` writes the three crate tags and any local damage effect into the
 conversion's `machines` folder as `pakchunk986-MJOLNIRMACH-<CODE>-PROP-...`,
 the name the install, machine_containers.py and `mjolnir map pack` already
 carry, and physics_props.json for gen_ce_level.py --physics-props: the crate
@@ -58,6 +58,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from h2_retained_props import crate_tag, previous_crates, retained, verify_positions  # noqa: E402
 from h2_sound_events import prop_waves, resolve_sound_entry  # noqa: E402,F401
+from physics_prop_tags import blast_args, prop_parts  # noqa: E402
 from h2_physics_props import CRATE_ACTOR, DEATH_FX, WU, camel, gltf_bounds  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -143,6 +144,8 @@ def plan(staging, out, code, *, retain_props=None, removed_props=None, delta=(0,
             "death": {k: death.get(k) for k in ("effect", "damage_effect", "decals", "sounds")},
             "placements": [n],
         }
+        if death.get("blast") is not None:
+            types[e["asset"]]["death"]["blast"] = death["blast"]
     if jointed and not any(t.get("jointed") for t in types.values()):
         sys.exit("No staged damage-released joints. Check that the cache was freshly staged with joint support.")
     if jointed:
@@ -213,6 +216,7 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
                 "--name", base, "--cli", cli]
         if t["vitality"]:
             args.extend(["--explode" if t["blast"] else "--die", str(t["vitality"])])
+            args += blast_args(t["death"])
         r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
         if r.returncode:
             sys.exit(f"physics_prop_tags.py failed for {t['leaf']}:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
@@ -220,7 +224,7 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
         mesh = f"/Game/MJOLNIR/Maps/{code}/{t['mesh']}"
         spec = {"asset": t["asset"], "crate": tag, "actor_class": f"{CRATE_ACTOR}.{CRATE_ACTOR.rsplit('/', 1)[-1]}_C",
                 "mesh": f"{mesh}.{t['mesh']}", "placements": t["placements"], "foot": foot,
-                "tags": [f"{base}-{p}_P" for p in "PHC"]}
+                "tags": [f"{base}-{p}_P" for p in prop_parts(t["death"])]}
         if t["vitality"] is None:
             specs.append(spec)
             continue
