@@ -213,6 +213,34 @@ notify(blue)
 at(mark, 140, "Red")
 eq(marks.line, "DEFEND  /  SIDES SWAP IN 4:40", "and the same team's flag is no swap")
 
+-- A solo pause stops the simulation. A running network world keeps time
+-- even if the local player is looking at a menu.
+do
+    local find, seconds = StaticFindObject, 12
+    local level = { IsValid=function() return true end }
+    pc.GetWorld = function() return level end
+    StaticFindObject = function(path)
+        if path ~= "/Script/Engine.Default__KismetSystemLibrary" then return find(path) end
+        return { IsValid=function() return true end, GetGameTimeInSeconds=function() return seconds end }
+    end
+    mark = assault(true)
+    at(mark, 0, "Red")
+    seconds = 32
+    at(mark, 20, "Red")
+    at(mark, 140, "Red")
+    eq(marks.line, "ATTACK  /  SIDES SWAP IN 4:40", "a solo pause does not spend the side clock")
+    seconds = nil
+    at(mark, 141, "Red")
+    eq(marks.line, "ATTACK", "no clock mixing while the world is unavailable")
+    seconds = 42
+    at(mark, 150, "Red")
+    eq(marks.line, "ATTACK  /  SIDES SWAP IN 4:30", "time resumes with play")
+    blue.variant = "Default"
+    at(mark, 170, "Red")
+    eq(marks.line, "DEFEND  /  SIDES SWAP IN 5:00", "an actual swap still resets world time")
+    pc.GetWorld, StaticFindObject = nil, find
+end
+
 -- A player who joined late has no start to count from.
 mark = assault(false)
 at(mark, 0, "Blue")
