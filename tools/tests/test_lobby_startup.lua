@@ -276,4 +276,17 @@ end
 eq(endGame(), "closed, mjolnir_sim_end_game", "without the pause menu's tools")
 UI.pauseTools = { resume = function(what) did[#did + 1] = "resume for " .. what end }
 eq(endGame(), "closed, resume for END GAME, mjolnir_sim_end_game")
+-- A refused mid-match listing must keep the host menu and its explanation.
+did = {}
+upvalue(openHostMenu, "Game").mode = { id = "slayer" }
+local reason
+UI.describe = function(rec, text) if rec == screen then reason = text end end
+modules.games.setPublic = function() return false, "restart required" end
+openHostMenu()
+for _, button in ipairs(screen.buttons) do
+    if button.label == "MAKE PUBLIC" then button.onClick() end
+end
+eq(reason, "restart required", "the host sees why the match stayed private")
+eq(#did, 0, "the host menu remains open")
+
 print("Lobby startup readiness: " .. checks .. " checks passed")

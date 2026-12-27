@@ -201,13 +201,14 @@ os.time = realTime
 
 -- Exercise the same native invalidation used at a join, when the host
 -- makes a code and before the next match, without touching a game install.
-local generation = 0
+local generation, inMenu = 0, true
 local game = { contentGeneration=function() return generation end,
     put=function() return nil end, reply=function() return nil end }
 local function fresh()
     os.remove(native .. "update_check.json")
     local check = dofile("mods/MJOLNIRLobby/Scripts/outdated.lua")
-    check.init({json=Json, ui=UI, nativeDir=native, log=function() end, games=game})
+    check.init({json=Json, ui=UI, nativeDir=native, log=function() end, games=game,
+        inFrontend=function() return inMenu end})
     check.poll()
     answer('"multiplayer_allowed":true,"unsupported":[]', os.time())
     check.poll()
@@ -234,6 +235,10 @@ observed.poll()
 answer('"multiplayer_allowed":false,"unsupported":[{"kind":"hub","name":"Super Jump"}]', os.time())
 observed.poll()
 local before=#pushed
+inMenu = false
+assert(observed.mpBlock(), "a match cannot become public with loaded mods")
+eq(#pushed, before, "never offer to quit from a match")
+inMenu = true
 assert(observed.mpBlock(), "blocked after a live mod install")
 eq(#pushed, before+1)
 eq(pushed[#pushed].spec.title, "UNSUPPORTED MULTIPLAYER MODS")
@@ -246,6 +251,11 @@ local _, longName = Outdated.describe({items={}, unsupported={{name=("a"):rep(66
 assert(longName:find(("a"):rep(66).."...",1,true), "truncate only between UTF-8 characters")
 assert(observed.mpBlock())
 eq(#pushed, before+1,"the prompt is not stacked")
+inMenu = false
+local requestCount = #requests
+pushed[#pushed].spec.buttons[1].onClick()
+eq(#requests, requestCount, "ignore a stale restart button after travel")
+inMenu = true
 pushed[#pushed].spec.buttons[2].onClick()
 pushed[#pushed].spec.description = ""
 delayed[#delayed]()

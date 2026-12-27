@@ -30,7 +30,7 @@ local CHECK_TIMEOUT = 900     -- allow a slow disk's first full verification
 local QUIT_DELAY_MS = 2500    -- time for the launcher to start before the game goes
 local SHOWN_ITEMS = 6
 
-local Json, UI, log, nativeDir, Games
+local Json, UI, log, nativeDir, Games, inFrontend
 local state = {
     lastTick = nil,      -- os.time() of the previous tick
     asked = nil,         -- os.time() a check was started, while it runs
@@ -142,6 +142,7 @@ function Outdated.arrived(now, lastTick)
 end
 
 local function quitGame()
+    if inFrontend and not inFrontend() then return end
     local pc = UI.playerController()
     local world = pc and pc:GetWorld()
     local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
@@ -163,7 +164,7 @@ local function show(found)
                 label = #found.items > 0 and "UPDATE AND RESTART" or "OPEN LAUNCHER AND RESTART",
                 description = text,
                 onClick = function()
-                    if updating then return end
+                    if updating or (inFrontend and not inFrontend()) then return end
                     local ok, why = askLauncher("update")
                     if not ok then
                         log("update: " .. tostring(why))
@@ -394,7 +395,10 @@ function Outdated.mpBlock()
     if v ~= "unchecked" then
         if v == "failed" or Outdated.verdictHasMods(v) then
             local found = Outdated.findings(state.loadedResult or state.result)
-            if UI and UI.push and (not state.screen or not UI.valid(state.screen.screen)) then
+            -- The pause menu has its own layout. Quitting from a match can
+            -- hang the game, so the host menu shows the refusal in place.
+            if (not inFrontend or inFrontend()) and UI and UI.push
+                and (not state.screen or not UI.valid(state.screen.screen)) then
                 state.shownVisit = true
                 show(found or { items = {}, unsupported = {}, failed = true })
             end
@@ -416,10 +420,10 @@ function Outdated.mpBlock()
     return "Verifying multiplayer files. The first check can take a few minutes."
 end
 
---- deps: { json, ui, log, nativeDir }.
+--- deps: { json, ui, log, nativeDir, games, inFrontend }.
 function Outdated.init(deps)
     Json, UI, log, nativeDir = deps.json, deps.ui, deps.log, deps.nativeDir
-    Games = deps.games
+    Games, inFrontend = deps.games, deps.inFrontend
     observeContent()
 end
 

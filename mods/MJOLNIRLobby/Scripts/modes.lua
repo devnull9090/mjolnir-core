@@ -36,7 +36,7 @@ local Modes = {
         description = "Take the enemy flag to your base.",
         needs = "pakchunk990-MJOLNIRFLAGB_P" },
     { id = "assault", engine = "ctf", slot = 1, name = "ASSAULT", teams = true, scoreHeading = "CAPTURES",
-        description = "One flag. Attackers carry it to their own base; a capture or the clock swaps the sides.",
+        description = "Attackers carry the objective to the marked goal. Teams swap sides after a score or when time runs out.",
         needs = "pakchunk990-MJOLNIRFLAGB_P" },
     { id = "oddball", engine = "oddball", slot = 4, name = "ODDBALL",
         description = "Hold the skull to score." },

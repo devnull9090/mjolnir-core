@@ -200,6 +200,8 @@ frontend. The identity loop also checks for file changes during play.
   mods. Choose **UPDATE AND RESTART** or **OPEN LAUNCHER AND RESTART** to
   return to the launcher. **KEEP PLAYING SOLO** dismisses a mod warning
   without approving multiplayer. Update-only prompts offer **NOT NOW**.
+  If a host tries to make a solo match public, the pause menu explains
+  the refusal and the match stays private. Restart from the main menu.
 - **UPDATE AND RESTART.** It writes `update` and calls `mjolnir_launcher`,
   which starts the launcher with the link `mjolnir://update`. That reaches a
   launcher that is already open too (the single-instance hand-over). The

@@ -5611,8 +5611,13 @@ openHostMenu = function()
                 or "List this match in FIND GAMES, so anyone can join it now.")
                 .. ((Games.status() or "") ~= "" and ("\n\nNow: " .. Games.status()) or ""),
             onClick = function()
+                local ok, why = Games.setPublic(not public)
+                if ok == false then
+                    if hostMenuOpen then UI.describe(hostMenuOpen, why) end
+                    log("host: listing refused: " .. tostring(why))
+                    return
+                end
                 closeHostMenu()
-                Games.setPublic(not public)
                 log("host: made the match " .. (public and "private" or "public"))
             end }
     end
@@ -6310,7 +6315,8 @@ local function initialize()
         end
     end
     ExecuteInGameThreadWithDelay(2000, function() registerInstalled(0) end)
-    Outdated.init({ json = Json, ui = UI, log = log, nativeDir = MOD_DIR .. "\\native\\", games = Games })
+    Outdated.init({ json = Json, ui = UI, log = log, nativeDir = MOD_DIR .. "\\native\\",
+        games = Games, inFrontend = inFrontend })
     -- No joining or public listing while the mod check finds mods or has
     -- not answered (outdated.lua).
     Games.gate = function() return UI.split.onlineBlock() or Outdated.mpBlock() end
