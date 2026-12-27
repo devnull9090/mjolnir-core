@@ -39,9 +39,9 @@ def merged_sky(tmp, entry):
                 nrm, uv, uv, nrm, idx, "floor__lm0", {"shader_class": "senv"})
     # A cloud 500 m out along Halo's +x, facing back at the origin.
     _write_gltf(os.path.join(tmp, "models", "sky.gltf"), "sky.bin", np.array([[500.0, 10, 0], [500, 10, 30], [500, 40, 0]]),
-                np.array([[-1.0, 0, 0]] * 3), uv, uv, nrm, idx, "clouds", {"shader_class": "schi"})
+                np.array([[-1.0, 0, 0]] * 3), uv, uv, nrm, idx, "clouds", {"shader_class": "schi", "material": "clouds"})
     with open(os.path.join(tmp, "materials.json"), "w", encoding="utf-8") as f:
-        json.dump({}, f)
+        json.dump({"clouds": {"shader": {"shader_class": "schi"}}}, f)
     with open(os.path.join(tmp, "placement.json"), "w", encoding="utf-8") as f:
         json.dump({"entries": [entry]}, f)
     out = os.path.join(tmp, "scene_sky.gltf")
@@ -49,11 +49,14 @@ def merged_sky(tmp, entry):
                     "--translucent", os.path.join(tmp, "scene_translucent.gltf"), "--sky", out],
                    capture_output=True, text=True, check=True)
     prim, = merge_ce_scene.primitives(*merge_ce_scene.load_gltf(out))
-    with open(os.path.join(tmp, "scene_sky.origin.json"), encoding="utf-8") as f:
-        x, z, y = (c / 100 for c in json.load(f)["sky_origin_cm"])
-    mid = (prim["pos"].max(0) + prim["pos"].min(0)) / 2
+    path = os.path.join(tmp, "scene_sky.origin.json")
+    origin = None
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            x, z, y = (c / 100 for c in json.load(f)["sky_origin_cm"])
+        origin = (prim["pos"].max(0) + prim["pos"].min(0)) / 2 + [x, y, z]
     with open(os.path.join(tmp, "scene_sky.bin"), "rb") as f:
-        return f.read(), prim, mid + [x, y, z]
+        return f.read(), prim, origin
 
 
 def bearing(v):
@@ -62,6 +65,50 @@ def bearing(v):
 
 
 class SkyRotationTests(unittest.TestCase):
+    def test_backdrop_stays_on_each_eyes_original_ray_behind_the_level(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"source": "halo2_mcc"}, f)
+            entry = sky(*DISTRICT)
+            entry["outdoor_fog"] = fog([0.5, 0.6, 0.8], 0.5, 0.0, 40.0)
+            path = os.path.join(tmp, "scene_sky.gltf")
+            spec = os.path.join(tmp, "materials.spec.json")
+
+            def material():
+                subprocess.run([sys.executable, os.path.join(HERE, "ce_material_spec.py"), tmp, "test", spec, path],
+                               capture_output=True, text=True, check=True)
+                with open(spec, encoding="utf-8") as f:
+                    mat, = json.load(f)["materials"]
+                return mat
+
+            _, prim, _ = merged_sky(tmp, dict(entry, world_scale=1.5, sky_backdrop=True))
+            mat = material()
+            follow = mat["scalars"]["SkyFollow"]
+            self.assertLess(follow, 0.0)
+            self.assertEqual(mat["scalars"].get("FogDensity", 0.0), 0.0)
+            x, z, y, _ = mat["vectors"]["SkyOrigin"]
+            centre = (prim["pos"].max(0) + prim["pos"].min(0)) / 2
+            anchor = centre + np.array([x, y, z]) / 100
+            expected = np.array([[0, 10, -500], [30, 10, -500], [0, 40, -500]]) * 1.5
+            for eye in (np.array([-28, 9, -5]), np.array([37, 10, 14])):
+                rendered = prim["pos"] + follow * (eye - anchor)
+                np.testing.assert_allclose(rendered - eye, (1 - follow) * (expected - eye), atol=1e-3)
+            # Reusing the output directory for a dome resets the offset.
+            merged_sky(tmp, entry)
+            self.assertEqual(material()["scalars"]["SkyFollow"], 1.0)
+
+    def test_fixed_sky_turns_about_world_zero_and_clears_previous_camera_origin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = sky(*DISTRICT)
+            _, _, previous = merged_sky(tmp, entry)
+            self.assertIsNotNone(previous)
+            for scale in (1.0, 2.5):
+                _, prim, origin = merged_sky(tmp, dict(entry, world_scale=scale))
+                self.assertIsNone(origin)
+                # A quarter turn about world zero, at the authored height.
+                expected = np.array([[0, 10, -500], [30, 10, -500], [0, 40, -500]])
+                np.testing.assert_allclose(prim["pos"], expected * scale, atol=1e-3)
+
     def test_the_sky_model_turns_with_the_tag(self):
         for tag, degrees in ((HEADLONG, 190.0), (DISTRICT, 90.0)):
             with tempfile.TemporaryDirectory() as still, tempfile.TemporaryDirectory() as tmp:

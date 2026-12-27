@@ -32,4 +32,21 @@ assert(tombstone.SetFogMaxOpacity == 0.15 and tombstone.SetStartDistance == 1500
 assert(tombstone.SetFogDensity == backwash.SetFogDensity, "and is as dense, so it is even past its start")
 assert(not fog(nil), "no fog, no actor")
 
+-- Exercise the loader's material loop for a dome, a fixed background
+-- and ordinary geometry, including mixed material lists.
+local loop = assert(source:match("\n(        for _, m in ipairs%(type%(item%.materials%).-\n        end)\n    end%)"),
+    "sky capture loop not found")
+local function checkCapture(follow, expected)
+    local comp = { bVisibleInReflectionCaptures = true, bVisibleInRealTimeSkyCaptures = true }
+    local item = { materials = { "ordinary", {}, { scalars = { SkyFollow = follow } } } }
+    local env = setmetatable({ comp = comp, item = item }, { __index = _G })
+    assert(load(loop, "sky capture", "t", env))()
+    assert(comp.bVisibleInReflectionCaptures == expected)
+    assert(comp.bVisibleInRealTimeSkyCaptures == expected)
+end
+checkCapture(1, false)
+checkCapture(-3, false)
+checkCapture(0, true)
+checkCapture(nil, true)
+
 print("test_sky_fog: ok")

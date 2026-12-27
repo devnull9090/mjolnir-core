@@ -337,6 +337,15 @@ material even though the surfaces carry theirs. Untested.
   Gephyrophobia's bridge, in its chasm, so the ring stood a few degrees off
   where CE draws it (2026-10-09).
 
+  A Halo 2 sky with zero movement keeps its render scale and rotates about
+  world zero. To draw it behind the level, the mesh and material together
+  put each point four times as far along its original eye ray. The mesh
+  supplies `4 * point` and `SkyFollow = -3` supplies the camera term.
+  This keeps the view correct from both ends of the map and for separate
+  cameras. The loader excludes these backgrounds from sky captures just
+  like camera-following domes. A Halo 3 sky modelled as terrain keeps
+  its original depth.
+
 The scene becomes meshes of the map's own: each is a shipped basic shape's
 mesh rewritten in the game's own serialisation
 ([ue_mesh_write.md](ue_mesh_write.md)) and renamed to a package under the

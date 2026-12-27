@@ -2090,12 +2090,15 @@ def main():
     if source == "halo2_mcc" and fog:
         fog["scalars"]["FogCurve"] = 1.0
     planar = [fog_parameters(region, delta) for region in fog_regions(staging)]
-    # The CE sky's origin from its mesh's actor (merge_ce_scene.py): the
-    # masters draw the sky around the camera, as CE does (SKY_WPO_CODE).
+    # SKY_WPO_CODE moves a dome with the eye. A fixed backdrop uses a
+    # negative offset to keep world parallax at a safe depth.
+    sky_follow = 1.0
     sky_origin = os.path.join(os.path.dirname(os.path.abspath(dest)), "scene_sky.origin.json")
     if os.path.exists(sky_origin):
         with open(sky_origin, encoding="utf-8") as _fh:
-            sky_origin = json.load(_fh)["sky_origin_cm"]
+            sky_motion = json.load(_fh)
+            sky_origin = sky_motion["sky_origin_cm"]
+            sky_follow = sky_motion.get("sky_follow", sky_follow)
     else:
         sky_origin = None
     cubes_dir = os.path.join(os.path.dirname(os.path.abspath(dest)), "cubes")
@@ -2525,7 +2528,7 @@ def main():
             # are its block of the object lighting page (merge_ce_scene.py).
             entry["scalars"]["ObjectPage"] = 1.0
         if halo.get("sky") and sky_origin and leaf.startswith(("M_CE_Transparent", "M_CE_WaterSky")):
-            entry["scalars"]["SkyFollow"] = 1.0
+            entry["scalars"]["SkyFollow"] = sky_follow
             entry["vectors"]["SkyOrigin"] = sky_origin + [0.0]
         # A Halo 3 surface that names its own atmosphere (a sky shader's
         # flags): drawn through that setting by the masters that work it

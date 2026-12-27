@@ -838,6 +838,7 @@ def main():
     skies_seen = 0
     sky_origin = np.zeros(3)
     sky_in_world = False
+    sky_follow = 1.0
     devices = 0
     # A turning machine's opaque primitives, per placement, and its turn.
     machines = []
@@ -1026,14 +1027,22 @@ def main():
             scale = a.sky_radius / max(nearest, 1e-3)
             bsp_pos = np.concatenate([p["pos"] for p in bsp])
             map_centre = (bsp_pos.max(0) + bsp_pos.min(0)) / 2
-            # A sky the stager says is modelled in the world (`world_scale`:
-            # Halo 3's, whose near terrain, trees and water ring the map
-            # tens of world units out) stays at that scale about the world
-            # origin; scaling its nearest layer out would throw its
-            # islands kilometres away.
+            # Keep fixed Halo 2 skies and Halo 3 terrain at their authored
+            # scale about the world origin. Expanding the nearest layer
+            # would throw nearby cliffs and islands kilometres away.
             if e.get("world_scale"):
                 scale, map_centre = float(e["world_scale"]), np.zeros(3)
                 sky_in_world = True
+                sky_follow = 0.0
+                if e.get("sky_backdrop") and a.sky and a.translucent:
+                    # Halo 2 draws its sky behind the level. At world scale
+                    # Lockout's lower clouds intersect the outer cliff.
+                    # Move the backdrop along each eye ray: 4*P - 3*eye.
+                    # This preserves the view (including parallax) for each
+                    # camera. The mesh supplies 4*P, SKY_WPO_CODE the rest.
+                    depth = 4.0
+                    scale *= depth
+                    sky_follow = 1.0 - depth
             sky_origin = map_centre
             # First in the mesh: translucent sections of one mesh draw in
             # section order, and the sky must be under everything in front
@@ -1181,7 +1190,7 @@ def main():
             write_gltf(sky, a.sky)
             print(f"  {len(sky)} sky primitive(s) -> {a.sky}")
             origin = os.path.splitext(a.sky)[0] + ".origin.json"
-            if sky_in_world:
+            if sky_follow == 0.0:
                 # A sky modelled in the world stays where it is: with no
                 # origin file its sections do not follow the camera, so
                 # its near islands and water keep still under the map.
@@ -1199,8 +1208,11 @@ def main():
                 if sky_drop > 0.0:
                     sky_orig[1] = 0.0
                 d = sky_orig - mid
-                with open(origin, "w") as f:
-                    json.dump({"sky_origin_cm": [float(d[0]) * 100, float(d[2]) * 100, float(d[1]) * 100]}, f)
+                settings = {"sky_origin_cm": [float(d[0]) * 100, float(d[2]) * 100, float(d[1]) * 100]}
+                if sky_in_world:
+                    settings["sky_follow"] = sky_follow
+                with open(origin, "w", encoding="utf-8") as f:
+                    json.dump(settings, f)
                 print(f"  sky origin {d.round(1).tolist()} m from the sky mesh's centre -> {origin}")
         write_gltf(clear, a.translucent)
         print(f"  {len(clear)} transparent primitive(s) -> {a.translucent}")

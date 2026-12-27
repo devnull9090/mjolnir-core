@@ -1176,8 +1176,7 @@ fn placements<'c>(
         count(summary, "light");
     }
 
-    // The first sky, at the origin: tools/level/merge_ce_scene.py scales it
-    // out around the map. (sky: render model ref at 0x00.)
+    // The first sky, at the origin (sky render model ref at 0x00).
     if let Some(sky) = root.block(0x08, 0x08).get(0).and_then(|s| follow(cache, s, 0x00, &mut notes)) {
         if let Some(model) = follow(cache, sky.root, 0x00, &mut notes) {
             if let Some(record) = render.model(&model, None, sky.name(), "sky", 1.0)? {
@@ -1386,6 +1385,15 @@ fn placements<'c>(
 /// nothing that reads the lights may add `rot` to them.
 fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
     let s = sky.root;
+    // A movement scale of zero anchors the mesh to the world. Keep the
+    // render scale so nearby cliffs retain their distance and parallax.
+    // Moving skies still use the viewer-centred dome in merge_ce_scene.
+    let scale = s.f32(0x14);
+    if s.f32(0x18) == 0.0 && scale.is_finite() && scale > 0.0 {
+        entry["world_scale"] = json!(scale);
+        // Draw behind the level even where clouds and cliffs overlap.
+        entry["sky_backdrop"] = json!(true);
+    }
     let turn = s.f32(0x80);
     entry["rot"] = json!([turn, 0.0, 0.0]);
     let lights: Vec<Value> = s
@@ -2805,6 +2813,29 @@ mod tests {
         entry
     }
 
+    #[test]
+    fn only_stationary_skies_with_a_usable_render_scale_stay_in_the_world() {
+        for (scale, movement, expected) in [
+            (1.0f32, 0.0f32, Some(json!(1.0))),
+            (2.5, 0.0, Some(json!(2.5))),
+            (50.0, 1.0, None),
+            (120.0, -1.0, None),
+            (50.0, -0.05, None),
+            (1.0, f32::NAN, None),
+            (0.0, 0.0, None),
+            (-1.0, 0.0, None),
+            (f32::NAN, 0.0, None),
+            (f32::INFINITY, 0.0, None),
+        ] {
+            let mut file = sky_cache(0.0, (0.0, 0.0), None, None);
+            file.data[0x454..0x458].copy_from_slice(&scale.to_le_bytes());
+            file.data[0x458..0x45C].copy_from_slice(&movement.to_le_bytes());
+            let entry = sky_entry(&file);
+            assert_eq!(entry.get("world_scale"), expected.as_ref(), "{scale}, {movement}");
+            assert_eq!(entry.get("sky_backdrop").and_then(Value::as_bool), expected.map(|_| true));
+        }
+    }
+
     /// The sky tag's rotation turns its light and its model alike. Headlong:
     /// a light at 115 degrees under 190 of rotation shines from 305;
     /// District: 345 under 90, from 75; Zanzibar's has no rotation.
@@ -2892,10 +2923,16 @@ mod tests {
             let sounds: Value = serde_json::from_slice(&std::fs::read(tmp.join("sounds_out/sounds.json")).unwrap()).unwrap_or(Value::Null);
             (tmp, placement, sounds)
         };
+        let check_sky = |placement: &Value, fixed: bool| {
+            let sky = placement["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "sky").unwrap();
+            assert_eq!(sky.get("world_scale").and_then(Value::as_f64), fixed.then_some(1.0));
+            assert_eq!(sky.get("sky_backdrop").and_then(Value::as_bool), fixed.then_some(true));
+        };
 
         // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), and no
         // bipeds: its Elite and Master Chief wait for a script that never comes.
         let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
+        check_sky(&zan_p, true);
         let flags = zan_p["netgame_flags"].as_array().unwrap();
         for team in 0..=1 {
             for kind in [2, 3] {
@@ -2938,6 +2975,7 @@ mod tests {
         // 2. Containment: starting_profiles with primary/secondary weapon + object_name/device_group links.
         if dir.join("containment.map").exists() {
             let (t2, cnt_p, _) = stage_tmp("containment.map", "cnt_parity");
+            check_sky(&cnt_p, false);
             let profs = cnt_p["starting_profiles"].as_array().unwrap();
             assert!(!profs.is_empty());
             assert!(profs[0]["primary_weapon"].as_str().is_some());
@@ -2975,6 +3013,7 @@ mod tests {
         // 3. Lockout: weather ('snow_fallling', 5 outdoor clusters), 10 weather polyhedra, portals, and snde.
         if dir.join("lockout.map").exists() {
             let (t3, lck_p, lck_s) = stage_tmp("lockout.map", "lck_parity");
+            check_sky(&lck_p, true);
             let w = lck_p["weather"].as_array().unwrap();
             assert_eq!(w.len(), 1);
             assert_eq!(w[0]["palette"][0]["name"].as_str(), Some("snow_fallling"));
@@ -3023,6 +3062,7 @@ mod tests {
         // 4. Headlong: 9 trigger volumes.
         if dir.join("headlong.map").exists() {
             let (t4, hdl_p, _) = stage_tmp("headlong.map", "hdl_parity");
+            check_sky(&hdl_p, false);
             assert_eq!(hdl_p["trigger_volumes"].as_array().unwrap().len(), 9);
             let _ = std::fs::remove_dir_all(&t4);
         }
