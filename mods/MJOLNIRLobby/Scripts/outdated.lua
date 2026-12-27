@@ -150,8 +150,12 @@ local function quitGame()
     if not ok then pcall(function() ksl:ExecuteConsoleCommand(world, "quit", pc) end) end
 end
 
-local function show(found)
+local function show(found, automatic)
     local title, text = Outdated.describe(found)
+    -- The main menu briefly activates before the post-game lobby. Do not
+    -- push an acknowledged solo warning underneath it. Explicit multiplayer
+    -- attempts still show the warning, as do new findings and updates.
+    if automatic and state.soloWarning == text then return end
     local blocked = #found.unsupported > 0 or found.failed
     local updating = false
     local rec
@@ -182,6 +186,7 @@ local function show(found)
                 label = blocked and "KEEP PLAYING SOLO" or "NOT NOW",
                 description = text,
                 onClick = function()
+                    if #found.unsupported > 0 and #found.items == 0 then state.soloWarning = text end
                     if rec then UI.pop(rec) end
                     state.screen = nil
                 end,
@@ -218,11 +223,10 @@ local function observeContent()
     state.generation = generation
 end
 
---- The main menu is the screen on top: nothing of ours, the post-game or a
---- join is over it.
-local function menuOnTop(menu)
-    if not UI.valid(menu) then return false end
-    local ok, active = pcall(function() return menu:IsActivated() end)
+--- Back can deactivate a screen while its widget is still valid.
+local function onTop(screen)
+    if not UI.valid(screen) then return false end
+    local ok, active = pcall(function() return screen:IsActivated() end)
     if ok then return active == true end
     return true
 end
@@ -309,11 +313,11 @@ function Outdated.tick(menu)
     state.lastTick = now
     Outdated.poll()
 
-    if state.shownVisit or not state.result or (state.screen and UI.valid(state.screen.screen)) then return end
+    if state.shownVisit or not state.result or (state.screen and onTop(state.screen.screen)) then return end
     local found = Outdated.findings(state.result)
-    if found and menuOnTop(menu) then
+    if found and onTop(menu) then
         state.shownVisit = true
-        show(found)
+        show(found, true)
     end
 end
 
@@ -398,7 +402,7 @@ function Outdated.mpBlock()
             -- The pause menu has its own layout. Quitting from a match can
             -- hang the game, so the host menu shows the refusal in place.
             if (not inFrontend or inFrontend()) and UI and UI.push
-                and (not state.screen or not UI.valid(state.screen.screen)) then
+                and (not state.screen or not onTop(state.screen.screen)) then
                 state.shownVisit = true
                 show(found or { items = {}, unsupported = {}, failed = true })
             end

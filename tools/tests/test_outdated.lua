@@ -260,6 +260,26 @@ pushed[#pushed].spec.buttons[2].onClick()
 pushed[#pushed].spec.description = ""
 delayed[#delayed]()
 eq(pushed[#pushed].spec.description, "", "the dismissed prompt is not restored")
+-- After a solo match, the main menu activates just before the lobby.
+-- A repeated automatic prompt here was left underneath the lobby, preventing
+-- the next host or join attempt from showing the player's restart options.
+local afterSolo = #pushed
+observed.tick(menu)
+observed.tick(covered)
+eq(#pushed, afterSolo, "keep playing solo survives returning to the lobby")
+assert(observed.mpBlock(), "choosing solo never authorizes the next join")
+eq(#pushed, afterSolo+1, "the join prompt is over the lobby")
+-- Back can deactivate a widget without destroying it or pressing button 2.
+pushed[#pushed].screen.IsActivated = function() return false end
+assert(observed.mpBlock())
+eq(#pushed, afterSolo+2, "Back does not swallow the next restart option")
+pushed[#pushed].spec.buttons[2].onClick()
+generation = generation + 1
+os.remove(native .. "update_check.json")
+observed.poll()
+answer('"multiplayer_allowed":false,"unsupported":[{"kind":"hub","name":"Other gameplay mod"}]', os.time())
+observed.tick(menu)
+eq(#pushed, afterSolo+3, "a different warning is shown automatically")
 local failed = fresh()
 generation = nil
 assert(failed.mpBlock() and failed.verdict()=="failed", "missing watcher cannot approve a guest")
