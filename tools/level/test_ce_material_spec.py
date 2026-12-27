@@ -29,6 +29,26 @@ class CookChunkTest(unittest.TestCase):
 
 
 class TransparentMasterTest(unittest.TestCase):
+    def test_cloud_fade_keeps_the_mask_and_signed_rotation_without_a_white_flash(self):
+        stage = {"map": {"file": "bolt.png"}, "rotation_animation_center": [.5, .5],
+                 "rotation_animation_function": 6, "rotation_animation_period": 35,
+                 "rotation_animation_scale": -360, "flags": 12}
+        shader = {"h2_template": "sky_two_add_clouds_clamped", "h2_additive_fade": 0.0,
+                  "tag": {"flags": 4, "framebuffer_blend_function": 3,
+                          "maps": [stage, {"map": {"file": "mask.png"}}]}}
+        entry = {"scalars": {}, "vectors": {}, "textures": {}}
+        ce_material_spec.chicago(entry, shader, lambda f: f, lambda f: None)
+        self.assertEqual(entry["parent"], ce_material_spec.master("M_CE_TransparentAddTwoSided"))
+        self.assertEqual(entry["textures"], {"Map0": "bolt.png", "Map1": "mask.png"})
+        self.assertEqual(entry["vectors"]["Stage0RAnim"], [6, 35, 0, -360])
+        self.assertEqual(entry["vectors"]["Stage0Misc"], [0, .5, .5, 12])
+        self.assertEqual(entry["vectors"]["Tint"], [0, 0, 0, 1])
+
+        del shader["h2_additive_fade"]
+        ordinary = {"scalars": {}, "vectors": {}, "textures": {}}
+        ce_material_spec.chicago(ordinary, shader, lambda f: f, lambda f: None)
+        self.assertNotIn("Tint", ordinary["vectors"])
+
     def test_h2_glass_with_back_faces_draws_once_per_pass(self):
         tag = {"flags": 12, "diffuse_map": {"file": "window.png"}}
         h2 = {"h2_template": "two_alpha_env_illum", "tag": tag}
