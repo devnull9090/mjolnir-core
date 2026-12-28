@@ -94,8 +94,11 @@ function sameKeys(where, expected, actual) {
 function translation(where, reference, value) {
   if (object(reference)) {
     if (!object(value)) throw Error(where + " requires one and other forms");
-    sameKeys(where, Object.keys(reference), Object.keys(value));
-    for (const form of Object.keys(reference)) translation(where + "." + form, reference[form], value[form]);
+    const extra = ["zero", "two", "few", "many"].filter(form => Object.hasOwn(value, form));
+    sameKeys(where, [...Object.keys(reference), ...extra], Object.keys(value));
+    for (const form of Object.keys(value)) {
+      translation(where + "." + form, reference[form] ?? reference.other, value[form]);
+    }
     return;
   }
   if (!text(value)) throw Error(where + " needs a non-empty string");

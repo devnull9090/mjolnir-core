@@ -1,10 +1,23 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { selectPlural } from "../src/i18n/plurals";
 import { button, calls, nav, open, snapshot } from "./helpers";
 
 test.beforeEach(({page}) => {
   page.on("pageerror", e => { throw e; });
+});
+
+test("launcher plurals use the selected language and keep English grammar on fallback", () => {
+  const forms = { one: "single", other: "multiple" };
+  const extended = { ...forms, few: "few", many: "many" };
+  expect(selectPlural("es-419", 0, forms, "map", "maps")).toBe("multiple");
+  expect(selectPlural("es-419", 1, forms, "map", "maps")).toBe("single");
+  expect(selectPlural("pt-BR", 0, forms, "map", "maps")).toBe("single");
+  expect(selectPlural("pl", 2, extended, "map", "maps")).toBe("few");
+  expect(selectPlural("pl", 5, extended, "map", "maps")).toBe("many");
+  expect(selectPlural("pl", 5, forms, "map", "maps")).toBe("multiple");
+  expect(selectPlural("pt-BR", 0, undefined, "map", "maps")).toBe("maps");
 });
 
 test("launcher language follows Windows, can be pinned and returns to automatic", async ({page}) => {

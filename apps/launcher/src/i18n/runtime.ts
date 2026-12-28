@@ -1,8 +1,9 @@
 import { createElement, Fragment, useSyncExternalStore, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import names from "./languages.json";
+import { selectPlural, type PluralForms } from "./plurals";
 
-type Message = string | { one: string; other: string };
+type Message = string | PluralForms;
 type Messages = Record<string, Message>;
 type Args = Record<string, string | number>;
 export const languages: Record<string, string> = names;
@@ -99,9 +100,8 @@ export function t(id: string, english: string, args?: Args): string {
 }
 
 export function plural(id: string, count: number, one: string, other: string, args?: Args): string {
-  const value = packs.get(getLocale())?.[id];
-  const form = count === 1 ? "one" : "other";
-  const template = (typeof value === "object" && value?.[form]) || (form === "one" ? one : other);
+  const locale = getLocale();
+  const template = selectPlural(locale, count, packs.get(locale)?.[id], one, other);
   return interpolate(template, { ...args, count });
 }
 

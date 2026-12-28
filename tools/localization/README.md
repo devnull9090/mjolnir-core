@@ -49,8 +49,11 @@ these entries come from the game catalogs.
   identifies the file. Keep every placeholder, including its spelling and
   number of uses. Move it within the sentence as needed. The UI substitutes
   the values once, so a player called `{player}` or `100%` displays literally.
-* Use both plural forms. The current rules choose `one` for 1 and `other` for
-  every other count, including 0.
+* Keep `one` and `other` for every count message. The game uses `one` for 1
+  and `other` otherwise. The launcher uses the selected language's
+  `Intl.PluralRules`, which may also select `zero`, `two`, `few` or `many`.
+  Add those forms to the launcher pack as needed, using the placeholders
+  from `other`. The launcher uses `other` for an omitted extra form.
 * Keep controller glyphs, command names, key bindings and technical identifiers
   intact. Use plain text. Preserve intentional line breaks (`\n`) and spacing
   between controller prompts. The on-screen keyboard's `common.keyboard_extra`
@@ -169,5 +172,5 @@ catalog check and the relevant layout tests.
 
 The current fonts, capital mapping and controller keyboard have been
 exercised with English and Spanish. Other scripts may need additional glyphs,
-case handling, text direction or input support. Languages with more plural
-forms need matching changes to the runtime and checks.
+case handling, text direction or input support. More complex in-game plural
+rules require changes to the Lua runtime and game catalog checks.

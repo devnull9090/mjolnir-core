@@ -57,6 +57,8 @@ test("reject incomplete packs, duplicate keys, malformed placeholders and change
   assert.throws(() => run("init", "pt-br", "Other"));
   const file = join(folder, "pt-BR/menu.json");
   const raw = readFileSync(file, "utf8");
+  writeFileSync(file, raw.replace('"one"', '"many": "{count} mods", "one"'));
+  run("check");
   for (const [bad, error] of [
     [raw.replace('"menu.name"', '"menu.play"'), /duplicate/],
     [raw.replace("menu.name", "menu.title"), /missing menu.name/],
@@ -66,6 +68,8 @@ test("reject incomplete packs, duplicate keys, malformed placeholders and change
     [raw.replace("{map}", "{map} {map}"), /placeholders/],
     [raw.replace("Language", "{bad key}"), /placeholders/],
     [raw.replace('"one"', '"few"'), /missing one/],
+    [raw.replace('"one"', '"zero": "None", "one"'), /placeholders/],
+    [raw.replace('"one"', '"others": "{count} mods", "one"'), /unexpected others/],
   ]) {
     writeFileSync(file, bad);
     assert.throws(() => run("check"), error);
