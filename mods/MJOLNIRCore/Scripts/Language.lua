@@ -3,7 +3,7 @@
 -- writes, downloaded code or file reads from frame callbacks.
 local sections = {
     "common", "mode", "medal", "ui", "menu", "profile", "theater",
-    "lobby", "post", "hud", "chat", "warfare", "playback",
+    "lobby", "post", "hud", "chat", "warfare", "playback", "armory",
 }
 
 local function gameLanguage()
