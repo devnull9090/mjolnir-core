@@ -1,6 +1,7 @@
 -- MJOLNIR corner menu, version 1. Each UE4SS mod has its own Lua state.
 -- Share labels and activation requests only. A mod consumes its own request
 -- from its existing game-thread update, and owns the lifetime of its screen.
+local L = rawget(_G, "MJOLNIRLocale") or function(_, english) return english end
 local Menu = {}
 local KEY = "MJOLNIR.menu.v1"
 local HOST = KEY .. ".host"
@@ -30,7 +31,7 @@ local function valid(id, label, section)
     return len ~= nil and len <= 24
 end
 
-function Menu.list()
+local function registrations()
     local entries, seen = {}, {}
     local data = read(KEY)
     if not data or #data > 8192 then return entries end
@@ -45,7 +46,22 @@ function Menu.list()
     return entries
 end
 
---- The label an action is registered with, or nil. For a mod's entry
+-- Keep shared registrations unchanged across mod states. Only translate
+-- known first-party captions for display in the corner and pause menus.
+function Menu.list()
+    local entries = registrations()
+    for _, entry in ipairs(entries) do
+        if entry.id == "MJOLNIRArmory.open" then
+            if entry.label == "ARMORY" then entry.label = L("menu.armory", "ARMORY")
+            elseif entry.label == "UPDATE CE RUNTIME PACK" then
+                entry.label = L("menu.update_pack", "UPDATE CE RUNTIME PACK")
+            end
+        end
+    end
+    return entries
+end
+
+--- The display label of an action, or nil. For a mod's entry
 --- outside the panel, which cannot use request() (there is no host there).
 function Menu.label(id)
     for _, entry in ipairs(Menu.list()) do
@@ -55,7 +71,7 @@ end
 
 local function replace(id, label, section)
     local lines = {}
-    for _, entry in ipairs(Menu.list()) do
+    for _, entry in ipairs(registrations()) do
         if entry.id ~= id then
             lines[#lines + 1] = entry.id .. "\t" .. entry.section .. "\t" .. entry.label
         end
