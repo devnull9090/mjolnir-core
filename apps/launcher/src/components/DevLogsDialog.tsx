@@ -1,5 +1,5 @@
 import { formatBytes, plural, rich, t } from "../i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -111,6 +111,7 @@ function Bar({ label, done, total, active }: { label: string; done: number; tota
 
 export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
   const { user, signIn } = useHub();
+  const pairingUser = useRef<typeof user>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [note, setNote] = useState("");
   const [showFiles, setShowFiles] = useState(false);
@@ -125,6 +126,15 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
   };
 
   useEffect(load, []);
+
+  // A successful pairing refreshes the account, even for the same user.
+  // Show the consent screen again with the draft intact. Never resend logs.
+  useEffect(() => {
+    if (user && pairingUser.current && user !== pairingUser.current) {
+      pairingUser.current = null;
+      load();
+    }
+  }, [user]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -147,7 +157,8 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
   // Escape closes, except while sending: the upload would carry on unseen.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !sending) onClose();
+      // A nested pairing dialog handles Escape itself. Keep the log draft open.
+      if (e.key === "Escape" && !sending && !document.querySelector("dialog[open]")) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -295,7 +306,7 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
                 {t("diagnostics.close", "Close")}
               </ActionButton>
               {signedOut ? (
-                <ActionButton size="sm" onClick={signIn}>
+                <ActionButton size="sm" onClick={() => { pairingUser.current = user; signIn(); }}>
                   {t("diagnostics.sign_in", "Sign in to the Hub")}
                 </ActionButton>
               ) : (
