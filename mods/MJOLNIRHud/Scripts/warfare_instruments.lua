@@ -1,5 +1,6 @@
 -- Pelican pilotage display. Native samples use metres per second, +Y north.
 -- The broken diamond follows measured travel through the view, including sink.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Flight = {}
 local CYAN = {R=.39,G=.91,B=1,A=1}
 local WHITE = {R=.92,G=.97,B=1,A=1}
@@ -7,6 +8,18 @@ local MUTED = {R=.60,G=.79,B=.83,A=1}
 local AMBER = {R=1,G=.75,B=.29,A=1}
 local BACK = {R=.017,G=.055,B=.073,A=.79}
 local VISIBLE, HIDDEN = 3, 1 -- HitTestInvisible, Collapsed
+
+local compass
+local function loadCompass()
+    compass = {
+        L("warfare.compass.n", "N"), L("warfare.compass.ne", "NE"),
+        L("warfare.compass.e", "E"), L("warfare.compass.se", "SE"),
+        L("warfare.compass.s", "S"), L("warfare.compass.sw", "SW"),
+        L("warfare.compass.w", "W"), L("warfare.compass.nw", "NW"),
+    }
+end
+loadCompass()
+L.onChange(loadCompass)
 
 function Flight.readout(f, clearance)
     local speed, vertical, track, height = "—", "—", "—", "—"
@@ -16,12 +29,12 @@ function Flight.readout(f, clearance)
         vertical = tostring(math.floor(math.abs(f.vz) + .5))
         if horizontal >= 1 then
             local heading = math.floor(math.deg(math.atan(f.vx, f.vy)) + .5) % 360
-            local names = {"N","NE","E","SE","S","SW","W","NW"}
-            track = string.format("%03d° %s", heading, names[math.floor((heading+22.5)/45)%8+1])
+            track = string.format("%03d° %s", heading, compass[math.floor((heading+22.5)/45)%8+1])
         end
     end
     if clearance then height = tostring(math.floor(clearance + .5)) end
-    return speed, vertical, track, height, f and f.vz >= .5 and "CLIMB" or "SINK"
+    local direction = f and f.vz >= .5 and L("warfare.flight.climb", "CLIMB") or L("warfare.flight.sink", "SINK")
+    return speed, vertical, track, height, direction
 end
 
 local function valid(w) return w and w:IsValid() end
@@ -52,14 +65,13 @@ local function strip(root, name, x, y, width, height, color, angle)
     if angle then w:SetRenderTransformAngle(angle) end
 end
 
-local function label(root, name, x, y, scale, color, initial)
+local function label(root, name, x, y, scale, color)
     local t = child(root,"TextBlock",name,x,y)
     t:SetRenderTransformPivot({X=0,Y=0})
     t:SetRenderScale({X=scale,Y=scale})
     t:SetColorAndOpacity({SpecifiedColor=color,ColorUseRule=0})
     t:SetShadowOffset({X=1,Y=1})
     t:SetShadowColorAndOpacity({R=0,G=0,B=0,A=.68})
-    if initial then t:SetText(FText(initial)) end
     return t
 end
 
@@ -74,7 +86,7 @@ local function panel(pc)
     strip(p,"Divider",20,48,390,2,{R=.39,G=.91,B=1,A=.35})
     p.mode = label(p,"Mode",20,8,1.18,CYAN)
     p.track = label(p,"Track",235,10,.93,MUTED)
-    label(p,"SpeedTitle",20,56,.85,MUTED,"SPEED / KM/H")
+    p.speedTitle = label(p,"SpeedTitle",20,56,.85,MUTED)
     p.sinkTitle = label(p,"SinkTitle",226,56,.85,MUTED)
     p.speed = label(p,"Speed",19,82,1.95,WHITE)
     p.sink = label(p,"Sink",225,82,1.95,WHITE)
@@ -100,7 +112,7 @@ end
 
 function Flight.new()
     local self = {}
-    local p, marker, owner, velocity, last, markerShown
+    local p, marker, owner, velocity, last, lastBraking, markerShown
     local lastFrame, worldPoint, pixel, size, spare = 0, {}, {}, {}, {}
     local function markerVisible(on)
         if markerShown ~= on and valid(marker) then
@@ -121,19 +133,28 @@ function Flight.new()
             markerShown = nil
         end
         local speed, sink, track, height, vertical = Flight.readout(f,clearance)
-        local mode = stage==3 and "FREEFALL" or f and f.brake and "BRAKING" or "GLIDE"
-        local help = stage==3 and ((jump or "SPACE").."  DEPLOY") or ("HOLD "..(brake or "SHIFT").."  BRAKE")
-        local content = {mode=mode,track="TRK  "..track,speed=speed,sink=sink,sinkTitle=vertical.." / M/S",
-            terrain="TERRAIN CLR   "..height.." M",help=help,
-            opens=opens and string.format("ZONES OPEN   %d:%02d",math.floor(opens/60),opens%60) or ""}
+        local braking = stage ~= 3 and f and f.brake or false
+        local mode = stage == 3 and L("warfare.flight.freefall", "FREEFALL")
+            or braking and L("warfare.flight.braking", "BRAKING") or L("warfare.flight.glide", "GLIDE")
+        local help = stage == 3 and L("warfare.flight.deploy", "{key}  DEPLOY", { key = jump or L("warfare.space", "SPACE") })
+            or L("warfare.flight.brake", "HOLD {key}  BRAKE", { key = brake or L("warfare.shift", "SHIFT") })
+        local content = {
+            mode = mode, help = help, speed = speed, sink = sink,
+            track = L("warfare.flight.track", "TRK  {track}", { track = track }),
+            speedTitle = L("warfare.flight.speed", "SPEED / KM/H"),
+            sinkTitle = L("warfare.flight.vertical", "{direction} / M/S", { direction = vertical }),
+            terrain = L("warfare.flight.terrain", "TERRAIN CLR   {height} M", { height = height }),
+            opens = opens and L("warfare.flight.opens", "ZONES OPEN   {time}",
+                { time = string.format("%d:%02d", math.floor(opens / 60), opens % 60) }) or "",
+        }
         for name,value in pairs(content) do
             if not last or last[name]~=value then p[name]:SetText(FText(value)) end
         end
-        if not last or last.mode ~= mode then
-            p.mode:SetColorAndOpacity({SpecifiedColor=mode=="BRAKING" and AMBER or CYAN,ColorUseRule=0})
+        if not last or lastBraking ~= braking then
+            p.mode:SetColorAndOpacity({SpecifiedColor=braking and AMBER or CYAN,ColorUseRule=0})
         end
         if not last then p.widget:SetVisibility(VISIBLE) end
-        last, velocity = content, f
+        last, lastBraking, velocity = content, braking, f
         if not f then markerVisible(false) end
         return true
     end

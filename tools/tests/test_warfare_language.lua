@@ -48,4 +48,38 @@ assert(contested.contested and contested.state == "EN DISPUTA" and contested.fil
 assert(Zones.look({ owner = 2, covenant = true }).state == "BAJO ATAQUE")
 assert(Zones.look({ owner = 3, blue = true }).state == "DESPEJANDO")
 
+local Input, Flight = script("warfare_input"), script("warfare_instruments")
+local jump, brake = Input.new().labels(0)
+assert(jump == "ESPACIO" and brake == "MAYÚS")
+local motion = { vx = -3, vy = 4, vz = -12, brake = true }
+local speed, sink, bearing, height, direction = Flight.readout(motion, 82)
+assert(speed == "47" and sink == "12" and bearing == "323° NO" and height == "82" and direction == "DESCENSO")
+assert(select(3, Flight.readout({ vx = -10, vy = 0, vz = 1 })) == "270° O")
+local blocks = {}
+local function widget()
+    local item = { IsValid = yes, WidgetTree = {}, AddChildToCanvas = function() return widget() end,
+        SetText = function(self, text) self.text = text end,
+        SetColorAndOpacity = function(self, color) self.color = color.SpecifiedColor end }
+    return setmetatable(item, { __index = function() return noop end })
+end
+env.StaticFindObject = function() return { Create = widget } end
+env.StaticConstructObject = function(_, _, name)
+    blocks[name] = widget()
+    return blocks[name]
+end
+local panel, pc = Flight.new(), { GetAddress = function() return 8 end }
+assert(panel.update(pc, 4, motion, 82, jump, brake, 72))
+assert(blocks.Mode.text == "FRENANDO" and blocks.Track.text == "RUMBO  323° NO")
+assert(blocks.Control.text:find("MAYÚS") and blocks.Opens.text == "ZONAS EN   1:12")
+local amber = blocks.Mode.color
+-- The tint follows the input state even if a translation uses the same label.
+local glide = L.messages["warfare.flight.glide"]
+L.messages["warfare.flight.glide"] = blocks.Mode.text
+motion.brake = false
+assert(panel.update(pc, 4, motion, 82, jump, brake, 72))
+assert(blocks.Mode.text == "FRENANDO" and blocks.Mode.color ~= amber)
+L.messages["warfare.flight.glide"] = glide
+assert(panel.update(pc, 3, motion, 77, "RB"))
+assert(blocks.Mode.text == "CAÍDA LIBRE" and blocks.Control.text == "RB  ABRIR PARACAÍDAS")
+
 print("Warfare Spanish HUD and protocol checks passed")
