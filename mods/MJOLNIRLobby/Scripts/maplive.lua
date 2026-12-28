@@ -454,6 +454,117 @@ end
 -- Installing
 -------------------------------------------------------------------------------
 
+-- Only translate the known replies from mjolnir_map_registry. Paths,
+-- error details and any new diagnostics stay verbatim.
+local function registryFailure(text)
+    if text == "out of memory" then return L("lobby.join.memory", "out of memory") end
+    if text == "not a map code" then return L("lobby.download.invalid_code", "not a map code") end
+    if text == "this game build is not one MJOLNIR knows" then
+        return L("lobby.download.build", "this game build is not one MJOLNIR knows")
+    end
+    if text == "this game build is not one MJOLNIR knows; maps cannot be mounted live" then
+        return L("lobby.download.build_live", "this game build is not one MJOLNIR knows; maps cannot be mounted live")
+    end
+    if text == "the frontend levels subsystem is not up" then
+        return L("lobby.download.registry_wait", "the frontend levels subsystem is not up")
+    end
+    if text == "the frontend levels subsystem did not take the row" then
+        return L("lobby.download.registry_rejected", "the frontend levels subsystem did not take the row")
+    end
+    local pak = text:match("^the engine refused (.+)$")
+    if pak then return L("lobby.download.refused", "the engine refused {file}", { file = pak }) end
+    local fn = text:match("^(%a+Pak) is not bound$")
+    if fn == "MountPak" or fn == "UnmountPak" then
+        return L("lobby.download.unbound", "{functionName} is not bound", { functionName = fn })
+    end
+    local file = text:match("^no (%a+_request%.txt)$")
+    if file == "mount_request.txt" or file == "unmount_request.txt" or file == "scenario_request.txt" then
+        return L("lobby.download.no_file", "no {file}", { file = file })
+    end
+    return text
+end
+
+-- The launcher writes plain text in map_install_progress.json. Resolve these
+-- messages at display time, leaving the progress data and logs unchanged.
+function MapLive.errorText(reason)
+    local text = tostring(reason)
+    if text == "another map is still installing" then
+        return L("lobby.download.busy", "another map is still installing")
+    end
+    if text == "the MJOLNIR launcher is too old to install maps in game; update it and open it once" then
+        return L("lobby.download.launcher_old",
+            "the MJOLNIR launcher is too old to install maps in game; update it and open it once")
+    end
+    if text == "could not start the MJOLNIR launcher" then
+        return L("lobby.download.launcher_failed", "could not start the MJOLNIR launcher")
+    end
+    if text == "That release is not published" then
+        return L("lobby.download.not_published", "That release is not published")
+    end
+    if text == "This mod has no published releases" then
+        return L("lobby.download.no_release", "This mod has no published releases")
+    end
+    local status = text:match("^Download failed: (%d%d%d.*)$")
+    if status then return L("lobby.download.http", "Download failed: {status}", { status = status }) end
+    local code, detail = text:match("^The hub has no map ([A-Z0-9][A-Z0-9][A-Z0-9])(.*)$")
+    if code and (detail == "" or detail:sub(1, 2) == ": ") then
+        return L("lobby.download.no_map", "The hub has no map {code}", { code = code }) .. detail
+    end
+    code = text:match("^([A-Z0-9][A-Z0-9][A-Z0-9]) did not install$")
+    if code then return L("lobby.download.install_incomplete", "{code} did not install", { code = code }) end
+    local name = text:match("^(.+) must be installed or updated from the launcher, then restart the game%.$")
+    if name then
+        return L("lobby.download.use_launcher",
+            "{name} must be installed or updated from the launcher, then restart the game.", { name = name })
+    end
+    local mod, features, version = text:match("^(.+) needs a newer MJOLNIR launcher %(it uses (.+); this is launcher (.-)%)%. Update the launcher, then try again%.$")
+    if mod then
+        return L("lobby.download.upgrade_launcher",
+            "{mod} needs a newer MJOLNIR launcher (it uses {features}; this is launcher {version}). Update the launcher, then try again.",
+            { mod = mod, features = features, version = version })
+    end
+    name, code = text:match("^(.+) already uses the map code ([A-Z0-9][A-Z0-9][A-Z0-9])%. Uninstall it first%.$")
+    if name then
+        return L("lobby.download.code_taken", "{name} already uses the map code {code}. Uninstall it first.",
+            { name = name, code = code })
+    end
+    name, detail = text:match("^(.+) needs (.+) enabled%. Install that version in the launcher and restart the game%.$")
+    if name then
+        return L("lobby.download.require",
+            "{name} needs {dependency} enabled. Install that version in the launcher and restart the game.",
+            { name = name, dependency = detail })
+    end
+    name, detail = text:match("^(.+) needs (.+), but no published release matches$")
+    if name then
+        return L("lobby.download.dependency_missing", "{name} needs {dependency}, but no published release matches",
+            { name = name, dependency = detail })
+    end
+
+    -- hub.rs appends RELAUNCH only after the files have been installed.
+    local restart = "Quit the game and start it again from the MJOLNIR launcher; the map will be ready."
+    if text:sub(-#restart - 1) == " " .. restart then
+        local prefix = text:sub(1, -#restart - 2)
+        local help = L("lobby.download.restart_ready",
+            "Quit the game and start it again from the MJOLNIR launcher; the map will be ready.")
+        name, detail = prefix:match("^(.+) is installed, but (.+) needs its assets restored first%.$")
+        if name then
+            return L("lobby.download.assets", "{name} is installed, but {dependency} needs its assets restored first.",
+                { name = name, dependency = detail }) .. " " .. help
+        end
+        name, detail = prefix:match("^(.+) is installed, but (.+) already has files in the game%.$")
+        if name then
+            return L("lobby.download.conflict", "{name} is installed, but {dependency} already has files in the game.",
+                { name = name, dependency = detail }) .. " " .. help
+        end
+        name, detail = prefix:match("^(.+) is installed, but cannot load while the game is running: (.+)$")
+        if name then
+            return L("lobby.download.live_failed", "{name} is installed, but cannot load while the game is running: {error}",
+                { name = name, error = detail }) .. " " .. help
+        end
+    end
+    return registryFailure(text)
+end
+
 --- The install in flight: { code, event } (the last event), or nil.
 function MapLive.current()
     return job and { code = job.code, event = job.event } or nil
@@ -536,7 +647,7 @@ local function poll()
                 if not out then
                     return finish({ stage = "error", message = L("lobby.download.unload",
                         "The update installed, but the old release could not be unloaded now ({error}). It will be there after a restart.",
-                        { error = tostring(whyOut) }) })
+                        { error = registryFailure(tostring(whyOut)) }) })
                 end
                 pcall(function()
                     StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):CollectGarbage()
@@ -548,13 +659,13 @@ local function poll()
             if not mounted then
                 return finish({ stage = "error", message = L("lobby.download.load",
                     "The map installed, but could not be loaded now ({error}). It will be there after a restart.",
-                    { error = tostring(why) }) })
+                    { error = registryFailure(tostring(why)) }) })
             end
             local reg, whyReg = MapLive.register(job.code)
             if not reg then
                 return finish({ stage = "error", message = L("lobby.download.register",
                     "The map installed, but could not be registered now ({error}). It will be there after a restart.",
-                    { error = tostring(whyReg) }) })
+                    { error = registryFailure(tostring(whyReg)) }) })
             end
             return finish({ stage = "ready", version = p.version, release = p.release_id, updated = #old > 0 })
         elseif p.stage == "error" then

@@ -109,6 +109,28 @@ local Es = assert(loadfile(root .. "map_progress.lua", "t", setmetatable(spanish
 eq(Es.label(Es.decode(wire, Names, now)[peer]), "BGL  /  DESCARGANDO  64%   /   RESTA 0:38")
 eq(Es.label(rows(now + 5)[peer]), "BGL  /  EN ESPERA  64%")
 eq(Es.encode(r, Names), wire)
+
+-- Only the displayed error changes. The file, version, code, community
+-- content and any diagnostics from a newer launcher remain unchanged.
+local EsLive = assert(loadfile(root .. "maplive.lua", "t", spanish))()
+local oldLauncher = "the MJOLNIR launcher is too old to install maps in game; update it and open it once"
+eq(Live.errorText(oldLauncher), oldLauncher)
+eq(EsLive.errorText(oldLauncher), "Para instalar mapas desde el juego, actualiza el iniciador de MJOLNIR y ábrelo una vez.")
+eq(EsLive.errorText("another map is still installing"), "Aún se está instalando otro mapa.")
+eq(EsLive.errorText("The hub has no map A12: HTTP 404"), "El mapa A12 no está en el Hub: HTTP 404")
+eq(EsLive.errorText("the engine refused p/Peña%1.pak"), "el motor del juego rechazó p/Peña%1.pak")
+eq(EsLive.errorText("future diagnostics {raw}%1"), "future diagnostics {raw}%1")
+eq(EsLive.errorText("Level %1 already uses the map code ABC. Uninstall it first."),
+    "Level %1 ya usa el código de mapa ABC. Desinstálalo primero.")
+local restart = "Quit the game and start it again from the MJOLNIR launcher; the map will be ready."
+local installed = "Mi Mapa is installed, but cannot load while the game is running: E_ACCESSDENIED " .. restart
+eq(Live.errorText(installed), installed)
+eq(EsLive.errorText(installed), "Se instaló Mi Mapa, pero no se puede cargar con el juego abierto: E_ACCESSDENIED " ..
+    "Cierra el juego y vuelve a abrirlo desde el iniciador de MJOLNIR para usar el mapa.")
+eq(EsLive.errorText("unknown " .. restart), "unknown " .. restart)
+eq(EsLive.errorText("Mod ñ 2.0 needs a newer MJOLNIR launcher (it uses mods/2; this is launcher 3.0). " ..
+    "Update the launcher, then try again."), "Mod ñ 2.0 requiere un iniciador de MJOLNIR más reciente para usar mods/2. " ..
+    "Tienes la versión 3.0. Actualiza el iniciador y vuelve a intentarlo.")
 eq(copy.Third.pct, 0)
 eq(rows(now + 5)[peer].eta, nil)
 eq(P.label(rows(now + 5)[peer]), "BGL  /  WAITING  64%")

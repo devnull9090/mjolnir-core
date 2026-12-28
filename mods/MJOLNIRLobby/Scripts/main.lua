@@ -365,7 +365,7 @@ local function startGame(map, mode)
     local registered, why = MapLive.register(map.code)
     if not registered then
         return false, L("lobby.start.map_register", "{map} is not registered: {error}",
-            { map = map.code, error = tostring(why) })
+            { map = map.code, error = MapLive.errorText(why) })
     end
     local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, map.code, mode.slot or 0)
     if not launchOk then return false, launch end
@@ -1187,7 +1187,7 @@ local function draw()
             })
         elseif e and e.stage == "error" then
             text = L("lobby.download.error", "Could not download {map}: {error}",
-                { map = shown(code), error = tostring(e.message) })
+                { map = shown(code), error = MapLive.errorText(e.message) })
         elseif e and e.stage == "ready" then
             text = L("lobby.download.installed_map", "{map} is installed.", { map = shown(code) })
         end
@@ -1264,7 +1264,7 @@ local function draw()
         ((stage == "error" or stage == "ready") and L("lobby.close", "CLOSE") or L("lobby.cancel", "CANCEL")))
     local status
     if stage == "error" then
-        status = tostring(e.message)
+        status = MapLive.errorText(e.message)
     elseif blocked then
         status = L("lobby.download.blocked",
             "ANOTHER MAP ({code}) IS DOWNLOADING   /   WAIT FOR IT TO FINISH", { code = other.code })
@@ -3299,7 +3299,7 @@ Pick.theater.launchMap = function(code)
     end
     local registered, why = MapLive.register(up)
     if not registered then
-        return false, L("lobby.start.map_register", "{map} is not registered: {error}", { map = up, error = tostring(why) })
+        return false, L("lobby.start.map_register", "{map} is not registered: {error}", { map = up, error = MapLive.errorText(why) })
     end
     local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, up, 0)
     if not launchOk then return false, launch end
