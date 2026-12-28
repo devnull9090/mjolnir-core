@@ -106,4 +106,8 @@ reflow(first, "postgame")
 first.retired = true
 callbacks[2]()
 eq(first.Vote.writes, 0)
+local missing = { retired = true, GetDesiredSize = function() first.readMissing = true end }
+reflow({ Title = missing, Page0Label = missing, Row0Label = missing, Row0Value = missing }, "settings")
+callbacks[3]()
+eq(first.readMissing, nil)
 print("Menu text fitting: " .. checks .. " checks passed")

@@ -29,7 +29,9 @@ end
 -- Private codes replace the caption when revealed. When masked, reserve the
 -- exact width of the dots first. Allocate a share of the remaining space to
 -- BOTH localized labels, so right-justified COPY cannot cover JOIN CODE.
-local function share(s)
+local function share(s, valid)
+    if not (valid(s.ShareCaption) and valid(s.ShareAction) and valid(s.ShareShow)
+        and valid(s.ShareMask) and valid(s.ShareValue)) then return end
     local function width(w)
         return w:GetVisibility() == 1 and 0 or measure(w, "X")
     end
@@ -49,9 +51,10 @@ end
 
 -- A fill label and its auto-sized value must share a single row. Giving the
 -- label a fixed percentage would waste space on short numeric values.
-local function setting(s, i)
+local function setting(s, i, valid)
     local key = "Row" .. i
     local label, value = s[key .. "Label"], s[key .. "Value"]
+    if not (valid(label) and valid(value) and valid(s[key .. "Prev"]) and valid(s[key .. "Next"])) then return end
     local space = 960 - measure(s[key .. "Prev"], "X") - measure(s[key .. "Next"], "X")
         - 12 - 48 - 24 -- side gaps, button insets, separation
     local a, b = measure(label, "X"), measure(value, "X")
@@ -64,10 +67,14 @@ end
 
 -- Older UI packages lack individual controls. A missing optional field
 -- should never prevent the rest of a screen from adapting.
-function M.apply(s, kind)
+function M.apply(s, kind, valid)
+    valid = valid or function(w) return w ~= nil end
     local function fields(names, limit, pivot, vertical)
         for key in names:gmatch("%S+") do
-            pcall(function() fit(s[key], limit, pivot, vertical) end)
+            pcall(function()
+                local w = s[key]
+                if valid(w) then fit(w, limit, pivot, vertical) end
+            end)
         end
     end
     if kind == "profile" then
@@ -89,7 +96,7 @@ function M.apply(s, kind)
         fields("StartLabel InviteLabel ListingLabel ChangeMapLabel GameTypeLabel GameSettingsLabel"
             .. " FindGamesLabel TheaterLabel BackLabel", 386)
         fields("MaxPlayersInner", 250)
-        pcall(share, s)
+        pcall(share, s, valid)
         fields("PlayersHeading FFAHeading RedHeading BlueHeading UnassignedHeading", 600)
         fields("MapTileHead ModeTileHead", 366)
         fields("Card", 844, 0.5, true)
@@ -98,7 +105,7 @@ function M.apply(s, kind)
         fields("ModeLine", 2140)
         fields("Page0Label Page1Label Page2Label Page3Label Page4Label ResetLabel BackLabel", 276)
         fields("HelpTitle HelpValue", 694)
-        for i = 0, 11 do pcall(setting, s, i) end
+        for i = 0, 11 do pcall(setting, s, i, valid) end
         fields("Help", 882, 0, true)
     elseif kind == "mapselect" then
         fields("Filters ListCount", 676)
@@ -142,7 +149,7 @@ function M.new(valid, schedule)
         local function afterLayout()
             local current = pending[kind]
             pending[kind] = nil
-            if valid(current) then M.apply(current, kind) end
+            if valid(current) then M.apply(current, kind, valid) end
         end
         if not schedule or not pcall(schedule, 32, afterLayout) then afterLayout() end
     end
