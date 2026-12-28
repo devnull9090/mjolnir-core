@@ -754,6 +754,11 @@ function M.new(deps)
             screen.PagesSize:ClearHeightOverride()
             screen.PagesSize:SetMinDesiredHeight(608)
         end)
+        -- Kills, deaths and ratio share a narrow card. Use the available
+        -- height first, before shrinking a long line down to fit its width.
+        for i = 0, 2 do
+            pcall(function() screen["PodLine" .. i]:SetAutoWrapText(true) end)
+        end
         -- Already shipped screens wrap the winner and give the timeline
         -- names as much space as they ask for. Keep "WINS" on the same
         -- line, with Slate shortening the name between its ends.
@@ -1012,7 +1017,7 @@ function M.new(deps)
     function self.refreshLocale(screen, kind)
         local L = rawget(_G, "MJOLNIRLocale")
         if L and valid(screen) then L.bind(screen, kind) end
-        self.reflow(screen, kind)
+        self.reflow(screen, kind, true)
     end
 
     --- Adopt a newly opened/activated screen: fonts + open sound + entrance motion.

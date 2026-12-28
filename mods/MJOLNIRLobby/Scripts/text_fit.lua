@@ -119,9 +119,12 @@ function M.apply(s, kind, valid)
     fields("Watermark", 1000, 1)
     fields("FooterBarRow", 1220)
     if kind == "lobby" then
-        -- 470 menu less button padding, border and hover glide.
-        fields("StartLabel InviteLabel ListingLabel ChangeMapLabel GameTypeLabel GameSettingsLabel"
-            .. " FindGamesLabel TheaterLabel BackLabel", 386)
+        -- 470 less padding, border and hover glide. The secondary buttons'
+        -- tracked semi-bold face can paint about 10% wider than its desired
+        -- width at lower resolutions. Leave space for that difference.
+        fields("StartLabel", 386)
+        fields("InviteLabel ListingLabel ChangeMapLabel GameTypeLabel GameSettingsLabel"
+            .. " FindGamesLabel TheaterLabel BackLabel", 350)
         fields("MaxPlayersInner", 250)
         pcall(share, s, valid)
         fields("PlayersHeading FFAHeading RedHeading BlueHeading UnassignedHeading", 600)
@@ -178,22 +181,27 @@ function M.apply(s, kind, valid)
     end
 end
 
--- Coalesce the many label writes in a paint. Wait for Slate's layout pass:
--- GetDesiredSize reads the last layout and SetText alone does not update it.
--- One pending job per screen kind, no per-frame work or retained widgets.
+-- Coalesce the many label writes in a paint. SetText does not immediately
+-- change GetDesiredSize. On first paint or a language change, wrapped text
+-- settles only after Slate assigns its real width and lays out a second
+-- time. Recheck once in those cases, without polling stable screens.
 function M.new(valid, schedule)
-    local pending = {}
-    return function(screen, kind)
-        if not kind or not valid(screen) then return end
-        local queued = pending[kind]
-        pending[kind] = screen
+    local pending, settling = {}, {}
+    local function queue(jobs, screen, kind, delay)
+        local queued = jobs[kind]
+        jobs[kind] = screen
         if queued then return end
         local function afterLayout()
-            local current = pending[kind]
-            pending[kind] = nil
+            local current = jobs[kind]
+            jobs[kind] = nil
             if valid(current) then M.apply(current, kind, valid) end
         end
-        if not schedule or not pcall(schedule, 32, afterLayout) then afterLayout() end
+        if not schedule or not pcall(schedule, delay, afterLayout) then afterLayout() end
+    end
+    return function(screen, kind, refresh)
+        if not kind or not valid(screen) then return end
+        queue(pending, screen, kind, 32)
+        if schedule and (refresh or settling[kind]) then queue(settling, screen, kind, 160) end
     end
 end
 

@@ -32,7 +32,7 @@ local s = {
 }
 s.ShareValue.visibility = 1
 Fit.apply(s, "lobby")
-eq(width(s.InviteLabel), 386)
+eq(width(s.InviteLabel), 350)
 eq(width(s.MaxPlayersInner), 250)
 eq(s.InviteLabel.pivot.X, 0)
 eq(s.StartLabel.writes, 0)
@@ -43,7 +43,7 @@ eq(s.ShareCaption.Slot.Size.Value + s.ShareAction.Slot.Size.Value, 1)
 eq(s.ShareAction.pivot.X, 1)
 s.InviteLabel.width = 672
 Fit.apply(s, "lobby")
-eq(width(s.InviteLabel), 386)
+eq(width(s.InviteLabel), 350)
 Fit.apply(s, "lobby")
 eq(s.InviteLabel.writes, 2)
 s.InviteLabel.width = 180
@@ -142,4 +142,23 @@ local missing = { retired = true, GetDesiredSize = function() first.readMissing 
 reflow({ Title = missing, Page0Label = missing, Row0Label = missing, Row0Value = missing }, "settings")
 callbacks[3]()
 eq(first.readMissing, nil)
+-- At 4:3 a long two-line vote heading adds a line only after the initial
+-- layout pass. Correct the panel height even if the clock is the only update.
+local wrapped = { Vote = widget(964, 987), PodLine0 = widget(586) }
+reflow(wrapped, "postgame", true)
+reflow(wrapped, "postgame", true)
+reflow(wrapped, "postgame")
+eq(#callbacks, 5)
+callbacks[4]()
+eq(wrapped.Vote.RenderTransform.Scale.Y * 987, 968)
+wrapped.Vote.height, wrapped.PodLine0.width = 1067, 555
+callbacks[5]()
+eq(wrapped.Vote.RenderTransform.Scale.Y * 1067, 968)
+eq(width(wrapped.PodLine0), 336)
+eq(#callbacks, 5)
+reflow(wrapped, "postgame", true)
+callbacks[6]()
+wrapped.retired, wrapped.Vote.height = true, 1200
+callbacks[7]()
+eq(wrapped.Vote.RenderTransform.Scale.Y * 1067, 968)
 print("Menu text fitting: " .. checks .. " checks passed")
