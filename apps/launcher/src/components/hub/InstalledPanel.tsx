@@ -14,13 +14,34 @@ import {
   RefreshIcon,
   Select,
   ShieldIcon,
-  timeAgo,
 } from "@mjolnir/hub-kit";
 import { useState } from "react";
 import { Search } from "lucide-react";
 
+import { categoryName, plural, t, timeAgo } from "../../i18n";
 import { conflictsFor, type Library } from "../../hub/library";
 import { LocalBuildsPanel } from "./LocalBuildsPanel";
+
+// The launcher persists one or more sentences from hub.rs. Keep unknown
+// notices and both signing-key fingerprints visible, including on older installs.
+function signatureNotice(source: string) {
+  return source.split(/(?<=\.) (?=The |Earlier )/).map((notice) => {
+    switch (notice) {
+      case "The archive's signing key differs from the one the hub recorded at publish.":
+        return t("mods.installed.key_mismatch", "The archive's signing key differs from the one the hub recorded at publish.");
+      case "The author has revoked this signing key since publishing.":
+        return t("mods.installed.key_revoked", "The author has revoked this signing key since publishing.");
+      case "Earlier releases of this mod were author-signed; this one is not.":
+        return t("mods.installed.unsigned", "Earlier releases of this mod were author-signed; this one is not.");
+    }
+    const keys = /^The signing key changed since the last install \(([a-f0-9]+)… → ([a-f0-9]+)…\)\. A new device of the author's is normal; check the mod page if this surprises you\.$/i.exec(notice);
+    return keys
+      ? t("mods.installed.key_change", "The signing key changed since the last install ({oldKey}… → {newKey}…). A new device of the author's is normal; check the mod page if this surprises you.", {
+          oldKey: keys[1], newKey: keys[2],
+        })
+      : notice;
+  }).join(" ");
+}
 
 export function InstalledPanel({
   library,
@@ -48,7 +69,8 @@ export function InstalledPanel({
     if (filter === "disabled" && entry.enabled) return false;
     if (filter === "updates" && !update) return false;
     if (filter === "conflicts" && !rowConflicts.length) return false;
-    return [entry.slug, inst?.name, inst?.author, inst?.category, inst?.map_code]
+    return [entry.slug, inst?.name, inst?.author, inst?.category,
+      inst?.category && categoryName(inst.category), inst?.map_code]
       .join(" ").toLowerCase().includes(term);
   });
 
@@ -57,29 +79,29 @@ export function InstalledPanel({
       <div className="flex items-center gap-2 flex-wrap">
         <label className="search-input flex-1 min-w-40">
           <Search size={15} aria-hidden />
-          <input type="search" aria-label="Search content mods" placeholder="Search mods, maps or authors"
+          <input type="search" aria-label={t("mods.installed.search", "Search content mods")} placeholder={t("mods.installed.search_hint", "Search mods, maps or authors")}
             value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
-        <select className="field" aria-label="Filter content mods" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="all">All mods</option>
-          <option value="enabled">Enabled</option>
-          <option value="disabled">Disabled</option>
-          <option value="updates">Has updates</option>
-          <option value="conflicts">Conflicts</option>
+        <select className="field" aria-label={t("mods.installed.filter", "Filter content mods")} value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="all">{t("mods.installed.all", "All mods")}</option>
+          <option value="enabled">{t("mods.installed.enabled", "Enabled")}</option>
+          <option value="disabled">{t("mods.installed.disabled", "Disabled")}</option>
+          <option value="updates">{t("mods.installed.updates", "Has updates")}</option>
+          <option value="conflicts">{t("mods.installed.conflicts", "Conflicts")}</option>
         </select>
         <ProfileBar library={library} />
         <button className="icon-button" onClick={() => void library.checkUpdates()} disabled={!!busy}
-          aria-label="Check for mod updates" title="Check for mod updates"><RefreshIcon className="w-4 h-4" /></button>
+          aria-label={t("mods.installed.check", "Check for mod updates")} title={t("mods.installed.check", "Check for mod updates")}><RefreshIcon className="w-4 h-4" /></button>
       </div>
       {entries.length > 0 && (
         <div className="text-xs text-text-secondary flex items-center justify-between gap-2">
           {filtered ? (
             <>
-              <span>{rows.length} of {entries.length} shown. Clear filters to change load order.</span>
-              <button className="text-link" onClick={() => { setSearch(""); setFilter("all"); }}>Clear filters</button>
+              <span>{t("mods.installed.filtered", "{shown} of {total} shown. Clear filters to change load order.", { shown: rows.length, total: entries.length })}</span>
+              <button className="text-link" onClick={() => { setSearch(""); setFilter("all"); }}>{t("mods.installed.clear", "Clear filters")}</button>
             </>
           ) : (
-            <span>Load order · Mods lower in the list take priority when files overlap.</span>
+            <span>{t("mods.installed.order", "Load order · Mods lower in the list take priority when files overlap.")}</span>
           )}
         </div>
       )}
@@ -88,10 +110,10 @@ export function InstalledPanel({
 
       {entries.length === 0 ? (
         <p className="text-sm text-text-secondary border border-dashed border-border-subtle rounded-xl p-6 text-center">
-          Find content mods for this profile in Browse Hub.
+          {t("mods.installed.browse", "Find content mods for this profile in Browse Hub.")}
         </p>
       ) : rows.length === 0 ? (
-        <p className="empty">No mods match these filters.</p>
+        <p className="empty">{t("mods.installed.empty", "No mods match these filters.")}</p>
       ) : (
         <div className="space-y-1.5">
           {rows.map(({ entry, index: i, inst, update, rowConflicts }) => {
@@ -116,47 +138,46 @@ export function InstalledPanel({
                     <Badge>v{inst?.version ?? "?"}</Badge>
                     {update && (
                       <Badge tone="gold" title={update.changelog ?? undefined}>
-                        v{update.latest_version} available
+                        {t("mods.version_available", "v{version} available", { version: update.latest_version })}
                       </Badge>
                     )}
                     {inst?.signature_verified && (
-                      <Badge tone="green" title="Release signature verified against the pinned key">
+                      <Badge tone="green" title={t("mods.installed.signature", "Release signature verified against the pinned key")}>
                         <ShieldIcon className="w-3 h-3" />
-                        signed
+                        {t("mods.trust.signed", "signed")}
                       </Badge>
                     )}
                     {inst?.signer_fingerprint && (
                       <Badge
                         tone="green"
-                        title={`Author-signed: the archive contents verified against key ${inst.signer_fingerprint.slice(0, 16)}… at install.`}
+                        title={t("mods.installed.author_signed", "Author-signed: the archive contents verified against key {key}… at install.", {
+                          key: inst.signer_fingerprint.slice(0, 16),
+                        })}
                       >
                         <ShieldIcon className="w-3 h-3" />
-                        author
+                        {t("mods.installed.author", "author")}
                       </Badge>
                     )}
                     {inst?.signature_notice && (
-                      <Badge tone="amber" title={inst.signature_notice}>
-                        key notice
+                      <Badge tone="amber" title={signatureNotice(inst.signature_notice)}>
+                        {t("mods.installed.notice", "key notice")}
                       </Badge>
                     )}
                     {check && !check.ok && (
                       <Badge
                         tone="red"
-                        title={`Changed or missing since install: ${[
-                          ...check.tampered,
-                          ...check.missing,
-                        ].join(", ")}`}
+                        title={t("mods.installed.changed", "Changed or missing since install: {files}", {
+                          files: [...check.tampered, ...check.missing].join(", "),
+                        })}
                       >
-                        integrity
+                        {t("mods.installed.integrity", "integrity")}
                       </Badge>
                     )}
                     {rowConflicts.map((c) => (
                       <Badge
                         key={c.other}
                         tone="amber"
-                        title={`${c.chunks} shared chunk${
-                          c.chunks === 1 ? "" : "s"
-                        } with ${c.other}; the lower entry wins them`}
+                        title={plural("mods.installed.shared", c.chunks, "{count} shared chunk with {other}; the lower entry wins them", "{count} shared chunks with {other}; the lower entry wins them", { other: c.other })}
                       >
                         <BoltIcon className="w-3 h-3" />
                         {c.other}
@@ -165,12 +186,12 @@ export function InstalledPanel({
                   </div>
                   {inst?.installed_at && (
                     <p className="text-[11px] text-text-secondary mt-0.5">
-                      installed {timeAgo(new Date(inst.installed_at * 1000).toISOString())}
+                      {t("mods.installed.time", "installed {when}", { when: timeAgo(new Date(inst.installed_at * 1000).toISOString()) })}
                     </p>
                   )}
                 </button>
 
-                <div className="flex items-center gap-1 shrink-0 ml-auto">
+                <div className="flex flex-wrap items-center gap-1 ml-auto">
                   {update && (
                     <ActionButton
                       size="sm"
@@ -182,11 +203,11 @@ export function InstalledPanel({
                         })
                       }
                     >
-                      {busy === entry.slug ? "Updating…" : update.repair ? "Repair" : "Update"}
+                      {busy === entry.slug ? t("mods.updating", "Updating…") : update.repair ? t("mods.repair", "Repair") : t("mods.update", "Update")}
                     </ActionButton>
                   )}
                   <button
-                    aria-label={`Move ${entry.slug} up`}
+                    aria-label={t("mods.installed.up", "Move {name} up", { name: entry.slug })}
                     disabled={filtered || i === 0 || !!busy}
                     onClick={() =>
                       void library.run(entry.slug, "hub_set_order", {
@@ -199,7 +220,7 @@ export function InstalledPanel({
                     ↑
                   </button>
                   <button
-                    aria-label={`Move ${entry.slug} down`}
+                    aria-label={t("mods.installed.down", "Move {name} down", { name: entry.slug })}
                     disabled={filtered || i === entries.length - 1 || !!busy}
                     onClick={() =>
                       void library.run(entry.slug, "hub_set_order", {
@@ -222,7 +243,7 @@ export function InstalledPanel({
                       })
                     }
                   >
-                    {entry.enabled ? "Disable" : "Enable"}
+                    {entry.enabled ? t("mods.disable", "Disable") : t("mods.enable", "Enable")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
@@ -230,7 +251,7 @@ export function InstalledPanel({
                     disabled={!!busy}
                     onClick={() => void library.run(entry.slug, "hub_uninstall", { slug: entry.slug })}
                   >
-                    Remove
+                    {t("mods.remove", "Remove")}
                   </ActionButton>
                 </div>
               </div>
@@ -251,12 +272,12 @@ function ProfileBar({ library }: { library: Library }) {
 
   if (!state) return null;
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Select
         value={state.active}
         onChange={(next) => void run("profile", "hub_profile_switch", { name: next })}
         disabled={!!busy}
-        ariaLabel="Profile"
+        ariaLabel={t("mods.installed.profile", "Profile")}
         size="sm"
         align="right"
         options={state.profiles.map((p) => ({ value: p.name, label: p.name }))}
@@ -279,7 +300,7 @@ function ProfileBar({ library }: { library: Library }) {
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => setCreating(false)}
-            placeholder="Profile name"
+            placeholder={t("mods.installed.profile_name", "Profile name")}
             className="px-2 py-1.5 text-sm rounded-lg bg-surface-secondary border border-border-subtle w-32 focus:outline-none focus:border-mjolnir-gold/60"
           />
         </form>
@@ -287,7 +308,7 @@ function ProfileBar({ library }: { library: Library }) {
         <button
           onClick={() => setCreating(true)}
           className="px-2 py-1.5 text-sm rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary cursor-pointer"
-          aria-label="New profile" title="New profile (copies the current one)"
+          aria-label={t("mods.installed.new_profile", "New profile")} title={t("mods.installed.copy_profile", "New profile (copies the current one)")}
         >
           +
         </button>
@@ -297,7 +318,7 @@ function ProfileBar({ library }: { library: Library }) {
           onClick={() => void run("profile", "hub_profile_delete", { name: state.active })}
           disabled={!!busy}
           className="px-2 py-1.5 text-sm rounded-lg border border-border-subtle text-text-secondary hover:text-accent-red cursor-pointer"
-          aria-label="Delete this profile" title="Delete this profile"
+          aria-label={t("mods.installed.delete_profile", "Delete this profile")} title={t("mods.installed.delete_profile", "Delete this profile")}
         >
           ×
         </button>

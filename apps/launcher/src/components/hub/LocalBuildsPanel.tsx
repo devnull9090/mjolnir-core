@@ -3,6 +3,7 @@
  * which load above every hub mod, and loose containers in Paks that lose to
  * a hub copy (their version never loads). Hidden when there is neither.
  */
+import { plural, rich, t } from "../../i18n";
 import { ActionButton, Badge, ErrorNote } from "@mjolnir/hub-kit";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
@@ -62,10 +63,11 @@ export function LocalBuildsPanel() {
   return (
     <div className="space-y-2 pt-2">
       <div>
-        <h3 className="text-lg font-bold">Local builds</h3>
+        <h3 className="text-lg font-bold">{t("mods.local.title", "Local builds")}</h3>
         <p className="text-sm text-text-secondary mt-0.5">
-          Installed with <code>mjolnir dev install</code>. They load above every hub mod, newest
-          last; a package a build leaves out still loads from the hub.
+          {rich("mods.local.help", "Installed with {command}. They load above every hub mod, newest last; a package a build leaves out still loads from the hub.", {
+            command: <code>mjolnir dev install</code>,
+          })}
         </p>
       </div>
       {error && <ErrorNote>{error}</ErrorNote>}
@@ -75,7 +77,7 @@ export function LocalBuildsPanel() {
           className="bg-surface-secondary border border-border-subtle rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2"
         >
           <span className="font-semibold">{b.name}</span>
-          <Badge title={b.file}>chunk {b.chunk}</Badge>
+          <Badge title={b.file}>{t("mods.local.chunk", "chunk {id}", { id: b.chunk })}</Badge>
           <div className="ml-auto">
             <ActionButton
               size="sm"
@@ -83,7 +85,7 @@ export function LocalBuildsPanel() {
               disabled={!!busy}
               onClick={() => void remove(b.name)}
             >
-              {busy === b.name ? "Removing…" : "Remove"}
+              {busy === b.name ? t("mods.removing", "Removing…") : t("mods.remove", "Remove")}
             </ActionButton>
           </div>
         </div>
@@ -91,19 +93,21 @@ export function LocalBuildsPanel() {
       {data && data.shadowed.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm space-y-1">
           <p className="font-semibold text-amber-400">
-            These containers in Paks lose to a copy loaded above them, so their version never loads:
+            {t("mods.local.shadowed", "These containers in Paks lose to a copy loaded above them, so their version never loads:")}
           </p>
           <ul className="space-y-0.5">
             {data.shadowed.map((s) => (
               <li key={`${s.container}>${s.winner}`} className="font-mono text-xs">
-                {s.container}: {s.differing} chunk{s.differing === 1 ? "" : "s"} differ from{" "}
-                {s.hub_mod ?? s.winner}
+                {plural("mods.local.differs", s.differing, "{container}: {count} chunk differs from {other}", "{container}: {count} chunks differ from {other}", {
+                  container: s.container, other: s.hub_mod ?? s.winner,
+                })}
               </li>
             ))}
           </ul>
           <p className="text-text-secondary">
-            To make one win, install it with{" "}
-            <code>mjolnir dev install &lt;container&gt; --name &lt;name&gt;</code>.
+            {rich("mods.local.install", "To make one win, install it with {command}.", {
+              command: <code>mjolnir dev install &lt;container&gt; --name &lt;name&gt;</code>,
+            })}
           </p>
         </div>
       )}
