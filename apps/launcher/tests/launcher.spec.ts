@@ -150,6 +150,26 @@ test("Spanish layouts fit the minimum, standard and wide launcher windows", asyn
   }
 });
 
+test("long community translations grow their own sidebar targets and stay reachable", async ({page}) => {
+  await open(page, "uiLanguage=es-419&updates");
+  const settings = nav(page, "Ajustes del iniciador");
+  const text = settings.locator(".nav-label");
+  // Simulate a future pack without shipping a third language in the fixture.
+  await text.evaluate(el => { el.textContent = "Configurações da ferramenta de inicialização do aplicativo"; });
+  for (const height of [480, 610, 750]) {
+    await page.setViewportSize({ width: 930, height });
+    await settings.scrollIntoViewIfNeeded();
+    const bounds = await settings.boundingBox();
+    const label = await text.boundingBox();
+    expect(label!.height).toBeGreaterThan(40);
+    expect(label!.y).toBeGreaterThanOrEqual(bounds!.y - 1);
+    expect(label!.y + label!.height).toBeLessThanOrEqual(bounds!.y + bounds!.height + 1);
+    await expect(settings).toBeInViewport({ ratio: 0.99 });
+  }
+  await settings.click();
+  await expect(page.getByLabel("Idioma del iniciador")).toBeVisible();
+});
+
 test("one launch action, crash report behind the bell, no automatic report", async ({page}) => {
   await open(page);
   await expect(button(page, "Launch Game")).toHaveCount(1);
