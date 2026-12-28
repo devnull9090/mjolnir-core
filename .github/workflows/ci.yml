@@ -58,6 +58,8 @@ jobs:
           python3 tools/tests/test_widget_localization.py
           lua5.4 tools/tests/test_locale.lua
           lua5.4 tools/tests/test_widget_language.lua
+          lua5.4 tools/tests/test_hud_text_fit.lua
+          lua5.4 tools/tests/test_menu_text_fit.lua
           lua5.4 tools/tests/test_menu_language.lua
           lua5.4 tools/tests/test_chat_language.lua
           lua5.4 tools/tests/test_warfare_language.lua

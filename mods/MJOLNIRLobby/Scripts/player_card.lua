@@ -213,6 +213,7 @@ function M.new(deps)
         setShown(s.ReportBackdrop, report ~= nil)
         setShown(panel, report ~= nil)
         if not report then return end
+        if deps.reflow then deps.reflow(s, "report") end
         local p = report.player
         setText(s.ReportName, p.hubName or p.name)
         local n = tonumber(p.reports or 0) or 0
@@ -241,6 +242,7 @@ function M.new(deps)
         local okC, card = pcall(function() return s.PlayerCard end)
         if not (okC and valid(card)) then return end
         local shown = active ~= nil
+        if shown and deps.reflow then deps.reflow(s, "profile") end
         setShown(s.PlayerCardBackdrop, shown)
         setShown(card, shown)
         if not shown then return end

@@ -61,8 +61,10 @@ function UI.guarded(inner)
 end
 UI.polish = UI.guarded((function(ok, m)
     if not ok then UI.log("ui_polish.lua did not load: " .. tostring(m)) end
+    local hasFit, fit = pcall(dofile, MOD_DIR .. "\\Scripts\\text_fit.lua")
     return ok and type(m) == "table" and m.new and m.new({
         valid = UI.valid,
+        reflow = hasFit and fit.new(UI.valid, ExecuteInGameThreadWithDelay) or nil,
         playerController = UI.playerController,
         navigate = function(screen, kind)
             if UI.navigation then UI.navigation.adopt(screen, kind) end
@@ -1175,6 +1177,7 @@ local function draw()
         return
     end
     if not alive(s) then return end
+    UI.polish.reflow(s, "download")
     local m = MapLive.cached(code)
     local e = Dl.event
     local stage = e and e.stage
@@ -1615,6 +1618,7 @@ end
 
 local function drawLobby()
     if not UI.valid(Lobby) then return end
+    UI.polish.reflow(Lobby, "lobby")
     local map, mode = Game.map, Game.mode
     setText(Lobby.MapTitle, map and (map.missing and Live.title(map.code) or titleOf(map))
         or L("lobby.map.none_installed", "NO MAPS INSTALLED"))
@@ -1837,6 +1841,7 @@ end
 
 local function showDetails(map)
     if not (UI.valid(Select) and map) then return end
+    UI.polish.reflow(Select, "mapselect")
     setText(Select.MapTitle, titleOf(map))
     setText(Select.MapTags, Pick.facts(map))
     -- The hub's summary says what the map is; the installed record says
@@ -1994,6 +1999,7 @@ end
 -- Keep the game type draft separate from the map picker and hosted game.
 -- Older runtime UI packs can still choose explicitly through CHANGE MAP.
 Pick.gameType = dofile(MOD_DIR .. "\\Scripts\\gametype.lua").new({
+    reflow = UI.polish.reflow,
     valid = UI.valid, alive = alive, loadClass = loadClass, pushScreen = pushScreen,
     sameWidget = function(a, b) return UI.addressOf(a) == UI.addressOf(b) end,
     current = function() return Game.map, Game.mode end,
@@ -2456,6 +2462,7 @@ end
 
 local function showGame(g)
     if not alive(Find) then return end
+    UI.polish.reflow(Find, "findgames")
     if not tableLayout() then
         -- The container from before the table: one block of details.
         setShown(Find.Join, g ~= nil)
@@ -3163,6 +3170,7 @@ end
 local function drawSettings()
     local s = Tweak.screen
     if not alive(s) then return end
+    UI.polish.reflow(s, "settings")
     local gameType = Game.mode and Game.mode.name or ""
     setText(s.ModeLine, gameType ~= "" and L("lobby.settings.next", "{mode}   /   THESE RULES APPLY TO THE NEXT GAME",
         { mode = gameType }) or "")
@@ -4515,6 +4523,7 @@ function Report.draw()
     setShown(s.ReportBackdrop, rep_ ~= nil)
     setShown(panel, rep_ ~= nil)
     if not rep_ then return end
+    UI.polish.reflow(s, "report")
     local p = rep_.player
     setText(s.ReportName, UI.playerText.display(Report.view.playerName(p)))
     local n = tonumber(p.reports or "") or 0
@@ -4681,6 +4690,7 @@ end
 
 local function drawPostGame()
     if not (Post and alive(Post.screen)) then return end
+    UI.polish.reflow(Post.screen, "postgame")
     drawResults()
     drawVote()
     Report.drawReplayBar()
@@ -5691,6 +5701,7 @@ Pick.playerCard = UI.guarded((function(ok, m)
     return ok and type(m) == "table" and m.new and m.new({
         playerText = UI.playerText,
         progress = Live.progress,
+        reflow = UI.polish.reflow,
         valid = UI.valid,
         alive = alive,
         log = log,

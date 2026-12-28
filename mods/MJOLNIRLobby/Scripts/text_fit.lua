@@ -1,0 +1,151 @@
+-- Layout budgets are Slate units, after padding, in build_mjolnir_ui.py's
+-- 2560 x 1440 design. Its outer ScaleBox fits this canvas to the viewport.
+-- Measure with the active face and tracking. Never count bytes or change a
+-- player's text to make a button fit. Only scale down, uniformly, and keep
+-- the existing left, centre or right anchor (and the button's hit target).
+local M = {}
+
+local function measure(w, axis)
+    return w:GetDesiredSize()[axis]
+end
+
+local function fit(w, limit, pivot, vertical)
+    local size = measure(w, vertical and "Y" or "X")
+    if size <= 0 or limit <= 0 then return end
+    local scale = math.min(1, limit / size)
+    if math.abs(w.RenderTransform.Scale.X - scale) < 0.0001 then return end
+    w:SetRenderTransformPivot({ X = pivot or 0, Y = vertical and 0 or 0.5 })
+    w:SetRenderScale({ X = scale, Y = scale })
+end
+
+-- Changing a slot invalidates layout. Leave the shipped auto/fill settings
+-- alone unless the row needs to shrink or is returning to normal.
+local function size(w, rule, value)
+    local slot = w.Slot
+    if slot.Size.SizeRule == rule and (rule == 0 or math.abs(slot.Size.Value - value) < 0.0001) then return end
+    slot:SetSize({ SizeRule = rule, Value = value })
+end
+
+-- Private codes replace the caption when revealed. When masked, reserve the
+-- exact width of the dots first. Allocate a share of the remaining space to
+-- BOTH localized labels, so right-justified COPY cannot cover JOIN CODE.
+local function share(s)
+    local function width(w)
+        return w:GetVisibility() == 1 and 0 or measure(w, "X")
+    end
+    local cap, action = s.ShareCaption, s.ShareAction
+    local left, right = width(cap), width(action)
+    if right <= 0 then return end
+    local space = 412 - (width(s.ShareShow) > 0 and 78 or 0)
+        - width(s.ShareMask) - width(s.ShareValue) - (left > 0 and 16 or 0)
+    if space <= 0 then return end
+    local overflow = left > 0 and left + right > space
+    size(cap, overflow and 1 or 0, left / (left + right))
+    size(action, 1, overflow and right / (left + right) or 1)
+    local scale = math.min(1, space / (left + right))
+    if left > 0 then fit(cap, left * scale, 0) end
+    fit(action, right * scale, 1)
+end
+
+-- A fill label and its auto-sized value must share a single row. Giving the
+-- label a fixed percentage would waste space on short numeric values.
+local function setting(s, i)
+    local key = "Row" .. i
+    local label, value = s[key .. "Label"], s[key .. "Value"]
+    local space = 960 - measure(s[key .. "Prev"], "X") - measure(s[key .. "Next"], "X")
+        - 12 - 48 - 24 -- side gaps, button insets, separation
+    local a, b = measure(label, "X"), measure(value, "X")
+    if a + b <= 0 or space <= 0 then return end
+    local scale = math.min(1, space / (a + b))
+    size(value, scale < 1 and 1 or 0, b / math.max(1, a))
+    fit(label, a * scale, 0)
+    fit(value, b * scale, 1)
+end
+
+-- Older UI packages lack individual controls. A missing optional field
+-- should never prevent the rest of a screen from adapting.
+function M.apply(s, kind)
+    local function fields(names, limit, pivot, vertical)
+        for key in names:gmatch("%S+") do
+            pcall(function() fit(s[key], limit, pivot, vertical) end)
+        end
+    end
+    if kind == "profile" then
+        fields("PlayerCardProfileLabel PlayerCardReportLabel PlayerCardCloseLabel", 252, 0.5)
+        fields("PlayerCardKickLabel PlayerCardBanLabel", 392, 0.5)
+        fields("PlayerCardKicker PlayerCardStatsKicker PlayerCardStatsNote", 880)
+        fields("PlayerCardStatus", 916)
+        return
+    elseif kind == "report" then
+        fields("ReportKicker ReasonKicker DetailKicker ReportActions", 1176)
+        return
+    end
+
+    fields("Title Subtitle", kind == "lobby" and 1600 or 1840)
+    fields("Watermark", 1000, 1)
+    fields("FooterBarRow", 1220)
+    if kind == "lobby" then
+        -- 470 menu less button padding, border and hover glide.
+        fields("StartLabel InviteLabel ListingLabel ChangeMapLabel GameTypeLabel GameSettingsLabel"
+            .. " FindGamesLabel TheaterLabel BackLabel", 386)
+        fields("MaxPlayersInner", 250)
+        pcall(share, s)
+        fields("PlayersHeading FFAHeading RedHeading BlueHeading UnassignedHeading", 600)
+        fields("MapTileHead ModeTileHead", 366)
+        fields("Card", 844, 0.5, true)
+        fields("Roster", 844, 1, true)
+    elseif kind == "settings" then
+        fields("ModeLine", 2140)
+        fields("Page0Label Page1Label Page2Label Page3Label Page4Label ResetLabel BackLabel", 276)
+        fields("HelpTitle HelpValue", 694)
+        for i = 0, 11 do pcall(setting, s, i) end
+        fields("Help", 882, 0, true)
+    elseif kind == "mapselect" then
+        fields("Filters ListCount", 676)
+        fields("Actions", 1440)
+        fields("ModeName ModeFormat", 524)
+    elseif kind == "gametype" then
+        fields("Actions", 1340)
+    elseif kind == "findgames" then
+        fields("Filters", 1512)
+        fields("InfoMapLabel InfoTypeLabel InfoPlayersLabel InfoPingLabel InfoRegionLabel InfoVersionLabel", 180)
+        fields("InfoMapValue InfoTypeValue InfoPlayersValue InfoPingValue InfoRegionValue InfoVersionValue", 446)
+        fields("GameKicker GameHost", 422)
+        fields("JoinLabel", 552, 0.5)
+        fields("QuickJoinLabel RefreshLabel BackLabel", 166, 0.5)
+        -- The title and compatibility warnings wrap. Keep all actions above
+        -- the footer even when both a version and map warning are present.
+        fields("Details", 948, 1, true)
+    elseif kind == "postgame" then
+        fields("ResultsKicker Summary Tabs", 1156)
+        fields("VoteKicker VoteTimer VoteTally", 776)
+        fields("Results", 1050, 0, true)
+        fields("Vote", 1050, 1, true)
+    elseif kind == "download" then
+        fields("Actions", 992)
+    elseif kind == "theater" then
+        fields("PlayFilmLabel", 756, 0.5)
+        fields("DetailActions", 838)
+    end
+end
+
+-- Coalesce the many label writes in a paint. Wait for Slate's layout pass:
+-- GetDesiredSize reads the last layout and SetText alone does not update it.
+-- One pending job per screen kind, no per-frame work or retained widgets.
+function M.new(valid, schedule)
+    local pending = {}
+    return function(screen, kind)
+        if not kind or not valid(screen) then return end
+        local queued = pending[kind]
+        pending[kind] = screen
+        if queued then return end
+        local function afterLayout()
+            local current = pending[kind]
+            pending[kind] = nil
+            if valid(current) then M.apply(current, kind) end
+        end
+        if not schedule or not pcall(schedule, 32, afterLayout) then afterLayout() end
+    end
+end
+
+return M

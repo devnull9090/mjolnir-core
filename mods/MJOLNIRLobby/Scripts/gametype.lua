@@ -133,6 +133,7 @@ function M.new(deps)
     self.showVariants = drawVariants
 
     local function draw()
+        if deps.reflow then deps.reflow(screen, "gametype") end
         for i = 0, (split and FAMILY_TILES or OLD_TILES) - 1 do
             local tile, button = tiles[i + 1], screen["Mode" .. i]
             pcall(function() button:SetVisibility(tile and 0 or 1) end)

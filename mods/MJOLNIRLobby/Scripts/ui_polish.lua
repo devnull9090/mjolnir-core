@@ -1027,9 +1027,12 @@ function M.new(deps)
         return ok
     end
 
+    self.reflow = deps.reflow or function() end
+
     function self.refreshLocale(screen, kind)
         local L = rawget(_G, "MJOLNIRLocale")
         if L and valid(screen) then L.bind(screen, kind) end
+        self.reflow(screen, kind)
     end
 
     --- Adopt a newly opened/activated screen: fonts + open sound + entrance motion.

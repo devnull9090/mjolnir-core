@@ -595,6 +595,7 @@ function M.create(deps)
     local function drawInspector(film)
         local s = ctrl.screen
         if not ui.valid(s) then return end
+        if ui.polish and ui.polish.reflow then ui.polish.reflow(s, "theater") end
         if not film then
             if deps.showCover then pcall(deps.showCover, s, nil, "DetailCover") end
             setText(s.DetailMode, L("ui.theater", "THEATER"))
