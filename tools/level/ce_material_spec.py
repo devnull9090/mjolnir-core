@@ -39,6 +39,7 @@ mesh_rewrite's --material and the level file.
 its explicit authored `extras.halo.tag_path` values. It requires the surface
 library and never substitutes guessed CE shader data for an unknown tag.
 """
+import copy
 import glob
 import json
 import math
@@ -1438,6 +1439,18 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
         sc["Exposure"] = hdr_exposure
 
 
+def stencil_shader(shader, image):
+    """Select the staged overlay for a static prop without changing other
+    instances of the same shader."""
+    frames = shader.get("h2_stencils") or []
+    if not 0 <= image < len(frames):
+        raise ValueError(f"Missing stencil image {image} for {shader.get('tag_path')}")
+    png = frames[image]["overlay"]
+    selected = copy.deepcopy(shader)
+    selected["base_map"] = selected["tag"]["maps"][0]["map"]["file"] = png
+    return selected
+
+
 def chicago(entry, s, texture, cube):
     """shader_transparent_chicago(_extended) on the transparent masters, every
     field of the tag (halo2ue's `tag`, docs/ce_map_conversion.md,
@@ -1948,19 +1961,16 @@ def unlit_bump(s):
     return bool(bump.get("map_owned")) and not s.get("shader_flags", 0) & 1 and not shiny
 
 
-def register_prop_glow(spec, machine_names, prop_plan=None):
+def register_prop_glow(spec, machine_names, prop_types=()):
     """Only moving slots can use the extra graph. A static object page
     can share its shader name with a prop, but keeps its baked parent."""
     from prop_lit import uses_additive_glow
 
     patterns = {name.lower() + "$" for name in machine_names}
-    if prop_plan:
-        with open(prop_plan, encoding="utf-8") as f:
-            types = json.load(f)["types"]
-        for prop in types:
-            for mesh in prop.get("meshes") or [prop]:
-                with open(mesh["gltf"], encoding="utf-8") as f:
-                    patterns.update(m["name"].lower() + "$" for m in json.load(f)["materials"])
+    for prop in prop_types:
+        for mesh in prop.get("meshes") or [prop]:
+            with open(mesh["gltf"], encoding="utf-8") as f:
+                patterns.update(m["name"].lower() + "$" for m in json.load(f)["materials"])
     root = spec["root"]
     textures = {t["name"] for t in spec["textures"]}
     images = set()
@@ -2212,11 +2222,22 @@ def main():
                         break
             break
 
+    stencils = set()
+
+    def register_stencil(png):
+        image = texture(png)
+        if not image:
+            raise ValueError(f"Missing stencil texture {png}")
+        stencils.add(image)
+
     materials, slots = [], []
     for mat in gltf["materials"]:
         halo = mat.get("extras", {}).get("halo", {})
         mat_info = shaders.get(halo.get("material", ""), {})
         s = mat_info.get("shader")
+        if source == "halo2_mcc" and ("h2_stencil" in halo or (s or {}).get("h2_stencils")):
+            s = stencil_shader(s or {}, halo.get("h2_stencil", 0))
+            register_stencil(s["base_map"])
         if halo.get("decal") and halo["decal"].get("lit"):
             # A Halo 3 decal that replaces the surface's colour before it is
             # lit (merge_ce_scene.py decal_prims): an alpha-tested surface of
@@ -2637,11 +2658,23 @@ def main():
     if surface_library:
         from authored_surfaces import apply_library
         authored = apply_library(surface_library, root, materials, slots, gltf["materials"], textures)
+    prop_types = []
+    if source == "halo2_mcc" and prop_plan:
+        # M_CE_PropOverlay multiplies the original image. These textures
+        # are used by the prop's dress, outside the merged scene's slots.
+        with open(prop_plan, encoding="utf-8") as f:
+            prop_types = json.load(f)["types"]
+        for prop in prop_types:
+            for n in prop.get("placements", []):
+                for frame in placement_doc["entries"][n].get("h2_stencils", {}).values():
+                    register_stencil(frame["raw"])
     out_doc = {"root": root, "chunk": cook_chunk(code) if code else None,
                "authored_surfaces": authored,
                "textures": list(textures.values()), "materials": materials, "slots": slots}
     if code and source == "halo2_mcc":
-        register_prop_glow(out_doc, machine_names, prop_plan)
+        register_prop_glow(out_doc, machine_names, prop_types)
+        if stencils:
+            out_doc["h2_stencil_textures"] = sorted(stencils)
         for _, _, part, _, _ in h2_sun_reflections(placement_doc):
             image = asset_name("T_", os.path.splitext(part["bitmap"])[0])
             if image not in textures:

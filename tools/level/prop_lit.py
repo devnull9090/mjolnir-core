@@ -69,6 +69,28 @@ def additive_glow(mat, prop, scalars, vectors):
                    GlowWave=[wave, frequency, phase, 0.0], GlowRange=curve["range"] + [0.0, 0.0])
 
 
+def prop_stencils(entry, aliases=None):
+    """The mesh's shared overlay name and the raw image to import and draw.
+    A trailing frame number is escaped in Unreal package names."""
+    for key, frame in (entry.get("h2_stencils") or {}).items():
+        from ce_material_spec import asset_name
+        overlay = (aliases or {}).get(key) or asset_name("T_", frame["base"].rsplit(".", 1)[0])
+        yield overlay, asset_name("T_", frame["raw"].rsplit(".", 1)[0]), frame["raw"]
+
+
+def prop_looks(entries, spawns, materials, prop=None):
+    """Group a shared mesh's spawn positions by its selected images.
+    The loader matches a newly spawned actor to the nearest position."""
+    groups = {}
+    for entry, pos in zip(entries, spawns, strict=True):
+        key = tuple(sorted(prop_stencils(entry)))
+        groups.setdefault(key, (entry, []))[1].append(pos)
+    for entry, positions in groups.values() or [({}, [])]:
+        source = entry if prop is None else {**prop, "h2_stencils": entry.get("h2_stencils") or {}}
+        yield {"spawns": positions,
+               "materials": [prop_lit(m, source) if isinstance(m, dict) else m for m in materials or []]}
+
+
 def prop_lit(mat, prop):
     """A physics prop's material on M_CE_PropLit (build_ce_materials.py), lit
     by Unreal where it lies: M_CE_Environment's ObjectPage drew the light
@@ -79,11 +101,16 @@ def prop_lit(mat, prop):
     {scalars} over every slot (Roughness, Metallic, Specular, AlbedoGain)."""
     # Halo 2's `overlay` (a crate's stencil): the converted level's darkening
     # copy (`__overlay`) loses the text that brightens; the prop draws the
-    # stencil itself as a 2x multiply (M_CE_PropOverlay, its map imported
-    # by h2_physics_props.py beside the copy).
+    # stencil itself as a 2x multiply (M_CE_PropOverlay). Match the shared
+    # mesh's default image, then use the one selected for this spawn.
     map0 = str((mat.get("textures") or {}).get("Map0", ""))
     if "__overlay." in map0:
-        stem = map0.rsplit("/", 1)[-1].split(".")[0].replace("__overlay", "")
+        overlay = map0.rsplit("/", 1)[-1].split(".")[0]
+        stem = overlay.replace("__overlay", "")
+        for base, raw, _ in prop_stencils(prop, prop.get("h2_stencil_aliases")):
+            if overlay == base:
+                stem = raw
+                break
         return {"parent": PROP_OVERLAY,
                 "textures": {"Map0": map0.rsplit("/", 1)[0] + f"/{stem}.{stem}"}, "scalars": {}, "vectors": {}}
     # The additive bloom shell over a glowing core (the coil's

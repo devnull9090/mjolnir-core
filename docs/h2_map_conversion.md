@@ -706,6 +706,21 @@ units and axes, so every later step reads them unchanged:
   crates' MKT1 EMERGENCY FOOD) is drawn as masked paint on the prop: the
   level's darkening copy loses text that brightens.
 
+  **Stencil pictures vary by placement** (#667). When an `overlay` shader
+  selects an image with `random_constant` over the full bitmap range,
+  staging saves all the pictures and records a choice in the placement's
+  `h2_stencils`. A hash of the scenario object's persistent ID stands in for
+  the random value the game chooses at spawn. All labels on the object
+  use the same fraction, scaled to each bitmap's image count. Timed signs
+  and other object inputs keep their existing behavior.
+
+  Re-stage and rebuild the map to pick up the choices. Static props share
+  a material slot per picture. Moving props share the same mesh and crate
+  tag across pictures, with a separate `dress` entry for each look and
+  its spawn positions. On the 25 multiplayer maps, 153 placed objects
+  across eight maps use 185 labels. Two more crates on Turf wait for a
+  script and have no placement in the build.
+
   **A fresh conversion makes the props players can destroy** (#497,
   `tools/level/h2_breakable_props.py`, run by convert_ce_map.sh when it
   cooks). A prop is one when its tags say Halo 2 moves it and kills it: a
