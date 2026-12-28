@@ -82,4 +82,60 @@ L.messages["warfare.flight.glide"] = glide
 assert(panel.update(pc, 3, motion, 77, "RB"))
 assert(blocks.Mode.text == "CAÍDA LIBRE" and blocks.Control.text == "RB  ABRIR PARACAÍDAS")
 
+local Map = script("tactical_map")
+local tick, pad = 1, false
+local match = { code = "PWR", variant = "warfare", players = {},
+    warfare = { snapshot = { instance = "144" } } }
+local fields = setmetatable({ IsValid = yes, SetVisibility = noop }, { __index = function(self, name)
+    local part = widget()
+    part.Slot = widget()
+    self[name] = part
+    return part
+end })
+env.StaticFindObject = function()
+    return { MakeSoftObjectPath = noop, Conv_SoftObjPathToSoftObjRef = noop, LoadAsset_Blocking = widget }
+end
+local function read()
+    return string.format([[warfare-map 1
+ready 1
+status 2
+instance 144
+tick %d
+sampled_ms %d
+layout 3
+team 0
+local_index 0
+local_user 0
+phase 2
+score 10 20
+bounds -1000 -1000 1000 1000
+marker self 65536 0 0 0 90
+marker capture 0 1 -55 0 0
+marker base 0 0 45 10 0
+marker player 65538 0 10 10 90
+end 4
+]], tick, tick * 1000)
+end
+local map = Map.new({
+    now = function() return tick end, match = function() return match end, hidden = noop, blocked = noop,
+    localIndex = function() return 0 end, createWidget = function() return fields end,
+    gamepad = function() return pad end, displayName = identity, read = read, pump = noop,
+})
+map.toggle()
+map.tick()
+assert(fields.RedScore.text == "ROJO  --" and fields.Site0.text == "A   /   EN ESPERA")
+assert(fields.CloseHint.text:find("CERRAR MAPA") and fields.Scale.text:find("NORTE ARRIBA"))
+tick = 2
+map.tick()
+assert(fields.LiveStatus.text == "TELEMETRÍA EN VIVO" and fields.TeamStatus.text == "EQUIPO ROJO")
+assert(fields.RedScore.text == "ROJO  010" and fields.BlueScore.text == "AZUL  020")
+assert(fields.Site0.text == "A   /   AZUL" and fields.Position.text == "SECTOR C3  /  0, 0 M")
+assert(fields.Label0.text == "TÚ" and fields.Label2.text == "BASE ROJA" and fields.Label3.text == "COMPAÑERO")
+tick, pad = 3, true
+match.players[2] = { name = "ROJO {score} Ñ" }
+map.cycleZoom()
+map.tick()
+assert(fields.Label3.text == "ROJO {score} Ñ")
+assert(fields.CloseHint.text:find("VISTA") and fields.Scale.text == "SEGUIR 2x  /  1000 M DE ANCHO")
+
 print("Warfare Spanish HUD and protocol checks passed")

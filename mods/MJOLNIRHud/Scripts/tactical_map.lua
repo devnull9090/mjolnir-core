@@ -1,5 +1,6 @@
 -- PWR map presentation only. Native code collects and filters the simulation
 -- snapshot. No actor scans, movement writes, polling while closed, or UI focus.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Map = {}
 local ROOT = "/Game/MJOLNIR/TacticalMap/"
 local CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRTacticalMap.WBP_MJOLNIRTacticalMap_C"
@@ -98,7 +99,7 @@ local function text(w, value) w:SetText(FText(value)) end
 
 local function teammateLabel(match, id, displayName)
     local p=match.players[id % 65536]
-    local label=p and (p.display or p.name) or "TEAMMATE"
+    local label=p and (p.display or p.name) or L("warfare.map.teammate", "TEAMMATE")
     label=displayName(tostring(label)):gsub("[%c]","")
     if #label<=20 then return label end
     local count=0
@@ -192,6 +193,8 @@ function Map.new(deps)
         self.widget = deps.createWidget(CLASS, 44)
         if not valid(self.widget) then return nil end
         local w = self.widget
+        L.bind(w, "tactical")
+        if w.North then text(w.North, L("warfare.compass.n", "N")) end
         for i=0,63 do self.items[i+1] = {icon=w["Mark"..i],label=w["Label"..i]} end
         local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         for kind in pairs(KINDS) do
@@ -204,15 +207,18 @@ function Map.new(deps)
         return w
     end
 
-    local function blank(w)
+    local function reset(w, s)
         for _, item in ipairs(self.items) do item.icon:SetVisibility(1); item.label:SetVisibility(1) end
-        text(w.RedScore, "RED   --"); text(w.BlueScore, "BLUE  --")
+        text(w.RedScore, L("warfare.map.red_score", "RED   {score}", { score = s and string.format("%03d", s.score[1]) or "--" }))
+        text(w.BlueScore, L("warfare.map.blue_score", "BLUE  {score}", { score = s and string.format("%03d", s.score[2]) or "--" }))
         text(w.Position, ""); text(w.TeamStatus, "")
-        for i=0,2 do text(w["Site"..i], string.char(65+i) .. "   /   WAITING") end
+        for i=0,2 do
+            text(w["Site"..i], L("warfare.map.wait", "{site}   /   WAITING", { site = string.char(65+i) }))
+        end
     end
 
     local function draw(w, s, match)
-        blank(w)
+        reset(w, s)
         local view={zoom=self.zoom,x=0,y=0}
         if s and self.zoom>1 then
             for _,m in ipairs(s.markers) do if m.kind=="self" then
@@ -226,22 +232,31 @@ function Map.new(deps)
         w.Overview.Slot:SetPosition({X=550-(view.x+1000)/2000*imageSize,Y=550-(1000-view.y)/2000*imageSize})
         for i=1,4 do w["GridX"..i]:SetVisibility(self.zoom==1 and 3 or 1);w["GridY"..i]:SetVisibility(self.zoom==1 and 3 or 1) end
         for i=0,4 do w["GridCol"..i]:SetVisibility(self.zoom==1 and 3 or 1);w["GridRow"..i]:SetVisibility(self.zoom==1 and 3 or 1) end
-        text(w.Scale,self.zoom==1 and "NORTH UP  /  2 KM x 2 KM" or string.format("FOLLOW %dx  /  %d M ACROSS",self.zoom,2000/self.zoom))
-        if not s then text(w.LiveStatus, "ACQUIRING FIELD TELEMETRY"); return end
-        text(w.LiveStatus, ({[0]="WARMUP",[1]="PELICAN INSERTION",[2]="LIVE FIELD TELEMETRY"})[s.phase])
-        text(w.RedScore, string.format("RED   %03d",s.score[1]))
-        text(w.BlueScore, string.format("BLUE  %03d",s.score[2]))
-        text(w.TeamStatus, s.team == 0 and "RED TEAM" or "BLUE TEAM")
+        text(w.Scale, self.zoom == 1 and L("warfare.map.north", "NORTH UP  /  2 KM x 2 KM")
+            or L("warfare.map.follow", "FOLLOW {zoom}x  /  {width} M ACROSS",
+                { zoom = self.zoom, width = math.floor(2000 / self.zoom) }))
+        if not s then
+            text(w.LiveStatus, L("warfare.map.acquiring", "ACQUIRING FIELD TELEMETRY"))
+            return
+        end
+        text(w.LiveStatus, s.phase == 0 and L("warfare.map.warmup", "WARMUP")
+            or s.phase == 1 and L("warfare.map.insertion", "PELICAN INSERTION")
+            or L("warfare.map.live", "LIVE FIELD TELEMETRY"))
+        text(w.TeamStatus, s.team == 0 and L("warfare.map.red_team", "RED TEAM") or L("warfare.map.blue_team", "BLUE TEAM"))
         for i,m in ipairs(s.markers) do
             local x,y = Map.project(m.x,m.y,view)
             if m.kind == "capture" and m.id <= 2 then
-                local owner = m.team == 0 and "RED" or m.team == 1 and "BLUE" or "NEUTRAL"
+                local owner = m.team == 0 and L("warfare.red", "RED") or m.team == 1 and L("warfare.blue", "BLUE")
+                    or L("warfare.neutral", "NEUTRAL")
                 text(w["Site"..m.id], string.char(65+m.id) .. "   /   " .. owner)
                 w["Site"..m.id]:SetColorAndOpacity({SpecifiedColor=m.team==0 and RED or m.team==1 and BLUE or MUTED,ColorUseRule=0})
             end
-            if m.kind == "self" then text(w.Position, string.format("GRID %s%d  /  %.0f, %.0f M",
-                string.char(65+math.max(0,math.min(4,math.floor((m.x+1000)/400)))),
-                1+math.max(0,math.min(4,math.floor((1000-m.y)/400))),m.x,m.y)) end
+            if m.kind == "self" then
+                local column = string.char(65 + math.max(0, math.min(4, math.floor((m.x + 1000) / 400))))
+                local row = 1 + math.max(0, math.min(4, math.floor((1000 - m.y) / 400)))
+                text(w.Position, L("warfare.map.position", "GRID {cell}  /  {x}, {y} M",
+                    { cell = column .. row, x = string.format("%.0f", m.x), y = string.format("%.0f", m.y) }))
+            end
             if x then
                 local item = self.items[i]
                 local iconKind = m.kind == "self" and "player" or m.kind
@@ -257,8 +272,9 @@ function Map.new(deps)
                 item.icon:SetRenderTransformAngle((m.kind=="base" or m.kind=="capture") and 0 or (90-m.heading))
                 item.icon:SetVisibility(3)
                 local label = ""
-                if m.kind == "self" then label="YOU"
-                elseif m.kind == "base" then label=m.team==0 and "RED BASE" or "BLUE BASE"
+                if m.kind == "self" then label = L("warfare.map.you", "YOU")
+                elseif m.kind == "base" then
+                    label = m.team == 0 and L("warfare.map.red_base", "RED BASE") or L("warfare.map.blue_base", "BLUE BASE")
                 elseif m.kind == "capture" then label=string.char(65+m.id)
                 elseif m.kind == "player" then
                     label=teammateLabel(match,m.id,deps.displayName)
@@ -290,7 +306,8 @@ function Map.new(deps)
         if not self.drawn or self.pad ~= pad then
             self.pad = pad
             if w.CloseHint then
-                text(w.CloseHint, pad and "VIEW + UP   CLOSE     VIEW + DOWN   ZOOM" or "[ M ]  CLOSE MAP     [ N ]  ZOOM")
+                text(w.CloseHint, pad and L("warfare.map.close_pad", "VIEW + UP   CLOSE     VIEW + DOWN   ZOOM")
+                    or L("warfare.map.close_key", "[ M ]  CLOSE MAP     [ N ]  ZOOM"))
             end
         end
         local s
