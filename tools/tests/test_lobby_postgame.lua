@@ -105,13 +105,21 @@ Net.toClients = function(verb, ...) sent[#sent + 1] = { verb, ... } end
 Net.toClient = function(_, verb, ...) sent[#sent + 1] = { verb, ... }; return true end
 Net.clients = function() return {} end   -- no client connected
 
-local Modes = dofile("mods/MJOLNIRLobby/Scripts/modes.lua")
+local selected = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return selected end)
+local modEnv = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+modEnv._G = modEnv
+local function mod(name)
+    return assert(loadfile("mods/MJOLNIRLobby/Scripts/" .. name .. ".lua", "t", modEnv))()
+end
+local Modes = mod("modes")
 Modes.writeChoice = function() end
 local Games = permissive()
 Games.isPublic = function() return false end
 Games.status = function() return "" end
 local modules = {
-    Locale = { install = function() return dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english() end },
+    Locale = { install = function() return locale end },
+    postgame = mod("postgame"),
     ui = UI, net = Net, maplive = MapLive, modes = Modes, games = Games,
     splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
     split_menu = function() return permissive() end,
@@ -121,7 +129,7 @@ local modules = {
     class_lifetime = { new = function() return function(_, cls) return cls end end },
     gametype = { new = function() return permissive() end },
     team_picker = dofile("mods/MJOLNIRLobby/Scripts/team_picker.lua"),
-    map_progress = dofile("mods/MJOLNIRLobby/Scripts/map_progress.lua"),
+    map_progress = mod("map_progress"),
 }
 
 local function contents(path)
@@ -224,6 +232,7 @@ setUpvalue(hostPostGame, "openPostGame", function()
     p.screen = { IsValid = function() return true end, IsActivated = function() return true end }
     return p.screen
 end)
+local drawPostGame = upvalue(postTick, "drawPostGame")
 setUpvalue(postTick, "drawPostGame", function() end)
 
 -- The pause menu's SAVE AND EXIT ends in EndCampaign (traced in game); a
@@ -509,6 +518,46 @@ eq(medalSummary(withMedals, 5),
     "YOUR MEDALS   HEADSHOT x4   /   DOUBLE KILL x2   /   REVENGE   /   KILLING SPREE\nMOST MEDALS   KAT  (11)")
 eq(medalSummary(withMedals, 2),
     "YOUR MEDALS   HEADSHOT x4   /   DOUBLE KILL x2   /   +2 MORE\nMOST MEDALS   KAT  (11)")
+-- The first line is the match marker, including the legacy winner.
+-- A newer HUD can add an outcome so the receiving frontend can translate
+-- the result at render time, even after a language change.
+do
+    results = results .. "outcome\tteam\tRed\n"
+    local match = readResults()
+    eq(match.header, header.header)
+    eq(match.winner, "devnull")
+    eq(match.outcomeKind, "team")
+    eq(match.outcomeValue, "Red")
+    eq(withMedals.outcomeKind, nil)
+    local screen = { IsValid = function() return true end, IsActivated = function() return true end }
+    local labels = {}
+    for _, k in ipairs({ "Winner", "Summary", "ScoreH", "Marker0", "VoteTimer", "Vote0Label" }) do
+        screen[k] = { SetText = function(_, text) labels[k] = text end }
+    end
+    selected = "es-MX"
+    eq(locale.refresh(), true)
+    setUpvalue(postTick, "Post", {
+        screen = screen, results = match,
+        vote = { id = "1", options = { { code = "BGL", mode = "slayer", again = true } }, counts = { 0 }, left = 5 },
+    })
+    drawPostGame()
+    eq(labels.Winner, "GANA EL EQUIPO ROJO")
+    has(labels.Summary, "ASESINO   /   BLOOD GULCH")
+    has(labels.Summary, "TUS MEDALLAS   DISPARO A LA CABEZA x4")
+    eq(labels.ScoreH, "PUNTOS")
+    eq(labels.Marker0, "TÚ")
+    eq(labels.VoteTimer, "LA VOTACIÓN TERMINA EN 5")
+    has(labels.Vote0Label, "REPETIR  /  ")
+    has(labels.Vote0Label, "ASESINO")
+    eq(post().vote.options[1].mode, "slayer")
+    eq(Report.scoreHeading("race"), "VUELTAS")
+    post().results = withMedals
+    drawPostGame()
+    eq(labels.Winner, "DEVNULL", "the old HUD's winner is opaque display text")
+    reset()
+    selected = "en"
+    eq(locale.refresh(), true)
+end
 -- A medal the DLL does not know keeps its incident name.
 Report.medalInfoFn = function() end
 has(medalSummary(withMedals, 1), "YOUR MEDALS   HEADSHOT KILL x4", "the name when there is no title")

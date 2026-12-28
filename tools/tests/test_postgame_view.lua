@@ -1,6 +1,10 @@
 -- The post-game screen's pages (mods/MJOLNIRLobby/Scripts/postgame.lua): what
 -- they show, from results, with no game. Run from the repository root.
-local View = dofile("mods/MJOLNIRLobby/Scripts/postgame.lua")
+local selected = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return selected end)
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local View = assert(loadfile("mods/MJOLNIRLobby/Scripts/postgame.lua", "t", env))()
 local checks = 0
 local function eq(actual, expected, label)
     checks = checks + 1
@@ -223,4 +227,25 @@ eq(screen.PodName0.text, "Six ツ")
 eq(screen.Best0Name.text, "Six ツ")
 eq(screen.Legend0.text, "Six ツ")
 eq(r.players[3].hubName, styled, "the saved identity keeps its original spelling")
+-- Reuse the same screen and match after a game language change. Only
+-- display text changes. Names, scores, incident and seat IDs stay intact.
+selected = "es-MX"
+eq(locale.refresh(), true)
+view.draw(screen, r)
+eq(screen.PodName0.text, "Six ツ")
+eq(screen.PodPlace0.text, "1.º   /   TÚ")
+eq(screen.PodLine0.text, "12 BAJAS / 3 MUERTES / 4.00 B/M")
+eq(screen.MineKicker.text, "TUS MEDALLAS   /   7")
+eq(screen.Mine0Cap.text, "DOBLE BAJA")
+eq(screen.BarsKicker.text, "BAJAS POR MINUTO")
+eq(r.players[3].medals[1].name, "multikill_x2")
+view.draw(screen, pair)
+eq(screen.MineKicker.text, "MEDALLAS   /   P1   1     P2   3")
+eq(screen.PodPlace0.text, "1.º   /   P2")
+view.draw(screen, { players = { { name = "Uno", score = "1", kills = "1", deaths = "1" } } })
+eq(screen.PodLine0.text, "1 BAJA / 1 MUERTE / 1.00 B/M")
+selected = "en"
+eq(locale.refresh(), true)
+view.draw(screen, r)
+eq(screen.Mine0Cap.text, "DOUBLE KILL")
 print("Post-game pages: " .. checks .. " checks passed")

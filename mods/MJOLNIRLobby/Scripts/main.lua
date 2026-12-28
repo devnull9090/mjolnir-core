@@ -3717,6 +3717,10 @@ local function readResults(headerOnly)
             r.endedAt = tonumber(f[7])
             r.matchId = f[8] and f[8]:match("^%x+$") or nil
             if headerOnly then return r end
+        elseif f[1] == "outcome" then
+            -- The unchanged header doubles as the match marker. Newer HUDs
+            -- also record the result as data so the reader can translate it.
+            r.outcomeKind, r.outcomeValue = f[2], f[3]
         elseif f[1] == "team" then
             r.teams[#r.teams + 1] = { team = f[2], total = tonumber(f[3]) or 0 }
         elseif f[1] == "player" then
@@ -3798,14 +3802,17 @@ function Report.medalSummary(r, limit)
         for i = 1, math.min(#you.medals, limit) do
             local m = you.medals[i]
             local title = Report.medalInfo(m.name) or (m.name:gsub("_", " "))
-            parts[#parts + 1] = string.upper(title) .. (m.count > 1 and (" x" .. tostring(m.count)) or "")
+            parts[#parts + 1] = L.upper(L.medal(m.name, title)) .. (m.count > 1 and (" x" .. tostring(m.count)) or "")
         end
-        if #you.medals > limit then parts[#parts + 1] = "+" .. tostring(#you.medals - limit) .. " MORE" end
-        lines[#lines + 1] = "YOUR MEDALS   " .. table.concat(parts, "   /   ")
+        if #you.medals > limit then
+            parts[#parts + 1] = L("post.medals.more", "+{count} MORE", { count = #you.medals - limit })
+        end
+        lines[#lines + 1] = L("post.medals.summary", "YOUR MEDALS   {medals}", { medals = table.concat(parts, "   /   ") })
     end
     if top and not (you == top and #r.players == 1) then
-        lines[#lines + 1] = "MOST MEDALS   " .. string.upper(UI.playerText.display(top.hubName or top.name)) .. "  (" ..
-            tostring(top.medalCount) .. ")"
+        lines[#lines + 1] = L("post.medals.most", "MOST MEDALS   {player}  ({count})", {
+            player = L.upper(UI.playerText.display(top.hubName or top.name)), count = top.medalCount,
+        })
     end
     return table.concat(lines, "\n")
 end
@@ -3910,8 +3917,9 @@ local function optionLabel(o)
     end
     local title, typeName = map and titleOf(map) or Live.title(o.code), mode and mode.name or modeName(o.mode)
     local label = title .. "  /  " .. typeName
-    if not map then label = label .. "  /  DOWNLOAD" end
-    return o.again and ("AGAIN  /  " .. label) or label, title, typeName, mode or { id = o.mode }, map == nil
+    if not map then label = label .. "  /  " .. L("lobby.download", "DOWNLOAD") end
+    if o.again then label = L("post.vote.again_label", "AGAIN  /  {option}", { option = label }) end
+    return label, title, typeName, mode or { id = o.mode }, map == nil
 end
 
 local function counts(v)
@@ -3952,6 +3960,22 @@ function Report.showAvatar(image, userId)
     return tex ~= nil or userId == nil
 end
 
+function Report.team(team, full)
+    if team == "Red" then return full and L("post.red_team", "RED TEAM") or L("post.red", "RED") end
+    if team == "Blue" then return full and L("post.blue_team", "BLUE TEAM") or L("post.blue", "BLUE") end
+    if team == "Unassigned" then return L("post.unassigned", "AWAITING ASSIGNMENT") end
+    return L.upper(team or "")
+end
+
+function Report.scoreHeading(variant)
+    local heading = (MODES.byId(variant) or {}).scoreHeading
+    if heading == "CAPTURES" then return L("post.score.captures", "CAPTURES") end
+    if heading == "LAPS" then return L("post.score.laps", "LAPS") end
+    if heading == "FLAGS" then return L("post.score.flags", "FLAGS") end
+    if heading == "CONTROL" then return L("post.score.control", "CONTROL") end
+    return heading or L("post.score.points", "SCORE")
+end
+
 local function drawResults()
     local s, r = Post.screen, Post.results
     -- Drawn once per screen and set of results: the rows took up to 35 ms
@@ -3961,21 +3985,21 @@ local function drawResults()
     if Post.resultsDrawn == r and Post.resultsOn == s and os.clock() < (Post.resultsRetry or math.huge) then return end
     Post.resultsDrawn, Post.resultsOn, Post.resultsRetry = r, s, nil
     if not r then
-        setText(s.Winner, "MATCH OVER")
+        setText(s.Winner, L("post.over", "MATCH OVER"))
         setText(s.Summary, "")
         for i = 0, RESULT_ROWS - 1 do setShown(s["Row" .. i], false) end
         return
     end
-    setText(s.Winner, string.upper(UI.playerText.display(r.winner or "")))
+    setText(s.Winner, UI.playerText.display(L.winner(r.outcomeKind, r.outcomeValue, L.upper(r.winner or ""))))
     if r.split then
-        setText(s.SubTitle, "LOCAL SPLIT SCREEN  /  MJOLNIR")
-        setText(s.HintAct0, "SELECT")
-        setText(s.ResultsHint, "P1 AND P2   /   LOCAL MULTIPLAYER")
+        setText(s.SubTitle, L("post.split.title", "LOCAL SPLIT SCREEN  /  MJOLNIR"))
+        setText(s.HintAct0, L("lobby.select", "SELECT"))
+        setText(s.ResultsHint, L("post.split.hint", "P1 AND P2   /   LOCAL MULTIPLAYER"))
     end
-    local summary = (r.modeTitle or "") .. "   /   " .. string.upper(r.title or r.code or "")
+    local summary = L.mode(r.variant, r.modeTitle or "") .. "   /   " .. L.upper(r.title or r.code or "")
     if #r.teams > 0 then
         local totals = {}
-        for _, t in ipairs(r.teams) do totals[#totals + 1] = string.upper(t.team) .. " " .. tostring(t.total) end
+        for _, t in ipairs(r.teams) do totals[#totals + 1] = Report.team(t.team) .. " " .. tostring(t.total) end
         summary = summary .. "   /   " .. table.concat(totals, "  -  ")
     end
     -- The overview and timeline pages, when this UI container has them;
@@ -3987,7 +4011,7 @@ local function drawResults()
         if medals ~= "" then summary = summary .. "\n" .. medals end
     end
     setText(s.Summary, summary)
-    setText(s.ScoreH, (MODES.byId(r.variant) or {}).scoreHeading or "SCORE")
+    setText(s.ScoreH, Report.scoreHeading(r.variant))
     local rows = {}
     if #r.teams > 0 then
         local groups = {}
@@ -4009,15 +4033,14 @@ local function drawResults()
     Post.rowPlayers = {}
     local okA, hasAssists = pcall(function() return s.AssistsH:IsValid() end)
     local separate = okA and hasAssists
-    if not separate then setText(s.KillsH, "K / A") end
+    if not separate then setText(s.KillsH, L("post.kills_assists", "K / A")) end
     for i = 0, RESULT_ROWS - 1 do
         local item, row = rows[i + 1], s["Row" .. i]
         setShown(row, item ~= nil)
         if item then
             local p = item.player
             local tint = item.team and item.team ~= "Unassigned" and TEAM_TINT[item.team] or nil
-            local heading = (item.team == "Unassigned" and "AWAITING ASSIGNMENT" or
-                string.upper(item.team or "") .. " TEAM") .. "  /  " .. tostring(item.count)
+            local heading = not p and (Report.team(item.team, true) .. "  /  " .. tostring(item.count))
             setText(s["Name" .. i], p and UI.playerText.display(p.hubName or p.name) or heading)
             -- The hub account's avatar, and a click to report anyone else
             -- with an account (docs/player_identity.md). A screen from an
@@ -4026,7 +4049,7 @@ local function drawResults()
             local reportable = p and not p.seat and not p.you and p.userId ~= nil
             Post.rowPlayers[i] = reportable and p or nil
             pcall(function() s["RowButton" .. i]:SetIsEnabled(reportable and true or false) end)
-            setText(s["Marker" .. i], p and (p.seat or (p.you and "YOU")) or "")
+            setText(s["Marker" .. i], p and (p.seat or (p.you and L("post.you", "YOU"))) or "")
             setText(s["Score" .. i], p and p.score or (item.total and tostring(item.total) or ""))
             setText(s["Kills" .. i], p and (separate and p.kills or (p.kills .. " / " .. p.assists)) or "")
             if separate then setText(s["Assists" .. i], p and p.assists or "") end
@@ -4079,7 +4102,7 @@ local function drawVote()
     local function clock()
         if not tiles then
             if countdown and not v.held and countdown ~= Post.voteCountdown then
-                setText(s.VoteTimer, string.format("VOTING ENDS IN %d", countdown))
+                setText(s.VoteTimer, L("post.vote.countdown", "VOTING ENDS IN {seconds}", { seconds = countdown }))
             end
         elseif countdown then
             if countdown ~= Post.voteCountdown then
@@ -4124,7 +4147,8 @@ local function drawVote()
     setShown(s.Start, host)
     setShown(s.Lobby, host)
     if not v then
-        setText(s.VoteTimer, host and "NO OTHER GAMES INSTALLED" or "WAITING FOR THE HOST")
+        setText(s.VoteTimer, host and L("post.vote.no_games", "NO OTHER GAMES INSTALLED") or
+            L("post.vote.wait", "WAITING FOR THE HOST"))
         for i = 0, VOTE_OPTIONS - 1 do setShown(s["VoteRow" .. i], false) end
         setText(s.VoteHint, "")
         if tiles then
@@ -4152,12 +4176,15 @@ local function drawVote()
                 setText(s["VoteMode" .. i], typeName)
                 setShown(s["VoteEmblemSize" .. i], Pick.gameType.showIcon(s["VoteModeIcon" .. i], mode))
                 -- The pill: why this option stands out, if it does.
-                local tag = (chosen and "NEXT GAME") or (v.split and mine and "SELECTED")
-                    or (o.again and "PLAY AGAIN") or (missing and "DOWNLOAD") or nil
+                local tag, download
+                if chosen then tag = L("post.vote.next", "NEXT GAME")
+                elseif v.split and mine then tag = L("post.vote.selected", "SELECTED")
+                elseif o.again then tag = L("post.vote.replay", "PLAY AGAIN")
+                elseif missing then tag, download = L("lobby.download", "DOWNLOAD"), true end
                 setText(s["VoteTagText" .. i], tag)
                 pcall(function()
                     s["VoteTag" .. i]:SetVisibility(tag and 3 or 1) -- HitTestInvisible, Collapsed
-                    s["VoteTag" .. i]:SetBrushColor(tag == "DOWNLOAD" and ACCENT or GOLD)
+                    s["VoteTag" .. i]:SetBrushColor(download and ACCENT or GOLD)
                     s["VoteMine" .. i]:SetVisibility(mine and not v.split and 3 or 1)
                     s["VoteShareSize" .. i]:SetWidthOverride(voted > 0 and math.floor(SHARE * c / voted) or 0)
                     -- A gold ring round the winner, a blue one round your
@@ -4182,31 +4209,34 @@ local function drawVote()
         end
     end
     local players = math.max(#rosterPlayers(), voted)
+    local tally = L("post.vote.tally", "{votes} OF {total} VOTED", { votes = voted, total = players })
     local next_ = v.chosen and v.options[v.chosen]
     if v.split then
-        setText(s.VoteTimer, next_ and "STARTING GAME" or "CHOOSE A GAME")
-        setText(s.VoteTally, "LOCAL MULTIPLAYER  /  2 PLAYERS")
+        setText(s.VoteTimer, next_ and L("post.vote.starting", "STARTING GAME") or
+            L("post.vote.choose", "CHOOSE A GAME"))
+        setText(s.VoteTally, L("post.vote.local", "LOCAL MULTIPLAYER  /  2 PLAYERS"))
         setShown(s.VoteClockSize, false)
         setShown(s.VoteBarSize, false)
     elseif tiles then
-        local timer = v.held and "VOTING PAUSED" or "CAST YOUR VOTE"
+        local timer = v.held and L("post.vote.paused", "VOTING PAUSED") or L("post.vote.cast", "CAST YOUR VOTE")
         if next_ then
             local _, title, typeName = optionLabel(next_)
             timer = title .. "  /  " .. typeName
         end
         setText(s.VoteTimer, timer)
-        setText(s.VoteTally, v.held and "A PLAYER IS FILING A REPORT" or string.format("%d OF %d VOTED", voted, players))
+        setText(s.VoteTally, v.held and L("post.vote.reporting", "A PLAYER IS FILING A REPORT") or tally)
         setShown(s.VoteClockSize, next_ == nil)
         setShown(s.VoteBarSize, next_ == nil)
     elseif next_ then
-        setText(s.VoteTimer, "NEXT  /  " .. optionLabel(next_))
+        setText(s.VoteTimer, L("post.vote.next_label", "NEXT  /  {option}", { option = optionLabel(next_) }))
     elseif v.held then
-        setText(s.VoteTimer, "VOTING PAUSED  /  A PLAYER IS FILING A REPORT")
+        setText(s.VoteTimer, L("post.vote.pause_reason", "VOTING PAUSED  /  A PLAYER IS FILING A REPORT"))
     end
     clock()
-    setText(s.VoteHint, v.split and "START NOW plays your selection. LOBBY lets you change settings." or
-        host and "START NOW plays the leading game. LOBBY lets you pick by hand." or
-        "Vote for the next game. The host starts it when voting ends.")
+    setText(s.VoteHint,
+        v.split and L("post.vote.hint_split", "START NOW plays your selection. LOBBY lets you change settings.") or
+        host and L("post.vote.hint_host", "START NOW plays the leading game. LOBBY lets you pick by hand.") or
+        L("post.vote.hint_guest", "Vote for the next game. The host starts it when voting ends."))
     pcall(function()
         s.Start:SetIsEnabled(v.chosen == nil)
         s.Lobby:SetIsEnabled(v.chosen == nil)
@@ -4214,13 +4244,15 @@ local function drawVote()
     local waiting, pct = 0, nil
     if host and next_ then waiting, pct = Live.waitingOn(next_.code) end
     if waiting > 0 then
-        setText(s.Status, string.format("WAITING FOR %d PLAYER%s TO DOWNLOAD %s%s", waiting, waiting == 1 and "" or "S",
-            Live.title(next_.code), pct and string.format(" (%d%%)", pct) or ""))
+        setText(s.Status, L.plural("post.vote.downloading", waiting,
+            "WAITING FOR {count} PLAYER TO DOWNLOAD {map}{progress}",
+            "WAITING FOR {count} PLAYERS TO DOWNLOAD {map}{progress}",
+            { map = Live.title(next_.code), progress = pct and string.format(" (%d%%)", pct) or "" }))
     elseif v.chosen then
-        setText(s.Status, "STARTING THE NEXT GAME   /   THE FIRETEAM TRAVELS TOGETHER")
+        setText(s.Status, L("post.vote.start", "STARTING THE NEXT GAME   /   THE FIRETEAM TRAVELS TOGETHER"))
     else
         -- The tiles' header counts the votes itself.
-        setText(s.Status, (tiles or v.split) and "" or string.format("%d OF %d VOTED", voted, players))
+        setText(s.Status, (tiles or v.split) and "" or tally)
     end
     if tiles then return end
     -- The leading game's screenshot (the chosen one once the vote ends).
@@ -4257,8 +4289,10 @@ function Report.draw()
     local p = rep_.player
     setText(s.ReportName, UI.playerText.display(p.hubName or p.name))
     local n = tonumber(p.reports or "") or 0
-    local seen = p.hubName and p.hubName ~= p.name and ("IN GAME AS " .. string.upper(UI.playerText.display(p.name)) .. "   /   ") or ""
-    setText(s.ReportCount, seen .. (n == 1 and "1 REPORT" or (tostring(n) .. " REPORTS")) .. " ON THE HUB")
+    local seen = p.hubName and p.hubName ~= p.name and
+        (L("post.report.alias", "IN GAME AS {name}", { name = L.upper(UI.playerText.display(p.name)) }) .. "   /   ") or ""
+    setText(s.ReportCount, seen ..
+        L.plural("post.report.count", n, "{count} REPORT ON THE HUB", "{count} REPORTS ON THE HUB"))
     Report.showAvatar(s.ReportAvatar, p.userId)
     for k = 1, #Report.REASONS do
         local chosen = rep_.reason == k
@@ -4273,7 +4307,16 @@ function Report.draw()
         s.ReportSend:SetIsEnabled(rep_.reason ~= nil and not rep_.sending and not rep_.done)
         s.ReportText:SetIsReadOnly(rep_.sending or rep_.done or false)
     end)
-    setText(s.ReportStatus, rep_.status or (rep_.reason and "" or "PICK A REASON."))
+    local status
+    if rep_.sending then status = L("post.report.sending", "SENDING...")
+    elseif rep_.status == 201 then
+        status = L("post.report.sent", "REPORT SENT. A MODERATOR WILL REVIEW IT. THANK YOU.")
+    elseif rep_.status == 409 then
+        status = L("post.report.duplicate", "YOU ALREADY REPORTED THIS PLAYER FOR THIS MATCH.")
+    elseif rep_.done then status = L("post.report.already", "YOU REPORTED THIS PLAYER FOR THIS MATCH.")
+    elseif rep_.status then status = L.upper(Games.explain(rep_.status, rep_.data))
+    elseif not rep_.reason then status = L("post.report.reason", "PICK A REASON.") end
+    setText(s.ReportStatus, status or "")
 end
 
 function Report.close()
@@ -4293,7 +4336,6 @@ function Report.open(p)
     Post.report = { player = p }
     if Post.reported[p.userId] then
         Post.report.done = true
-        Post.report.status = "YOU REPORTED THIS PLAYER FOR THIS MATCH."
     end
     pcall(function() Post.screen.ReportText:SetText(FText("")) end)
     Net.toHost("reporting", 1)
@@ -4307,31 +4349,26 @@ function Report.send()
     local detail = ""
     pcall(function() detail = Post.screen.ReportText:GetText():ToString() end)
     detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if #detail > Report.DETAIL_MAX then detail = detail:sub(1, Report.DETAIL_MAX) end
+    detail = L.clip(detail, Report.DETAIL_MAX)
     local p = rep_.player
     local body = { subject_id = p.userId, reason = Report.REASONS[rep_.reason], subject_name = UI.playerText.forHub(p.name) }
     if detail ~= "" then body.detail = detail end
     local matchId = Post.results and Post.results.matchId
     if matchId then body.host_match_id = matchId end
     rep_.sending = true
-    rep_.status = "SENDING..."
     Report.draw()
     Games.call("POST", "/players/reports", body, function(status, data)
         if Post.report ~= rep_ then return end
-        rep_.sending = false
+        rep_.sending, rep_.status, rep_.data = false, status or 0, data
         if status == 201 or status == 409 then
             rep_.done = true
             Post.reported = Post.reported or {}
             Post.reported[p.userId] = true
-            rep_.status = status == 201 and "REPORT SENT. A MODERATOR WILL REVIEW IT. THANK YOU." or
-                "YOU ALREADY REPORTED THIS PLAYER FOR THIS MATCH."
             log(string.format("report: %s (%s) %s", tostring(p.hubName or p.name), Report.REASONS[rep_.reason],
                 status == 201 and "sent" or "already sent"))
             ExecuteInGameThreadWithDelay(2500, function()
                 if Post and Post.report == rep_ then Report.close() end
             end)
-        else
-            rep_.status = string.upper(Games.explain(status, data))
         end
         if Post and alive(Post.screen) then Report.draw() end
     end)
@@ -4379,16 +4416,20 @@ function Report.drawReplayBar()
     local up = st.upload_state or "idle"
     if up == "error:open_failed" or up == "skipped:no_film_found" then
         -- A stale path can leave the previous film's size and share tier.
-        msg = "Replay file unavailable for this match"
+        msg = L("post.replay.unavailable", "Replay file unavailable for this match")
     elseif up == "uploaded" or up == "already_uploaded" then
-        msg = string.format("Auto-attached to match page (%s gzipped)", sizeStr)
+        msg = L("post.replay.attached", "Auto-attached to match page ({size} gzipped)", { size = sizeStr })
     elseif up == "ready_for_optional_share" or st.last_decision == "optional_manual_share" or st.last_decision == "too_short_for_auto" then
-        msg = string.format("Saved locally (%s gzipped) - optional Hub upload", sizeStr)
+        msg = L("post.replay.optional", "Saved locally ({size} gzipped) - optional Hub upload", { size = sizeStr })
         canShare = true
     elseif up == "local_only:too_large" or st.last_decision == "too_large_for_hub" then
-        msg = string.format("Saved locally only (%s exceeds 24 MiB Hub cap)", sizeStr)
+        msg = L("post.replay.local", "Saved locally only ({size} exceeds 24 MiB Hub cap)", { size = sizeStr })
+    elseif up == "uploading" then
+        msg = L("post.replay.uploading", "Uploading replay ({size})", { size = sizeStr })
+    elseif up == "idle" then
+        msg = L("post.replay.saved", "Replay saved ({size})", { size = sizeStr })
     else
-        msg = string.format("%s (%s)", tostring(up), sizeStr)
+        msg = L("post.replay.failed", "Could not share replay ({size})", { size = sizeStr })
     end
     setShown(s.ReplayBar, true)
     setText(s.ReplaySummary, msg)
@@ -4404,7 +4445,7 @@ function Report.triggerReplayShare()
         req:close()
     end
     if Post and alive(Post.screen) and UI.valid(Post.screen.ReplaySummary) then
-        setText(Post.screen.ReplaySummary, "SHARING REPLAY TO HUB...")
+        setText(Post.screen.ReplaySummary, L("post.replay.sharing", "SHARING REPLAY TO HUB..."))
         setShown(Post.screen.ShareReplay, false)
     end
 end
@@ -4537,7 +4578,8 @@ local function decide()
         -- Everyone back to the lobby, the host with the reason: the vote's
         -- screen shows STARTING THE NEXT GAME to the end, and only the
         -- host's LOBBY, disabled once a game is chosen, ever closed it.
-        Post.failed = "Could not start: " .. Live.title(o.code) .. " is not installed on this PC"
+        Post.failed = L("post.start.missing", "Could not start: {map} is not installed on this PC",
+            { map = Live.title(o.code) })
         Post.cancel = true
         return
     end
@@ -4559,7 +4601,7 @@ local function decide()
             local ok, err = startGame(map, mode)
             if not ok and Post and Post.vote == v then
                 log("post-game: could not start " .. map.code .. ": " .. tostring(err))
-                Post.failed = "Could not start: " .. tostring(err)
+                Post.failed = L("post.start.error", "Could not start: {error}", { error = tostring(err) })
                 Post.cancel = true
             end
         end)
@@ -4867,8 +4909,9 @@ Net.on("vote", function(f)
     local release, version = f[7] ~= "" and f[7] or nil, f[8] ~= "" and f[8] or nil
     if next_ then Live.hostRelease[next_.code] = release and { id = release, version = version } or nil end
     if next_ and not mapByCode(next_.code) then
-        Live.offerHostMap(next_.code, false, "The fireteam voted for " .. Live.title(next_.code) ..
-            ". Download it to keep playing: the host waits for you.", release, version)
+        Live.offerHostMap(next_.code, false, L("post.vote.won",
+            "The fireteam voted for {map}. Download it to keep playing: the host waits for you.",
+            { map = Live.title(next_.code) }), release, version)
     elseif next_ and MapLive.differs(next_.code, release) then
         Live.offerHostMap(next_.code, false, nil, release, version)
     elseif next_ then
