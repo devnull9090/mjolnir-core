@@ -3096,7 +3096,7 @@ local function tick()
         Markers.follow(Match, now(), pc, hidden, LOCAL_PLAYER, code, guest)
     end
     MedalBook.native.tick(pc, presencePlayerKnown and not second and not Match.over and LOCAL_PLAYER or nil, hidden)
-    Chat.raise(MedalBook.native.room())
+    Chat.layout(MedalBook.native.room(), boardShown and Board and Board:IsValid())
     -- Each player's death panel, and their feed clear of it.
     local tall = Split.height(second and second.aspect or 16 / 9)
     Rows.lift(Match.feed, GameHud.deaths.tick(pc, Match, Match.over, tall), now())

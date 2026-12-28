@@ -3285,6 +3285,24 @@ local function chatWidget(h)
 end
 do
     local ui = { language = "en" }
+    local h = runHUD("team_slayer", false, nil, nil, nil, ui)
+    for _ = 1, 4 do h.poll() end
+    local w = chatWidget(h)
+    eq(w.visibility, 1, "the held scoreboard covers the chat area")
+    ui.language = "es-MX"
+    h.poll(2.1)
+    h.hold(false)
+    eq(w.visibility, 4)
+    assert(w.ChatText9.text:find("para el chat general", 1, true), "the current language when the hint returns")
+    h.hold(true)
+    eq(w.visibility, 1)
+    h.binds.T()
+    h.poll(0.1)
+    eq(w.ChatRules.visibility, 0)
+    eq(w.visibility, 4, "holding Tab must not hide an active agreement")
+end
+do
+    local ui = { language = "en" }
     local h = runHUD("slayer", false, nil, nil, nil, ui)
     for _ = 1, 4 do h.poll() end -- allow chat to mount after the scoreboard
     h.binds.T()

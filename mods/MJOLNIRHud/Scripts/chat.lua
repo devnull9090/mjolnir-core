@@ -208,7 +208,7 @@ local record = nil       -- the host's { lines, seen, dirty, nextWrite, startedA
 local hinted = false
 local dirty = true
 local rowState = {}      -- row -> what it shows now (draw)
-local lift = { to = 0, now = 0, at = 0 } -- how far the lines and the box stand above their place (Chat.raise)
+local lift = { to = 0, now = 0, at = 0 } -- how far the lines and the box stand above their place
 
 local function valid(o)
     local ok, v = pcall(function() return o and o:IsValid() end)
@@ -272,6 +272,7 @@ local function ensureWidget()
     if not W then return nil end
     L.bind(W, "chat")
     setVisibility(W, PASS)
+    lift.hidden = false
     local fonts = { NormativePro = ctx.font("NormativePro") or false, Oxanium = ctx.font("Oxanium") or false }
     local function face(block, family, typeface, spacing)
         local font = fonts[family]
@@ -295,14 +296,20 @@ local function ensureWidget()
     return W
 end
 
---- Room under the lines for the game's medals and their names, which come up
---- between them and the kill feed (Scripts/native_medals.lua): `units` of the
---- widget's 1440.
-function Chat.raise(units)
+--- Leave room for the game's medal row. The board occupies the same area
+--- as longer chat lines. Hide the passive feed while it is covered, keeping
+--- input and the agreement usable, and keep receiving messages as usual.
+function Chat.layout(units, board)
     lift.to = units
+    local hidden = ctx.hidden() or (board and not open and not rules.open) or false
+    if hidden ~= lift.hidden and valid(W) then
+        setVisibility(W, hidden and COLLAPSED or PASS)
+        lift.hidden = hidden
+        if not hidden then dirty = true end
+    end
 end
 
---- The lines and the box glide to where Chat.raise has them, most of the way
+--- The lines and the box glide to where Chat.layout has them, most of the way
 --- in a fifth of a second. Their stack has no name of its own on the widget.
 local function glide(t)
     local step = math.min(t - lift.at, 0.1)
@@ -506,9 +513,19 @@ local function channelText(w, channel)
     setText(w.ChatChannel, channel == "team" and L("chat.channel.team", "TEAM") or L("chat.channel.all", "ALL"))
 end
 
+local function startHint(pad, teams)
+    if pad then
+        return teams and L("chat.start.pad_team", "View + D-pad Left to chat, Right for team chat")
+            or L("chat.start.pad", "View + D-pad Left to chat")
+    end
+    return teams and L("chat.start.keys_team", "Press T to chat, Y for team chat")
+        or L("chat.start.keys", "Press T to chat")
+end
+
 -- Changing languages must not reopen a modal, alter the draft, accept
 -- rules, or replay the chat log. The next frame refreshes suggestions.
 function Chat.refreshLanguage()
+    if hinted then hinted.text = startHint(hinted.pad, hinted.teams) end
     if not valid(W) then return end
     L.bind(W, "chat")
     dirty = true -- a localized team tag can change an existing row's width
@@ -833,17 +850,10 @@ function Chat.tick(match)
         end
     end
     if not hinted and not match.second then
-        hinted = true
         local pad = Chat.controls and Chat.controls.available and Chat.controls.pad
-        local hint
-        if pad then
-            hint = ctx.teams() and L("chat.start.pad_team", "View + D-pad Left to chat, Right for team chat")
-                or L("chat.start.pad", "View + D-pad Left to chat")
-        else
-            hint = ctx.teams() and L("chat.start.keys_team", "Press T to chat, Y for team chat")
-                or L("chat.start.keys", "Press T to chat")
-        end
-        push({ text = hint, color = GREY, system = true })
+        local teams = ctx.teams()
+        hinted = { text = startHint(pad, teams), color = GREY, system = true, pad = pad, teams = teams }
+        push(hinted)
     end
     ensureWidget()
     -- The pause menu came up over the box (ESC opens it too): the box goes.
@@ -851,7 +861,6 @@ function Chat.tick(match)
         if open then close() end
         if rules.open then notNow() end
     end
-    if ctx.hidden() and valid(W) then setVisibility(W, COLLAPSED) elseif valid(W) then setVisibility(W, PASS) end
     if rules.open and rules.measureAt and ctx.now() >= rules.measureAt then
         fitRules(W)
         rules.measureAt = nil
