@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -73,8 +74,8 @@ export default function AccountChip() {
 
   if (!user) {
     return (
-      <ActionButton size="sm" onClick={signIn} title="Needed for public multiplayer games, ratings and comments">
-        Sign in to the Hub
+      <ActionButton size="sm" onClick={signIn} title={t("shell.account.sign_in_info", "Needed for public multiplayer games, ratings and comments")}>
+        {t("shell.account.sign_in", "Sign in to the Hub")}
       </ActionButton>
     );
   }
@@ -113,11 +114,11 @@ export default function AccountChip() {
       {open && (
         <div
           role="menu"
-          className="launcher-view absolute right-0 top-full mt-2 w-56 z-50 rounded-xl border border-border-subtle bg-surface-card shadow-xl shadow-black/50 py-1"
+          className="launcher-view absolute right-0 top-full mt-2 w-56 max-h-[calc(100dvh-5rem)] overflow-y-auto z-50 rounded-xl border border-border-subtle bg-surface-card shadow-xl shadow-black/50 py-1"
         >
           <div className="px-3 py-2 border-b border-border-subtle/60">
-            <p className="text-sm text-text-primary truncate">{name}</p>
-            <p className="text-xs text-text-secondary truncate">Signed in to the Hub as @{user.username}</p>
+            <p className="text-sm text-text-primary [overflow-wrap:anywhere]">{name}</p>
+            <p className="text-xs text-text-secondary [overflow-wrap:anywhere]">{t("shell.account.signed_in", "Signed in to the Hub as @{username}", { username: user.username })}</p>
           </div>
           <button
             role="menuitem"
@@ -125,10 +126,10 @@ export default function AccountChip() {
               setOpen(false);
               openProfile?.(user.id);
             }}
-            title="See your public profile, and edit your bio and links"
+            title={t("shell.account.public", "See your public profile, and edit your bio and links")}
             className="w-full text-left px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer"
           >
-            Your profile
+            {t("shell.account.profile", "Your profile")}
           </button>
           <button
             role="menuitem"
@@ -137,10 +138,10 @@ export default function AccountChip() {
               setRefreshing(true);
               openUrl(`${HUB_SITE}/api/v1/auth/discord?next=/account`);
             }}
-            title="Changed your Discord name or avatar? Sign in with Discord again in your browser to update it here and in game"
+            title={t("shell.account.refresh_info", "Changed your Discord name or avatar? Sign in with Discord again in your browser to update it here and in game")}
             className="w-full flex items-center justify-between px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer"
           >
-            Refresh from Discord
+            {t("shell.account.refresh", "Refresh from Discord")}
             <span aria-hidden className="text-xs">↗</span>
           </button>
           <button
@@ -149,10 +150,10 @@ export default function AccountChip() {
               setOpen(false);
               openUrl(`${HUB_SITE}/account/keys`);
             }}
-            title="Manage or revoke this launcher's access"
+            title={t("shell.account.manage", "Manage or revoke this launcher's access")}
             className="w-full flex items-center justify-between px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer"
           >
-            Manage keys
+            {t("shell.account.keys", "Manage keys")}
             <span aria-hidden className="text-xs">↗</span>
           </button>
           <button
@@ -161,10 +162,10 @@ export default function AccountChip() {
               setOpen(false);
               setSendingLogs(true);
             }}
-            title="Zip your game's MJOLNIR logs and send them to the developers, to help fix a bug"
+            title={t("shell.account.send", "Zip your game's MJOLNIR logs and send them to the developers, to help fix a bug")}
             className="w-full text-left px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer"
           >
-            Send developer logs
+            {t("shell.account.logs", "Send developer logs")}
           </button>
           <button
             role="menuitem"
@@ -172,10 +173,10 @@ export default function AccountChip() {
               setOpen(false);
               signOut();
             }}
-            title="Forget this account on this machine"
+            title={t("shell.account.forget", "Forget this account on this machine")}
             className="w-full text-left px-3 py-2 text-sm text-text-secondary hover:text-accent-red hover:bg-surface-hover cursor-pointer"
           >
-            Sign out
+            {t("shell.account.sign_out", "Sign out")}
           </button>
         </div>
       )}

@@ -12,7 +12,7 @@ function Markers.new(deps)
     local self = {}
     local bounds
     deps.Hill.bounds = function(pc) return bounds and bounds[pc.Player.ControllerId] end
-    deps.Hill.Waypoint, deps.Hill.log = deps.Waypoint, deps.log
+    deps.Hill.Waypoint, deps.Hill.log, deps.Hill.fit = deps.Waypoint, deps.log, deps.fit
     if deps.FlagMark and deps.FlagMark.watchHud then deps.FlagMark.watchHud(deps.onHud) end
     function self.preload()
         if deps.OddballGrip then deps.OddballGrip.preload(deps.log) end
@@ -198,7 +198,7 @@ function Markers.new(deps)
                 Countdown = deps.WarfareCountdown, Spectate = deps.WarfareSpectate, log = deps.log,
                 Voice = deps.WarfareVoice, voiceIO = deps.voiceIO,
                 controls = deps.flightControls, pumpFlight = deps.pumpFlight, blocked = deps.flightBlocked,
-                gamepad = deps.gamepad,
+                gamepad = deps.gamepad, fit = deps.fit,
                 requestJump = deps.warfareJump, onJump = deps.warfareJumped,
                 onCanopy = deps.warfareCanopy, onStage = deps.warfareStage, onSite = deps.warfareSite })
             deps.log("warfare markers: " .. match.warfare.start(match.code) .. " site(s)")

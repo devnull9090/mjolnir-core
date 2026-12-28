@@ -10,6 +10,8 @@
 -- opposite, a low fill from the camera, and three cool lights behind that
 -- part the figure from the ground. Only the key casts shadows: six
 -- shadowed lights left hard-edged patches in a capture.
+local L = rawget(_G, "MJOLNIRLocale")
+    or dofile((debug.getinfo(1, "S").source:match("^@(.*[\\/])") or "") .. "Locale.lua").english()
 local Stage = {}
 
 -- What dresses the figure, by the names of the model's parts.
@@ -319,7 +321,7 @@ function Stage.new(deps)
         if self.alive() then return st.view end
         self.destroy()
         local world = engine.world()
-        if not world then return nil, "no world" end
+        if not world then return nil, L("armory.preview.world", "no world") end
         local s = { world = world, worldId = engine.addressOf(world), at = { X = 0, Y = 0, Z = HEIGHT },
             actors = {}, extra = {}, scenery = {}, held = {}, targets = {}, turn = 0,
             zoom = 0, goal = 0, focus = FACE }
@@ -333,7 +335,7 @@ function Stage.new(deps)
         if not ok then
             dropAll(s)
             log("stage: " .. tostring(err))
-            return nil, "The preview could not be built."
+            return nil, L("armory.preview.build", "The preview could not be built.")
         end
         tryPose(s)
         st = s
@@ -677,7 +679,7 @@ function Stage.new(deps)
     --- the engine makes if need be. done(true) or done(false, why).
     --- (`looks` counts its own waits for a figure still being dressed.)
     function self.picture(dir, file, done, looks)
-        if not self.alive() then return done(false, "There is no preview to take a picture of.") end
+        if not self.alive() then return done(false, L("armory.preview.absent", "There is no preview to take a picture of.")) end
         self.spin(0)
         local s, big = st, nil
         if not looks then s.shot = (s.shot or 0) + 1 end
@@ -685,7 +687,7 @@ function Stage.new(deps)
         looks = looks or 0
         if not s.weaponOnly and s.wardrobe.busy() and looks < PICTURE_LOOKS then
             return engine.after(100, function()
-                if st ~= s or not self.alive() or s.shot ~= shot then return done(false, "The preview was closed.") end
+                if st ~= s or not self.alive() or s.shot ~= shot then return done(false, L("armory.preview.closed", "The preview was closed.")) end
                 self.picture(dir, file, done, looks + 1)
             end)
         end
@@ -703,12 +705,12 @@ function Stage.new(deps)
         if not ok then
             pcall(back)
             log("picture: " .. tostring(err))
-            return done(false, "The picture could not be made.")
+            return done(false, L("armory.preview.capture", "The picture could not be made."))
         end
         engine.after(Stage.PICTURE_WAIT, function()
             if st ~= s or not self.alive() or s.shot ~= shot then
                 pcall(back)
-                return done(false, "The preview was closed.")
+                return done(false, L("armory.preview.closed", "The preview was closed."))
             end
             local okE, errE = pcall(function()
                 s.camera:CaptureScene()
@@ -717,7 +719,7 @@ function Stage.new(deps)
             pcall(back)
             self.capture()
             if not okE then log("picture: " .. tostring(errE)) end
-            done(okE, not okE and "The picture could not be written." or nil)
+            done(okE, not okE and L("armory.preview.write", "The picture could not be written.") or nil)
         end)
     end
 

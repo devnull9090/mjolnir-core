@@ -325,7 +325,7 @@ end
 
 --- One frame: hides released rows, paints new ones, and poses every row
 --- that is moving. `t` is now.
-function Feed.draw(state, w, t, Icons)
+function Feed.draw(state, w, t, Icons, fit)
     Feed.step(state, t)
     for _, row in ipairs(state.hide) do
         local taken = false
@@ -338,6 +338,7 @@ function Feed.draw(state, w, t, Icons)
     local up = raised(state, t)
     for _, e in ipairs(state.entries) do
         local edge = w["FeedEdge" .. e.row]
+        local changed = e.fresh
         if e.fresh then
             e.fresh = false
             Feed.paint(w, e.row, e, Icons, t)
@@ -346,7 +347,11 @@ function Feed.draw(state, w, t, Icons)
         elseif e.badgeWait then
             local slot, image = box(w, "FeedGlyph", e.row)
             Feed.finishBadge(slot, image, Icons, e, t)
+            changed = not e.badgeWait
         end
+        -- This 2560-unit canvas starts the feed 46 units in from the
+        -- left. Keep long rows clear of the reticle, including in split.
+        if changed and fit then fit.group(edge, 1120, 0, 1, state.scale) end
         local x, y, alpha, flash = Feed.pose(e, t)
         if state.scale then y = y * state.scale end
         y = y - up

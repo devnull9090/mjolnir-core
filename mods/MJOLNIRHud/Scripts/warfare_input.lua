@@ -1,6 +1,7 @@
 -- Native Enhanced Input consumes the equipped rider's mapped combat keys.
 -- The transient context belongs to one local player and never edits their
 -- profile. Arming it in the Pelican covers the frame of exit as well.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Input = {}
 local actions = { "FirePrimary", "FireSecondary", "FireTertiary", "MeleeAttack",
     "ThrowGrenade", "SwitchWeapon", "DropWeapon" }
@@ -90,16 +91,16 @@ local function jumpLabel(c)
     local pad = (valid(c.commonInput) and c.commonInput:GetCurrentInputType()==1) or false
     for _,name in ipairs(c.bindings.Jump) do
         if (name:sub(1,8)=="Gamepad_")==pad then
-            if name=="SpaceBar" then return "SPACE",pad end
+            if name=="SpaceBar" then return L("warfare.space", "SPACE"),pad end
             if buttons[name] then return buttons[name],pad end
             local ok,label=pcall(function()
                 local lib=StaticFindObject("/Script/Engine.Default__KismetInputLibrary")
-                return lib:Key_GetDisplayName(key(name),false):ToString():upper()
+                return L.upper(lib:Key_GetDisplayName(key(name),false):ToString())
             end)
-            return ok and label or name:upper(),pad
+            return ok and label or L.upper(name),pad
         end
     end
-    return "JUMP",pad
+    return L("warfare.jump_action", "JUMP"),pad
 end
 
 function Input.new(submit, blocked)
@@ -191,7 +192,7 @@ function Input.new(submit, blocked)
                 if now>=c.nextBind then
                     refreshBindings(c,assets)
                     local labelled,jump,pad=pcall(jumpLabel,c)
-                    c.jumpLabel,c.pad=labelled and jump or "JUMP",labelled and pad
+                    c.jumpLabel,c.pad=labelled and jump or L("warfare.jump_action", "JUMP"),labelled and pad
                     c.nextBind=now+1
                 end
                 local jump=pressed(c,"Jump")
@@ -213,7 +214,7 @@ function Input.new(submit, blocked)
     end
     function self.labels(user)
         local c=active[user]
-        return c and c.jumpLabel or "SPACE", c and c.pad and "L3" or "SHIFT"
+        return c and c.jumpLabel or L("warfare.space", "SPACE"), c and c.pad and "L3" or L("warfare.shift", "SHIFT")
     end
     return self
 end

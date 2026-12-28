@@ -105,12 +105,22 @@ Net.toClients = function(verb, ...) sent[#sent + 1] = { verb, ... } end
 Net.toClient = function(_, verb, ...) sent[#sent + 1] = { verb, ... }; return true end
 Net.clients = function() return {} end   -- no client connected
 
-local Modes = dofile("mods/MJOLNIRLobby/Scripts/modes.lua")
+local selected = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return selected end)
+local modEnv = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+modEnv._G = modEnv
+local function mod(name)
+    return assert(loadfile("mods/MJOLNIRLobby/Scripts/" .. name .. ".lua", "t", modEnv))()
+end
+local Modes = mod("modes")
 Modes.writeChoice = function() end
 local Games = permissive()
 Games.isPublic = function() return false end
 Games.status = function() return "" end
 local modules = {
+    Locale = { english = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english,
+        install = function() return locale end },
+    postgame = mod("postgame"),
     ui = UI, net = Net, maplive = MapLive, modes = Modes, games = Games,
     splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
     split_menu = function() return permissive() end,
@@ -120,7 +130,7 @@ local modules = {
     class_lifetime = { new = function() return function(_, cls) return cls end end },
     gametype = { new = function() return permissive() end },
     team_picker = dofile("mods/MJOLNIRLobby/Scripts/team_picker.lua"),
-    map_progress = dofile("mods/MJOLNIRLobby/Scripts/map_progress.lua"),
+    map_progress = mod("map_progress"),
 }
 
 local function contents(path)
@@ -223,6 +233,7 @@ setUpvalue(hostPostGame, "openPostGame", function()
     p.screen = { IsValid = function() return true end, IsActivated = function() return true end }
     return p.screen
 end)
+local drawPostGame = upvalue(postTick, "drawPostGame")
 setUpvalue(postTick, "drawPostGame", function() end)
 
 -- The pause menu's SAVE AND EXIT ends in EndCampaign (traced in game); a
@@ -508,6 +519,71 @@ eq(medalSummary(withMedals, 5),
     "YOUR MEDALS   HEADSHOT x4   /   DOUBLE KILL x2   /   REVENGE   /   KILLING SPREE\nMOST MEDALS   KAT  (11)")
 eq(medalSummary(withMedals, 2),
     "YOUR MEDALS   HEADSHOT x4   /   DOUBLE KILL x2   /   +2 MORE\nMOST MEDALS   KAT  (11)")
+-- The first line is the match marker, including the legacy winner.
+-- A newer HUD can add an outcome so the receiving frontend can translate
+-- the result at render time, even after a language change.
+do
+    results = results .. "outcome\tteam\tRed\n"
+    local match = readResults()
+    eq(match.header, header.header)
+    eq(match.winner, "devnull")
+    eq(match.outcomeKind, "team")
+    eq(match.outcomeValue, "Red")
+    eq(withMedals.outcomeKind, nil)
+    local screen = { IsValid = function() return true end, IsActivated = function() return true end }
+    local labels = {}
+    for _, k in ipairs({ "Winner", "Summary", "ScoreH", "Marker0", "Name0", "VoteTimer", "Vote0Label" }) do
+        screen[k] = { IsValid = function() return true end, SetText = function(_, text) labels[k] = text end }
+    end
+    selected = "es-MX"
+    eq(locale.refresh(), true)
+    setUpvalue(postTick, "Post", {
+        screen = screen, results = match,
+        vote = { id = "1", options = { { code = "BGL", mode = "slayer", again = true } }, counts = { 0 }, left = 5 },
+    })
+    local reflow, layouts = UI.polish.reflow, 0
+    UI.polish.reflow = function(_, kind) if kind == "postgame" then layouts = layouts + 1 end end
+    drawPostGame()
+    assert(layouts > 0)
+    layouts = 0
+    post().vote.left = 4
+    drawPostGame()
+    eq(layouts, 0, "clock updates reuse the current text layout")
+    eq(labels.VoteTimer, "LA VOTACIÓN TERMINA EN 4")
+    post().vote.left = 5
+    drawPostGame()
+    UI.polish.reflow = reflow
+    eq(labels.Winner, "GANA EL EQUIPO ROJO")
+    has(labels.Summary, "ASESINO   /   BLOOD GULCH")
+    has(labels.Summary, "TUS MEDALLAS   DISPARO A LA CABEZA x4")
+    eq(labels.ScoreH, "PUNTOS")
+    eq(labels.Marker0, "TÚ")
+    eq(labels.VoteTimer, "LA VOTACIÓN TERMINA EN 5")
+    has(labels.Vote0Label, "REPETIR  /  ")
+    has(labels.Vote0Label, "ASESINO")
+    eq(post().vote.options[1].mode, "slayer")
+    eq(Report.scoreHeading("race"), "VUELTAS")
+    post().results = withMedals
+    drawPostGame()
+    eq(labels.Winner, "DEVNULL", "the old HUD's winner is opaque display text")
+    results = header.header .. "\noutcome\tplayer\tPlayer 2\t2\n"
+        .. "player\t765\t1\t1\t0\t-\t0\t-\tPlayer 2\t0\tP2\nguest\t2\n"
+    post().results = readResults()
+    drawPostGame()
+    eq(labels.Name0, "Jugador 2")
+    eq(labels.Winner, "GANA JUGADOR 2")
+    eq(post().results.players[1].name, "765")
+    eq(post().results.players[1].hubName, "Player 2")
+    results = header.header .. "\noutcome\tplayer\tPlayer 2\n"
+        .. "player\tPlayer 2\t1\t1\t0\t-\t0\t-\t-\t0\tP2\n"
+    post().results = readResults()
+    drawPostGame()
+    eq(labels.Name0, "Player 2", "preserve a real name, even on seat P2")
+    eq(labels.Winner, "GANA PLAYER 2")
+    reset()
+    selected = "en"
+    eq(locale.refresh(), true)
+end
 -- A medal the DLL does not know keeps its incident name.
 Report.medalInfoFn = function() end
 has(medalSummary(withMedals, 1), "YOUR MEDALS   HEADSHOT KILL x4", "the name when there is no title")
@@ -782,6 +858,64 @@ kick({ name = "Arctic", pc = {} }, "why", "PTP")
 eq(sent[1][1], "kick", "a kick message")
 eq(sent[1][3], "PTP", "with the map")
 
+-- New hosts keep the first two fields readable for older guests. The HUD
+-- reads the category, the lobby uses the more specific reason and detail.
+do
+    local policy = mod("outdated")
+    local saved = { peerStatus = modules.outdated.peerStatus, rejection = modules.outdated.rejection,
+        verdict = modules.outdated.verdict, key = Net.controllerKey }
+    modules.outdated.peerStatus, modules.outdated.rejection = policy.peerStatus, policy.rejection
+    Net.controllerKey = function() return "guest" end
+    local player = { name = "Luz", pc = {} }
+    local function transmit(why, code, reason, detail)
+        kick(player, why, code, reason, detail)
+        local fields = { table.unpack(sent[#sent], 2) }
+        eq(fields[1], why)
+        eq(fields[2], code or "")
+        return fields
+    end
+    selected = "es-419"
+    locale.refresh()
+    local f = transmit("You were kicked by the host.")
+    eq(f[3], "kicked")
+    eq(Live.kickReason(f), "El anfitrión te expulsó.")
+    f = transmit("You were banned by the host.")
+    eq(f[3], "banned")
+    eq(Live.kickReason(f), "El anfitrión te bloqueó.")
+    f = transmit("Banned from matchmaking: foo", nil, "matchmaking_ban", "Prueba {x} 100%")
+    eq(f[3], "banned")
+    eq(Live.kickReason(f), "No puedes usar el emparejamiento. Motivo: Prueba {x} 100%")
+    f = transmit("Guest lacks map", "PTP", "missing_map", "PROVING GROUND")
+    eq(f[3], "removed")
+    has(Live.kickReason(f, f[2]), "no tienes PROVING GROUND")
+    eq(Live.kickReason({ "A custom reason", "", "removed", "future_extension" }), "A custom reason")
+    eq(Live.kickReason({ "Older host", "" }), "Older host")
+    modules.outdated.verdict = function() return "clean:1" end
+    local now = os.time()
+    Live.memberMods.guest = { verdict = "mods:2", at = now }
+    local waiting, remove = Live.checkMembers({ player }, now)
+    has(waiting, "Esperando a que Luz")
+    has(remove[1].why, "You have 2 single-player mods active")
+    f = transmit(remove[1].why, nil, remove[1].reason, remove[1].detail)
+    has(Live.kickReason(f), "Tienes 2 mods")
+    local _, expired = Live.checkMembers({ player }, now + 91)
+    eq(expired[1].reason, "stopped")
+    Live.memberMods.guest = { verdict = "unchecked", at = now + 241 }
+    local _, late = Live.checkMembers({ player }, now + 241)
+    eq(late[1].reason, "timeout")
+    modules.outdated.verdict = function() return "failed" end
+    _, remove = Live.checkMembers({ player }, now + 241)
+    eq(remove[1].why, "The host could not verify their multiplayer mods.")
+    f = transmit(remove[1].why, nil, remove[1].reason, remove[1].detail)
+    has(Live.kickReason(f), "El anfitrión no pudo verificar")
+    selected = "en"
+    locale.refresh()
+    eq(Live.kickReason(f), f[1], "English and Spanish peers share the same kick fields")
+    Live.checkMembers({}, now)
+    modules.outdated.peerStatus, modules.outdated.rejection = saved.peerStatus, saved.rejection
+    modules.outdated.verdict, Net.controllerKey = saved.verdict, saved.key
+end
+
 -- Between test copies on one PC a joiner whose host left the match by hand
 -- follows it into a frontend nobody serves (2026-11-07): it leaves after
 -- Live.STRANDED_AFTER with why, and never in a lobby or match that has a
@@ -983,9 +1117,47 @@ do
     eq(slots["FFA:2"].download.pct, 30)
     eq(slots["FFA:2"].download.eta, nil)
     eq(lobbyStatus:find("64%", 1, true), nil, "no misleading overall percent for two downloads")
+    -- Host UI uses the local language. Its guests still receive game IDs
+    -- and the same language-independent download progress.
+    local captions = {}
+    for _, key in ipairs({ "StartLabel", "ListingLabel", "FFAHeading", "PlayersHeading", "MatchFormat" }) do
+        fakeLobby[key] = { IsValid = function() return true end, SetText = function(_, text) captions[key] = text end }
+    end
+    selected = "es-419"
+    locale.refresh()
+    eq(captions.StartLabel, "INICIAR PARTIDA")
+    eq(captions.ListingLabel, "PARTIDA PRIVADA")
+    eq(captions.FFAHeading, "PELOTÓN  /  3")
+    eq(captions.PlayersHeading, "JUGADORES  /  3")
+    eq(captions.MatchFormat, "TODOS CONTRA TODOS")
+    has(lobbyStatus, "ESPERANDO A QUE 2 JUGADORES DESCARGUEN BLOOD GULCH")
+    local cached = MapLive.cached
+    MapLive.cached = function()
+        return { game = "halo2", size = "medium", players_min = 4, players_max = 8, vehicles = true }
+    end
+    eq(pick.facts(game.map), "HALO 2  /  MEDIANO  /  4-8 JUGADORES  /  VEHÍCULOS")
+    eq(pick.score({ title = "El Cañón", code = "XYZ" }, { "cañón" }), 3)
+    MapLive.cached = cached
     broadcast()
+    -- CommonUI can leave the lobby underneath the settings picker. Returning
+    -- to that lobby does not adopt the widget again.
+    local activate, refreshed = fakeLobby.IsActivated, nil
+    fakeLobby.IsActivated = function() return false end
+    UI.polish.refreshLocale = function(screen, kind)
+        if screen == fakeLobby then refreshed = kind end
+    end
+    selected = "en"
+    locale.refresh()
+    eq(refreshed, "lobby", "update static labels even on covered screens")
+    eq(captions.StartLabel, "INICIAR PARTIDA", "no active redraw behind the picker")
+    fakeLobby.IsActivated = activate
+    UI.polish.refreshLocale = nil
+    draw()
+    eq(captions.StartLabel, "START GAME")
     local fields = sent[#sent]
     eq(table.remove(fields, 1), "lobby")
+    eq(fields[1], "BGL")
+    eq(fields[2], "slayer")
     has(fields[8], "Player%20One:BGL:download:64:38")
     host = false
     Live.peers = {}
@@ -1021,6 +1193,60 @@ do
     dialog.event = { stage = "download", percent = 45, eta = 12, at = os.time() - 6 }
     Live.refreshEstimate()
     eq(dialog.event.eta, nil, "no old ETA in a silent download dialog")
+    -- An already-open browser re-renders the current selection and its
+    -- status, without refreshing the network list or rewriting its data.
+    local browserDraw = upvalue(pick.find.localize, "drawFind")
+    local found = upvalue(browserDraw, "Found")
+    local browser = { IsValid = function() return true end, IsActivated = function() return true end }
+    local text = {}
+    for _, key in ipairs({ "GameTitle", "GameHost", "GameType0", "GamePlayersNote0", "GameKicker", "GameState0",
+        "JoinLabel", "ListCount", "ListOrder", "Status", "InfoMapValue" }) do
+        browser[key] = { IsValid = function() return true end, SetText = function(_, value) text[key] = value end }
+    end
+    local listing = { id = "a", name = "Sala 100% {host}", host = "Raúl", players = 3, max_players = 4, ping_ms = 50,
+        game_type = "slayer", map_code = "BGL", map_title = "El Cañón", state = "in_game" }
+    found.all, found.maps, found.table, found.fetchedAt = { listing }, { BGL = { title = "El Cañón" } }, true, os.time()
+    setUpvalue(browserDraw, "Find", browser)
+    browserDraw()
+    eq(text.GameKicker, "MATCH UNDER WAY")
+    -- Keep a join waiting for its map while the language changes. No new
+    -- request should be submitted just to update the prompt's text.
+    pick.find.join({ map_code = "EXT", game_type = "slayer", host = "Raúl", name = "Raúl's game" })
+    local promptCount = #prompts
+    dialog.code, dialog.opts, dialog.event = "EXT", prompts[promptCount].opts, nil
+    dialog.screen = { IsValid = function() return true end, IsActivated = function() return true end }
+    for _, key in ipairs({ "Kicker", "Reason", "DownloadLabel", "CancelLabel" }) do
+        dialog.screen[key] = { IsValid = function() return true end, SetText = function(_, value) text[key] = value end }
+    end
+    Live.localizeDownload()
+    eq(text.Reason, "Needed to join Raúl's game.")
+    eq(text.DownloadLabel, "DOWNLOAD AND JOIN")
+    selected = "es-MX"
+    locale.refresh()
+    eq(text.Kicker, "MAPA NO INSTALADO")
+    eq(text.Reason, "Se requiere para unirte a la partida de Raúl.")
+    eq(text.DownloadLabel, "DESCARGAR Y UNIRSE")
+    eq(text.CancelLabel, "CANCELAR")
+    eq(#prompts, promptCount)
+    dialog.screen, dialog.opts, dialog.code = nil, {}, nil
+    eq(text.GameKicker, "PARTIDA EN CURSO")
+    eq(text.GameState0, "EN CURSO")
+    eq(text.GameTitle, listing.name)
+    eq(text.GameHost, "Anfitrión: Raúl")
+    eq(text.GameType0, "ASESINO")
+    eq(text.GamePlayersNote0, "1 LIBRE")
+    eq(text.JoinLabel, "UNIRSE A LA PARTIDA")
+    eq(text.ListCount, "PARTIDAS PÚBLICAS   /   1")
+    eq(text.InfoMapValue, "EL CAÑÓN")
+    has(text.ListOrder, "ORDEN POR PING")
+    has(text.Status, "ACTUALIZACIÓN")
+    eq(found.chosen, listing)
+    eq(found.chosen.game_type, "slayer")
+    selected = "en"
+    locale.refresh()
+    eq(text.GameKicker, "MATCH UNDER WAY")
+    eq(text.GamePlayersNote0, "1 OPEN")
+    setUpvalue(browserDraw, "Find", nil)
 end
 -- A guest with the Armory over the lobby: the host's messages keep coming,
 -- and none may put a lobby on top of it. The game's own client lobby is

@@ -563,6 +563,19 @@ do
     assault.frame(pc, clock)
     eq(mid.input, glyph, "Assault uses the flag even without a grip")
     eq(label.text, "PICK UP FLAG", "a repeated pickup gets its own label")
+
+    local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "es-419")
+    local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+    env._G = env
+    local es = assert(loadfile("mods/MJOLNIRHud/Scripts/flagmark.lua", "t", env))()
+    eq(es.sideLine("Blue", "Red", 222), "ATACA  /  CAMBIO DE LADO EN 3:42", "side and clock")
+    eq(es.sideLine("Red", "Red", nil), "DEFIENDE", "role")
+    es.watchHud()
+    notify(hud)
+    mid.input, label.text = skull, "RECOGER CRÁNEO"
+    es.new(Hill, { seconds = 60 }).frame(pc, clock)
+    eq(label.text, "RECOGER BANDERA", "the icon identifies the prompt even on a non-English game")
+    eq(mid.input, glyph, "same flag asset in both languages")
     _G.FText, owner = oldText, actor()
     ctfGrip.carrying = true
     tick(flags)

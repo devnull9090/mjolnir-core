@@ -3,6 +3,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { profileLinks, type ProfileAbout, type ProfileLinksPatch } from "@mjolnir/hub-kit";
 
 const params = new URLSearchParams(location.search);
+const coreSettings = (window as Window & { coreSettings?: unknown[] }).coreSettings;
 const calls: { cmd: string; args: unknown }[] = [];
 Object.assign(window, { calls });
 const account = { id: "pilot", username: "devnull", display_name: "devnull", avatar_url: null, role: "user", created_at: "2026-08-14 10:00:00" };
@@ -100,12 +101,24 @@ mockIPC(async (cmd, raw) => {
         return { kind: "repair", loader_missing: true, detail: "Restore UE4SS and the multiplayer mods for your installed maps." };
       }
       return needsMultiplayer ? { kind: "repair", loader_missing: false, detail: "Install MJOLNIRLevelLoader, MJOLNIRLobby, MJOLNIRHud, CE runtime." } : { kind: "ready" };
-    case "set_modpack_enabled": paused = !args.enabled; return !paused;
+    case "set_modpack_enabled":
+      if (params.has("localizedErrors")) throw "Close Halo before changing the UE4SS setting.";
+      paused = !args.enabled;
+      return !paused;
+    case "hub_profile_create":
+      if (params.has("localizedErrors")) throw "A profile with that name exists";
+      return library;
     case "hub_install_multiplayer":
       if (params.has("installError") || params.has("offline")) throw Error("Cannot download the signed set.");
       fresh = needsMultiplayer = false;
       return { installed: entries.map(m => m.name), failed: [], current: [] };
+    case "system_ui_language": return params.get("uiLanguage");
     case "get_settings": return { show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true };
+    case "check_install_path":
+      return { valid: true, resolved: args.path, message: "Halo Campaign Evolved found. Using the install root: " + args.path };
+    case "verify_install":
+      if (params.has("localizedErrors")) throw "No manifest found. Install the modpack first, or reinstall to generate a manifest.";
+      return { checked: 3, passed: 2, missing: ["test.dll"], failed: [] };
     case "get_launch_options": return launchOptions();
     case "set_launch_method":
       launchMethod = args.method;
@@ -139,11 +152,15 @@ mockIPC(async (cmd, raw) => {
     case "hub_check_conflicts": return { pairs: [] };
     case "check_modpack_update": return { update_available: fresh || (params.has("resumeCore") && !repaired), installed_version: null, latest_version: "2.0.2", latest_ue4ss_version: "3.0.1", file_count: 15 };
     case "code_mods_status": return { mods: [], signature_verified: true };
-    case "get_mods": return aside ? [] : ["MJOLNIRTheater", "MJOLNIRMaps", "Gameplay"].map((name, i) => ({
+    case "get_mods": return aside ? [] : [coreSettings ? "MJOLNIRCore" : "MJOLNIRTheater", "MJOLNIRMaps", "Gameplay"].map((name, i) => ({
       name, enabled: i !== 2, version: "0.3.2", has_settings: i === 0, description: i === 0 ? "Record and review matches." : null,
     }));
     case "get_mod_settings":
     case "save_mod_settings": {
+      if (args.modId === "MJOLNIRCore" && coreSettings) {
+        const defaults = { language: "auto" };
+        return { schema: coreSettings, values: args.values || defaults, defaults, mod_id: args.modId, file_path: "settings.json" };
+      }
       const defaults = { auto_record_matches: true, share_public_replays: false, bookmark_kills: true };
       const labels = ["Record matches automatically", "Auto-attach small replays to the Hub", "Bookmark kills and multikills"];
       const schema = Object.entries(defaults).map(([key, value], i) => ({ key, type: "boolean", label: labels[i], default: value }));
@@ -168,8 +185,13 @@ mockIPC(async (cmd, raw) => {
     ];
     case "hub_session_check": return { state: signedIn ? "ok" : "signed_out", expires_at: null,
       missing_scopes: oldKey ? ["looks:write"] : [] };
-    case "hub_auth_start": return { user_code: "ABCD", verification_url: "https://mjolnircore.com/link", interval: 1, expires_in: 600 };
-    case "hub_auth_poll": oldKey = false; return { status: "approved", user: account };
+    case "hub_auth_start":
+      if (params.get("pair") === "failed") throw "HTTP 503";
+      return { user_code: "ABCD", verification_url: "https://mjolnircore.com/link", interval: 1, expires_in: 600 };
+    case "hub_auth_poll":
+      if (params.has("pair")) return { status: params.get("pair") };
+      oldKey = false;
+      return { status: "approved", user: account };
     case "hub_join_lobby":
       if (params.has("dirtySession")) throw "Single-player mods are active. Close Halo and restart.";
       return { launched: !running };
@@ -212,7 +234,11 @@ mockIPC(async (cmd, raw) => {
           id: "private-lobby", name: "Private test", host: "Test host", map_code: "BGL",
           map_title: "Blood Gulch", game_type: "slayer", players: 1, max_players: 16,
         } },
-        ["/users/" + account.id]: { user: { ...account, trust_level: 0, ...about }, stats, mods: [] }, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
+        ["/users/" + account.id]: { user: { ...account, trust_level: 0, ...about }, stats, mods: [] }, "/mods": { mods }, "/maps": { maps },
+        "/lobbies": { lobbies: params.has("publicLobby") ? [{
+          id: "public-test", name: "¡Únete a la partida!", host: "Equipo de prueba", map_code: "BGL",
+          map_title: "Blood Gulch", game_type: "ctf", state: "in_game", players: 12, max_players: 16, ping_ms: 124,
+        }] : [] },
         "/matches": { matches: [] }, "/matches/replays": { replays: [publicFilm], next: null },
       };
       return path in api ? { status: 200, body: api[path] } : { status: 404, body: { error: "Unknown test path" } };

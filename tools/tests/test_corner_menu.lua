@@ -27,6 +27,7 @@ for _, bad in ipairs({
     eq(provider.register(table.unpack(bad)), false)
 end
 eq(provider.register("Maps.open", string.rep("é", 24)), true)
+eq(provider.register("Maps.open", "AJUSTES DE GRÁFICOS", "settings"), true)
 eq(provider.register("Maps.open", "MAP SELECT", "solo"), true)
 eq(#panel.list(), 1)
 eq(panel.available(), false)
@@ -125,6 +126,8 @@ end
 eq(Corner.lastMultiplayer({ variant = "ctf", code = "COA", title = "", modeTitle = " CTF ", endedAt = 1 }, 10),
     "LAST MULTIPLAYER\nCOA   /   CTF")
 eq(Corner.lastMultiplayer({ variant = "ctf", title = "Test", modeTitle = "\255", endedAt = 1 }, 10), nil)
+eq(Corner.lastMultiplayer({ variant = "ctf", title = "Río\tÁmbar", modeTitle = "CTF", endedAt = 1 }, 10),
+    "LAST MULTIPLAYER\nRío Ámbar   /   CTF")
 eq(Corner.lastMultiplayer({ variant = "ctf", title = string.rep("é", 40), modeTitle = "CTF", endedAt = 1 }, 10),
     "LAST MULTIPLAYER\n" .. string.rep("é", 31) .. "…   /   CTF")
 local env = {

@@ -330,7 +330,12 @@ results.Winner = fakeWidget(46)
 results.Summary = fakeWidget(24)
 function results.Winner:SetAutoWrapText(on) self.wrap = on end
 function results.Winner:SetTextOverflowPolicy(policy) self.overflow = policy end
-for i = 0, 2 do results["PodName" .. i] = fakeWidget(25) end
+for i = 0, 2 do
+    results["PodName" .. i] = fakeWidget(25)
+    local stats = fakeWidget(17)
+    function stats:SetAutoWrapText(on) self.wrap = on end
+    results["PodLine" .. i] = stats
+end
 for i = 0, 17 do results["Name" .. i] = fakeWidget(24) end
 for i = 0, 3 do
     results["Best" .. i .. "Name"] = fakeWidget(17)
@@ -342,6 +347,8 @@ for i = 0, 3 do
     results["LegendSize" .. i], results["Legend" .. i] = box, label
 end
 q.adopt(results, "/Game/MJOLNIR/UI/WBP_MJOLNIRPostGame.WBP_MJOLNIRPostGame_C")
+check(results.PodLine0.wrap and results.PodLine1.wrap and results.PodLine2.wrap,
+    "a longer translation or a large score can use two lines on any podium card")
 check(results.PagesSize.height == nil and results.PagesSize.minHeight == 608,
     "wrapped medal captions can grow the frame below the bests")
 check(results.Winner.clip == Polish.CLIP_TO_BOUNDS and results.Winner.wrap == false and results.Winner.overflow == 3,

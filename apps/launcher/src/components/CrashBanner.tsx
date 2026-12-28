@@ -5,6 +5,7 @@
  *
  * One crash at a time, newest first; the rest wait in Settings.
  */
+import { t } from "../i18n";
 import { useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useHub } from "@mjolnir/hub-kit";
@@ -25,6 +26,8 @@ const primary =
 const quiet =
   "px-2 py-1 rounded text-xs text-text-secondary hover:text-text-primary hover:bg-surface-hover disabled:opacity-50 transition-all cursor-pointer";
 
+type Sent = "report" | "dump";
+
 export default function CrashBanner({ onPair }: { onPair: () => void }) {
   const { user, signIn } = useHub();
   const { crashes } = useCrashes();
@@ -32,11 +35,11 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [details, setDetails] = useState(false);
-  const [thanks, setThanks] = useState<string | null>(null);
+  const [thanks, setThanks] = useState<Sent | null>(null);
 
   const crash = crashes?.find((c) => c.status === "new" || c.dump_requested) ?? null;
 
-  const run = async (work: () => Promise<string | null>) => {
+  const run = async (work: () => Promise<Sent | null>) => {
     setBusy(true);
     setError(null);
     try {
@@ -46,7 +49,7 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
       setDetails(false);
     } catch (e) {
       setNeedsSignIn(isSignedOut(e));
-      setError(errorText(e));
+      setError(String(e));
     } finally {
       setBusy(false);
     }
@@ -57,11 +60,15 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
       <Bar
         actions={
           <button onClick={() => setThanks(null)} className={quiet}>
-            Close
+            {t("diagnostics.close", "Close")}
           </button>
         }
       >
-        <span className="text-xs text-text-primary">{thanks}</span>
+        <span className="text-xs text-text-primary">
+          {thanks === "dump"
+            ? t("diagnostics.thanks_dump", "Thanks, the crash dump is in.")
+            : t("diagnostics.thanks_report", "Thanks, the crash report is in.")}
+        </span>
       </Bar>
     );
   }
@@ -69,7 +76,7 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
 
   const signInButton = (
     <button onClick={() => { onPair(); signIn(); }} className={primary}>
-      Sign in to send
+      {t("diagnostics.sign_in_send", "Sign in to send")}
     </button>
   );
 
@@ -87,12 +94,12 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
                 onClick={() =>
                   void run(async () => {
                     await sendCrashDump(crash.id);
-                    return "Thanks, the crash dump is in.";
+                    return "dump";
                   })
                 }
                 className={primary}
               >
-                {busy ? "Uploading…" : "Send full dump"}
+                {busy ? t("diagnostics.uploading", "Uploading…") : t("diagnostics.send_dump", "Send full dump")}
               </button>
             )}
             <button
@@ -105,21 +112,19 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
               }
               className={quiet}
             >
-              No thanks
+              {t("diagnostics.decline", "No thanks")}
             </button>
           </>
         }
       >
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-0.5 min-w-0">
           <span className="text-xs text-text-primary">
-            Thanks, the report is in. This crash is new to us: would you also send the full crash dump (about{" "}
-            {zippedDumpSize(crash)})?
+            {t("diagnostics.ask_dump", "Thanks, the report is in. This crash is new to us: would you also send the full crash dump (about {size})?", { size: zippedDumpSize(crash) })}
           </span>
           <span className="text-[11px] text-text-secondary">
-            It is a copy of the game's memory when it crashed, so it can hold things like your in-game name and
-            what was on screen.
+            {t("diagnostics.dump_privacy", "It is a copy of the game's memory when it crashed, so it can hold things like your in-game name and what was on screen.")}
           </span>
-          {error && <span className="text-[11px] text-accent-red font-medium">{error}</span>}
+          {error && <span className="text-[11px] text-accent-red font-medium">{errorText(error)}</span>}
         </div>
       </Bar>
     );
@@ -138,16 +143,16 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
                 void run(async () => {
                   const sent = await sendCrash(crash.id);
                   // When the hub wants the dump, this bar asks about it next.
-                  return sent.dump_requested ? null : "Thanks, the crash report is in.";
+                  return sent.dump_requested ? null : "report";
                 })
               }
               className={primary}
             >
-              {busy ? "Sending…" : "Send report"}
+              {busy ? t("diagnostics.sending", "Sending…") : t("diagnostics.send_report", "Send report")}
             </button>
           )}
           <button onClick={() => setDetails((d) => !d)} className={quiet}>
-            {details ? "Hide details" : "What's sent?"}
+            {details ? t("diagnostics.hide", "Hide details") : t("diagnostics.what", "What's sent?")}
           </button>
           <button
             disabled={busy}
@@ -159,33 +164,33 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
             }
             className={quiet}
           >
-            Not now
+            {t("diagnostics.later", "Not now")}
           </button>
         </>
       }
     >
       <div className="flex flex-col gap-1 min-w-0">
         <span className="text-xs text-text-primary">
-          The game crashed {crashPlace(crash)}. Send a crash report so we can find the cause?
+          {t("diagnostics.ask_report", "The game crashed {place}. Send a crash report so we can find the cause?", { place: crashPlace(crash) })}
         </span>
         {details && (
           <ul className="text-[11px] text-text-secondary space-y-0.5">
-            <li>• Where it crashed, the game build, the map, and how long it had run</li>
-            <li>• A trimmed crash dump: the threads and loaded modules, without the game's memory</li>
-            {crash.log_saved && <li>• UE4SS.log from that session</li>}
-            <li>• Your installed mods and their versions</li>
-            <li>• Removed first: your PC's and Epic account's IDs, and your Windows user name in file paths</li>
+            <li>• {t("diagnostics.context", "Where it crashed, the game build, the map, and how long it had run")}</li>
+            <li>• {t("diagnostics.trimmed", "A trimmed crash dump: the threads and loaded modules, without the game's memory")}</li>
+            {crash.log_saved && <li>• {t("diagnostics.session_log", "UE4SS.log from that session")}</li>}
+            <li>• {t("diagnostics.mods", "Your installed mods and their versions")}</li>
+            <li>• {t("diagnostics.removed", "Removed first: your PC's and Epic account's IDs, and your Windows user name in file paths")}</li>
             <li>
               <button
                 onClick={() => void revealItemInDir(crash.folder)}
                 className="underline hover:text-text-primary cursor-pointer"
               >
-                Show the crash files
+                {t("diagnostics.show_files", "Show the crash files")}
               </button>
             </li>
           </ul>
         )}
-        {error && <span className="text-[11px] text-accent-red font-medium">{error}</span>}
+        {error && <span className="text-[11px] text-accent-red font-medium">{errorText(error)}</span>}
       </div>
     </Bar>
   );
@@ -194,7 +199,7 @@ export default function CrashBanner({ onPair }: { onPair: () => void }) {
 function Bar({ children, actions }: { children: ReactNode; actions: ReactNode }) {
   return (
     <div className="notice">
-      <div className="flex items-start gap-3 min-w-0">
+      <div className="flex items-start gap-3 min-w-0 break-words">
         <span className="w-2 h-2 rounded-full bg-mjolnir-gold mt-1 shrink-0" />
         {children}
       </div>

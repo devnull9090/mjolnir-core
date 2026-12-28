@@ -22,6 +22,7 @@
 -- The row is drawn with the lobby (once a second while it is up), so every
 -- write is skipped unless its value changed. No code or link is ever logged.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local M = {}
 
 M.COPIED_SECONDS = 2.5      -- how long COPY reads COPIED
@@ -38,20 +39,23 @@ M.MASK_DOTS = 8             -- the cooked row's `ShareDot<i>`: a code's eight ch
 ---   waiting    a copy is waiting for the code
 function M.words(share, revealed, flash, waiting)
     local private = share.kind == "private"
-    local out = { caption = private and "JOIN CODE" or "SHARE LINK", dots = false, eye = false }
+    local out = { dots = false, eye = false }
+    out.caption = private and L("lobby.share.code", "JOIN CODE") or L("lobby.share.link", "SHARE LINK")
     if share.state == "ready" then
-        out.action = flash == "copied" and "COPIED" or (flash == "failed" and "FAILED" or "COPY")
+        out.action = flash == "copied" and L("lobby.share.copied", "COPIED")
+            or flash == "failed" and L("lobby.share.failed", "FAILED") or L("lobby.share.copy", "COPY")
         if private then
             out.eye = true
             out.code = revealed and share.code or nil
             out.dots = not out.code
         end
-    elseif share.state == "pending" then
-        out.action = private and "GETTING CODE" or "GETTING LINK"
+    elseif share.state == "pending" or (share.state == "failed" and waiting) then
+        out.action = private and L("lobby.share.getting_code", "GETTING CODE") or
+            L("lobby.share.getting_link", "GETTING LINK")
     elseif share.state == "failed" then
-        out.action = waiting and (private and "GETTING CODE" or "GETTING LINK") or "TRY AGAIN"
+        out.action = L("lobby.share.retry", "TRY AGAIN")
     else
-        out.action = "GET CODE"
+        out.action = L("lobby.share.get", "GET CODE")
     end
     return out
 end
@@ -119,11 +123,11 @@ function M.new(deps)
         copyWanted = nil
         if done then
             deps.lobbyNote(share.kind == "private"
-                and "JOIN LINK COPIED   /   PASTE IT TO THE PLAYERS YOU WANT IN YOUR GAME"
-                or "SHARE LINK COPIED   /   PASTE IT INTO DISCORD")
+                and L("lobby.share.copied_join", "JOIN LINK COPIED   /   PASTE IT TO THE PLAYERS YOU WANT IN YOUR GAME")
+                or L("lobby.share.copied_link", "SHARE LINK COPIED   /   PASTE IT INTO DISCORD"))
             sound("Confirm")
         else
-            deps.lobbyNote("COULD NOT COPY THE LINK: THE CLIPBOARD IS BUSY. TRY AGAIN.")
+            deps.lobbyNote(L("lobby.share.busy", "COULD NOT COPY THE LINK: THE CLIPBOARD IS BUSY. TRY AGAIN."))
         end
         return done
     end
@@ -185,9 +189,9 @@ function M.new(deps)
             local asked, why = games.invite(true)
             if asked then
                 copyWanted = now()
-                deps.lobbyNote("MAKING A JOIN CODE...")
+                deps.lobbyNote(L("lobby.share.making", "MAKING A JOIN CODE..."))
             else
-                deps.lobbyNote(why or "Could not make a join code.")
+                deps.lobbyNote(why or L("lobby.share.unavailable", "Could not make a join code."))
             end
         elseif share.state == "pending" then
             copyWanted = now()
@@ -209,9 +213,9 @@ function M.new(deps)
             local asked, why = games.invite(true)
             if asked then
                 showWanted = true
-                deps.lobbyNote("MAKING A JOIN CODE...")
+                deps.lobbyNote(L("lobby.share.making", "MAKING A JOIN CODE..."))
             else
-                deps.lobbyNote(why or "Could not make a join code.")
+                deps.lobbyNote(why or L("lobby.share.unavailable", "Could not make a join code."))
             end
         else
             showWanted = not showWanted
@@ -226,12 +230,13 @@ function M.new(deps)
         return share.state == "ready" and share.link ~= nil and games.copy(share.link)
     end
 
-    --- "COPY SHARE LINK" or "COPY JOIN LINK" when this game has a link to
+    --- The copy action for a private or public game, when this game has a link to
     --- copy now, else nil.
     function self.copyLabel()
         local share = games.share()
         if share.state ~= "ready" or not share.link then return nil end
-        return share.kind == "private" and "COPY JOIN LINK" or "COPY SHARE LINK"
+        return share.kind == "private" and L("lobby.share.copy_join", "COPY JOIN LINK") or
+            L("lobby.share.copy_link", "COPY SHARE LINK")
     end
 
     ---------------------------------------------------------------------------
@@ -268,16 +273,16 @@ function M.new(deps)
         local find = deps.getFind()
         if not deps.alive(find) or looking then return end
         if not games.parseCode(key) then
-            deps.findNote("That is not a join code. One looks like K7QF-2M9X.")
+            deps.findNote(L("lobby.share.invalid", "That is not a join code. One looks like K7QF-2M9X."))
             return
         end
         looking = true
-        deps.findNote("Looking for that game...")
+        deps.findNote(L("lobby.share.looking", "Looking for that game..."))
         games.find(key, function(lobby, why)
             looking = false
             if not deps.alive(deps.getFind()) then return end
             if not lobby then
-                deps.findNote(gone or why or "No game has that code.")
+                deps.findNote(gone or why or L("lobby.share.gone", "No game has that code."))
                 return
             end
             deps.log("join code: found " .. tostring(lobby.host) .. "'s "
@@ -297,7 +302,7 @@ function M.new(deps)
         local ok, text = pcall(function() return find.CodeBox:GetText():ToString() end)
         text = ok and text or ""
         if not text:find("%S") then
-            deps.findNote("Type a join code, or paste a share link, then JOIN.")
+            deps.findNote(L("lobby.share.hint", "Type a join code, or paste a share link, then JOIN."))
             pcall(function() find.CodeBox:SetKeyboardFocus() end)
             return
         end

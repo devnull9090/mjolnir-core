@@ -14,6 +14,7 @@
 -- build_mjolnir_ui.py, post_overview and post_timeline); the sizes below
 -- are its. A container from before it has no `Tabs`: `available` says so
 -- and main.lua draws the scoreboard with the medals as a line of text.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local M = {}
 
 M.TABS = 3
@@ -48,6 +49,13 @@ local GREY = { R = 0.46, G = 0.61, B = 0.70, A = 1 }
 local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
 local CYAN = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
 
+-- Only a guest marker from the HUD identifies a generated name. A
+-- player's actual display name may itself be "Player 2" and stays intact.
+function M.playerName(p)
+    if p.guestNumber then return L("post.guest", "Player {number}", { number = p.guestNumber }) end
+    return p.hubName or p.name
+end
+
 --- The numeral a medal shows in place of a glyph: a multi-kill's "x2", a
 --- spree's "5"; nil for the rest.
 function M.mark(name)
@@ -66,7 +74,7 @@ function M.medals(p, info)
         local title, glyph, colour, _, class, rank = info(m.name)
         out[#out + 1] = {
             name = m.name, count = m.count,
-            title = title or (m.name:gsub("_", " ")),
+            title = L.medal(m.name, title or (m.name:gsub("_", " "))),
             glyph = GLYPHS[m.name] or glyph or "Medal",
             mark = M.mark(m.name),
             ink = M.INK[colour or "medal"] or M.INK.medal,
@@ -89,10 +97,11 @@ local function overviewMedals(r, info)
         for _, p in ipairs(r.players) do
             if p.you then
                 local total = p.medalCount or 0
-                return M.medals(p, info), "YOUR MEDALS" .. (total > 0 and ("   /   " .. total) or "")
+                return M.medals(p, info), L("post.medals.yours", "YOUR MEDALS") ..
+                    (total > 0 and ("   /   " .. total) or "")
             end
         end
-        return {}, "YOUR MEDALS"
+        return {}, L("post.medals.yours", "YOUR MEDALS")
     end
     local totals, kinds = { P1 = 0, P2 = 0 }, {}
     for _, p in ipairs(r.players) do
@@ -105,7 +114,8 @@ local function overviewMedals(r, info)
     end
     local medals = {}
     for name, count in pairs(kinds) do medals[#medals + 1] = { name = name, count = count } end
-    return M.medals({ medals = medals }, info), string.format("MEDALS   /   P1   %d     P2   %d", totals.P1, totals.P2)
+    return M.medals({ medals = medals }, info),
+        L("post.medals.split", "MEDALS   /   P1   {p1}     P2   {p2}", { p1 = totals.P1, p2 = totals.P2 })
 end
 
 local function number(v)
@@ -132,6 +142,14 @@ function M.ratio(p)
     return string.format("%.2f", d > 0 and k / d or k)
 end
 
+-- Let Slate wrap between stats on narrow cards. Bind each number to its
+-- unit and prevent a break after the slash inside abbreviations like B/M.
+-- This font draws U+2060 as a missing glyph, so use the zero-width no-break
+-- space U+FEFF. Keep these layout hints out of translations and match data.
+local function statGroups(line)
+    return (line:gsub("(%d) ([^ /])", "%1\u{A0}%2"):gsub("([^ /])/([^ /])", "%1/\u{FEFF}%2"))
+end
+
 --- The match's bests: { label, value, name } each, the ones with something
 --- to show.
 function M.bests(r)
@@ -146,16 +164,16 @@ function M.bests(r)
     local more = function(a, b) return a > b end
     local out = {}
     local function add(label, p, text)
-        if p then out[#out + 1] = { label = label, value = text, name = p.hubName or p.name } end
+        if p then out[#out + 1] = { label = label, value = text, name = M.playerName(p) } end
     end
     local p, v = best(function(q) return number(q.kills) > 0 and number(q.kills) or nil end, more)
-    add("MOST KILLS", p, tostring(v))
+    add(L("post.bests.kills", "MOST KILLS"), p, tostring(v))
     p = best(function(q) return number(q.kills) > 0 and (number(q.kills) / math.max(number(q.deaths), 1)) or nil end, more)
-    add("BEST K/D", p, p and M.ratio(p))
+    add(L("post.bests.ratio", "BEST K/D"), p, p and M.ratio(p))
     p, v = best(function(q) return (q.medalCount or 0) > 0 and q.medalCount or nil end, more)
-    add("MOST MEDALS", p, tostring(v))
+    add(L("post.bests.medals", "MOST MEDALS"), p, tostring(v))
     p, v = best(function(q) return number(q.deaths) end, function(a, b) return a < b end)
-    if #r.players > 1 then add("FEWEST DEATHS", p, tostring(v)) end
+    if #r.players > 1 then add(L("post.bests.deaths", "FEWEST DEATHS"), p, tostring(v)) end
     return out
 end
 
@@ -199,7 +217,7 @@ function M.chart(r)
             local dx, dy = b[1] - a[1], b[2] - a[2]
             segments[k] = { a[1], a[2], math.sqrt(dx * dx + dy * dy), math.deg(math.atan(dy, dx)) }
         end
-        out.series[i] = { name = p.hubName or p.name, final = p.series[n], points = points, segments = segments }
+        out.series[i] = { name = M.playerName(p), final = p.series[n], points = points, segments = segments }
     end
     return out
 end
@@ -240,7 +258,7 @@ end
 --- The view over a screen. deps: setText, setShown, displayName, valid, info (the DLL's
 --- medal info), avatar(image, userId) -> shown, tint(block, colour).
 function M.new(deps)
-    local self = { tab = 0 }
+    local self = { tab = 0, playerName = M.playerName }
     local textures = {}
 
     local function texture(name)
@@ -288,19 +306,23 @@ function M.new(deps)
     end
 
     local function overview(s, r)
-        local places = { "1ST", "2ND", "3RD" }
+        local places = { L("post.podium.first", "1ST"), L("post.podium.second", "2ND"), L("post.podium.third", "3RD") }
         local top = M.podium(r)
         for k = 0, 2 do
             local p = top[k + 1]
             pcall(function() s["Pod" .. k]:SetVisibility(p and 3 or 2) end)
             if p then
-                local seat = p.seat or (p.you and "YOU")
+                local seat = p.seat or (p.you and L("post.you", "YOU"))
                 deps.setText(s["PodPlace" .. k], places[k + 1] .. (seat and "   /   " .. seat or ""))
-                deps.setText(s["PodName" .. k], deps.displayName(p.hubName or p.name))
+                deps.setText(s["PodName" .. k], deps.displayName(M.playerName(p)))
                 deps.setText(s["PodScore" .. k], tostring(p.score or ""))
                 local kills, deaths = tonumber(p.kills) or 0, tonumber(p.deaths) or 0
-                deps.setText(s["PodLine" .. k], string.format("%s %s / %s %s / %s K/D",
-                    kills, kills == 1 and "KILL" or "KILLS", deaths, deaths == 1 and "DEATH" or "DEATHS", M.ratio(p)))
+                local line = L("post.podium.line", "{kills} / {deaths} / {ratio} K/D", {
+                    kills = L.plural("post.kills", kills, "{count} KILL", "{count} KILLS"),
+                    deaths = L.plural("post.deaths", deaths, "{count} DEATH", "{count} DEATHS"),
+                    ratio = M.ratio(p),
+                })
+                deps.setText(s["PodLine" .. k], statGroups(line))
                 deps.avatar(s["PodAvatar" .. k], p.userId)
                 local medals = M.medals(p, deps.info)
                 for j = 0, M.POD_MEDALS - 1 do medal(s, "PodMedal" .. k .. "_" .. j, medals[j + 1]) end
@@ -311,13 +333,14 @@ function M.new(deps)
             local m = mine[j + 1]
             deps.setShown(s["MineCell" .. j], m ~= nil)
             medal(s, "Mine" .. j, m)
-            deps.setText(s["Mine" .. j .. "Cap"], m and string.upper(m.title) or "")
+            deps.setText(s["Mine" .. j .. "Cap"], m and L.upper(m.title) or "")
         end
         -- The kinds past the row are a count on the heading: a line of
         -- their own under the medals pushes the bests off the page.
         deps.setText(s.MineKicker, heading ..
-            (#mine > M.MINE_MEDALS and ("   /   +" .. tostring(#mine - M.MINE_MEDALS) .. " MORE") or ""))
-        deps.setText(s.MineNote, #mine == 0 and "NONE THIS MATCH." or "")
+            (#mine > M.MINE_MEDALS and ("   /   " ..
+                L("post.medals.more", "+{count} MORE", { count = #mine - M.MINE_MEDALS })) or ""))
+        deps.setText(s.MineNote, #mine == 0 and L("post.medals.none", "NONE THIS MATCH.") or "")
         deps.setShown(s.MineNote, #mine == 0)
         local bests = M.bests(r)
         for k = 0, 3 do
@@ -361,7 +384,8 @@ function M.new(deps)
                 end)
             end
         end
-        deps.setText(s.ChartKicker, chart and "SCORE OVER TIME" or "SCORE OVER TIME   /   NOT RECORDED FOR THIS MATCH")
+        deps.setText(s.ChartKicker, chart and L("post.chart.score", "SCORE OVER TIME") or
+            L("post.chart.none", "SCORE OVER TIME   /   NOT RECORDED FOR THIS MATCH"))
         deps.setText(s.ChartMax, chart and tostring(chart.max) or "")
         deps.setText(s.ChartEnd, (tonumber(r.clock) or 0) > 0 and M.clock(r.clock) or "")
         local bars = M.bars(r)
@@ -378,9 +402,10 @@ function M.new(deps)
             end
         end
         deps.setText(s.BarsEnd, (tonumber(r.clock) or 0) > 0 and M.clock(r.clock) or "")
-        deps.setText(s.BarsKicker, bars and bars.minutes > 1 and ("KILLS EVERY " .. bars.minutes .. " MINUTES") or
-            "KILLS A MINUTE")
-        deps.setText(s.BarsNote, bars and ("PEAK  " .. tostring(bars.max)) or "")
+        deps.setText(s.BarsKicker, bars and bars.minutes > 1 and
+            L("post.chart.interval", "KILLS EVERY {minutes} MINUTES", { minutes = bars.minutes }) or
+            L("post.chart.kills", "KILLS A MINUTE"))
+        deps.setText(s.BarsNote, bars and L("post.chart.peak", "PEAK  {peak}", { peak = bars.max }) or "")
     end
 
     --- Shows the chosen page and marks its tab.

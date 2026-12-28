@@ -20,9 +20,10 @@ local Teams = {}
 Teams.RED, Teams.BLUE = 0, 1
 Teams.GROUPS = { [0] = "Red", [1] = "Blue" }
 
---- A name made safe for a message field: only letters, digits and %XX.
+--- A name made safe for a message field: only ASCII letters, digits and
+--- %XX. Locale-dependent %w can leave part of a UTF-8 character unescaped.
 function Teams.escape(name)
-    return (tostring(name):gsub("[^%w]", function(c) return string.format("%%%02X", c:byte()) end))
+    return (tostring(name):gsub("[^A-Za-z0-9]", function(c) return string.format("%%%02X", c:byte()) end))
 end
 
 function Teams.unescape(text)

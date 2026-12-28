@@ -27,6 +27,7 @@
 --                      which answers in the host's chat as the listing
 --                      goes up or comes down (its chat_notice.txt)
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Commands = {}
 
 --- /bots' kinds, as MJOLNIRHud's Bots.KINDS numbers them, then MIXED.
@@ -40,39 +41,45 @@ Commands.ROWS = 6 -- build_mjolnir_ui.py CHAT_SUGGEST_ROWS
 --- Every command: who may use it ("all" or "host"), its arguments, what it
 --- does, and whether it runs where it is typed (`here`) instead of on the
 --- host.
-local LIST = {
-    { name = "help", who = "all", help = "List the commands", here = true },
-    { name = "players", who = "all", help = "List the players in the match", here = true },
-    { name = "pve", args = "[grouped|all|check|save|off]", who = "all", here = true,
-        help = "Show, check or save local AI totals, or change the feed" },
-    { name = "bench", who = "all", help = "Time this map with and without its foliage, and send it to the hub", here = true },
-    { name = "sounds", who = "all", help = "Turn each of this map's sounds up or down, for you alone", here = true,
-        aliases = { "mixer" } },
-    { name = "suicide", who = "all", help = "Kill your player, to respawn when stuck", aliases = { "respawn" } },
-    { name = "kick", who = "host", args = "<player>", help = "Send a player back to their menu", player = true },
-    { name = "ban", who = "host", args = "<player>", help = "Kick a player and keep them out of your games", player = true },
-    { name = "unban", who = "host", args = "<name>", help = "Let a banned name join again" },
-    { name = "slay", who = "host", args = "<player>", help = "Kill a player", player = true },
-    { name = "bots", who = "host", args = "<0-15> [spartans|elites|grunts|jackals|mixed] [normal|heroic|legendary]",
-        help = "Add or remove AI bots in this match, or change what they are and how well they aim" },
-    { name = "public", who = "host", help = "List this match in FIND GAMES, so anyone can join it now" },
-    { name = "private", who = "host", help = "Take this match out of FIND GAMES; nobody new can join" },
-    { name = "tp", who = "host", args = "<player>", help = "Teleport to a player (experimental)", player = true },
-    { name = "bring", who = "host", args = "<player>", help = "Teleport a player to you (experimental)", player = true },
-}
-local BY_NAME = {}
-for _, c in ipairs(LIST) do
-    BY_NAME[c.name] = c
-    for _, a in ipairs(c.aliases or {}) do BY_NAME[a] = c end
+local LIST, BY_NAME
+local function loadCommands()
+    local player = L("chat.arg.player", "<player>")
+    LIST = {
+        { name = "help", who = "all", help = L("chat.help.help", "List the commands"), here = true },
+        { name = "players", who = "all", help = L("chat.help.players", "List the players in the match"), here = true },
+        { name = "pve", args = "[grouped|all|check|save|off]", who = "all", here = true,
+            help = L("chat.help.pve", "Show, check or save local AI totals, or change the feed") },
+        { name = "bench", who = "all", help = L("chat.help.bench", "Time this map with and without its foliage, and send it to the hub"), here = true },
+        { name = "sounds", who = "all", help = L("chat.help.sounds", "Turn each of this map's sounds up or down, for you alone"), here = true,
+            aliases = { "mixer" } },
+        { name = "suicide", who = "all", help = L("chat.help.suicide", "Kill your player, to respawn when stuck"), aliases = { "respawn" } },
+        { name = "kick", who = "host", args = player, help = L("chat.help.kick", "Send a player back to their menu"), player = true },
+        { name = "ban", who = "host", args = player, help = L("chat.help.ban", "Kick a player and keep them out of your games"), player = true },
+        { name = "unban", who = "host", args = L("chat.arg.name", "<name>"), help = L("chat.help.unban", "Let a banned name join again") },
+        { name = "slay", who = "host", args = player, help = L("chat.help.slay", "Kill a player"), player = true },
+        { name = "bots", who = "host", args = "<0-15> [spartans|elites|grunts|jackals|mixed] [normal|heroic|legendary]",
+            help = L("chat.help.bots", "Add or remove AI bots in this match, or change what they are and how well they aim") },
+        { name = "public", who = "host", help = L("chat.help.public", "List this match in FIND GAMES, so anyone can join it now") },
+        { name = "private", who = "host", help = L("chat.help.private", "Take this match out of FIND GAMES; nobody new can join") },
+        { name = "tp", who = "host", args = player, help = L("chat.help.tp", "Teleport to a player (experimental)"), player = true },
+        { name = "bring", who = "host", args = player, help = L("chat.help.bring", "Teleport a player to you (experimental)"), player = true },
+    }
+    BY_NAME = {}
+    for _, c in ipairs(LIST) do
+        BY_NAME[c.name] = c
+        for _, a in ipairs(c.aliases or {}) do BY_NAME[a] = c end
+    end
 end
+loadCommands()
+L.onChange(loadCommands)
 
 --- "/kick  bob smith" -> "kick", "bob smith"; nil for a line that is not a
 --- command.
 function Commands.parse(text)
     if type(text) ~= "string" then return nil end
-    local name, rest = text:match("^%s*/(%S*)%s*(.-)%s*$")
+    local name, rest = text:match("^[ \t-\r]*/([^ \t-\r]*)[ \t-\r]*(.-)[ \t-\r]*$")
     if not name then return nil end
-    return string.lower(name), rest
+    return L.lower(name), rest
 end
 
 function Commands.find(name)
@@ -100,7 +107,7 @@ function Commands.suggest(text, isHost, names)
     local name, rest = Commands.parse(text)
     if not name then return {} end
     local out = {}
-    local spaced = text:match("^%s*/%S+%s") ~= nil
+    local spaced = text:match("^[ \t-\r]*/[^ \t-\r]+[ \t-\r]") ~= nil
     if not spaced then
         for _, c in ipairs(Commands.visible(isHost)) do
             if c.name:sub(1, #name) == name then
@@ -112,9 +119,9 @@ function Commands.suggest(text, isHost, names)
     end
     local c = BY_NAME[name]
     if not (c and c.player and allowed(c, isHost)) then return {} end
-    local want = string.lower(rest)
+    local want = L.lower(rest)
     for _, n in ipairs(names or {}) do
-        if want == "" or string.lower(n):find(want, 1, true) then
+        if want == "" or L.lower(n):find(want, 1, true) then
             out[#out + 1] = { label = n, help = c.help, complete = "/" .. c.name .. " " .. n }
         end
     end
@@ -125,10 +132,10 @@ end
 --- an exact name, else the only one it starts, else the only one it is in.
 --- Returns the player, or nil and why.
 function Commands.resolve(players, query)
-    query = string.lower(query or "")
-    if query == "" then return nil, "name a player" end
+    query = L.lower(query or "")
+    if query == "" then return nil, L("chat.player.required", "name a player") end
     local function names(p)
-        return string.lower(p.display or p.name or ""), string.lower(p.name or "")
+        return L.lower(p.display or p.name or ""), L.lower(p.name or "")
     end
     for _, p in ipairs(players) do
         local d, n = names(p)
@@ -150,10 +157,10 @@ function Commands.resolve(players, query)
         if #hits > 1 then
             local shown = {}
             for _, p in ipairs(hits) do shown[#shown + 1] = p.display or p.name end
-            return nil, "'" .. query .. "' could be " .. table.concat(shown, ", ")
+            return nil, L("chat.player.ambiguous", "'{name}' could be {matches}", { name = query, matches = table.concat(shown, ", ") })
         end
     end
-    return nil, "no player called '" .. query .. "'"
+    return nil, L("chat.player.missing", "no player called '{name}'", { name = query })
 end
 
 --------------------------------------------------------------------------------
@@ -162,7 +169,7 @@ end
 
 --- The lines /help shows `isHost`.
 function Commands.helpLines(isHost)
-    local out = { "Commands (Tab or LB completes)" }
+    local out = { L("chat.help.title", "Commands (Tab or LB completes)") }
     for _, c in ipairs(Commands.visible(isHost)) do
         out[#out + 1] = "/" .. c.name .. (c.args and (" " .. c.args) or "") .. "  " .. c.help
     end
@@ -176,17 +183,21 @@ end
 --- Runs `text` on the host. `who` = { name, index, here } for the sender:
 --- `here` when it was typed on the host itself, `index` its seat (nil when
 --- not seated yet). `cx` = { players (), kick (name, ban), unban (name),
---- blam (line), setPublic (on), isHost }. Returns the lines to answer the sender with.
+--- blam (line), setPublic (on), isHost, remote }. Returns the lines to answer
+--- the sender with, or a notice code as the second result for a remote client.
 function Commands.run(cx, who, text)
     local name, rest = Commands.parse(text)
     local c = name and BY_NAME[name]
     if not c then
-        return { "Unknown command /" .. tostring(name) .. ". Type /help for the list." }
+        if cx.remote then return {}, "unknown" end
+        return { L("chat.unknown", "Unknown command /{command}. Type /help for the list.", { command = tostring(name) }) }
     end
     if c.who == "host" and not who.here then
-        return { "/" .. c.name .. " is for the host." }
+        if cx.remote then return {}, "host" end
+        return { L("chat.host_only", "/{command} is for the host.", { command = c.name }) }
     end
     if c.here then
+        if cx.remote then return {} end
         -- Typed on a client, these never reach the host; on the host itself
         -- they run here like any other.
         if c.name == "help" then return Commands.helpLines(cx.isHost) end
@@ -196,10 +207,13 @@ function Commands.run(cx, who, text)
         local out = {}
         for _, p in ipairs(cx.players()) do out[#out + 1] = (p.display or p.name) end
         table.sort(out)
-        return { #out .. " in the match: " .. table.concat(out, ", ") }
+        return { L("chat.roster", "{total} in the match: {names}", { total = #out, names = table.concat(out, ", ") }) }
     end
     if c.name == "suicide" then
-        if type(who.index) ~= "number" then return { "You are not seated yet. Try again in a few seconds." } end
+        if type(who.index) ~= "number" then
+            if cx.remote then return {}, "wait" end
+            return { L("chat.not_ready", "You are not seated yet. Try again in a few seconds.") }
+        end
         cx.blam("(unit_kill " .. unitOf(who.index) .. ")")
         return {}
     end
@@ -207,8 +221,7 @@ function Commands.run(cx, who, text)
         local count, words = rest:match("^(%d+)%s*([%a%s]*)$")
         local n = tonumber(count)
         if not n then
-            return { "/bots <0-15> [spartans|elites|grunts|jackals|mixed] [normal|heroic|legendary]: "
-                .. tostring(cx.botCount and cx.botCount() or 0) .. " now." }
+            return { L("chat.bots.usage", "/bots {options}: {total} now.", { options = c.args, total = cx.botCount and cx.botCount() or 0 }) }
         end
         local kind, level = nil, nil
         for word in string.lower(words):gmatch("%a+") do
@@ -219,7 +232,7 @@ function Commands.run(cx, who, text)
             for i, l in ipairs(BOT_LEVELS) do
                 if not hit and l:sub(1, #word) == word then level, hit = i - 1, true end
             end
-            if not hit then return { "/bots: no kind or level called '" .. word .. "'." } end
+            if not hit then return { L("chat.bots.invalid", "/bots: no kind or level called '{word}'.", { word = word }) } end
         end
         return { cx.setBots(n, kind, level) }
     end
@@ -228,31 +241,36 @@ function Commands.run(cx, who, text)
         return {}
     end
     if c.name == "unban" then
-        if rest == "" then return { "/unban <name>" } end
+        if rest == "" then return { "/unban " .. c.args } end
         cx.unban(rest)
-        return { "Unbanned " .. rest .. "." }
+        return { L("chat.unbanned", "Unbanned {name}.", { name = rest }) }
     end
     local target, why = Commands.resolve(cx.players(), rest)
-    if not target then return { "/" .. c.name .. ": " .. why .. "." } end
+    if not target then return { L("chat.player.error", "/{command}: {reason}.", { command = c.name, reason = why }) } end
     local shown = target.display or target.name
     if c.name == "kick" or c.name == "ban" then
-        if target.index == who.index then return { "You can't " .. c.name .. " yourself." } end
-        cx.kick(target.name, c.name == "ban")
-        return { (c.name == "ban" and "Banned " or "Kicked ") .. shown .. "." }
+        local ban = c.name == "ban"
+        if target.index == who.index then
+            return { ban and L("chat.self_ban", "You can't ban yourself.") or L("chat.self_kick", "You can't kick yourself.") }
+        end
+        cx.kick(target.name, ban)
+        return { ban and L("chat.banned", "Banned {name}.", { name = shown })
+            or L("chat.kicked", "Kicked {name}.", { name = shown }) }
     end
     if c.name == "slay" then
         cx.blam("(unit_kill " .. unitOf(target.index) .. ")")
-        return { "Killed " .. shown .. "." }
+        return { L("chat.killed", "Killed {name}.", { name = shown }) }
     end
-    if type(who.index) ~= "number" then return { "You are not seated yet." } end
-    if target.index == who.index then return { "That's you." } end
+    if type(who.index) ~= "number" then return { L("chat.not_seated", "You are not seated yet.") } end
+    if target.index == who.index then return { L("chat.self", "That's you.") } end
     -- objects_attach parent marker child marker: the child goes to the
     -- parent; detached a poll later, it stays where the parent stands.
     local parent, child = unitOf(target.index), unitOf(who.index)
     if c.name == "bring" then parent, child = unitOf(who.index), unitOf(target.index) end
     cx.blam("(objects_attach " .. parent .. ' "" ' .. child .. ' "")')
     cx.blam("(objects_detach " .. parent .. " " .. child .. ")")
-    return { (c.name == "tp" and "Teleported to " or "Brought ") .. shown .. (c.name == "bring" and " to you." or ".") }
+    return { c.name == "tp" and L("chat.teleported", "Teleported to {name}.", { name = shown })
+        or L("chat.brought", "Brought {name} to you.", { name = shown }) }
 end
 
 --------------------------------------------------------------------------------

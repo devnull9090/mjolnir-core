@@ -39,16 +39,25 @@ function Text.display(name)
     return name
 end
 
--- Hub player-name limits count UTF-16 code units. A byte slice could cut
--- a valid name short or leave a partial UTF-8 character in the request.
-function Text.forHub(name)
-    if #name <= 64 then return name end
+-- The Hub validates player names and report details in UTF-16 code units.
+-- Keep each UTF-8 character whole, including supplementary-plane pairs.
+Text.REPORT_LIMIT = 1000
+function Text.forHub(text, limit)
+    limit = limit or 64
+    if #text <= limit then return text end
     local units = 0
-    for at in name:gmatch("()[^\128-\191]") do
-        units = units + (name:byte(at) >= 0xF0 and 2 or 1)
-        if units > 64 then return name:sub(1, at - 1) end
+    for at in text:gmatch("()[^\128-\191]") do
+        units = units + (text:byte(at) >= 0xF0 and 2 or 1)
+        if units > limit then return text:sub(1, at - 1) end
     end
-    return name
+    return text
+end
+
+function Text.reportDetail(value)
+    -- Lua's %s in Windows code pages includes 0xA0, which may be the
+    -- trailing byte of a UTF-8 character. Trim only ASCII whitespace.
+    local detail = tostring(value or ""):gsub("^[ \t-\r]+", ""):gsub("[ \t-\r]+$", "")
+    return Text.forHub(detail, Text.REPORT_LIMIT)
 end
 
 return Text

@@ -27,41 +27,78 @@
 -- CTF's blue flag is a tag of its own in the CE runtime pack, and on a PC
 -- without it the simulation wipes a CTF script that names it: a match with no
 -- flags (docs/game_modes.md 2.2).
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Modes = {
     { id = "slayer", engine = "slayer", slot = 0, name = "SLAYER",
-        description = "Free for all. Every kill scores a point; the first to the score limit wins." },
+        describe = function()
+            return L("lobby.mode.slayer", "Free for all. Every kill scores a point; the first to the score limit wins.")
+        end },
     { id = "team_slayer", engine = "slayer", slot = 2, name = "TEAM SLAYER", teams = true,
-        description = "Red against Blue. Kills score for your team." },
+        describe = function()
+            return L("lobby.mode.team_slayer", "Red against Blue. Kills score for your team.")
+        end },
     { id = "ctf", engine = "ctf", slot = 1, name = "CTF", teams = true, scoreHeading = "CAPTURES",
-        description = "Take the enemy flag to your base.",
+        describe = function()
+            return L("lobby.mode.ctf", "Take the enemy flag to your base.")
+        end,
         needs = "pakchunk990-MJOLNIRFLAGB_P" },
     { id = "assault", engine = "ctf", slot = 1, name = "ASSAULT", teams = true, scoreHeading = "CAPTURES",
-        description = "Attackers carry the objective to the marked goal. Teams swap sides after a score or when time runs out.",
+        describe = function()
+            return L("lobby.mode.assault",
+                "Attackers carry the objective to the marked goal. Teams swap sides after a score or when time runs out.")
+        end,
         needs = "pakchunk990-MJOLNIRFLAGB_P" },
     { id = "oddball", engine = "oddball", slot = 4, name = "ODDBALL",
-        description = "Hold the skull to score." },
+        describe = function()
+            return L("lobby.mode.oddball", "Hold the skull to score.")
+        end },
     { id = "team_oddball", engine = "oddball", slot = 4, name = "TEAM ODDBALL", teams = true,
-        description = "Red against Blue. Time with the skull scores for your team." },
+        describe = function()
+            return L("lobby.mode.team_oddball", "Red against Blue. Time with the skull scores for your team.")
+        end },
     { id = "juggernaut", engine = "oddball", family = "juggernaut", slot = 4, name = "JUGGERNAUT",
-        description = "The first kill makes you the Juggernaut. Kill the Juggernaut to take over; only the Juggernaut's kills and kills on the Juggernaut score." },
+        describe = function()
+            return L("lobby.mode.juggernaut",
+                "The first kill makes you the Juggernaut. Kill the Juggernaut to take over; only the Juggernaut's kills and kills on the Juggernaut score.")
+        end },
     { id = "stalker", engine = "oddball", family = "juggernaut", slot = 4, name = "STALKER",
-        description = "The first kill makes you the Stalker: invisible and fast, while everyone else takes half damage. Kill the Stalker to take over; only the Stalker's kills and kills on the Stalker score." },
+        describe = function()
+            return L("lobby.mode.stalker",
+                "The first kill makes you the Stalker: invisible and fast, while everyone else takes half damage. Kill the Stalker to take over; only the Stalker's kills and kills on the Stalker score.")
+        end },
     { id = "reverse_tag", engine = "oddball", family = "juggernaut", slot = 4, name = "REVERSE TAG",
-        description = "The first kill makes you it. Whoever is it moves slowly and scores a point a second; kill them to take over." },
+        describe = function()
+            return L("lobby.mode.reverse_tag",
+                "The first kill makes you it. Whoever is it moves slowly and scores a point a second; kill them to take over.")
+        end },
     { id = "koth", engine = "koth", slot = 3, name = "KING",
-        description = "Hold the hill to score. The hill stays where it is." },
+        describe = function()
+            return L("lobby.mode.koth", "Hold the hill to score. The hill stays where it is.")
+        end },
     { id = "crazy_king", engine = "koth", slot = 3, name = "CRAZY KING",
-        description = "Hold the hill to score. Every minute the hill moves somewhere new." },
+        describe = function()
+            return L("lobby.mode.crazy_king", "Hold the hill to score. Every minute the hill moves somewhere new.")
+        end },
     { id = "team_koth", engine = "koth", slot = 3, name = "TEAM KING", teams = true,
-        description = "Red against Blue. Hold the moving hill to score for your team." },
+        describe = function()
+            return L("lobby.mode.team_koth", "Red against Blue. Hold the moving hill to score for your team.")
+        end },
     { id = "race", engine = "race", slot = 6, name = "RACE", scoreHeading = "LAPS",
-        description = "Touch the flags in order. Each full circuit is a lap." },
+        describe = function()
+            return L("lobby.mode.race", "Touch the flags in order. Each full circuit is a lap.")
+        end },
     { id = "team_race", engine = "race", slot = 6, name = "TEAM RACE", teams = true, scoreHeading = "LAPS",
-        description = "Red against Blue. Every lap scores for your team." },
+        describe = function()
+            return L("lobby.mode.team_race", "Red against Blue. Every lap scores for your team.")
+        end },
     { id = "rally", engine = "race", slot = 6, name = "RALLY", scoreHeading = "FLAGS",
-        description = "One flag is live. Touch it first to score, and it moves." },
+        describe = function()
+            return L("lobby.mode.rally", "One flag is live. Touch it first to score, and it moves.")
+        end },
     { id = "team_rally", engine = "race", slot = 6, name = "TEAM RALLY", teams = true, scoreHeading = "FLAGS",
-        description = "Red against Blue. Touch the live flag to score for your team." },
+        describe = function()
+            return L("lobby.mode.team_rally", "Red against Blue. Touch the live flag to score for your team.")
+        end },
     -- Forge has no variant file: MJOLNIRLevelLoader starts the map under the
     -- sandbox engine, and MJOLNIRForge binds the editor's keys. It is offered
     -- on every map once MJOLNIRForge's native half and the CE runtime's
@@ -69,7 +106,9 @@ local Modes = {
     -- start the sandbox engine too (before 2026-11-01 it shared Slayer's 0,
     -- and Forge was host only).
     { id = "forge", engine = "forge", slot = 5, name = "FORGE", forge = true,
-        description = "Turn into the Monitor and grab, move, duplicate and delete the map's objects.",
+        describe = function()
+            return L("lobby.mode.forge", "Turn into the Monitor and grab, move, duplicate and delete the map's objects.")
+        end,
         needs = "pakchunk990-MJOLNIRFORGEMON_P" },
 }
 
@@ -80,6 +119,27 @@ local TILE_NAMES = { slayer = "SLAYER", ctf = "CAPTURE THE FLAG", oddball = "ODD
 
 -- A tile's name where it has one line to itself: map select's tabs.
 local TILE_SHORT_NAMES = { ctf = "CTF", koth = "KING" }
+
+-- The lobby and its pickers hold references to these rows. Refresh only
+-- the displayed fields, leaving variant IDs, engine keys and choices intact.
+local function localize(mode)
+    mode.defaultName = mode.defaultName or mode.name
+    mode.name = L.mode(mode.id, mode.defaultName, TILE_SHORT_NAMES[mode.id] and "short" or nil)
+    if mode.describe then mode.description = mode.describe() end
+end
+
+function Modes.localize()
+    for _, mode in ipairs(Modes) do localize(mode) end
+end
+Modes.localize()
+
+--- The map picker, game type picker and lobby share the same format line.
+function Modes.format(mode)
+    if not mode then return "" end
+    if mode.forge then return L("lobby.format.sandbox", "SANDBOX") end
+    return mode.teams and L("lobby.format.red_blue", "RED TEAM  /  BLUE TEAM")
+        or L("lobby.format.ffa", "FREE FOR ALL")
+end
 
 --- The file in the level loader's folder that names the match's exact variant.
 Modes.CHOICE_FILE = "match_variant.txt"
@@ -110,7 +170,16 @@ function Modes.register(mode)
     assert(type(mode.slot) == "number" and mode.slot >= 0 and mode.slot <= 7)
     assert(mode.engine and mode.name and mode.description)
     if Modes.byId(mode.id) then return false end
-    Modes[#Modes + 1] = mode
+    local row = {}
+    for key, value in pairs(mode) do row[key] = value end
+    if row.id == "warfare" then
+        row.describe = function()
+            return L("lobby.mode.warfare",
+                "Deploy from Pelicans. Capture three sites to score for Red or Blue. Respawn at your permanent home base.")
+        end
+    end
+    localize(row)
+    Modes[#Modes + 1] = row
     return true
 end
 
@@ -156,7 +225,12 @@ local function tilesBy(list, keyOf)
     for _, mode in ipairs(list or {}) do
         local id = keyOf(mode)
         if not byKey[id] then
-            byKey[id] = { id = id, name = TILE_NAMES[id] or mode.name, short = TILE_SHORT_NAMES[id], variants = {} }
+            local short = TILE_SHORT_NAMES[id]
+            byKey[id] = {
+                id = id, variants = {},
+                name = TILE_NAMES[id] and L.mode(id, TILE_NAMES[id]) or mode.name,
+                short = short and L.mode(id, short, "short"),
+            }
             tiles[#tiles + 1] = byKey[id]
         end
         local variants = byKey[id].variants
@@ -275,8 +349,8 @@ end
 function Modes.missingNote()
     if not Modes.missing then return "" end
     local mode = Modes.byId(Modes.missing)
-    return "THIS PC LACKS THE HOST'S GAME TYPE, " .. (mode and mode.name or string.upper(Modes.missing))
-        .. "   /   UPDATE MJOLNIR IN THE LAUNCHER"
+    return L("lobby.mode.missing", "THIS PC LACKS THE HOST'S GAME TYPE, {mode}   /   UPDATE MJOLNIR IN THE LAUNCHER",
+        { mode = mode and mode.name or string.upper(Modes.missing) })
 end
 
 return Modes

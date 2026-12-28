@@ -11,6 +11,7 @@
  * Markdown renderer, and a modal wants the shape of a release rather than its
  * prose. The full entry is one link away.
  */
+import { useHubText } from "./context";
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
 
@@ -32,6 +33,17 @@ function toneFor(heading: string): Tone {
 }
 
 export function WhatsNewBody({ releases }: { releases: ChangelogRelease[] }) {
+  const { t } = useHubText();
+  const headingLabel = (heading: string) => {
+    switch (heading) {
+      case "Added": return t("kit.news.added", "Added");
+      case "Changed": return t("kit.news.changed", "Changed");
+      case "Fixed": return t("kit.news.fixed", "Fixed");
+      case "Security": return t("kit.news.security", "Security");
+      case "Known issues": return t("kit.news.known", "Known issues");
+      default: return heading;
+    }
+  };
   return (
     <div className="space-y-7">
       {releases.map((release) => (
@@ -45,7 +57,7 @@ export function WhatsNewBody({ releases }: { releases: ChangelogRelease[] }) {
 
           {release.sections.map((section) => (
             <div key={section.heading} className="mt-3">
-              <Badge tone={toneFor(section.heading)}>{section.heading}</Badge>
+              <Badge tone={toneFor(section.heading)}>{headingLabel(section.heading)}</Badge>
               <ul className="mt-2 space-y-1.5 pl-4">
                 {section.items.map((item, i) => (
                   <li
@@ -78,6 +90,7 @@ export interface WhatsNewProps {
 }
 
 export function WhatsNew({ releases, onClose, onOpenLink, title }: WhatsNewProps) {
+  const { t } = useHubText();
   const dialogRef = useRef<HTMLDivElement>(null);
 
   // Escape closes, and focus moves into the dialog so a keyboard user is not
@@ -98,7 +111,9 @@ export function WhatsNew({ releases, onClose, onOpenLink, title }: WhatsNewProps
     title ??
     (releases.length === 1
       ? `${newest.productName} ${newest.version}`
-      : `${newest.productName} ${newest.version} — ${releases.length} releases`);
+      : t("kit.news.heading", "{product} {version} — {count} releases", {
+          product: newest.productName, version: newest.version, count: releases.length,
+        }));
 
   const changelogUrl = `https://mjolnircore.com${newest.path}`;
 
@@ -115,7 +130,7 @@ export function WhatsNew({ releases, onClose, onOpenLink, title }: WhatsNewProps
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={`What's new in ${newest.productName} ${newest.version}`}
+        aria-label={t("kit.news.aria", "What's new in {product} {version}", { product: newest.productName, version: newest.version })}
         tabIndex={-1}
         className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-[var(--mj-border-bright)] bg-[var(--mj-surface)] shadow-2xl outline-none"
       >
@@ -126,14 +141,14 @@ export function WhatsNew({ releases, onClose, onOpenLink, title }: WhatsNewProps
             </span>
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wide text-[var(--mj-text-dim)]">
-                What&apos;s new
+                {t("kit.news.title", "What's new")}
               </p>
               <h2 className="truncate text-lg font-bold text-[var(--mj-text)]">{heading}</h2>
             </div>
           </div>
           <button
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t("kit.close", "Close")}
             className="shrink-0 cursor-pointer rounded-lg p-1.5 text-[var(--mj-text-dim)] hover:bg-[var(--mj-surface-hover)] hover:text-[var(--mj-text)]"
           >
             <CloseIcon className="h-4 w-4" />
@@ -151,13 +166,13 @@ export function WhatsNew({ releases, onClose, onOpenLink, title }: WhatsNewProps
               onOpenLink ? "cursor-pointer" : "invisible"
             }`}
           >
-            Full changelog on mjolnircore.com →
+            {t("kit.news.full", "Full changelog on mjolnircore.com →")}
           </button>
           <button
             onClick={onClose}
             className="cursor-pointer rounded-lg bg-[var(--mj-gold)] px-4 py-2 text-sm font-bold text-[var(--mj-bg)] hover:brightness-110"
           >
-            Got it
+            {t("kit.news.ok", "Got it")}
           </button>
         </footer>
       </div>

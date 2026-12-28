@@ -75,6 +75,7 @@ local function lobby()
     end
     local Live = {}
     assert(load(source, "showCover", "t", setmetatable({ Live = Live, MapLive = MapLive,
+        L = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english(),
         UI = { valid = function(w) return w ~= nil end }, VIS_SHOWN = 0, VIS_HIDDEN = 1,
         setText = function(block, text) block.text = text end }, { __index = _G })))()
     L.show, L.MapLive = Live.showCover, MapLive

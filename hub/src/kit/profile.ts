@@ -107,7 +107,10 @@ export const PLATFORMS: Record<PlatformId, Platform> = {
   },
 };
 
-export type HandleResult = { handle: string | null } | { error: string };
+// Forms render the issue in their current language. The API still uses
+// the original English error string.
+export type HandleIssue = "address" | "name";
+export type HandleResult = { handle: string | null } | { error: string; issue: HandleIssue };
 
 /** One of the platform's own hosts, with or without the usual prefix. */
 const isHost = (platform: Platform, host: string) =>
@@ -144,6 +147,7 @@ export function parseHandle(id: PlatformId, input: string): HandleResult {
     return { handle };
   }
   return {
+    issue: isAddress ? "address" : "name",
     error: isAddress
       ? `That is not the address of a ${platform.label} profile. Try ${platform.placeholder}.`
       : `That does not look like a ${platform.label} name.`,
@@ -161,8 +165,8 @@ export function profileLinks(handles: Partial<Record<string, unknown>>): Profile
 }
 
 /** How a link reads on the page. */
-export function linkText({ platform, handle }: ProfileLink): string {
-  if (YOUTUBE_CHANNEL.test(handle)) return "YouTube channel";
+export function linkText({ platform, handle }: ProfileLink, channel = "YouTube channel"): string {
+  if (YOUTUBE_CHANNEL.test(handle)) return channel;
   return platform === "github" || platform === "twitch" || platform === "bluesky" ? handle : `@${handle}`;
 }
 

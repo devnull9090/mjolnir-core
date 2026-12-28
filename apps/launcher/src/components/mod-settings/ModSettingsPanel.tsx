@@ -6,9 +6,11 @@
  * commands. Any code mod that declares settings gets a native configuration UI
  * with zero custom React code.
  */
+import { rich, t } from "../../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ActionButton, ErrorNote, Spinner } from "@mjolnir/hub-kit";
+import { settingLabels } from "./labels";
 import { SettingControl } from "./SettingControl";
 import {
   isFieldVisible,
@@ -48,7 +50,7 @@ export function ModSettingsPanel({ modId }: { modId: string }) {
       setPayload(data);
       setDraft(data.values);
     } catch (err) {
-      setError(`Could not load settings for ${modId}: ${String(err)}`);
+      setError(String(err));
     } finally {
       setLoading(false);
     }
@@ -101,17 +103,18 @@ export function ModSettingsPanel({ modId }: { modId: string }) {
     return (
       <div className="flex items-center gap-2 py-4 px-1 text-xs text-text-secondary">
         <Spinner className="w-4 h-4" />
-        Loading settings…
+        {t("mods.settings.loading", "Loading settings…")}
       </div>
     );
   }
 
   if (!payload || payload.schema.length === 0) {
-    return error ? <ErrorNote>{error}</ErrorNote> : null;
+    return error ? <ErrorNote>{t("mods.settings.load_error", "Could not load settings for {modId}: {error}", { modId, error })}</ErrorNote> : null;
   }
 
   const visibleFields = payload.schema.filter((f) => isFieldVisible(f, draft));
-  const groups = groupBySection(visibleFields);
+  // Keep the original schema, keys and values intact for validation and saving.
+  const groups = groupBySection(visibleFields.map((field) => settingLabels(modId, field)));
   const dirty = valuesDiffer(draft, payload.values, payload.schema);
   const differsFromDefaults = valuesDiffer(draft, payload.defaults, payload.schema);
 
@@ -120,8 +123,8 @@ export function ModSettingsPanel({ modId }: { modId: string }) {
       {error && <ErrorNote>{error}</ErrorNote>}
 
       <div className="space-y-4">
-        {groups.map((group, idx) => (
-          <div key={group.section ?? `group-${idx}`}>
+        {groups.map((group) => (
+          <div key={group.fields[0].key}>
             {group.section && (
               <h5 className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary mb-1">
                 {group.section}
@@ -150,12 +153,14 @@ export function ModSettingsPanel({ modId }: { modId: string }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border-subtle/50">
         <p className="text-[11px] text-text-secondary truncate" title={payload.file_path}>
-          Saved to <code className="px-1 py-0.5 rounded bg-surface-primary">ue4ss/mjolnir-settings/{modId}.json</code>
+          {rich("mods.settings.path", "Saved to {file}", {
+            file: <code className="px-1 py-0.5 rounded bg-surface-primary">ue4ss/mjolnir-settings/{modId}.json</code>,
+          })}
         </p>
 
         <div className="flex items-center gap-2">
           {savedNotice && (
-            <span className="text-xs text-accent-green font-medium">Saved</span>
+            <span className="text-xs text-accent-green font-medium">{t("mods.settings.saved", "Saved")}</span>
           )}
           <ActionButton
             size="sm"
@@ -163,14 +168,14 @@ export function ModSettingsPanel({ modId }: { modId: string }) {
             disabled={saving || !differsFromDefaults}
             onClick={() => void handleResetAll()}
           >
-            Reset defaults
+            {t("mods.settings.defaults", "Reset defaults")}
           </ActionButton>
           <ActionButton
             size="sm"
             disabled={saving || !dirty}
             onClick={() => void handleSave()}
           >
-            {saving ? "Saving…" : "Save settings"}
+            {saving ? t("mods.settings.saving", "Saving…") : t("mods.settings.save", "Save settings")}
           </ActionButton>
         </div>
       </div>

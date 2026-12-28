@@ -7,41 +7,45 @@
 -- lobby's built-in report modal -> `POST /players/reports`), plus host-only
 -- KICK and 2-click BAN controls.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local M = {}
 
-local WEAPON_NAMES = {
-    pistol = "MAGNUM",
-    magnum = "MAGNUM",
-    magnum_pistol = "MAGNUM",
-    marksman_rifle = "DMR",
-    assault_rifle = "ASSAULT RIFLE",
-    smg = "SMG",
-    shotgun = "SHOTGUN",
-    sniper_rifle = "SNIPER RIFLE",
-    rocket_launcher = "ROCKET LAUNCHER",
-    flak_cannon = "FUEL ROD",
-    plasma_pistol = "PLASMA PISTOL",
-    plasma_rifle = "PLASMA RIFLE",
-    needler = "NEEDLER",
-    plasma_cannon = "FUEL ROD",
-    energy_blade = "ENERGY SWORD",
-    frag_grenade = "FRAG GRENADE",
-    plasma_grenade = "PLASMA GRENADE",
-    explosion = "EXPLOSION",
-    melee = "MELEE",
-    warthog = "WARTHOG",
-    warthog_driver = "WARTHOG",
-    ghost = "GHOST",
-    banshee = "BANSHEE",
-    banshee_bomb = "BANSHEE BOMB",
-    scorpion = "SCORPION",
-    turret = "TURRET",
-    splatter = "SPLATTER",
-    collision_damage = "SPLATTER",
-}
+local function weapons()
+    return {
+        pistol = "MAGNUM",
+        magnum = "MAGNUM",
+        magnum_pistol = "MAGNUM",
+        marksman_rifle = "DMR",
+        assault_rifle = L("profile.assault_rifle", "ASSAULT RIFLE"),
+        smg = "SMG",
+        shotgun = L("profile.shotgun", "SHOTGUN"),
+        sniper_rifle = L("profile.sniper_rifle", "SNIPER RIFLE"),
+        rocket_launcher = L("profile.rocket_launcher", "ROCKET LAUNCHER"),
+        flak_cannon = L("profile.fuel_rod", "FUEL ROD"),
+        plasma_pistol = L("profile.plasma_pistol", "PLASMA PISTOL"),
+        plasma_rifle = L("profile.plasma_rifle", "PLASMA RIFLE"),
+        needler = L("profile.needler", "NEEDLER"),
+        plasma_cannon = L("profile.fuel_rod", "FUEL ROD"),
+        energy_blade = L("profile.energy_sword", "ENERGY SWORD"),
+        frag_grenade = L("profile.frag_grenade", "FRAG GRENADE"),
+        plasma_grenade = L("profile.plasma_grenade", "PLASMA GRENADE"),
+        explosion = L("profile.explosion", "EXPLOSION"),
+        melee = L("profile.melee", "MELEE"),
+        warthog = "WARTHOG",
+        warthog_driver = "WARTHOG",
+        ghost = "GHOST",
+        banshee = "BANSHEE",
+        banshee_bomb = L("profile.banshee_bomb", "BANSHEE BOMB"),
+        scorpion = "SCORPION",
+        turret = L("profile.turret", "TURRET"),
+        splatter = L("profile.splatter", "SPLATTER"),
+        collision_damage = L("profile.splatter", "SPLATTER"),
+    }
+end
+local weaponNames = weapons()
+L.onChange(function() weaponNames = weapons() end)
 
 local REASONS = { "cheating", "betraying", "harassment", "griefing", "quitting", "name", "other" }
-local DETAIL_MAX = 1000
 local STATS_TTL = 60
 
 local NORMAL_BG = { R = 1, G = 1, B = 1, A = 1 }
@@ -50,17 +54,17 @@ local WHITE = { R = 0.88, G = 0.95, B = 1, A = 1 }
 local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
 
 local function urlEncode(s)
-    return (tostring(s or ""):gsub("([^%w%-_%.~])", function(c)
+    return (tostring(s or ""):gsub("([^A-Za-z0-9%-_%.~])", function(c)
         return string.format("%%%02X", c:byte())
     end))
 end
 
 local function humanWeapon(raw)
     if type(raw) ~= "string" or raw == "" then return "—" end
-    local snake = raw:gsub("(%l)(%u)", "%1_%2"):gsub("[%s%-]+", "_")
-    local key = string.lower(snake)
-    if WEAPON_NAMES[key] then return WEAPON_NAMES[key] end
-    return string.upper((snake:gsub("_", " ")))
+    local snake = raw:gsub("([a-z])([A-Z])", "%1_%2"):gsub("[ \t-\r%-]+", "_")
+    local key = L.lower(snake)
+    if weaponNames[key] then return weaponNames[key] end
+    return L.upper((snake:gsub("_", " ")))
 end
 
 M.TEAM_NUMBERS = { Red = 0, Blue = 1 }
@@ -114,22 +118,22 @@ function M.formatStats(st)
     local kd = deaths > 0 and string.format("%.2f", kills / deaths) or string.format("%.2f", kills)
 
     local top = type(st.weapons) == "table" and st.weapons[1] or nil
-    local fourthLabel, fourthVal, fourthSub = "TOP WEAPON", "—", "NO WEAPON DATA"
+    local fourthLabel, fourthVal, fourthSub = L("ui.top_weapon", "TOP WEAPON"), "—", L("profile.no_weapon", "NO WEAPON DATA")
     if type(top) == "table" and type(top.weapon) == "string" and top.weapon ~= "" then
         fourthVal = humanWeapon(top.weapon)
-        fourthSub = string.format("%d KILL%s", tonumber(top.kills) or 0, (tonumber(top.kills) or 0) == 1 and "" or "S")
+        fourthSub = L.plural("profile.kills", tonumber(top.kills) or 0, "{count} KILL", "{count} KILLS")
     elseif captures > 0 then
-        fourthLabel = "CAPTURES"
+        fourthLabel = L("profile.captures", "CAPTURES")
         fourthVal = tostring(captures)
-        fourthSub = "FLAGS SCORED"
+        fourthSub = L("profile.flags", "FLAGS SCORED")
     end
 
     return {
-        { label = "MATCHES", value = tostring(matches), sub = string.format("%d COMPLETED", completed) },
-        { label = "WIN RATE", value = string.format("%d%%", winPct),
-          sub = draws > 0 and string.format("%dW / %dL / %dD", wins, losses, draws)
-              or string.format("%dW / %dL", wins, losses) },
-        { label = "K / D", value = kd, sub = string.format("%dK / %dD", kills, deaths) },
+        { label = L("ui.matches", "MATCHES"), value = tostring(matches), sub = L.plural("profile.completed", completed, "{count} COMPLETED", "{count} COMPLETED") },
+        { label = L("ui.win_rate", "WIN RATE"), value = string.format("%d%%", winPct),
+          sub = draws > 0 and L("profile.wld", "{wins}W / {losses}L / {draws}D", { wins = wins, losses = losses, draws = draws })
+              or L("profile.wl", "{wins}W / {losses}L", { wins = wins, losses = losses }) },
+        { label = L("ui.ratio", "K / D"), value = kd, sub = L("profile.kd", "{kills}K / {deaths}D", { kills = kills, deaths = deaths }) },
         { label = fourthLabel, value = fourthVal, sub = fourthSub },
     }
 end
@@ -186,12 +190,16 @@ function M.new(deps)
         return ok and over == true
     end
 
+    local function teamName(team)
+        return team == "Red" and L("ui.red", "RED") or L("ui.blue", "BLUE")
+    end
+
     local function groupLabel(group)
-        if group == "Red" then return "RED TEAM"
-        elseif group == "Blue" then return "BLUE TEAM"
-        elseif group == "Unassigned" then return "AWAITING TEAM"
+        if group == "Red" then return L("ui.red_team", "RED TEAM")
+        elseif group == "Blue" then return L("ui.blue_team", "BLUE TEAM")
+        elseif group == "Unassigned" then return L("profile.waiting", "AWAITING TEAM")
         end
-        return "FIRETEAM"
+        return L("ui.fireteam", "FIRETEAM")
     end
 
     local function drawReport()
@@ -202,11 +210,12 @@ function M.new(deps)
         setShown(s.ReportBackdrop, report ~= nil)
         setShown(panel, report ~= nil)
         if not report then return end
+        if deps.reflow then deps.reflow(s, "report") end
         local p = report.player
         setText(s.ReportName, p.hubName or p.name)
         local n = tonumber(p.reports or 0) or 0
-        local seen = p.hubName and p.hubName ~= p.name and ("IN GAME AS " .. string.upper(p.name) .. "   /   ") or ""
-        setText(s.ReportCount, seen .. (n == 1 and "1 REPORT" or (tostring(n) .. " REPORTS")) .. " ON THE HUB")
+        local seen = p.hubName and p.hubName ~= p.name and (L("post.report.alias", "IN GAME AS {name}", { name = L.upper(p.name) }) .. "   /   ") or ""
+        setText(s.ReportCount, seen .. L.plural("post.report.count", n, "{count} REPORT ON THE HUB", "{count} REPORTS ON THE HUB"))
         if deps.showAvatar then deps.showAvatar(s.ReportAvatar, p.userId) end
         for k = 1, #REASONS do
             local chosen = report.reason == k
@@ -223,7 +232,7 @@ function M.new(deps)
         if valid(s.ReportText) then
             pcall(function() s.ReportText:SetIsReadOnly(report.sending or report.done or false) end)
         end
-        setText(s.ReportStatus, report.status or (report.reason and "" or "PICK A REASON."))
+        setText(s.ReportStatus, report.status or (report.reason and "" or L("post.report.reason", "PICK A REASON.")))
     end
 
     local function drawCard()
@@ -232,39 +241,40 @@ function M.new(deps)
         local okC, card = pcall(function() return s.PlayerCard end)
         if not (okC and valid(card)) then return end
         local shown = active ~= nil
+        if shown and deps.reflow then deps.reflow(s, "profile") end
         setShown(s.PlayerCardBackdrop, shown)
         setShown(card, shown)
         if not shown then return end
 
         local p = active.player
-        local role = p.isLocal and "YOU  /  SPARTAN SERVICE RECORD"
-            or (p.isHost and "HOST  /  SPARTAN SERVICE RECORD" or "SPARTAN SERVICE RECORD")
+        local role = p.isLocal and L("profile.your_record", "YOU  /  SPARTAN SERVICE RECORD")
+            or (p.isHost and L("profile.host_record", "HOST  /  SPARTAN SERVICE RECORD") or L("ui.service", "SPARTAN SERVICE RECORD"))
         setText(s.PlayerCardKicker, role)
         setText(s.PlayerCardName, p.hubName or p.name)
 
         local parts = {}
         if p.hubName and p.hubName ~= p.name then
-            parts[#parts + 1] = "IN GAME AS " .. string.upper(p.name)
+            parts[#parts + 1] = L("post.report.alias", "IN GAME AS {name}", { name = L.upper(p.name) })
         end
         parts[#parts + 1] = groupLabel(p.group)
         if p.userId then
             local n = tonumber(p.reports or 0) or 0
-            parts[#parts + 1] = n == 1 and "1 REPORT" or (tostring(n) .. " REPORTS")
+            parts[#parts + 1] = L.plural("profile.reports", n, "{count} REPORT", "{count} REPORTS")
         else
-            parts[#parts + 1] = "NO HUB ACCOUNT LINKED"
+            parts[#parts + 1] = L("profile.unlinked", "NO HUB ACCOUNT LINKED")
         end
         setText(s.PlayerCardSub, table.concat(parts, "   /   "))
         if deps.showAvatar then deps.showAvatar(s.PlayerCardAvatar, p.userId) end
 
         local cells = active.stats and M.formatStats(active.stats) or nil
         if active.loading then
-            setText(s.PlayerCardStatsNote, "LOADING SERVICE RECORD...")
+            setText(s.PlayerCardStatsNote, L("profile.loading", "LOADING SERVICE RECORD..."))
             for idx = 0, 3 do
                 setText(s["PlayerCardStat" .. idx .. "Value"], "—")
                 setText(s["PlayerCardStat" .. idx .. "Sub"], "")
             end
         elseif cells then
-            setText(s.PlayerCardStatsNote, "PUBLIC MATCHES ON MJOLNIRCORE.COM")
+            setText(s.PlayerCardStatsNote, L("profile.public", "PUBLIC MATCHES ON MJOLNIRCORE.COM"))
             for idx = 0, 3 do
                 local c = cells[idx + 1]
                 setText(s["PlayerCardStat" .. idx .. "Label"], c.label)
@@ -272,8 +282,8 @@ function M.new(deps)
                 setText(s["PlayerCardStat" .. idx .. "Sub"], c.sub)
             end
         else
-            setText(s.PlayerCardStatsNote, "NO PUBLIC MATCHES RECORDED YET")
-            local defaults = { "MATCHES", "WIN RATE", "K / D", "TOP WEAPON" }
+            setText(s.PlayerCardStatsNote, L("profile.no_matches", "NO PUBLIC MATCHES RECORDED YET"))
+            local defaults = { L("ui.matches", "MATCHES"), L("ui.win_rate", "WIN RATE"), L("ui.ratio", "K / D"), L("ui.top_weapon", "TOP WEAPON") }
             for idx = 0, 3 do
                 setText(s["PlayerCardStat" .. idx .. "Label"], defaults[idx + 1])
                 setText(s["PlayerCardStat" .. idx .. "Value"], "—")
@@ -290,15 +300,15 @@ function M.new(deps)
         if active.teamAction == "join" then
             setShown(s.PlayerCardReport, true)
             if valid(s.PlayerCardReport) then pcall(function() s.PlayerCardReport:SetIsEnabled(true) end) end
-            setText(s.PlayerCardReportLabel, "JOIN " .. string.upper(active.otherTeam) .. " TEAM")
+            setText(s.PlayerCardReportLabel, L("profile.join", "JOIN {team} TEAM", { team = teamName(active.otherTeam) }))
         else
             local canReport = (not p.isLocal) and (type(p.userId) == "string" and p.userId ~= "")
             setShown(s.PlayerCardReport, not p.isLocal)
             if valid(s.PlayerCardReport) then pcall(function() s.PlayerCardReport:SetIsEnabled(canReport) end) end
-            setText(s.PlayerCardReportLabel, reported[p.userId or ""] and "REPORTED" or "REPORT PLAYER")
+            setText(s.PlayerCardReportLabel, reported[p.userId or ""] and L("profile.reported", "REPORTED") or L("ui.report", "REPORT PLAYER"))
         end
         setText(s.PlayerCardCloseLabel,
-            active.teamAction == "move" and ("MOVE TO " .. string.upper(active.otherTeam)) or "CLOSE")
+            active.teamAction == "move" and L("profile.move", "MOVE TO {team}", { team = teamName(active.otherTeam) }) or L("ui.close", "CLOSE"))
 
         -- Nobody kicks or bans themselves: on your own card that row's first
         -- button opens the Armory, when MJOLNIRArmory is there.
@@ -308,8 +318,8 @@ function M.new(deps)
         setShown(s.PlayerCardBan, canModerate)
         if active.armory then setText(s.PlayerCardKickLabel, active.armory) end
         if canModerate then
-            setText(s.PlayerCardKickLabel, "KICK FROM LOBBY")
-            setText(s.PlayerCardBanLabel, active.banArmed and "CONFIRM BAN?" or "BAN FROM MY GAMES")
+            setText(s.PlayerCardKickLabel, L("ui.kick", "KICK FROM LOBBY"))
+            setText(s.PlayerCardBanLabel, active.banArmed and L("profile.confirm", "CONFIRM BAN?") or L("ui.ban", "BAN FROM MY GAMES"))
         end
 
         local hasStatus = type(active.status) == "string" and active.status ~= ""
@@ -345,6 +355,11 @@ function M.new(deps)
     end
 
     --- Update the roster slot table from `drawLobby` and decorate row badges.
+    function self.localize()
+        if active then drawCard() end
+        if report then drawReport() end
+    end
+
     function self.setRoster(entries)
         -- A host update can repopulate the same row between a mouse
         -- press and the next menu frame. Never act on its new occupant.
@@ -363,7 +378,7 @@ function M.new(deps)
         for key, member in pairs(slots) do
             local group, idx = key:match("^([^:]+):(%d+)$")
             if group and idx then
-                local badge = member.guest and "P2" or member.isHost and "HOST" or (member.isLocal and "YOU" or "")
+                local badge = member.guest and "P2" or member.isHost and L("profile.host", "HOST") or (member.isLocal and L("profile.you", "YOU") or "")
                 local text = s[group .. "PlayerBadge" .. idx]
                 local download = deps.progress and not member.guest and member.download
                 if download then badge = deps.progress.label(download) end
@@ -431,7 +446,7 @@ function M.new(deps)
         local s = lobby()
         if not (lobbyAlive(s) and p and p.userId and valid(s.Report)) then
             if active then
-                active.status = "THIS PLAYER HAS NO LINKED HUB ACCOUNT TO REPORT."
+                active.status = L("profile.no_id", "THIS PLAYER HAS NO LINKED HUB ACCOUNT TO REPORT.")
                 drawCard()
             end
             return
@@ -441,7 +456,7 @@ function M.new(deps)
         report = { player = p }
         if reported[p.userId] then
             report.done = true
-            report.status = "YOU ALREADY REPORTED THIS PLAYER THIS SESSION."
+            report.status = L("profile.already", "YOU ALREADY REPORTED THIS PLAYER THIS SESSION.")
         end
         setText(s.ReportText, "")
         drawReport()
@@ -454,8 +469,7 @@ function M.new(deps)
         local s = lobby()
         local detail = ""
         if valid(s) and valid(s.ReportText) then pcall(function() detail = s.ReportText:GetText():ToString() end) end
-        detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        if #detail > DETAIL_MAX then detail = detail:sub(1, DETAIL_MAX) end
+        detail = deps.playerText.reportDetail(detail)
         local p = report.player
         local body = {
             subject_id = p.userId,
@@ -465,11 +479,11 @@ function M.new(deps)
         if detail ~= "" then body.detail = detail end
         local ref = report
         ref.sending = true
-        ref.status = "SENDING..."
+        ref.status = L("post.report.sending", "SENDING...")
         drawReport()
         if not deps.hubCall then
             ref.sending = false
-            ref.status = "HUB UNAVAILABLE."
+            ref.status = L("profile.offline", "HUB UNAVAILABLE.")
             drawReport()
             return
         end
@@ -480,8 +494,8 @@ function M.new(deps)
                 ref.done = true
                 reported[p.userId] = true
                 ref.status = status == 201
-                    and "REPORT SENT. A MODERATOR WILL REVIEW IT. THANK YOU."
-                    or "YOU ALREADY REPORTED THIS PLAYER."
+                    and L("post.report.sent", "REPORT SENT. A MODERATOR WILL REVIEW IT. THANK YOU.")
+                    or L("profile.duplicate", "YOU ALREADY REPORTED THIS PLAYER.")
                 log(string.format("lobby report: %s (%s) %s",
                     tostring(p.hubName or p.name), REASONS[ref.reason],
                     status == 201 and "sent" or "already sent"))
@@ -491,8 +505,8 @@ function M.new(deps)
                     end)
                 end
             else
-                local msg = deps.explain and deps.explain(status, data) or ("ERROR " .. tostring(status))
-                ref.status = string.upper(tostring(msg))
+                local msg = deps.explain and deps.explain(status, data) or L("profile.error", "ERROR {status}", { status = status })
+                ref.status = L.upper(tostring(msg))
             end
             drawReport()
         end)
@@ -545,7 +559,7 @@ function M.new(deps)
         elseif event == "pcard_report" and active and active.teamAction == "join" then
             local team = M.TEAM_NUMBERS[active.otherTeam]
             local ok = deps.joinTeam and deps.joinTeam(team) or false
-            active.status = ok and ("JOINING " .. string.upper(active.otherTeam) .. " TEAM") or "COULD NOT CHANGE TEAM."
+            active.status = ok and L("profile.joining", "JOINING {team} TEAM", { team = teamName(active.otherTeam) }) or L("profile.change_failed", "COULD NOT CHANGE TEAM.")
             drawCard()
             if ok and deps.delay then
                 local ref = active
@@ -555,7 +569,7 @@ function M.new(deps)
         elseif event == "pcard_profile" and active then
             local url = M.profileUrl(active.player)
             local ok = deps.launchUrl and deps.launchUrl(url) or false
-            active.status = ok and "OPENING PROFILE IN BROWSER..." or ("VISIT " .. string.upper(url))
+            active.status = ok and L("profile.opening", "OPENING PROFILE IN BROWSER...") or L("profile.visit", "VISIT {url}", { url = url })
             drawCard()
             return true
         elseif event == "pcard_report" and active then
@@ -570,13 +584,13 @@ function M.new(deps)
             if not (deps.isHost and deps.isHost()) or active.player.isLocal then return true end
             local rp = findRemote(active.player)
             if not rp then
-                active.status = "PLAYER IS NO LONGER CONNECTED."
+                active.status = L("profile.disconnected", "PLAYER IS NO LONGER CONNECTED.")
                 drawCard()
                 return true
             end
             local ok = deps.kick and deps.kick(rp, "You were kicked by the host.") or false
-            active.status = ok and ("KICKED " .. string.upper(active.player.hubName or active.player.name))
-                or "COULD NOT KICK PLAYER."
+            active.status = ok and L("profile.kicked", "KICKED {player}", { player = L.upper(active.player.hubName or active.player.name) })
+                or L("profile.kick_failed", "COULD NOT KICK PLAYER.")
             drawCard()
             if ok and deps.delay then
                 local ref = active
@@ -587,15 +601,15 @@ function M.new(deps)
             if not (deps.isHost and deps.isHost()) or active.player.isLocal then return true end
             if not active.banArmed then
                 active.banArmed = true
-                active.status = "SELECT BAN AGAIN TO CONFIRM."
+                active.status = L("profile.ban_again", "SELECT BAN AGAIN TO CONFIRM.")
                 drawCard()
                 return true
             end
             local rp = findRemote(active.player)
             local ok = deps.ban and deps.ban(active.player, rp) or false
             active.banArmed = false
-            active.status = ok and ("BANNED " .. string.upper(active.player.hubName or active.player.name))
-                or "COULD NOT BAN PLAYER."
+            active.status = ok and L("profile.banned", "BANNED {player}", { player = L.upper(active.player.hubName or active.player.name) })
+                or L("profile.ban_failed", "COULD NOT BAN PLAYER.")
             drawCard()
             if ok and deps.delay then
                 local ref = active

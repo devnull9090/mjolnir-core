@@ -72,8 +72,10 @@ end
 -- JSON out
 --------------------------------------------------------------------------------
 
+-- Windows %c may match a UTF-8 continuation byte in names such as Álex.
+-- Escape only ASCII controls and JSON delimiters.
 local function str(s)
-    return '"' .. tostring(s):gsub('[%c"\\]', function(c)
+    return '"' .. tostring(s):gsub('[%z\1-\31\127"\\]', function(c)
         if c == '"' then return '\\"' end
         if c == "\\" then return "\\\\" end
         return string.format("\\u%04x", c:byte())

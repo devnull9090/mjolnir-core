@@ -139,8 +139,18 @@ jobs:
       - name: Build launcher frontend
         run: |
           pnpm install --frozen-lockfile
+          pnpm test:locales
           pnpm build
         working-directory: apps/launcher
+      - name: Test launcher languages and responsive layouts in Edge
+        run: pnpm test:ui languages.spec.ts
+        working-directory: apps/launcher
+      - name: Check Windows language detection and Unicode profile names
+        run: |
+          cargo test --locked --lib language
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --lib profile_name_limit
+        working-directory: apps/launcher/src-tauri
       - name: Test link routing and duplicate launch protection
         run: |
           cargo test --lib links::tests

@@ -4,6 +4,7 @@
  */
 import type { SVGProps } from "react";
 
+import { english, type HubText } from "./text";
 import { linkText, PLATFORMS, type PlatformId, type ProfileLink } from "../profile";
 
 /** Each platform's own mark, on a 24×24 grid, filled. */
@@ -36,23 +37,27 @@ const LINK_CLASS =
 
 export function ProfileLinkList({
   links,
+  text = english,
   onOpenUrl,
 }: {
   links: ProfileLink[] | undefined;
+  text?: HubText;
   /** The launcher opens links in the real browser; an anchor would navigate its webview. */
   onOpenUrl?: (url: string) => void;
 }) {
+  const { t } = text;
   // A newer hub can know a platform this build does not.
   const known = (links ?? []).filter((l) => l.platform in PLATFORMS);
   if (known.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-2">
       {known.map((link) => {
-        const label = `${PLATFORMS[link.platform].label}: ${linkText(link)}`;
+        const display = linkText(link, t("kit.profile.channel", "YouTube channel"));
+        const label = t("kit.profile.link_label", "{platform}: {name}", { platform: PLATFORMS[link.platform].label, name: display });
         const content = (
           <>
             <PlatformIcon platform={link.platform} className="size-4 shrink-0" />
-            <span className="truncate">{linkText(link)}</span>
+            <span className="truncate">{display}</span>
           </>
         );
         return (

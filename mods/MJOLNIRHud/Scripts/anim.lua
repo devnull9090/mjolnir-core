@@ -10,6 +10,7 @@ local Anim = {}
 Anim.BAR = 0.45       -- a bar's fill easing to a new score
 Anim.POP = 0.32       -- a number growing and settling when it changes
 Anim.POP_SCALE = 0.35
+Anim.CALL_SCALE = 1.45 -- widest point, including the first frame
 Anim.CALL_IN = 0.22
 Anim.CALL_HOLD = 1.9  -- a medal on its own; a queue moves faster
 Anim.CALL_QUICK = 1.15
@@ -135,7 +136,7 @@ function Anim.callPose(state, t)
     local c = state.call
     if not c then return nil end
     local pin = (t - c.at) / Anim.CALL_IN
-    local scale = 1.45 - 0.45 * easeBack(pin)
+    local scale = Anim.CALL_SCALE - (Anim.CALL_SCALE - 1) * easeBack(pin)
     local alpha = easeOut(pin * 1.4)
     local out = (t - (c.endAt - Anim.CALL_OUT)) / Anim.CALL_OUT
     if out > 0 then

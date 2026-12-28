@@ -4,16 +4,17 @@
  * preflight.rs), under one bar for the whole run. A long map list then reads
  * as progress, not as one spinner that takes forever.
  */
+import { t } from "../i18n";
 import { useEffect, useRef } from "react";
 import { Spinner } from "@mjolnir/hub-kit";
 
-import type { CheckStep } from "./preflight";
+import { checkDetail, checkLabel, type CheckStep } from "./preflight";
 
-const GROUPS: { id: CheckStep["group"]; title: string }[] = [
-  { id: "updates", title: "Updates" },
-  { id: "files", title: "Installed files" },
-  { id: "mods", title: "Other mods" },
-];
+const GROUPS = [
+  { id: "updates", title: () => t("launch.updates", "Updates") },
+  { id: "files", title: () => t("launch.installed", "Installed files") },
+  { id: "mods", title: () => t("launch.other", "Other mods") },
+] as const;
 
 const finished = (s: CheckStep) => s.state === "ok" || s.state === "warn" || s.state === "fail";
 
@@ -46,8 +47,9 @@ export function ProgressBar({ fraction }: { fraction: number }) {
 }
 
 export default function Checklist({ steps }: { steps: CheckStep[] }) {
-  const done = steps.filter(finished).length;
-  const running = steps.filter((s) => s.state === "running");
+  const localized = steps.map((step) => ({ ...step, label: checkLabel(step), detail: checkDetail(step) }));
+  const done = localized.filter(finished).length;
+  const running = localized.filter((s) => s.state === "running");
   // A long map list runs below the fold: keep the row being worked on in
   // view.
   const list = useRef<HTMLDivElement>(null);
@@ -61,20 +63,21 @@ export default function Checklist({ steps }: { steps: CheckStep[] }) {
     <div className="space-y-3">
       <div className="space-y-1">
         <ProgressBar fraction={steps.length ? done / steps.length : 0} />
-        <p className="text-xs text-text-secondary">
+        <p className="text-xs text-text-secondary break-words">
           {steps.length === 0
-            ? "Starting…"
-            : `${done} of ${steps.length} checked${running.length > 0 ? ` · ${running.map((s) => s.label).join(", ")}` : ""}`}
+            ? t("launch.starting", "Starting…")
+            : t("launch.checked", "{done} of {total} checked", { done, total: steps.length })}
+          {running.length > 0 && ` · ${running.map((s) => s.label).join(", ")}`}
         </p>
       </div>
       <div ref={list} className="max-h-72 overflow-y-auto pr-1 space-y-3">
         {GROUPS.map((g) => {
-          const rows = steps.filter((s) => s.group === g.id);
+          const rows = localized.filter((s) => s.group === g.id);
           if (rows.length === 0) return null;
           return (
             <section key={g.id}>
               <h3 className="text-xs font-semibold uppercase tracking-wide text-text-secondary mb-1">
-                {g.title}{" "}
+                {g.title()}{" "}
                 <span className="font-normal normal-case">
                   {rows.filter(finished).length}/{rows.length}
                 </span>
@@ -89,12 +92,12 @@ export default function Checklist({ steps }: { steps: CheckStep[] }) {
                     <span className="w-4 shrink-0 pt-0.5 text-center">
                       <StateIcon state={s.state} />
                     </span>
-                    <span className={`flex-1 min-w-0 truncate ${s.parent ? "pl-3" : ""}`} title={s.label}>
+                    <span className={`flex-1 min-w-0 break-words line-clamp-2 ${s.parent ? "pl-3" : ""}`} title={s.label}>
                       {s.label}
                     </span>
                     {s.detail && (
                       <span
-                        className={`shrink-0 max-w-[50%] truncate text-xs ${
+                        className={`shrink-0 max-w-[50%] break-words line-clamp-3 text-right text-xs ${
                           s.state === "warn" ? "text-amber-400" : s.state === "fail" ? "text-red-400" : "text-text-secondary"
                         }`}
                         title={s.detail}

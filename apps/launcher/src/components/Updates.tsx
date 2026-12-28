@@ -7,6 +7,7 @@
  * script mod, tool, the launcher itself) and where they are going, because
  * "update available" without a version is not information.
  */
+import { plural, t } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { ActionButton, Badge, ErrorNote, RefreshIcon, Spinner } from "@mjolnir/hub-kit";
 
@@ -18,6 +19,8 @@ import {
   useTransfers,
   type TaskTransfer,
 } from "../updates/useTransfers";
+import { verificationError } from "../launch/preflight";
+import { toolError } from "./Tools";
 import TransferPanel from "./TransferPanel";
 import MultiplayerNotice from "./MultiplayerNotice";
 
@@ -29,6 +32,10 @@ const KIND_TONE: Record<UpdateKind, "gold" | "blue" | "green" | "neutral"> = {
   code: "blue",
   tool: "green",
 };
+
+function failure(kind: UpdateKind, message = ""): string {
+  return kind === "tool" ? toolError(message) : verificationError(message);
+}
 
 export default function Updates({ updates, onChanged }: { updates: UpdatesState; onChanged: () => Promise<void> }) {
   const { multiplayer } = updates;
@@ -56,22 +63,22 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
     });
 
   return (
-    <div className="collection-page">
+    <div className="collection-page break-words">
       <div className="view-top">
-        {/* tools/remote/launcher.ps1 reads this h2 and the Update all button. */}
-        <h2 className="page-title">
+        {/* tools/remote/launcher.ps1 reads these attributes in every language. */}
+        <h2 className="page-title" data-updates-state={loading ? "checking" : "ready"}>
           {loading
-            ? "Checking for updates…"
+            ? t("updates.checking", "Checking for updates…")
             : items.length > 0
-              ? `${items.length} update${items.length === 1 ? "" : "s"} available`
+              ? plural("updates.available", items.length, "{count} update available", "{count} updates available")
               : warnings.length > 0
                 ? // Nothing found is not the same as nothing to find when a
                   // source could not be reached; saying otherwise is a lie
                   // a player would only discover in game.
-                  "Could not check every source"
-                : held ? "Mod updates" : "Everything is up to date"}
+                  t("updates.partial", "Could not check every source")
+                : held ? t("updates.mod_updates", "Mod updates") : t("updates.current_all", "Everything is up to date")}
         </h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ActionButton
             tone="neutral"
             size="sm"
@@ -79,20 +86,22 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
             disabled={loading || applying}
           >
             <RefreshIcon className="w-3.5 h-3.5" />
-            Check again
+            {t("updates.check_again", "Check again")}
           </ActionButton>
           {items.length > 0 && (
-            <ActionButton
-              onClick={() => void updates.apply(chosen.map((i) => i.key))}
-              disabled={loading || applying || chosen.length === 0}
-            >
-              {applying ? <Spinner className="w-3.5 h-3.5" /> : null}
-              {applying
-                ? "Updating…"
-                : chosen.length === items.length
-                  ? `Update all (${items.length})`
-                  : `Update selected (${chosen.length})`}
-            </ActionButton>
+            <span className="inline-flex" data-updates-action={applying ? "applying" : chosen.length === items.length ? "all" : "selected"}>
+              <ActionButton
+                onClick={() => void updates.apply(chosen.map((i) => i.key))}
+                disabled={loading || applying || chosen.length === 0}
+              >
+                {applying ? <Spinner className="w-3.5 h-3.5" /> : null}
+                {applying
+                  ? t("updates.updating", "Updating…")
+                  : chosen.length === items.length
+                    ? t("updates.all", "Update all ({total})", { total: items.length })
+                    : t("updates.selected", "Update selected ({total})", { total: chosen.length })}
+              </ActionButton>
+            </span>
           )}
         </div>
       </div>
@@ -105,27 +114,31 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
 
       {warnings.length > 0 && (
         <p className="text-sm text-amber-400/90 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
-          Could not check {warnings.join(", ")}. Anything listed below is still accurate.
+          {t("updates.warning", "Could not check {sources}. Anything listed below is still accurate.", {
+            sources: warnings.join(", "),
+          })}
         </p>
       )}
 
       {failures.length > 0 && (
         <ErrorNote>
           {failures.length === 1
-            ? `${failures[0].name} failed: ${progress[failures[0].key]?.error}`
-            : `${failures.length} updates failed. See the rows below.`}
+            ? t("updates.item_failed", "{name} failed: {reason}", {
+                name: failures[0].name, reason: failure(failures[0].kind, progress[failures[0].key]?.error),
+              })
+            : t("updates.failed", "{total} updates failed. See the rows below.", { total: failures.length })}
         </ErrorNote>
       )}
 
       {loading && items.length === 0 ? (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner /> Asking every source…
+          <Spinner /> {t("updates.asking", "Asking every source…")}
         </p>
       ) : items.length === 0 && held ? null : items.length === 0 ? (
         <p className="text-sm text-text-secondary border border-dashed border-border-subtle rounded-xl p-6 text-center">
           {warnings.length > 0
-            ? "Nothing out of date among the sources that answered."
-            : "Nothing to do. Your install matches what is published."}
+            ? t("updates.partial_current", "Nothing out of date among the sources that answered.")
+            : t("updates.current_install", "Nothing to do. Your install matches what is published.")}
         </p>
       ) : (
         <div className="space-y-1.5">
@@ -133,71 +146,74 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
             const state = progress[item.key]?.status ?? "idle";
             const moved = transfers.tasks[item.key];
             const isOpen = expanded === item.key;
+            const { name, detail } = item;
             return (
               <div
                 key={item.key}
                 className="bg-surface-secondary border border-border-subtle rounded-xl px-4 py-3"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <input
                     type="checkbox"
                     checked={selected.has(item.key)}
                     onChange={() => toggle(item.key)}
                     disabled={applying}
-                    aria-label={`Update ${item.name}`}
+                    aria-label={t("updates.update_item", "Update {name}", { name })}
                     className="w-4 h-4 accent-mjolnir-gold cursor-pointer"
                   />
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 basis-52">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold truncate">{item.name}</span>
+                      <span className="font-semibold truncate">{name}</span>
                       <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>
                       {item.prerelease && (
                         <Badge
                           tone="amber"
-                          title="This mod has no stable release — the newer version is a beta."
+                          title={t("updates.beta_info", "This mod has no stable release — the newer version is a beta.")}
                         >
-                          beta
+                          {t("updates.beta", "beta")}
                         </Badge>
                       )}
                       {item.repair && (
                         <Badge
                           tone="amber"
-                          title={item.kind === "multiplayer" ? "Restore missing requirements" : "Download missing files again"}
+                          title={item.kind === "multiplayer"
+                            ? t("updates.repair_missing", "Restore missing requirements")
+                            : t("updates.repair_download", "Download missing files again")}
                         >
-                          repair
+                          {t("updates.repair", "repair")}
                         </Badge>
                       )}
                       {item.restarts && (
-                        <Badge tone="amber" title="The launcher will restart itself">
-                          restarts
+                        <Badge tone="amber" title={t("updates.restart_info", "The launcher will restart itself")}>
+                          {t("updates.restarts", "restarts")}
                         </Badge>
                       )}
                     </div>
                     {item.kind === "multiplayer" ? (
-                      <p className="text-xs text-text-secondary mt-1">{item.detail}</p>
+                      <p className="text-xs text-text-secondary mt-1">{detail}</p>
                     ) : <p className="text-xs text-text-secondary mt-0.5 font-mono">
                       {item.from && !item.repair ? `v${item.from} → ` : ""}
                       <span className="text-mjolnir-gold">v{item.to}</span>
                     </p>}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {item.detail && item.kind !== "multiplayer" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detail && item.kind !== "multiplayer" && (
                       <button
                         onClick={() => setExpanded(isOpen ? null : item.key)}
                         className="text-xs text-text-secondary hover:text-text-primary cursor-pointer"
                       >
-                        {isOpen ? "Hide notes" : "Notes"}
+                        {isOpen ? t("updates.hide", "Hide notes") : t("updates.notes", "Notes")}
                       </button>
                     )}
                     {state === "running" ? (
                       <span className="flex items-center gap-1.5 text-xs text-text-secondary tabular-nums">
                         <Spinner className="w-3.5 h-3.5" />
-                        {moved && moved.rate >= 1024 ? formatRate(moved.rate) : "Updating…"}
+                        {moved && moved.rate >= 1024 ? formatRate(moved.rate) : t("updates.updating", "Updating…")}
                       </span>
                     ) : state === "done" ? (
                       <span className="text-xs text-accent-green">
-                        Updated{moved?.received ? ` · ${formatBytes(moved.received)}` : ""}
+                        {t("updates.updated", "Updated")}{moved?.received ? ` · ${formatBytes(moved.received)}` : ""}
                       </span>
                     ) : state === "failed" ? (
                       <ActionButton
@@ -206,7 +222,7 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
                         disabled={applying}
                         onClick={() => void updates.apply([item.key])}
                       >
-                        Retry
+                        {t("updates.retry", "Retry")}
                       </ActionButton>
                     ) : (
                       <ActionButton
@@ -214,7 +230,7 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
                         disabled={applying}
                         onClick={() => void updates.apply([item.key])}
                       >
-                        {item.kind === "multiplayer" ? "Repair" : "Update"}
+                        {item.kind === "multiplayer" ? t("updates.repair_button", "Repair") : t("updates.update", "Update")}
                       </ActionButton>
                     )}
                   </div>
@@ -224,13 +240,13 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
 
                 {state === "failed" && (
                   <p className="mt-2 text-xs text-accent-red break-words">
-                    {progress[item.key]?.error}
+                    {failure(item.kind, progress[item.key]?.error)}
                   </p>
                 )}
 
-                {isOpen && item.detail && (
+                {isOpen && detail && (
                   <p className="mt-2 text-xs text-text-secondary whitespace-pre-wrap break-words border-t border-border-subtle pt-2">
-                    {item.detail}
+                    {detail}
                   </p>
                 )}
               </div>
@@ -268,14 +284,14 @@ function RowProgress({ moved }: { moved: TaskTransfer | undefined }) {
       <p className="mt-1 flex justify-between gap-3 text-[11px] text-text-secondary font-mono tabular-nums">
         <span>
           {!moved || (received === 0 && !known)
-            ? "Starting…"
+            ? t("updates.starting", "Starting…")
             : installing
-              ? `Installing · ${formatBytes(total)}`
+              ? t("updates.installing", "Installing · {size}", { size: formatBytes(total) })
               : known
                 ? `${formatBytes(received)} / ${formatBytes(total)} · ${Math.floor(fraction * 100)}%`
                 : formatBytes(received)}
         </span>
-        {left !== null && !installing && <span>{formatDuration(left * 1000)} left</span>}
+        {left !== null && !installing && <span>{t("updates.left", "{time} left", { time: formatDuration(left * 1000) })}</span>}
       </p>
     </div>
   );

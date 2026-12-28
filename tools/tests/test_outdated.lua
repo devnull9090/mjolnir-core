@@ -27,12 +27,12 @@ end
 os.remove(native .. "update_check.json")
 
 -- The native half: records each request, answers ok.
-local requests = {}
+local requests, launcherReply = {}, "ok\n"
 package.loadlib = function(_, name)
     assert(name == "mjolnir_launcher", "unexpected export " .. tostring(name))
     return function()
         requests[#requests + 1] = (read("launcher_request.txt") or ""):match("%S+")
-        write("launcher_reply.txt", "ok\n")
+        write("launcher_reply.txt", launcherReply)
     end
 end
 
@@ -295,5 +295,53 @@ local failed = fresh()
 generation = nil
 assert(not failed.checking(), "a broken watcher is a failure rather than a pending check")
 assert(failed.mpBlock() and failed.verdict()=="failed", "missing watcher cannot approve a guest")
+
+-- Render the same verdict for both peers. A legacy recipient still gets
+-- the original English even when the sender runs the game in Spanish.
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua")
+local es = locale.load("mods/MJOLNIRCore", "es-419")
+local old = _G.MJOLNIRLocale
+_G.MJOLNIRLocale = es
+local localCheck = dofile("mods/MJOLNIRLobby/Scripts/outdated.lua")
+_G.MJOLNIRLocale = old
+eq(localCheck.rejection("mods:1", false, locale.english()), Outdated.rejection("mods:1"))
+assert(localCheck.rejection("mods:1"):find("1 mod de un solo jugador activo"))
+assert(Outdated.rejection("mods:2", false, es):find("2 mods de un solo jugador activos"))
+assert(localCheck.rejection("failed", true):find("anfitrión"))
+local _, reason, code = Outdated.peerStatus(nil, 2, 100, true, es)
+eq(reason, "El anfitrión no confirmó sus mods de multijugador.")
+eq(code, "stopped")
+eq(select(3, Outdated.peerStatus({ at = 300, verdict = "unchecked" }, 1, 301, false, es)), "timeout")
+local esTitle, esText = localCheck.describe({ items = { { name = "Mod ñ", repair = true } }, unsupported = {} })
+eq(esTitle, "ACTUALIZACIÓN DISPONIBLE")
+assert(esText:find("Mod ñ   (FALTAN ARCHIVOS)", 1, true))
+
+eq(localCheck.itemLine({ kind = "launcher", name = "MJOLNIR Launcher", installed = "2", latest = "3" }),
+    "Iniciador de MJOLNIR   2 > 3")
+eq(localCheck.itemLine({ kind = "core", name = "MJOLNIR core (UE4SS)", installed = "1", latest = "2" }),
+    "Núcleo de MJOLNIR (UE4SS)   1 > 2")
+eq(localCheck.itemLine({ kind = "content", name = "MJOLNIR Launcher", repair = true }),
+    "MJOLNIR Launcher   (FALTAN ARCHIVOS)", "keep community names")
+local _, names = localCheck.describe({ items = {}, unsupported = {
+    { kind = "ue4ss", name = "Extra scripts in Mod ñ", files = { "Game/ue4ss/Mods/Mod ñ/foo.lua" } },
+    { kind = "ue4ss", name = "Extra scripts in Custom", files = { "Game/ue4ss/Mods/Extra scripts in Custom" } },
+    { kind = "pak", name = string.rep("ñ", 40) },
+} })
+assert(names:find("Scripts adicionales en Mod ñ", 1, true))
+assert(names:find("Extra scripts in Custom", 1, true))
+assert(names:find(string.rep("ñ", 33) .. "...", 1, true))
+
+os.remove(native .. "update_check.json")
+localCheck.init({ json = Json, ui = UI, nativeDir = native, log = function() end })
+localCheck.tick(menu)
+answer('"multiplayer_allowed":false,"unsupported":[{"kind":"hub","name":"Other gameplay mod"}]', os.time())
+localCheck.tick(menu)
+local prompt = pushed[#pushed].spec
+launcherReply = "error the MJOLNIR launcher was not found; open it once\n"
+prompt.buttons[1].onClick()
+assert(prompt.description:find("no se encontró el iniciador de MJOLNIR", 1, true))
+launcherReply = "error future diagnostic %1 {path}\n"
+prompt.buttons[1].onClick()
+assert(prompt.description:find("future diagnostic %1 {path}", 1, true))
 
 print("test_outdated: ok")

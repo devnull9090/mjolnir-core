@@ -52,6 +52,8 @@ eq(Looks.quote('a"\\\n\1é'), '"a\\"\\\\\\n\\u0001é"')
 eq(json.decode(Looks.quote('a"\\\n\1é')), 'a"\\\n\1é', "read back")
 eq(Looks.cleanName("  a\nb  "), "a b") eq(Looks.cleanName(" \t"), nil) eq(Looks.cleanName("\255"), nil)
 eq(utf8.len(Looks.cleanName(("é"):rep(80))), 60, "cut at characters")
+eq(Looks.cleanName("\nÁguila de Martín, déjà\t"), "Águila de Martín, déjà")
+eq(Looks.cleanName("déjà vu", 4), "déjà", "a multibyte letter at the name limit")
 
 -- The file.
 local PATH = "s\\MJOLNIRArmory.looks.json"

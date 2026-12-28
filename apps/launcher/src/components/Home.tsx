@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { categoryName, formatCount, modeName, plural, t, timeAgo } from "../i18n";
 import {
-  ActionButton, Badge, GAME_TYPE_NAMES, formatCount, timeAgo, useHub,
+  ActionButton, Badge, GAME_TYPE_NAMES, useHub,
   type Lobby, type MatchSummary, type Mod,
 } from "@mjolnir/hub-kit";
 import {
@@ -88,27 +89,27 @@ export default function Home({
           </h1>
           <div className="hero-actions">
             {missing ? (
-              <button className="launch-button" onClick={() => onNavigate("mods")}>Find game <ArrowRight size={16} /></button>
+              <button className="launch-button" onClick={() => onNavigate("mods")}>{t("play.home.find", "Find game")} <ArrowRight size={16} /></button>
             ) : (
               <LaunchButton />
             )}
             {needsSetup && !missing ? (
-              <button className="hero-secondary" onClick={() => onNavigate("mods")}><Box size={16} /> Set up mods</button>
+              <button className="hero-secondary" onClick={() => onNavigate("mods")}><Box size={16} /> {t("play.home.setup", "Set up mods")}</button>
             ) : (
-              <button className="hero-secondary" onClick={() => onNavigate("multiplayer")}><UsersRound size={17} /> Multiplayer</button>
+              <button className="hero-secondary" onClick={() => onNavigate("multiplayer")}><UsersRound size={17} /> {t("play.multiplayer", "Multiplayer")}</button>
             )}
           </div>
-          <button className="art-settings" onClick={() => onNavigate("game")} aria-label="Edit game settings" title="Game settings">
+          <button className="art-settings" onClick={() => onNavigate("game")} aria-label={t("play.home.edit", "Edit game settings")} title={t("play.home.settings", "Game settings")}>
             <SlidersHorizontal size={17} />
           </button>
         </div>
         <div className="game-status">
           {problem ? (
-            <button title={problem} onClick={refresh}>Couldn’t check the game. Retry <RefreshCw size={14} /></button>
+            <button title={problem} onClick={refresh}>{t("play.home.retry", "Couldn’t check the game. Retry")} <RefreshCw size={14} /></button>
           ) : missing ? (
-            <button onClick={() => onNavigate("settings")}>Choose your game folder <ArrowRight size={14} /></button>
+            <button onClick={() => onNavigate("settings")}>{t("play.home.folder", "Choose your game folder")} <ArrowRight size={14} /></button>
           ) : !install || !eac ? (
-            <span role="status">Checking game files…</span>
+            <span role="status">{t("play.home.checking", "Checking game files…")}</span>
           ) : (
             <>
               {eac.eac_present ? (
@@ -117,30 +118,30 @@ export default function Home({
                     await Promise.all([refreshInstall(), library.refresh(), onModsChanged()]);
                   }} />
                   <span className="mode-hint">{eac.direct_launch
-                    ? "Easy Anti-Cheat off"
-                    : eac.safe_for_online ? "Easy Anti-Cheat on" : "Launch blocked"}</span>
+                    ? t("play.home.eac_off", "Easy Anti-Cheat off")
+                    : eac.safe_for_online ? t("play.home.eac_on", "Easy Anti-Cheat on") : t("play.home.blocked", "Launch blocked")}</span>
                 </div>
               ) : (
-                <button onClick={() => onNavigate("settings")}>{platform || "Launch options"} <ChevronRight size={14} /></button>
+                <button onClick={() => onNavigate("settings")}>{platform || t("play.home.options", "Launch options")} <ChevronRight size={14} /></button>
               )}
               <div className="game-stats">
                 {setAside || protectedRoute ? (
-                  <span>{setAside ? "Mods set aside" : "Store launch"}</span>
+                  <span>{setAside ? t("play.home.aside", "Mods set aside") : t("play.home.store", "Store launch")}</span>
                 ) : (
                   <>
                     {count !== undefined && (
-                      <button onClick={() => onNavigate("mods")} title={`Content mods enabled in ${profile?.name}`}>
-                        <Box size={16} /> {count} mod{count === 1 ? "" : "s"} enabled
+                      <button onClick={() => onNavigate("mods")} title={t("play.home.enabled_profile", "Content mods enabled in {profile}", { profile: profile?.name ?? "" })}>
+                        <Box size={16} /> {plural("play.home.enabled", count, "{count} mod enabled", "{count} mods enabled")}
                       </button>
                     )}
                     {maps.length > 0 && (
-                      <button onClick={() => onNavigate("multiplayer")} title="Installed classic Halo CE maps">
-                        <Map size={16} /> {loaded}/{maps.length} CE maps
+                      <button onClick={() => onNavigate("multiplayer")} title={t("play.home.classic", "Installed classic Halo CE maps")}>
+                        <Map size={16} /> {t("play.home.installed", "{loaded}/{total} CE maps", { loaded, total: maps.length })}
                       </button>
                     )}
-                    <button onClick={() => onNavigate("mods")} title={install.ue4ss_version ? `UE4SS v${install.ue4ss_version}` : "Manage UE4SS"}>
+                    <button onClick={() => onNavigate("mods")} title={install.ue4ss_version ? `UE4SS v${install.ue4ss_version}` : t("play.home.manage", "Manage UE4SS")}>
                       <span className={engineActive ? "status-dot online" : "status-dot"} />
-                      {needsSetup ? "Set up UE4SS" : engineActive ? "UE4SS active" : "UE4SS paused"}
+                      {needsSetup ? t("play.home.install", "Set up UE4SS") : engineActive ? t("play.home.active", "UE4SS active") : t("play.home.paused", "UE4SS paused")}
                     </button>
                   </>
                 )}
@@ -154,12 +155,12 @@ export default function Home({
 
       <section>
         <div className="section-heading">
-          <h2>Multiplayer</h2>
-          <button className="icon-button" onClick={refresh} disabled={pulse.refreshing} title="Refresh Hub" aria-label="Refresh Hub">
+          <h2>{t("play.multiplayer", "Multiplayer")}</h2>
+          <button className="icon-button" onClick={refresh} disabled={pulse.refreshing} title={t("play.home.refresh", "Refresh Hub")} aria-label={t("play.home.refresh", "Refresh Hub")}>
             <RefreshCw size={14} className={pulse.refreshing ? "animate-spin" : ""} />
           </button>
           <button className="text-link ml-auto" onClick={() => onNavigate("multiplayer")}>
-            View lobbies <ArrowRight size={15} />
+            {t("play.home.lobbies", "View lobbies")} <ArrowRight size={15} />
           </button>
         </div>
         {pulse.loading ? (
@@ -177,8 +178,8 @@ export default function Home({
         ) : (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border-subtle bg-surface-secondary px-4 py-3 text-[13px] text-text-secondary">
             <UsersRound size={18} />
-            {pulse.lobbiesUnavailable ? "Couldn’t refresh public lobbies." : "No public lobbies right now."}
-            <button className="ml-auto text-link" onClick={() => openUrl(`${HUB_SITE}/games`)}>Games on the web <ArrowUpRight size={14} /></button>
+            {pulse.lobbiesUnavailable ? t("play.lobby.offline", "Couldn’t refresh public lobbies.") : t("play.lobby.empty", "No public lobbies right now.")}
+            <button className="ml-auto text-link" onClick={() => openUrl(`${HUB_SITE}/games`)}>{t("play.home.website", "Games on the web")} <ArrowUpRight size={14} /></button>
           </div>
         )}
       </section>
@@ -186,8 +187,8 @@ export default function Home({
       {pulse.matches.length > 0 && (
         <section>
           <div className="section-heading">
-            <h2>Recent matches</h2>
-            <button className="ml-auto text-link" onClick={() => openUrl(`${HUB_SITE}/matches`)}>Match history <ArrowUpRight size={15} /></button>
+            <h2>{t("play.home.recent", "Recent matches")}</h2>
+            <button className="ml-auto text-link" onClick={() => openUrl(`${HUB_SITE}/matches`)}>{t("play.home.history", "Match history")} <ArrowUpRight size={15} /></button>
           </div>
           <div className="grid gap-3 lg:grid-cols-2">
             {pulse.matches.map((match) => (
@@ -217,16 +218,16 @@ function Spotlight({ pulse, installed, onOpen, onBrowse }: {
   const current = Math.min(page, Math.max(0, pages - 1));
   const start = current * pageSize;
   return (
-    <section aria-label="Community spotlight">
+    <section aria-label={t("play.spotlight.title", "Community spotlight")}>
       <div className="section-heading">
-        <h2>Community spotlight</h2>
-        <button className="ml-auto text-link" onClick={onBrowse}>Browse Hub <ArrowRight size={15} /></button>
+        <h2>{t("play.spotlight.title", "Community spotlight")}</h2>
+        <button className="ml-auto text-link" onClick={onBrowse}>{t("play.spotlight.browse", "Browse Hub")} <ArrowRight size={15} /></button>
         {pages > 1 && (
           <div className="spotlight-pages">
-            <button className="icon-button" aria-label="Previous releases" onClick={() => setPage((current + pages - 1) % pages)}>
+            <button className="icon-button" aria-label={t("play.spotlight.previous", "Previous releases")} onClick={() => setPage((current + pages - 1) % pages)}>
               <ChevronLeft size={17} />
             </button>
-            <button className="icon-button" aria-label="Next releases" onClick={() => setPage((current + 1) % pages)}>
+            <button className="icon-button" aria-label={t("play.spotlight.next", "Next releases")} onClick={() => setPage((current + 1) % pages)}>
               <ChevronRight size={17} />
             </button>
           </div>
@@ -236,9 +237,9 @@ function Spotlight({ pulse, installed, onOpen, onBrowse }: {
         <div className="release-grid">{[0,1,2].map((n) => <div key={n} className="launcher-skeleton h-44 rounded-lg" />)}</div>
       ) : pulse.modsUnavailable && !mods.length ? (
         <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-secondary px-4 py-3 text-[13px] text-text-secondary">
-          <Box size={17} /> Community releases unavailable.
+          <Box size={17} /> {t("play.spotlight.unavailable", "Community releases unavailable.")}
           <button className="text-link ml-auto" disabled={pulse.refreshing} onClick={() => void pulse.refresh()}>
-            {pulse.refreshing ? "Checking…" : "Try again"}
+            {pulse.refreshing ? t("play.spotlight.check", "Checking…") : t("play.try_again", "Try again")}
           </button>
         </div>
       ) : mods.length ? (
@@ -247,7 +248,7 @@ function Spotlight({ pulse, installed, onOpen, onBrowse }: {
             <ReleaseCard key={mod.id} mod={mod} installed={installed.has(mod.slug)} onClick={() => onOpen(mod.slug)} />
           ))}
         </div>
-      ) : <p className="text-sm text-text-secondary">No recent releases to show.</p>}
+      ) : <p className="text-sm text-text-secondary">{t("play.spotlight.empty", "No recent releases to show.")}</p>}
     </section>
   );
 }
@@ -255,17 +256,19 @@ function Spotlight({ pulse, installed, onOpen, onBrowse }: {
 function ReleaseCard({ mod, installed, onClick }: { mod: Mod; installed: boolean; onClick: () => void }) {
   const [failed, setFailed] = useState(false);
   const cover = resolveMedia(mod.cover_url);
+  const category = mod.map_code ? t("play.spotlight.map", "Map")
+    : categoryName(mod.category || "Mod", (mod.category || "Mod").replace(/_/g, " "));
   return (
     <button className="release-card" onClick={onClick} title={mod.summary ?? mod.name}>
       <span className="release-photo">
         {cover && !failed ? <img src={cover} alt="" onError={() => setFailed(true)} /> : <Box size={30} aria-hidden />}
-        <span className="release-type">{mod.map_code ? "Map" : (mod.category || "Mod").replace(/_/g, " ")}</span>
-        {installed && <span className="installed-check" title="Installed"><Check size={13} aria-label="Installed" /></span>}
+        <span className="release-type">{category}</span>
+        {installed && <span className="installed-check" title={t("play.spotlight.installed", "Installed")}><Check size={13} aria-label={t("play.spotlight.installed", "Installed")} /></span>}
       </span>
       <span className="release-name">{mod.name}</span>
       <span className="release-byline">
         <span className="truncate">{mod.author}</span>
-        <span className="flex shrink-0 items-center gap-1" title={`${mod.download_count} downloads`}>
+        <span className="flex shrink-0 items-center gap-1" title={plural("play.spotlight.downloads", mod.download_count, "{count} download", "{count} downloads")}>
           <Download size={13} aria-hidden />{formatCount(mod.download_count)}
         </span>
       </span>
@@ -307,29 +310,29 @@ export function LiveLobbyCard({
       <div className="flex flex-1 min-w-0 flex-col gap-2 p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h4 className="truncate text-sm font-bold text-text-primary">{lobby.name}</h4>
-            <p className="truncate text-xs text-text-secondary">
+            <h4 className="truncate text-sm font-bold text-text-primary" title={lobby.name}>{lobby.name}</h4>
+            <p className="text-xs text-text-secondary [overflow-wrap:anywhere]">
               {lobby.map_title ?? lobby.map_code} ·{" "}
-              {GAME_TYPE_NAMES[lobby.game_type] ?? lobby.game_type}
+              {modeName(lobby.game_type, GAME_TYPE_NAMES[lobby.game_type] ?? lobby.game_type)}
             </p>
           </div>
           {full ? (
-            <Badge>Full</Badge>
+            <Badge>{t("play.lobby.full", "Full")}</Badge>
           ) : lobby.state === "in_game" ? (
-            <Badge tone="gold">In game</Badge>
+            <Badge tone="gold">{t("play.lobby.playing", "In game")}</Badge>
           ) : (
-            <Badge tone="green">Open</Badge>
+            <Badge tone="green">{t("play.lobby.open", "Open")}</Badge>
           )}
         </div>
 
         <div className="mt-auto flex items-end justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2.5 text-[11px] text-text-secondary tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-text-secondary tabular-nums">
               <span className="font-semibold text-text-primary">
-                {lobby.players}/{lobby.max_players} players
+                {t("play.lobby.players", "{current}/{max} players", { current: lobby.players, max: lobby.max_players })}
               </span>
               {lobby.ping_ms !== null && <span>~{lobby.ping_ms} ms</span>}
-              <span className="truncate">by {lobby.host}</span>
+              <span className="truncate" title={lobby.host}>{t("play.lobby.by", "by {host}", { host: lobby.host })}</span>
             </div>
             <div className="mt-1.5 h-1 w-full max-w-36 overflow-hidden rounded-full bg-surface-hover">
               <div
@@ -339,7 +342,7 @@ export function LiveLobbyCard({
             </div>
           </div>
           <ActionButton size="sm" tone="gold" disabled={full} onClick={onJoin}>
-            {full ? "Full" : "Join"}
+            {full ? t("play.lobby.full", "Full") : t("play.lobby.join", "Join")}
           </ActionButton>
         </div>
       </div>
@@ -349,7 +352,7 @@ export function LiveLobbyCard({
 
 function RecentMatchRow({ match, onOpen }: { match: MatchSummary; onOpen: () => void }) {
   const cover = resolveMedia(match.map_cover_url);
-  const mode = GAME_TYPE_NAMES[match.game_type] ?? match.game_type;
+  const mode = modeName(match.game_type, GAME_TYPE_NAMES[match.game_type] ?? match.game_type);
   const winnerSeat = match.podium.find((p) => p.outcome === "win");
   const isTeam = match.team_game && match.red_score !== null && match.blue_score !== null;
   const totalTeamScore = (match.red_score ?? 0) + (match.blue_score ?? 0);
@@ -390,26 +393,26 @@ function RecentMatchRow({ match, onOpen }: { match: MatchSummary; onOpen: () => 
         </div>
 
         <p className="mt-0.5 text-xs text-text-secondary">
-          {mode} · {match.player_count} players
+          {mode} · {plural("play.match.players", match.player_count, "{count} player", "{count} players")}
         </p>
 
         {isTeam ? (
           <div className="mt-1.5 flex items-center gap-2 text-[11px] font-bold tabular-nums">
-            <span className="text-red-400">RED {match.red_score}</span>
+            <span className="text-red-400">{t("play.match.red", "RED {score}", { score: match.red_score ?? 0 })}</span>
             <div className="flex h-1.5 flex-1 max-w-28 overflow-hidden rounded-full bg-surface-hover">
               <span className="bg-red-400" style={{ width: `${redPct}%` }} />
               <span className="bg-sky-400 flex-1" />
             </div>
-            <span className="text-sky-400">{match.blue_score} BLUE</span>
+            <span className="text-sky-400">{t("play.match.blue", "{score} BLUE", { score: match.blue_score ?? 0 })}</span>
           </div>
         ) : winnerSeat ? (
           <p className="mt-1 text-xs text-text-secondary truncate">
-            <span className="text-mjolnir-gold font-semibold">Winner</span> {winnerSeat.name}{" "}
+            <span className="text-mjolnir-gold font-semibold">{t("play.match.winner", "Winner")}</span> {winnerSeat.name}{" "}
             <span className="tabular-nums text-text-secondary/80">({winnerSeat.score})</span>
           </p>
         ) : (
           <p className="mt-1 text-xs text-text-secondary truncate">
-            {match.end_reason === "abandoned" ? "Ended early" : "Draw"} · Hosted by {match.host}
+            {match.end_reason === "abandoned" ? t("play.match.abandoned", "Ended early") : t("play.match.draw", "Draw")} · {t("play.match.host", "Hosted by {host}", { host: match.host })}
           </p>
         )}
       </div>

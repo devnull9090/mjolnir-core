@@ -754,6 +754,11 @@ function M.new(deps)
             screen.PagesSize:ClearHeightOverride()
             screen.PagesSize:SetMinDesiredHeight(608)
         end)
+        -- Kills, deaths and ratio share a narrow card. Use the available
+        -- height first, before shrinking a long line down to fit its width.
+        for i = 0, 2 do
+            pcall(function() screen["PodLine" .. i]:SetAutoWrapText(true) end)
+        end
         -- Already shipped screens wrap the winner and give the timeline
         -- names as much space as they ask for. Keep "WINS" on the same
         -- line, with Slate shortening the name between its ends.
@@ -1007,11 +1012,18 @@ function M.new(deps)
         return false
     end
 
+    self.reflow = deps.reflow or function() end
+
+    function self.refreshLocale(screen, kind)
+        local L = rawget(_G, "MJOLNIRLocale")
+        if L and valid(screen) then L.bind(screen, kind) end
+        self.reflow(screen, kind, true)
+    end
+
     --- Adopt a newly opened/activated screen: fonts + open sound + entrance motion.
     function self.adopt(screen, classPath)
         if not valid(screen) then return end
         local kind = M.screenKind(classPath)
-        if deps.navigate then deps.navigate(screen, kind) end
         local key = screenKey(screen)
         local t = now()
         -- The lobby is adopted by whoever pushed it, by adoptLobby and by the
@@ -1024,6 +1036,8 @@ function M.new(deps)
         local again = adopted[key] ~= nil
         adopted[key] = t
         backScreen = key
+        if not again then self.refreshLocale(screen, kind) end
+        if deps.navigate then deps.navigate(screen, kind) end
         if again then return end
         self.layout(screen, kind)
         self.applyFonts(screen, kind)

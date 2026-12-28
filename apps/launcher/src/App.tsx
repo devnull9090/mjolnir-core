@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { WhatsNew } from "@mjolnir/hub-kit";
+import { t, useLocale } from "./i18n";
 import Sidebar, { type View } from "./components/Sidebar";
 import Home from "./components/Home";
 import Library from "./components/Library";
@@ -10,6 +11,7 @@ import Header from "./components/Header";
 import { useUpdater } from "./components/UpdaterBanner";
 import QuickSearch from "./components/QuickSearch";
 import GameSettings from "./components/GameSettings";
+import type { SettingsTab } from "./components/Settings";
 import ReplayModal from "./components/ReplayModal";
 import Tools from "./components/Tools";
 import Multiplayer from "./components/Multiplayer";
@@ -79,6 +81,9 @@ function DiscordLinkRunner({ request }: { request: number }) {
 }
 
 function App() {
+  // Re-render the existing tree so changing language preserves dialogs,
+  // unsaved edits, pairing, transfers, and the current view.
+  useLocale();
   const updater = useUpdater();
   // Lifted out of AppBody because the provider needs it too: author names
   // anywhere in the kit — a comment, a review, a mod byline — open a profile
@@ -108,6 +113,7 @@ function AppBody({
   const [filmsRevision, setFilmsRevision] = useState(0);
   const [openMod, setOpenMod] = useState<string | null>(null);
   const [browseTab, setBrowseTab] = useState<BrowseTab>("content");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("launch");
   const [joinLobby, setJoinLobby] = useState<string | null>(null);
   const [look, setLook] = useState<LookRequest | null>(null);
   const [replayId, setReplayId] = useState<string | null>(null);
@@ -179,9 +185,16 @@ function AppBody({
     setOpenProfile(null);
     setOpenMod(slug);
   };
+  const main = useRef<HTMLElement>(null);
   const goTo = (view: View) => {
     setOpenProfile(null);
     setOpenMod(null);
+    // Returning to Settings through search can leave the view key unchanged,
+    // even when the language selector is on another tab or off screen.
+    if (view === "settings") {
+      setSettingsTab("launch");
+      main.current?.scrollTo(0, 0);
+    }
     setActiveView(view);
   };
 
@@ -283,7 +296,6 @@ function AppBody({
     if (viewKey !== "multiplayer") setLook(null);
   }, [viewKey]);
 
-  const main = useRef<HTMLElement>(null);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [viewKey]);
 
   return (
@@ -309,7 +321,7 @@ function AppBody({
             <main ref={main} className="launcher-main">
               <GameSettings visible={viewKey === "game"} />
               <div key={viewKey} className="launcher-view">
-                <Suspense fallback={<div className="launcher-skeleton h-40 rounded-xl" role="status" aria-label="Loading" />}>
+                <Suspense fallback={<div className="launcher-skeleton h-40 rounded-xl" role="status" aria-label={t("shell.loading", "Loading")} />}>
                   {openProfile ? (
                     <UserProfile
                       userId={openProfile}
@@ -372,7 +384,9 @@ function AppBody({
                         />
                       )}
                       {activeView === "updates" && <Updates updates={updates} onChanged={announceInstalled} />}
-                      {activeView === "settings" && <Settings onModsChanged={announceInstalled} />}
+                      {activeView === "settings" && (
+                        <Settings tab={settingsTab} onTab={setSettingsTab} onModsChanged={announceInstalled} />
+                      )}
                     </>
                   )}
                 </Suspense>

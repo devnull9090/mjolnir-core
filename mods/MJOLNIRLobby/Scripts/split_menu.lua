@@ -1,5 +1,6 @@
 -- Player actions shared by the main menu corner, the lobby's CommonUI
 -- screen and the Ctrl shortcuts. The caller keeps its own navigation.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 return function(ui, split, env)
     local opts = split.options
     local panel, panelFromLobby
@@ -13,36 +14,37 @@ return function(ui, split, env)
     end
 
     local function input()
-        return opts.keyboard and "KEYBOARD + GAMEPAD" or "TWO CONTROLLERS"
+        return opts.keyboard and L("menu.keyboard_full", "KEYBOARD + GAMEPAD") or L("menu.two_pads", "TWO CONTROLLERS")
     end
 
     local function layout()
-        return opts.vertical and "SIDE BY SIDE" or "TOP AND BOTTOM"
+        return opts.vertical and L("menu.vertical", "SIDE BY SIDE") or L("menu.horizontal", "TOP AND BOTTOM")
     end
 
     function self.status()
-        if opts.stock then return "LOCAL ONLY   /   UE4SS SPLITSCREENMOD IS ACTIVE" end
-        if not split.managed() then return "LOCAL ONLY   /   EXTERNAL PLAYER 2" end
-        if opts.warning then return "LOCAL ONLY   /   " .. opts.warning end
-        return "LOCAL ONLY   /   " .. input() .. "   /   " .. layout() .. "   /   2 PLAYERS"
+        if opts.stock then return L("menu.stock", "LOCAL ONLY   /   UE4SS SPLITSCREENMOD IS ACTIVE") end
+        if not split.managed() then return L("menu.external", "LOCAL ONLY   /   EXTERNAL PLAYER 2") end
+        if opts.warning then return L("menu.warning", "LOCAL ONLY   /   {warning}", { warning = opts.warning }) end
+        return L("menu.local", "LOCAL ONLY   /   {input}   /   {layout}   /   2 PLAYERS",
+            { input = input(), layout = layout() })
     end
 
     local function description()
         if opts.stock then
-            return "UE4SS SplitScreenMod is active.\n\nSet SplitScreenMod : 0 in mods.txt and remove SplitScreenMod/Enabled.txt if present.\n\nRestart the game to use MJOLNIR split screen."
+            return L("menu.disable_help", "UE4SS SplitScreenMod is active.\n\nSet SplitScreenMod : 0 in mods.txt and remove SplitScreenMod/Enabled.txt if present.\n\nRestart the game to use MJOLNIR split screen.")
         end
         if split.active() and not split.managed() then
-            return "Player 2 joined outside MJOLNIR. Remove the guest the same way they joined or restart the game to use this setup."
+            return L("menu.external_help", "Player 2 joined outside MJOLNIR. Remove the guest the same way they joined or restart the game to use this setup.")
         end
-        local shortcut = split.active() and (removeKey and "\n\nCtrl + U   /   Remove Player 2")
-            or (not split.active() and addKey and "\n\nCtrl + Y   /   Add Player 2")
+        local shortcut = split.active() and (removeKey and L("menu.remove_hint", "\n\nCtrl + U   /   Remove Player 2"))
+            or (not split.active() and addKey and L("menu.add_hint", "\n\nCtrl + Y   /   Add Player 2"))
         return (opts.warning and opts.warning .. "\n\n" or "")
-            .. (opts.vertical and "P1   /   LEFT" or "P1   /   TOP")
-            .. (opts.keyboard and "   /   Keyboard and mouse" or "   /   Controller 1")
-            .. (opts.vertical and "\nP2   /   RIGHT" or "\nP2   /   BOTTOM")
-            .. (opts.keyboard and "   /   Controller 1" or "   /   Controller 2")
-            .. "\n\nSelect the controls or layout to change them.\nConnect controllers before you start.\nLocal matches are private."
-            .. "\n\nFor local Firefight, return to the main menu.\nChoose Firefight, Create Match, then Serverless."
+            .. (opts.vertical and L("menu.left", "P1   /   LEFT") or L("menu.top", "P1   /   TOP"))
+            .. (opts.keyboard and L("menu.keyboard_mouse", "   /   Keyboard and mouse") or L("menu.controller_1", "   /   Controller 1"))
+            .. (opts.vertical and L("menu.right", "\nP2   /   RIGHT") or L("menu.bottom", "\nP2   /   BOTTOM"))
+            .. (opts.keyboard and L("menu.controller_1", "   /   Controller 1") or L("menu.controller_2", "   /   Controller 2"))
+            .. L("menu.split_help", "\n\nSelect the controls or layout to change them.\nConnect controllers before you start.\nLocal matches are private.")
+            .. L("menu.firefight_help", "\n\nFor local Firefight, return to the main menu.\nChoose Firefight, Create Match, then Serverless.")
             .. (shortcut or "")
     end
 
@@ -183,21 +185,21 @@ return function(ui, split, env)
             buttons[#buttons + 1] = { label = label, onClick = click, description = help }
         end
         if fromLobby and not active then
-            button("INVITE FRIENDS", function()
+            button(L("ui.invite", "INVITE FRIENDS"), function()
                 ui.pop(rec)
                 ExecuteInGameThreadWithDelay(250, env.invite)
-            end, "Invite online friends to your fireteam. For a second player on this PC, choose ADD PLAYER 2.")
+            end, L("menu.invite_help", "Invite online friends to your fireteam. For a second player on this PC, choose ADD PLAYER 2."))
         end
         local external = opts.stock or (active and not split.managed())
         if external then
-            button("BACK", function() ui.pop(rec) end)
+            button(L("ui.back", "BACK"), function() ui.pop(rec) end)
         elseif active then
-            button(fromLobby and "BACK TO LOBBY" or "OPEN LOBBY", function()
+            button(fromLobby and L("menu.back_lobby", "BACK TO LOBBY") or L("menu.open_lobby", "OPEN LOBBY"), function()
                 ui.pop(rec)
                 if not fromLobby then ExecuteInGameThreadWithDelay(250, env.openLobby) end
             end)
         else
-            button("ADD PLAYER 2", function() change(true, rec, fromLobby) end)
+            button(L("menu.add", "ADD PLAYER 2"), function() change(true, rec, fromLobby) end)
         end
         local function choice(key, label)
             local i = #buttons + 1
@@ -216,12 +218,12 @@ return function(ui, split, env)
             choice("vertical", layout)
         end
         if active and not external then
-            button("REMOVE PLAYER 2", function() change(false, rec, fromLobby) end,
-                "Return to one player and restore your controller settings. Your game stays private.")
+            button(L("menu.remove", "REMOVE PLAYER 2"), function() change(false, rec, fromLobby) end,
+                L("menu.remove_help", "Return to one player and restore your controller settings. Your game stays private."))
         end
         rec = ui.push({
-            title = fromLobby and not active and "ADD PLAYERS" or "SPLIT SCREEN",
-            subtitle = active and "LOCAL MULTIPLAYER  /  2 OF 2" or "LOCAL MULTIPLAYER  /  1 OF 2",
+            title = fromLobby and not active and L("menu.add_players", "ADD PLAYERS") or L("menu.split", "SPLIT SCREEN"),
+            subtitle = active and L("menu.two", "LOCAL MULTIPLAYER  /  2 OF 2") or L("menu.one", "LOCAL MULTIPLAYER  /  1 OF 2"),
             description = description(), buttons = buttons,
         })
         panel, panelFromLobby = rec, fromLobby

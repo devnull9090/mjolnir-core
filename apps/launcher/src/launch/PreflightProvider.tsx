@@ -20,6 +20,7 @@
  * same run in update mode (`mjolnir://update`), which first waits for the
  * game to close, since an update cannot replace files the game holds open.
  */
+import { plural, t } from "../i18n";
 import AffectedFiles from "../components/AffectedFiles";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -33,6 +34,11 @@ import {
   fixSteps,
   foldStep,
   formatSize,
+  itemName,
+  problemDetail,
+  unreachableLabel,
+  unsupportedName,
+  verificationError,
   type CheckStep,
   type EacSetAsideResult,
   type EacStatus,
@@ -48,7 +54,7 @@ type StepStatus = "pending" | "running" | "done" | "failed";
 type Phase =
   | { kind: "waiting-game" }
   | { kind: "paused" }
-  | { kind: "eac-blocked"; status: EacStatus; busy: boolean; error: string | null }
+  | { kind: "eac-blocked"; status: EacStatus; busy: boolean; error: (() => string) | null }
   | { kind: "checking" }
   | { kind: "review"; check: UpdateCheck; problems: Problem[] }
   | { kind: "applying"; steps: Step[]; status: Record<string, StepStatus>; errors: Record<string, string> }
@@ -58,7 +64,7 @@ type Phase =
   | { kind: "restarting" }
   | { kind: "recheck-failed"; problems: Problem[] }
   | { kind: "launching" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: () => string };
 
 interface Pending {
   request: PreflightRequest;
@@ -120,7 +126,7 @@ export function PreflightProvider({
       // The caller shows its own error (a join's "not ready"); the dialog
       // says it too in case the caller is the Launch button.
       p.reject(e);
-      setPhase({ kind: "error", message: String(e) });
+      setPhase({ kind: "error", message: () => verificationError(String(e)) });
     }
   }, []);
 
@@ -162,7 +168,7 @@ export function PreflightProvider({
           const left = await invoke<Problem[]>("preflight_verify");
           if (left.length > 0) return setPhase({ kind: "recheck-failed", problems: left });
         } catch (e) {
-          return setPhase({ kind: "error", message: `Could not verify the repair. ${e}` });
+          return setPhase({ kind: "error", message: () => t("launch.repair_failed", "Could not verify the repair. {reason}", { reason: verificationError(String(e)) }) });
         }
       }
       return launch(move);
@@ -192,7 +198,7 @@ export function PreflightProvider({
       try {
         eacStatus = await invoke<EacStatus>("get_eac_status");
       } catch (e) {
-        if (live()) setPhase({ kind: "error", message: String(e) });
+        if (live()) setPhase({ kind: "error", message: () => verificationError(String(e)) });
         return;
       }
       if (!live()) return;
@@ -220,7 +226,7 @@ export function PreflightProvider({
           (e): UpdateCheck => ({ checked_at: 0, items: [], unreachable: [String(e)], unsupported: [], multiplayer_error: "Could not check the game folder." }),
         ),
         invoke<Problem[]>("preflight_verify").catch((e) => {
-          if (live()) setPhase({ kind: "error", message: `Could not check the game files. ${e}` });
+          if (live()) setPhase({ kind: "error", message: () => t("launch.check_failed", "Could not check the game files. {reason}", { reason: verificationError(String(e)) }) });
           return null;
         }),
       ]);
@@ -234,7 +240,8 @@ export function PreflightProvider({
       const found = check.items.length + repairs.length + check.unsupported.length;
       if (found === 0 && !check.multiplayer_error) return launch();
       if (request.multiplayer && check.multiplayer_error && found === 0) {
-        setPhase({ kind: "error", message: check.multiplayer_error });
+        const reason = check.multiplayer_error;
+        setPhase({ kind: "error", message: () => verificationError(reason) });
         return;
       }
       // The player already said "update" in game; only mods of theirs to
@@ -282,7 +289,7 @@ export function PreflightProvider({
         await invoke("set_modpack_enabled", { enabled: true });
         appliedRef.current();
       } catch (e) {
-        if (pending.current === p) setPhase({ kind: "error", message: String(e) });
+        if (pending.current === p) setPhase({ kind: "error", message: () => verificationError(String(e)) });
         return;
       }
     }
@@ -298,17 +305,17 @@ export function PreflightProvider({
       appliedRef.current();
       const next = await invoke<EacStatus>("get_eac_status");
       if (res.failed.length > 0 || !next.safe_for_online) {
-        const msg =
+        const msg = () =>
           res.failed.length > 0
-            ? `Could not move all mod files: ${res.failed.join("; ")}`
-            : "Some mod files remain in the game folder. Close any open tools or game windows and try again.";
+            ? t("launch.could_not_move", "Could not move all mod files: {files}", { files: res.failed.join("; ") })
+            : t("launch.remaining", "Some mod files remain in the game folder. Close any open tools or game windows and try again.");
         setPhase({ kind: "eac-blocked", status: next, busy: false, error: msg });
         return;
       }
       await launch();
     } catch (e) {
       setPhase((prev) =>
-        prev?.kind === "eac-blocked" ? { ...prev, busy: false, error: String(e) } : prev,
+        prev?.kind === "eac-blocked" ? { ...prev, busy: false, error: () => verificationError(String(e)) } : prev,
       );
     }
   };
@@ -340,9 +347,9 @@ export function PreflightProvider({
           className="fixed inset-0 z-[110] bg-black/60 flex items-center justify-center p-6"
           role="dialog"
           aria-modal="true"
-          aria-label="Before you play"
+          aria-label={t("launch.before", "Before you play")}
         >
-          <div className="w-full max-w-lg max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface-secondary p-6 space-y-4">
+          <div className="w-full max-w-lg max-h-full overflow-y-auto break-words rounded-xl border border-border-subtle bg-surface-secondary p-6 space-y-4">
             <Body
               phase={phase}
               checks={checks}
@@ -399,14 +406,14 @@ function Body({
     case "paused":
       return (
         <>
-          <h2 className="text-lg font-bold">UE4SS is paused</h2>
+          <h2 className="text-lg font-bold">{t("launch.paused", "UE4SS is paused")}</h2>
           <p className="text-sm text-text-secondary">
-            Multiplayer, the HUD and other script mods need UE4SS. Content mods can still load while it is paused.
+            {t("launch.paused_text", "Multiplayer, the HUD and other script mods need UE4SS. Content mods can still load while it is paused.")}
           </p>
           <div className="flex flex-wrap gap-2">
-            <ActionButton onClick={() => onContinuePaused(true)}>Enable UE4SS and continue</ActionButton>
-            <ActionButton tone="neutral" onClick={() => onContinuePaused(false)}>Continue without scripts</ActionButton>
-            <ActionButton tone="neutral" onClick={onCancel}>Cancel</ActionButton>
+            <ActionButton onClick={() => onContinuePaused(true)}>{t("launch.enable_continue", "Enable UE4SS and continue")}</ActionButton>
+            <ActionButton tone="neutral" onClick={() => onContinuePaused(false)}>{t("launch.without_scripts", "Continue without scripts")}</ActionButton>
+            <ActionButton tone="neutral" onClick={onCancel}>{t("launch.cancel", "Cancel")}</ActionButton>
           </div>
         </>
       );
@@ -414,23 +421,22 @@ function Body({
       return (
         <>
           <div>
-            <h2 className="text-lg font-bold text-amber-400">Easy Anti-Cheat Safety</h2>
+            <h2 className="text-lg font-bold text-amber-400">{t("launch.eac", "Easy Anti-Cheat Safety")}</h2>
             <p className="text-sm text-text-secondary mt-1">
-              CU5 added Easy Anti-Cheat for Steam and Game Pass launches. Launching with mods in
-              the game folder risks an integrity violation.
+              {t("launch.eac_warning", "CU5 added Easy Anti-Cheat for Steam and Game Pass launches. Launching with mods in the game folder risks an integrity violation.")}
             </p>
           </div>
           <AffectedFiles status={phase.status} />
           <p className="text-xs text-text-secondary">
-            To play with mods, cancel and launch again. The launcher then starts the game with Easy Anti-Cheat off.
+            {t("launch.mods_note", "To play with mods, cancel and launch again. The launcher then starts the game with Easy Anti-Cheat off.")}
           </p>
-          {phase.error && <ErrorNote>{phase.error}</ErrorNote>}
+          {phase.error && <ErrorNote>{phase.error()}</ErrorNote>}
           <div className="flex flex-wrap gap-2 pt-1">
             <ActionButton tone="gold" disabled={phase.busy} onClick={onEacSetAside}>
-              {phase.busy ? "Setting Aside…" : "Set Aside Mods for Protected Play"}
+              {phase.busy ? t("launch.setting_aside", "Setting Aside…") : t("launch.set_aside", "Set Aside Mods for Protected Play")}
             </ActionButton>
             <ActionButton tone="neutral" disabled={phase.busy} onClick={onCancel}>
-              Cancel
+              {t("launch.cancel", "Cancel")}
             </ActionButton>
           </div>
         </>
@@ -439,57 +445,55 @@ function Body({
     case "waiting-game":
       return (
         <>
-          <h2 className="text-lg font-bold">Updating MJOLNIR</h2>
+          <h2 className="text-lg font-bold">{t("launch.updating_mjolnir", "Updating MJOLNIR")}</h2>
           <p className="flex items-center gap-2 text-sm text-text-secondary">
             <Spinner className="w-4 h-4" />
-            Waiting for the game to close. Updates start as soon as it has, and the game starts again
-            after them.
+            {t("launch.wait", "Waiting for the game to close. Updates start as soon as it has, and the game starts again after them.")}
           </p>
           <ActionButton tone="neutral" size="sm" onClick={onCancel}>
-            Cancel
+            {t("launch.cancel", "Cancel")}
           </ActionButton>
         </>
       );
     case "checking":
       return (
         <>
-          <h2 className="text-lg font-bold">Getting ready</h2>
+          <h2 className="text-lg font-bold">{t("launch.preparing", "Getting ready")}</h2>
           <Checklist steps={checks} />
           <ActionButton tone="neutral" size="sm" onClick={onCancel}>
-            Cancel
+            {t("launch.cancel", "Cancel")}
           </ActionButton>
         </>
       );
     case "restarting":
       return (
         <>
-          <h2 className="text-lg font-bold">Restarting the launcher</h2>
+          <h2 className="text-lg font-bold">{t("launch.restarting", "Restarting the launcher")}</h2>
           <p className="flex items-center gap-2 text-sm text-text-secondary">
             <Spinner className="w-4 h-4" />
-            The new launcher opens in a moment and finishes the remaining updates before the game
-            starts.
+            {t("launch.restart_note", "The new launcher opens in a moment and finishes the remaining updates before the game starts.")}
           </p>
         </>
       );
     case "rechecking":
       return (
         <>
-          <h2 className="text-lg font-bold">Checking what was installed</h2>
+          <h2 className="text-lg font-bold">{t("launch.rechecking", "Checking what was installed")}</h2>
           <Checklist steps={checks} />
         </>
       );
     case "recheck-failed":
       return (
         <>
-          <h2 className="text-lg font-bold">Some files still differ</h2>
+          <h2 className="text-lg font-bold">{t("launch.still_differ", "Some files still differ")}</h2>
           <Checklist steps={checks} />
           <p className="text-sm text-text-secondary">
-            {phase.problems.map((p) => `${p.name}: ${p.detail}`).join("; ")}
+            {phase.problems.map((p) => `${itemName(p)}: ${problemDetail(p)}`).join("; ")}
           </p>
-          <div className="flex gap-2">
-            <ActionButton onClick={onRetry}>Try again</ActionButton>
+          <div className="flex flex-wrap gap-2">
+            <ActionButton onClick={onRetry}>{t("launch.retry", "Try again")}</ActionButton>
             <ActionButton tone="neutral" onClick={onCancel}>
-              Close
+              {t("launch.close", "Close")}
             </ActionButton>
           </div>
         </>
@@ -497,16 +501,16 @@ function Body({
     case "launching":
       return (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner className="w-4 h-4" /> Starting the game… If Steam opens, finish signing in.
+          <Spinner className="w-4 h-4" /> {t("launch.steam", "Starting the game… If Steam opens, finish signing in.")}
         </p>
       );
     case "error":
       return (
         <>
-          <h2 className="text-lg font-bold">The game did not start</h2>
-          <ErrorNote>{phase.message}</ErrorNote>
+          <h2 className="text-lg font-bold">{t("launch.failed", "The game did not start")}</h2>
+          <ErrorNote>{phase.message()}</ErrorNote>
           <ActionButton tone="neutral" size="sm" onClick={onCancel}>
-            Close
+            {t("launch.close", "Close")}
           </ActionButton>
         </>
       );
@@ -518,16 +522,16 @@ function Body({
       const done = finishedSteps === phase.steps.length;
       return (
         <>
-          <h2 className="text-lg font-bold">{done ? "Some steps failed" : "Updating"}</h2>
+          <h2 className="text-lg font-bold">{done ? t("launch.steps_failed", "Some steps failed") : t("launch.updating", "Updating")}</h2>
           <div className="space-y-1">
             <ProgressBar fraction={finishedSteps / phase.steps.length} />
             <p className="text-xs text-text-secondary">
-              {finishedSteps} of {phase.steps.length} done
+              {t("launch.done", "{done} of {total} done", { done: finishedSteps, total: phase.steps.length })}
             </p>
           </div>
           <ul className="space-y-1.5 text-sm max-h-72 overflow-y-auto pr-1">
             {phase.steps.map((s) => {
-              const t = transfers[s.key];
+              const transfer = transfers[s.key];
               const running = phase.status[s.key] === "running";
               return (
                 <li key={s.key} className="flex items-start gap-2">
@@ -536,18 +540,21 @@ function Body({
                   </span>
                   <span className="flex-1 min-w-0">
                     {s.label}
-                    {running && t && t.received > 0 && (
+                    {running && transfer && transfer.received > 0 && (
                       <span className="block space-y-0.5 pt-1">
-                        {t.total ? <ProgressBar fraction={t.received / t.total} /> : null}
+                        {transfer.total ? <ProgressBar fraction={transfer.received / transfer.total} /> : null}
                         <span className="block text-xs text-text-secondary">
-                          {formatBytes(t.received)}
-                          {t.total ? ` of ${formatBytes(t.total)}` : ""}
-                          {t.written > 0 ? ` · ${formatBytes(t.written)} written` : ""}
+                          {transfer.total
+                            ? t("launch.bytes", "{received} of {total}", {
+                                received: formatBytes(transfer.received), total: formatBytes(transfer.total),
+                              })
+                            : formatBytes(transfer.received)}
+                          {transfer.written > 0 && <> · {t("launch.written", "{size} written", { size: formatBytes(transfer.written) })}</>}
                         </span>
                       </span>
                     )}
                     {phase.errors[s.key] && (
-                      <span className="block text-xs text-red-400/90 break-words">{phase.errors[s.key]}</span>
+                      <span className="block text-xs text-red-400/90 break-words">{verificationError(phase.errors[s.key])}</span>
                     )}
                   </span>
                 </li>
@@ -555,10 +562,10 @@ function Body({
             })}
           </ul>
           {done && failed.length > 0 && (
-            <div className="flex gap-2">
-              <ActionButton onClick={onRetry}>Try again</ActionButton>
+            <div className="flex flex-wrap gap-2">
+              <ActionButton onClick={onRetry}>{t("launch.retry", "Try again")}</ActionButton>
               <ActionButton tone="neutral" onClick={onCancel}>
-                Close
+                {t("launch.close", "Close")}
               </ActionButton>
             </div>
           )}
@@ -575,23 +582,23 @@ function Body({
       return (
         <>
           <div>
-            <h2 className="text-lg font-bold">Before you play</h2>
+            <h2 className="text-lg font-bold">{t("launch.before", "Before you play")}</h2>
             <p className="text-sm text-text-secondary mt-1">
-              Multiplayer games need everyone on the same MJOLNIR versions and the same game files.
+              {t("launch.versions", "Multiplayer games need everyone on the same MJOLNIR versions and the same game files.")}
             </p>
           </div>
 
           {check.items.length > 0 && (
             <section>
               <h3 className="text-sm font-semibold mb-1">
-                {check.items.length} update{check.items.length === 1 ? "" : "s"}
+                {plural("launch.update_count", check.items.length, "{count} update", "{count} updates")}
               </h3>
               <ul className="text-sm text-text-secondary space-y-0.5">
                 {check.items.map((o) => (
                   <li key={`${o.kind}:${o.id}`}>
-                    {o.name}{" "}
+                    {itemName(o)}{" "}
                     <span className="font-mono text-xs">
-                      {o.repair ? `v${o.latest} again (files missing)` : `${o.installed ?? "?"} → ${o.latest}`}
+                      {o.repair ? t("launch.missing_version", "v{version} again (files missing)", { version: o.latest }) : `${o.installed ?? "?"} → ${o.latest}`}
                     </span>
                   </li>
                 ))}
@@ -601,19 +608,19 @@ function Body({
 
           {multiplayer && (
             <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
-              <h3 className="text-sm font-semibold text-amber-400">Multiplayer needs a repair</h3>
-              <p className="mt-1 text-sm text-text-secondary">{multiplayer.detail}</p>
-              <p className="mt-2 text-xs text-text-secondary">Halo will start once these requirements are ready.</p>
+              <h3 className="text-sm font-semibold text-amber-400">{t("launch.repair_required", "Multiplayer needs a repair")}</h3>
+              <p className="mt-1 text-sm text-text-secondary">{problemDetail(multiplayer)}</p>
+              <p className="mt-2 text-xs text-text-secondary">{t("launch.requirements_ready", "Halo will start once these requirements are ready.")}</p>
             </section>
           )}
 
           {damaged.length > 0 && (
             <section>
-              <h3 className="text-sm font-semibold mb-1">Damaged installs</h3>
+              <h3 className="text-sm font-semibold mb-1">{t("launch.damaged", "Damaged installs")}</h3>
               <ul className="text-sm text-text-secondary space-y-0.5">
                 {damaged.map((p) => (
                   <li key={`${p.kind}:${p.id}`}>
-                    {p.name}: <span className="text-xs">{p.detail}</span>
+                    {itemName(p)}: <span className="text-xs">{problemDetail(p)}</span>
                   </li>
                 ))}
               </ul>
@@ -621,22 +628,21 @@ function Body({
           )}
 
           {check.multiplayer_error && (
-            <ErrorNote>Multiplayer verification failed. {check.multiplayer_error}</ErrorNote>
+            <ErrorNote>{t("launch.verification_failed", "Multiplayer verification failed. {reason}", { reason: verificationError(check.multiplayer_error) })}</ErrorNote>
           )}
           {check.unsupported.length > 0 && (
             <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 space-y-2">
               <h3 className="text-sm font-semibold text-amber-400">
-                Single-player mods ({check.unsupported.length})
+                {t("launch.singleplayer_mods", "Single-player mods ({total})", { total: check.unsupported.length })}
               </h3>
               <p className="text-xs text-text-secondary">
-                Multiplayer allows maps, required content and approved runtime mods.
-                Other mods can change movement or weapons for just one player.
+                {t("launch.allowed", "Multiplayer allows maps, required content and approved runtime mods. Other mods can change movement or weapons for just one player.")}
               </p>
               <ul className="text-xs text-text-secondary space-y-0.5 max-h-32 overflow-y-auto">
                 {check.unsupported.map((m) => (
                   <li key={m.files[0]} title={m.files.join("\n")}>
-                    <span className="font-mono">{m.name}</span>{" "}
-                    ({m.kind === "hub" ? "Hub mod" : m.kind === "pak" ? "pak" : "UE4SS mod"}, {formatSize(m.bytes)})
+                    <span className="font-mono">{unsupportedName(m)}</span>{" "}
+                    ({m.kind === "hub" ? t("launch.hub_mod", "Hub mod") : m.kind === "pak" ? "pak" : t("launch.ue4ss_mod", "UE4SS mod")}, {formatSize(m.bytes)})
                   </li>
                 ))}
               </ul>
@@ -649,8 +655,8 @@ function Body({
                   onChange={(e) => onSetAside(e.target.checked)}
                 />
                 <span>
-                  Set these mods aside for this session. They come back when Halo closes.
-                  {joining ? " Required to join." : " Uncheck to keep them for single-player."}
+                  {t("launch.temporary", "Set these mods aside for this session. They come back when Halo closes.")}{" "}
+                  {joining ? t("launch.required_join", "Required to join.") : t("launch.keep", "Uncheck to keep them for single-player.")}
                 </span>
               </label>
             </section>
@@ -658,13 +664,13 @@ function Body({
 
           {launcherFirst && (
             <p className="text-xs text-text-secondary">
-              The launcher updates first and restarts, then installs the rest and starts the game.
+              {t("launch.launcher_first", "The launcher updates first and restarts, then installs the rest and starts the game.")}
             </p>
           )}
 
           {check.unreachable.length > 0 && (
             <p className="text-xs text-amber-400/90">
-              Could not check {check.unreachable.join("; ")}.
+              {t("launch.unreachable", "Could not check {services}.", { services: check.unreachable.map(unreachableLabel).join("; ") })}
             </p>
           )}
 
@@ -673,13 +679,16 @@ function Body({
               // No "launch without updating": an out-of-date player splits
               // the fireteam. Being offline still launches (nothing found).
               <ActionButton onClick={() => onLaunch(true)}>
-                {launcherFirst ? "Update the launcher" : solo ? "Update and play single-player" : multiplayer ? "Repair and launch" : "Update and launch"}
+                {launcherFirst ? t("launch.update_launcher", "Update the launcher")
+                  : solo ? t("launch.update_solo", "Update and play single-player")
+                  : multiplayer ? t("launch.repair_launch", "Repair and launch")
+                  : t("launch.update_launch", "Update and launch")}
               </ActionButton>
             ) : (
-              <ActionButton onClick={() => onLaunch(false)}>{solo ? "Play single-player" : "Launch"}</ActionButton>
+              <ActionButton onClick={() => onLaunch(false)}>{solo ? t("launch.solo", "Play single-player") : t("launch.launch", "Launch")}</ActionButton>
             )}
             <ActionButton tone="neutral" onClick={onCancel}>
-              Cancel
+              {t("launch.cancel", "Cancel")}
             </ActionButton>
           </div>
         </>

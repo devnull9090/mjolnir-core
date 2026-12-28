@@ -4,7 +4,12 @@
 -- MJOLNIRLobby's settings.lua (the host's GAME SETTINGS) and the line it
 -- hands MJOLNIRLevelLoader: every line it can make must patch cleanly into
 -- the variants the Rust writer makes.
-local Settings = dofile("mods/MJOLNIRLobby/Scripts/settings.lua")
+local language = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return language end)
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local Settings = assert(loadfile("mods/MJOLNIRLobby/Scripts/settings.lua", "t", env))()
+locale.onChange(Settings.localize)
 local VariantSettings = dofile("mods/MJOLNIRLevelLoader/Scripts/variant_settings.lua")
 
 local function eq(actual, expected, label)
@@ -226,6 +231,20 @@ eq(table.concat(Settings.changes("slayer"), "|"), "RED VEHICLES: CUSTOM|RED GHOS
     "vehicle changes, named with their team")
 eq(table.concat(Settings.describe(vline, "slayer"), "|"), table.concat(Settings.changes("slayer"), "|"),
     "describe(vehicle line)")
+-- A host language switch only changes the presentation. Clients describe
+-- the same serialized settings in their own language, including team order.
+local saved = Settings.save()
+language = "es-419"
+locale.refresh()
+eq(Settings.variantLine(), vline)
+eq(Settings.save(), saved)
+eq(table.concat(Settings.changes("slayer"), "|"), "VEHÍCULOS (ROJO): PERSONALIZADO|GHOSTS (ROJO): 2|VEHÍCULOS (AZUL): NINGUNO")
+eq(table.concat(Settings.describe(vline, "slayer"), "|"), table.concat(Settings.changes("slayer"), "|"))
+eq(Settings.option("time_limit", "slayer").label, "TIEMPO LÍMITE")
+language = "en"
+locale.refresh()
+eq(Settings.variantLine(), vline)
+eq(table.concat(Settings.changes("slayer"), "|"), "RED VEHICLES: CUSTOM|RED GHOSTS: 2|BLUE VEHICLES: NONE")
 Settings.reset()
 
 -- Every line patches into the real variants, at every choice of every option.

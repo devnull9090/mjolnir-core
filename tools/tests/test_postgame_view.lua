@@ -1,6 +1,10 @@
 -- The post-game screen's pages (mods/MJOLNIRLobby/Scripts/postgame.lua): what
 -- they show, from results, with no game. Run from the repository root.
-local View = dofile("mods/MJOLNIRLobby/Scripts/postgame.lua")
+local selected = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return selected end)
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local View = assert(loadfile("mods/MJOLNIRLobby/Scripts/postgame.lua", "t", env))()
 local checks = 0
 local function eq(actual, expected, label)
     checks = checks + 1
@@ -162,7 +166,7 @@ eq(screen.PageOverview.visibility, 0); eq(screen.PageBoard.visibility, 1); eq(sc
 eq(screen.TabInk0.visibility, 3); eq(screen.TabInk1.visibility, 2)
 -- The podium: the winner's card, their medals, the numeral in place of a glyph.
 eq(screen.PodName0.text, "Noble Six"); eq(screen.PodPlace0.text, "1ST   /   YOU"); eq(screen.PodScore0.text, "12")
-eq(screen.PodLine0.text, "12 KILLS / 3 DEATHS / 4.00 K/D")
+eq(screen.PodLine0.text, "12\u{A0}KILLS / 3\u{A0}DEATHS / 4.00\u{A0}K/\u{FEFF}D")
 eq(screen.PodMedal0_0Size.visibility, 0); eq(screen.PodMedal0_0Mark.text, "x2"); eq(screen.PodMedal0_0Count.text, "x3")
 eq(screen.PodMedal0_0GlyphSize.visibility, 1, "no glyph under a numeral")
 eq(screen.PodMedal0_1Glyph.texture.path:match("T_MJHud_(%w+)$"), "Headshot"); eq(screen.PodMedal0_1Count.text, "x9")
@@ -200,11 +204,11 @@ eq(screen.MineKicker.text, "MEDALS   /   P1   1     P2   3")
 eq(screen.Mine0Cap.text, "DOUBLE KILL"); eq(screen.Mine1Count.text, "x3")
 eq(screen.PodMedal0_1Count.text, "x2"); eq(pair.players[1].medals[1].count, 2)
 view.draw(screen, { players = { { name = "One", score = "1", kills = "1", deaths = "1" } } })
-eq(screen.PodLine0.text, "1 KILL / 1 DEATH / 1.00 K/D")
+eq(screen.PodLine0.text, "1\u{A0}KILL / 1\u{A0}DEATH / 1.00\u{A0}K/\u{FEFF}D")
 view.draw(screen, { players = { { name = "Bot", score = 14, kills = 14, deaths = 3 } } })
-eq(screen.PodLine0.text, "14 KILLS / 3 DEATHS / 4.67 K/D")
+eq(screen.PodLine0.text, "14\u{A0}KILLS / 3\u{A0}DEATHS / 4.67\u{A0}K/\u{FEFF}D")
 view.draw(screen, { players = { { name = "Bot", score = 29, kills = "29", deaths = "11" } } })
-eq(screen.PodLine0.text, "29 KILLS / 11 DEATHS / 2.64 K/D")
+eq(screen.PodLine0.text, "29\u{A0}KILLS / 11\u{A0}DEATHS / 2.64\u{A0}K/\u{FEFF}D")
 
 -- Slate shortens only what it draws (test_ui_polish.lua). Keep the full
 -- display name available to each text block and the original match record.
@@ -223,4 +227,36 @@ eq(screen.PodName0.text, "Six ツ")
 eq(screen.Best0Name.text, "Six ツ")
 eq(screen.Legend0.text, "Six ツ")
 eq(r.players[3].hubName, styled, "the saved identity keeps its original spelling")
+-- Reuse the same screen and match after a game language change. Only
+-- display text changes. Names, scores, incident and seat IDs stay intact.
+selected = "es-MX"
+eq(locale.refresh(), true)
+view.draw(screen, r)
+eq(screen.PodName0.text, "Six ツ")
+eq(screen.PodPlace0.text, "1.º   /   TÚ")
+eq(screen.PodLine0.text, "12\u{A0}BAJAS / 3\u{A0}MUERTES / 4.00\u{A0}B/\u{FEFF}M")
+eq(screen.MineKicker.text, "TUS MEDALLAS   /   7")
+eq(screen.Mine0Cap.text, "DOBLE BAJA")
+eq(screen.BarsKicker.text, "BAJAS POR MINUTO")
+eq(r.players[3].medals[1].name, "multikill_x2")
+view.draw(screen, pair)
+eq(screen.MineKicker.text, "MEDALLAS   /   P1   1     P2   3")
+eq(screen.PodPlace0.text, "1.º   /   P2")
+pair.players[1].guestNumber = 2
+view.draw(screen, pair)
+eq(screen.PodName0.text, "Jugador 2")
+eq(pair.players[1].name, "Guest")
+view.draw(screen, { players = { { name = "Uno", score = "1", kills = "1", deaths = "1" } } })
+eq(screen.PodLine0.text, "1\u{A0}BAJA / 1\u{A0}MUERTE / 1.00\u{A0}B/\u{FEFF}M")
+-- The 1024x768 joiner's card had room for "5.00 B/" but wrapped the M alone.
+view.draw(screen, { players = {
+    { name = "Uno", score = 5, kills = 5, deaths = 0 },
+    { name = "Dos", score = 0, kills = 0, deaths = 5 },
+} })
+eq(screen.PodLine0.text, "5\u{A0}BAJAS / 0\u{A0}MUERTES / 5.00\u{A0}B/\u{FEFF}M")
+eq(screen.PodLine1.text, "0\u{A0}BAJAS / 5\u{A0}MUERTES / 0.00\u{A0}B/\u{FEFF}M")
+selected = "en"
+eq(locale.refresh(), true)
+view.draw(screen, r)
+eq(screen.Mine0Cap.text, "DOUBLE KILL")
 print("Post-game pages: " .. checks .. " checks passed")

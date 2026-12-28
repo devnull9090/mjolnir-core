@@ -19,7 +19,14 @@ assert(red.R == 1.0 and red.G < 0.3 and red.B < 0.3, "urgent red tint at <= 3.0s
 local dsVal = 0
 local buildCount, textSets, colorSets, visCalls = 0, 0, 0, {}
 local lastTextVal, lastColorVal
+local pixels, measured, zoom = 1000, 0
+StaticFindObject = function() return {
+    IsValid = function() return true end,
+    GetViewportSize = function() return { X = pixels } end,
+    GetViewportScale = function() return 0.5 end,
+} end
 local mockApi = {
+    fit = dofile("mods/MJOLNIRHud/Scripts/text_fit.lua"),
     toFText = function(s) return { __ftext = s } end,
     build = function(_)
         buildCount = buildCount + 1
@@ -30,6 +37,10 @@ local mockApi = {
         local t = {
             IsValid = function() return true end,
             SetText = function(_, v) textSets = textSets + 1; lastTextVal = v.__ftext end,
+            SetRenderScale = function(_, v) zoom = v.X end,
+            SetRenderTransformPivot = function() end,
+            ForceLayoutPrepass = function() measured = measured + 1 end,
+            GetDesiredSize = function() return { X = 3600 } end,
             SetColorAndOpacity = function(_, c) colorSets = colorSets + 1; lastColorVal = c.SpecifiedColor end,
         }
         return w, t
@@ -58,6 +69,12 @@ assert(lastColorVal.G > 0.5, "amber color at 8.4s")
 eq(banner.tick(mockPc, false), true)
 eq(textSets, 1, "unchanged text skipped")
 eq(colorSets, 1, "unchanged urgency color skipped")
+eq(measured, 1, "no second measurement for the same warning")
+eq(zoom, 0.5)
+pixels = 2000
+eq(banner.tick(mockPc, false), true)
+eq(zoom, 1, "refit on resize without rewriting the countdown")
+eq(textSets, 1)
 
 -- Crossing <= 3.0s flips to crimson
 dsVal = 25

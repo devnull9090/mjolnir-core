@@ -4,6 +4,8 @@
 --
 -- The read is cut into steps of one table, so that opening the screen for
 -- the first time does not hold a frame for all of them.
+local L = rawget(_G, "MJOLNIRLocale")
+    or dofile((debug.getinfo(1, "S").source:match("^@(.*[\\/])") or "") .. "Locale.lua").english()
 local Catalog = {}
 
 local GLOBALS = "/Game/Tags/globals/player_model_customization-player_model_customization_globals"
@@ -76,7 +78,7 @@ end
 
 --- "Mkiv_001" as a last resort for a name: MKIV 001.
 function Catalog.readable(leaf)
-    return (leaf:gsub("(%l)(%u)", "%1 %2"):gsub("_+", " "):upper())
+    return L.upper(leaf:gsub("([a-z])([A-Z])", "%1 %2"):gsub("_+", " "))
 end
 
 local function leafOf(tag) return tag:match("[^.]+$") end
@@ -292,7 +294,7 @@ function Catalog.new(deps)
     local function finish()
         table.sort(self.objects, function(a, b)
             if (a.tag == ARMOR) ~= (b.tag == ARMOR) then return a.tag == ARMOR end
-            return a.name:lower() < b.name:lower()
+            return L.lower(a.name) < L.lower(b.name)
         end)
         self.ready = #self.objects > 0
         log(string.format("catalog: %d objects, %d armor sets", #self.objects, #self.sets))

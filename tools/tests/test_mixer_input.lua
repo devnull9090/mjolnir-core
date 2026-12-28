@@ -21,7 +21,12 @@ local lib = {
     MakeSoftClassPath = noop, Conv_SoftClassPathToSoftClassRef = noop, Create = function() return panel end,
     SetInputMode_UIOnlyEx = function(_, _, w) uiOnly, focus = true, w end, SetInputMode_GameOnly = function() uiOnly = false end,
 }
+local detected
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function()
+    return detected
+end)
 local env = setmetatable({
+    MJOLNIRLocale = locale,
     ModRef = { GetSharedVariable = function(_, k) return shared[k] end, SetSharedVariable = function(_, k, v) shared[k] = v end },
     os = { getenv = noop, clock = function() return now end }, StaticFindObject = function() return lib end,
     StaticConstructObject = widget,
@@ -101,14 +106,32 @@ assert(mix.levels["*"] == 3, "save a final mouse change on Escape")
 assert(shared["MJOLNIR.controls.owner"] == "")
 click("next")
 assert(mix.page == 1, "late callbacks cannot operate a closed mixer")
+-- A locale change on reopen also updates the cached item list. Tag paths
+-- and pending slider values are unchanged.
+assert(panel.Title.label == "SOUNDS" and panel.Row0Name.label:find("ALL SOUNDS"))
+detected = "es-419"
 pc.bShowMouseCursor = true
 mix.show()
+assert(panel.Title.label == "SONIDOS" and panel.DoneLabel.label == "LISTO")
+assert(panel.Row0Name.label:find("TODOS LOS SONIDOS") and panel.MapLine.label:find("13 SONIDOS"))
+assert(panel.Row1Kind.label == "DE FONDO" and panel.Hint.label:find("RESTABLECER TODO"))
+assert(mix.levels[key] == -5 and mix.levels["*"] == 3)
+assert(Mixer.words(Mixer.MUTE) == "SILENCIO")
 tick()
 current.worldName = "new"
 tick()
 assert(not uiOnly and not mix.open and not nextTick)
 assert(pc.bShowMouseCursor, "restore the previous cursor setting")
+local source = "sound\\cue_ñ"
+current.level = { environment = { sounds = {
+    emitters = { { source = source }, { source = source } },
+    details = { { source = source, period = { 4, 7 } } },
+} } }
 mix.show()
+assert(panel.MapLine.label:find("1 SONIDO  /") and panel.Row1Name.label == "CUE Ñ")
+assert(mix.rows[2].item.key == source and panel.Row1Kind.label == "2 LUGARES  /  INTERMITENTE, 4-7 S")
+tick(16384)
+assert(panel.Hint.label:find("PRESIONA X DE NUEVO"))
 tick()
 tick(8192)
 assert(not mix.open and not uiOnly)

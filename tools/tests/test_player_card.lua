@@ -24,6 +24,9 @@ check(Card.statsPath({ userId = "abc-123", name = "chief" }) == "/users/abc-123/
     "hub user queries /users/<id>/match-stats")
 check(Card.statsPath({ name = "John 117" }) == "/players/John%20117/stats",
     "unlinked player queries /players/<name>/stats")
+check(Card.statsPath({ name = "Álex Martín" }) == "/players/%C3%81lex%20Mart%C3%ADn/stats",
+    "profile links percent-encode each UTF-8 byte")
+check(Card.humanWeapon("CañónAzul") == "CAÑÓN AZUL", "custom weapon names keep their accents")
 check(Card.formatStats({ matches = 0 }) == nil, "zero matches returns nil")
 
 local formatted = Card.formatStats({
@@ -301,4 +304,50 @@ check(lobby.PlayerCardHostActions.vis == 0 and lobby.PlayerCardBan.vis == 0, "th
 check(lobby.PlayerCardKickLabel.text == "KICK FROM LOBBY", "with its own label")
 check(own.onEvent("pcard_kick") and opened == 1 and #kicked == before + 1, "and still kicks")
 
+local language = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return language end)
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local localCard = assert(loadfile("mods/MJOLNIRLobby/Scripts/player_card.lua", "t", env))()
+language = "es-MX"
+locale.refresh()
+local stats = localCard.formatStats({ matches = 2, completed = 1, wins = 1, draws = 1, kills = 1,
+    weapons = { { weapon = "Shotgun", kills = 1 } } })
+check(stats[1].label == "PARTIDAS" and stats[1].sub == "1 COMPLETADA", "singular completion")
+check(stats[2].sub == "1V / 0D / 1E" and stats[3].sub == "1B / 0M", "stats abbreviations")
+check(stats[4].value == "ESCOPETA" and stats[4].sub == "1 BAJA", "translated weapon and kill count")
+local posted
+local spanish = localCard.new({
+    playerText = PlayerText, valid = function(w) return w and w:IsValid() end,
+    alive = function() return true end, clock = function() return t end,
+    getLobby = function() return lobby end, isHost = function() return false end,
+    hubCall = function(method, _, body) if method == "POST" then posted = body end end,
+})
+spanish.setRoster({ ["FFA:1"] = { name = "Peña %1", userId = "u-2", group = "FFA", reports = 2 } })
+spanish.onEvent("roster_click:FFA:1")
+spanish.onEvent("pcard_report")
+check(lobby.ReportCount.text == "2 REPORTES EN EL HUB", "translated history")
+spanish.onEvent("reason:0")
+lobby.ReportText.text = string.rep("a", 999) .. "ñ"
+language = "en-US"
+locale.refresh()
+spanish.localize()
+check(lobby.ReportCount.text == "2 REPORTS ON THE HUB", "open report updates on language change")
+check(lobby.ReportText.text == string.rep("a", 999) .. "ñ", "changing language preserves the draft")
+language = "es"
+locale.refresh()
+spanish.localize()
+check(lobby.ReportCount.text == "2 REPORTES EN EL HUB", "return to the previous language")
+spanish.onEvent("report_send")
+check(posted.reason == "cheating" and posted.subject_name == "Peña %1", "canonical reason and original user name")
+check(posted.detail == string.rep("a", 999) .. "ñ", "the thousandth character survives sending the report")
+check(PlayerText.reportDetail("  \r\n Bogotá, São João, déjà \t") == "Bogotá, São João, déjà",
+    "trim ASCII whitespace without damaging UTF-8")
+check(PlayerText.reportDetail(string.rep("ñ", 1001)) == string.rep("ñ", 1000),
+    "report details use UTF-16 units")
+check(PlayerText.reportDetail(string.rep("a", 999) .. "😃") == string.rep("a", 999),
+    "report detail cannot end on a partial surrogate pair")
+language = "en"
+locale.refresh()
+check(localCard.humanWeapon("Shotgun") == "SHOTGUN", "language change updates weapon names")
 print(string.format("Player card: %d checks passed", checks))

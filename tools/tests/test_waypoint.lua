@@ -221,6 +221,8 @@ local function exercisePointer(hasArt)
     end
     StaticConstructObject = function(cls, _, name)
         local w = { class = cls.path, Font = {}, IsValid = valid, AddChildToCanvas = function(_, item) return item end }
+        function w:ForceLayoutPrepass() end
+        function w:GetDesiredSize() return { X = rawget(self, "desired") or 0 } end
         parts[name] = w
         return setmetatable(w, { __index = function(_, method)
             assert(method:match("^Set"), method)
@@ -234,7 +236,8 @@ local function exercisePointer(hasArt)
             GetCameraRotation = function() return { Pitch = 0, Yaw = 0 } end },
     }
     -- Each game process caches the two Blueprint libraries it looks up.
-    local flag = dofile("mods/MJOLNIRHud/Scripts/waypoint.lua").new(error)
+    local fit = dofile("mods/MJOLNIRHud/Scripts/text_fit.lua")
+    local flag = dofile("mods/MJOLNIRHud/Scripts/waypoint.lua").new(error, nil, fit)
     eq(flag.point(controller, { x = 3000, y = 0, z = 0 }, { 1, 0.3, 0.2 }, "Ctf", "10 M", false, 0), true)
     local arrow = parts.MJOLNIRWaypointArrow
     flag.frame(controller, 0)
@@ -274,6 +277,13 @@ local function exercisePointer(hasArt)
     end
     near(setGap(145), 540 - 82.5, "following the carrier retains clearance")
     assert(setGap(nil) > 510, "drop clears the carry offset on the reused widget")
+    local words = parts.MJOLNIRWaypointWords
+    words.desired = 752
+    assert(flag.point(controller, { x = 0, y = 5000, z = 0 }, { 1, 1, 1 }, "Ctf", "123 M  POR ENCIMA DE TI", false, 5))
+    near(words.RenderScale.X, 0.5, "both halves of the caption clear the edge")
+    words.desired = 100
+    assert(flag.point(controller, { x = 0, y = 1000, z = 0 }, { 1, 1, 1 }, "Ctf", "10 M", false, 6))
+    near(words.RenderScale.X, 1, "a shorter label recovers its ordinary size")
 end
 exercisePointer(true)
 exercisePointer(false)

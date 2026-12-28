@@ -7,6 +7,7 @@
 -- MJOLNIRHud and MJOLNIRLobby each carry an identical copy, so neither
 -- depends on the other being installed. `modsDir` is the UE4SS Mods folder.
 
+local L = rawget(_G, "MJOLNIRLocale") or function(_, english) return english end
 local BuildLine = {}
 
 local MODS = { { "MJOLNIRHud", "HUD" }, { "MJOLNIRLobby", "LOBBY" }, { "MJOLNIRLevelLoader", "LOADER" } }
@@ -30,7 +31,8 @@ function BuildLine.game(engineVersion)
 end
 
 function BuildLine.text(modsDir)
-    if cached then return cached end
+    local title = L("common.build", "MJOLNIR MULTIPLAYER")
+    if cached then return title .. cached end
     local parts = {}
     for _, m in ipairs(MODS) do
         local raw = readFile(modsDir .. "\\" .. m[1] .. "\\mod.json") or ""
@@ -41,11 +43,11 @@ function BuildLine.text(modsDir)
     pcall(function()
         game = BuildLine.game(StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetEngineVersion():ToString())
     end)
-    local line = "MJOLNIR MULTIPLAYER"
+    local line = ""
     if #parts > 0 then line = line .. "   /   " .. table.concat(parts, "   ") end
     if game then line = line .. "   /   " .. game end
     cached = line
-    return line
+    return title .. line
 end
 
 return BuildLine

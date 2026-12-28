@@ -22,13 +22,12 @@ import {
   Spinner,
   TypeBadge,
   UserLink,
-  formatCount,
-  timeAgo,
   useHub,
   type ModDetail as ModDetailType,
   type Release,
 } from "@mjolnir/hub-kit";
 
+import { categoryName, formatCount, plural, rich, t, timeAgo } from "../../i18n";
 import { conflictsFor, type Library } from "../../hub/library";
 import { HUB_SITE } from "../../hub/client";
 
@@ -73,15 +72,15 @@ export function ModDetail({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <ActionButton tone="neutral" size="sm" onClick={onBack}>
-          ← Back
+          {t("mods.back", "← Back")}
         </ActionButton>
         <button
           onClick={() => openUrl(`${HUB_SITE}/mods/${slug}`)}
           className="text-xs text-text-secondary hover:text-text-primary cursor-pointer"
         >
-          Open on mjolnircore.com ↗
+          {t("mods.open_site", "Open on mjolnircore.com ↗")}
         </button>
       </div>
 
@@ -90,7 +89,7 @@ export function ModDetail({
 
       {!mod ? (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner /> Loading…
+          <Spinner /> {t("mods.loading", "Loading…")}
         </p>
       ) : (
         <>
@@ -99,27 +98,28 @@ export function ModDetail({
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-2xl font-bold">{mod.name}</h2>
                 <TypeBadge type={mod.type} />
-                <Badge>{mod.category}</Badge>
-                {installed && <Badge tone="green">v{installed.version} installed</Badge>}
+                <Badge>{categoryName(mod.category)}</Badge>
+                {installed && <Badge tone="green">{t("mods.detail.installed", "v{version} installed", { version: installed.version })}</Badge>}
                 {verified && !verified.ok && (
                   <Badge tone="red" title={[...verified.tampered, ...verified.missing].join(", ")}>
-                    files changed since install
+                    {t("mods.detail.modified", "files changed since install")}
                   </Badge>
                 )}
               </div>
               <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-text-secondary mt-1">
-                <span>by</span>
+                <span>{t("mods.detail.by", "by")}</span>
                 <Avatar url={mod.author_avatar} size="xs" />
                 <UserLink userId={mod.owner_id} name={mod.author} className="text-text-primary" />
                 <span>
-                  {mod.license ? `· ${mod.license} ` : ""}· {formatCount(mod.download_count)}{" "}
-                  downloads · updated {timeAgo(mod.updated_at)}
+                  {mod.license ? `· ${mod.license} ` : ""}· {plural("mods.detail.downloads", mod.download_count, "{total} download", "{total} downloads", {
+                    total: formatCount(mod.download_count),
+                  })} · {t("mods.detail.updated", "updated {time}", { time: timeAgo(mod.updated_at) })}
                 </span>
               </p>
             </div>
 
             {mod.type === "content" && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {installed ? (
                   <>
                     {update && (
@@ -132,7 +132,7 @@ export function ModDetail({
                           })
                         }
                       >
-                        {busy ? "Updating…" : update.repair ? "Repair" : `Update to ${update.latest_version}`}
+                        {busy ? t("mods.updating", "Updating…") : update.repair ? t("mods.repair", "Repair") : t("mods.detail.update", "Update to {version}", { version: update.latest_version })}
                       </ActionButton>
                     )}
                     <ActionButton
@@ -145,14 +145,14 @@ export function ModDetail({
                         })
                       }
                     >
-                      {entry?.enabled ? "Disable" : "Enable"}
+                      {entry?.enabled ? t("mods.disable", "Disable") : t("mods.enable", "Enable")}
                     </ActionButton>
                     <ActionButton
                       tone="danger"
                       disabled={!!library.busy}
                       onClick={() => void library.run(slug, "hub_uninstall", { slug })}
                     >
-                      Remove
+                      {t("mods.remove", "Remove")}
                     </ActionButton>
                   </>
                 ) : (
@@ -160,7 +160,7 @@ export function ModDetail({
                     disabled={!!library.busy}
                     onClick={() => void library.run(slug, "hub_install", { slug })}
                   >
-                    {busy ? "Installing…" : "Install"}
+                    {busy ? t("mods.installing", "Installing…") : t("mods.install", "Install")}
                   </ActionButton>
                 )}
               </div>
@@ -169,16 +169,17 @@ export function ModDetail({
 
           {mod.type !== "content" && (
             <p className="text-sm text-text-secondary rounded-lg border border-accent-blue/30 bg-accent-blue/5 px-4 py-3">
-              This mod executes code, so it ships only in the Ed25519-signed set the launcher
-              verifies. Install it from the <strong>Code mods</strong> tab.
+              {rich("mods.detail.scripts", "This mod executes code, so it ships only in the Ed25519-signed set the launcher verifies. Install it from the {tab} tab.", {
+                tab: <strong>{t("mods.detail.script_tab", "Code mods")}</strong>,
+              })}
             </p>
           )}
 
           {conflicts.length > 0 && (
             <p className="text-sm text-amber-400/90 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
-              Shares game data with {conflicts.map((c) => `${c.other} (${c.chunks})`).join(", ")}.
-              Whichever sits lower in the load order wins those chunks — not an error, just
-              something to order deliberately.
+              {t("mods.detail.overlap", "Shares game data with {mods}. Whichever sits lower in the load order wins those chunks — not an error, just something to order deliberately.", {
+                mods: conflicts.map((c) => `${c.other} (${c.chunks})`).join(", "),
+              })}
             </p>
           )}
 
@@ -192,7 +193,7 @@ export function ModDetail({
                   {mod.description_md}
                 </article>
               ) : (
-                <p className="text-sm text-text-secondary">No description yet.</p>
+                <p className="text-sm text-text-secondary">{t("mods.detail.no_description", "No description yet.")}</p>
               )}
 
               {/* What the latest release actually edits — the declared
@@ -200,7 +201,7 @@ export function ModDetail({
               {mod.type === "content" && releases[0] && (
                 <div>
                   <h3 className="text-sm font-bold uppercase text-text-secondary mb-3">
-                    What this mod does
+                    {t("mods.detail.what", "What this mod does")}
                   </h3>
                   <ReleaseChangesPanel releaseId={releases[0].id} />
                 </div>
@@ -211,7 +212,7 @@ export function ModDetail({
 
             <aside className="space-y-6">
               <div>
-                <h3 className="text-sm font-bold uppercase text-text-secondary mb-3">Releases</h3>
+                <h3 className="text-sm font-bold uppercase text-text-secondary mb-3">{t("mods.detail.releases", "Releases")}</h3>
                 <ReleaseList
                   releases={releases}
                   highlight={installed?.version ?? null}
@@ -221,12 +222,12 @@ export function ModDetail({
                         size="sm"
                         tone="neutral"
                         disabled={!!library.busy}
-                        title={`Install v${r.version}`}
+                        title={t("mods.detail.version", "Install v{version}", { version: r.version })}
                         onClick={() =>
                           void library.run(slug, "hub_install", { slug, releaseId: r.id })
                         }
                       >
-                        Install
+                        {t("mods.install", "Install")}
                       </ActionButton>
                     ) : null
                   }
@@ -235,12 +236,12 @@ export function ModDetail({
 
               <div>
                 <h3 className="text-sm font-bold uppercase text-text-secondary mb-3">
-                  Ratings &amp; reviews
+                  {t("mods.detail.reviews", "Ratings & reviews")}
                 </h3>
                 <RatingPanel slug={slug} />
               </div>
 
-              <ReportButton subjectId={mod.id} label="Report this mod" />
+              <ReportButton subjectId={mod.id} label={t("mods.detail.report", "Report this mod")} />
             </aside>
           </div>
         </>

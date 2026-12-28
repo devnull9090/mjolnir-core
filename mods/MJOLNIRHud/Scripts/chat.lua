@@ -35,28 +35,43 @@ Chat.HISTORY = 40
 Chat.RATE = { count = 5, seconds = 6 }   -- per sender, on the host
 Chat.MAX_RECORD = 5000
 
+-- Reserved negative seats tag system notices. Keep -1 for untyped lines,
+-- and always send the English text that older clients will display.
+local NOTICE = { rate = -2, wait = -3, failed = -4, host = -5, unknown = -6 }
+
+local function noticeText(L, id)
+    if id == NOTICE.rate then
+        return L("chat.notice.rate", "(slow down: chat is limited to {lines} lines in {seconds} s)",
+            { lines = Chat.RATE.count, seconds = Chat.RATE.seconds })
+    end
+    if id == NOTICE.wait then return L("chat.not_ready", "You are not seated yet. Try again in a few seconds.") end
+    if id == NOTICE.failed then return L("chat.notice.failed", "That command failed.") end
+    if id == NOTICE.host then return L("chat.notice.host", "This command is for the host.") end
+    if id == NOTICE.unknown then return L("chat.notice.unknown", "Unknown command. Type /help for the list.") end
+end
+
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
+local english = L.english()
+
 local CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRChat.WBP_MJOLNIRChat_C"
 
---- The chat rules a player agrees to before their first line. Agreeing is
---- remembered beside this mod (chat_rules.txt holds the version agreed to);
---- a new RULES.version asks again.
-local RULES = {
-    version = 1,
-    body = "Everything said in match chat is recorded and logged to your player account. "
-        .. "Public matches post their chat logs to the MJOLNIR hub with the match, and moderators "
-        .. "read the chat when a player is reported.",
-    list = "Keep it civil:\n"
-        .. "  -  No harassment, bullying, threats or hate speech: nothing aimed at anyone's race, ethnicity, "
-        .. "religion, nationality, gender, sexuality or disability.\n"
-        .. "  -  No slurs, sexual content, or graphic or violent content.\n"
-        .. "  -  No spam, flooding, scams or advertising.\n"
-        .. "  -  No one's personal information, your own included.\n"
-        .. "  -  No impersonating other players, hosts or moderators.\n"
-        .. "  -  No cheating, exploits or selling accounts.\n"
-        .. "Trash talk about the game is fine. Taking it out on a person is not.",
-    note = "Breaking the rules can get you reported, kicked by the host, and banned from public matches. "
-        .. "You can leave chat closed. Nothing you don't send is recorded.",
-}
+--- Consent records the policy version, independent of the language in
+--- which it was read. Only a change to that policy asks the player again.
+local RULES_VERSION = 1
+
+local function rulesList()
+    return table.concat({
+        L("chat.rules.intro", "Keep it civil:"),
+        "  -  " .. L("chat.rules.harassment", "No harassment, bullying, threats or hate speech: nothing aimed at anyone's race, ethnicity, religion, nationality, gender, sexuality or disability."),
+        "  -  " .. L("chat.rules.content", "No slurs, sexual content, or graphic or violent content."),
+        "  -  " .. L("chat.rules.spam", "No spam, flooding, scams or advertising."),
+        "  -  " .. L("chat.rules.privacy", "No one's personal information, your own included."),
+        "  -  " .. L("chat.rules.impersonation", "No impersonating other players, hosts or moderators."),
+        "  -  " .. L("chat.rules.cheating", "No cheating, exploits or selling accounts."),
+        L("chat.rules.outro", "Trash talk about the game is fine. Taking it out on a person is not."),
+    }, "\n")
+end
+
 local SHOWN, HIDDEN, COLLAPSED, VISIBLE = 3, 2, 1, 0
 local PASS = 4 -- SelfHitTestInvisible
 local GREY = { R = 0.62, G = 0.74, B = 0.82, A = 1 }
@@ -71,20 +86,10 @@ local ACCENT = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
 --- MAX_BYTES on a character boundary. "" when nothing is left.
 function Chat.clean(text)
     if type(text) ~= "string" then return "" end
-    text = text:gsub("[%c]", " "):gsub("|", "/"):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s%s+", " ")
-    if #text > Chat.MAX_BYTES then
-        text = text:sub(1, Chat.MAX_BYTES)
-        -- Drop a character cut in half: trailing continuation bytes and the
-        -- lead byte they belong to.
-        local cut = #text
-        while cut > 0 and text:byte(cut) >= 0x80 and text:byte(cut) < 0xC0 do cut = cut - 1 end
-        if cut > 0 and text:byte(cut) >= 0xC0 then
-            local lead = text:byte(cut)
-            local need = lead >= 0xF0 and 4 or lead >= 0xE0 and 3 or 2
-            if #text - cut + 1 < need then text = text:sub(1, cut - 1) end
-        end
-    end
-    return text
+    -- Lua character classes use the current code page on Windows. Match
+    -- ASCII controls and spaces explicitly so UTF-8 bytes stay together.
+    text = text:gsub("[%z\1-\32\127]+", " "):gsub("|", "/"):gsub("^ ", ""):gsub(" $", "")
+    return L.clip(text, Chat.MAX_BYTES)
 end
 
 function Chat.encodeSay(channel, text)
@@ -102,10 +107,19 @@ function Chat.decodeSay(msg)
 end
 
 function Chat.encodeLine(l)
-    local name = tostring(l.name or "?"):gsub("[|%c]", "/")
+    local name = tostring(l.name or "?"):gsub("[|%z\1-\31\127]", "/")
     local team = (l.team == "Red" or l.team == "Blue") and l.team or "-"
     return string.format("%s%s|%s|%d|%s|%s", Chat.LINE, l.channel == "team" and "t" or "a",
         team, tonumber(l.index) or -1, name, Chat.clean(l.text))
+end
+
+function Chat.encodeNotice(code)
+    local id = assert(NOTICE[code])
+    return Chat.encodeLine({ channel = "all", name = "", index = id, text = noticeText(english, id) })
+end
+
+local function sendNotice(pc, code)
+    pcall(function() pc:ClientMessage(Chat.encodeNotice(code), FName("MJOLNIR"), 0) end)
 end
 
 function Chat.decodeLine(msg)
@@ -113,8 +127,12 @@ function Chat.decodeLine(msg)
     local ch, team, index, name, text = msg:sub(#Chat.LINE + 1):match("^([at])|([%a%-]+)|(%-?%d+)|([^|]*)|(.*)$")
     if not ch then return nil end
     index = tonumber(index)
+    text = Chat.clean(text)
+    if index < -1 and ch == "a" and team == "-" and name == "" then
+        text = noticeText(L, index) or text
+    end
     return { channel = ch == "t" and "team" or "all", team = (team == "Red" or team == "Blue") and team or nil,
-        index = index >= 0 and index or nil, name = name, text = Chat.clean(text) }
+        index = index >= 0 and index or nil, name = name, text = text }
 end
 
 --- Whether `who` may send another line at `t` (host): RATE.count lines in
@@ -131,7 +149,7 @@ function Chat.allow(seen, who, t)
 end
 
 local function jstr(s)
-    return '"' .. tostring(s):gsub('[%c"\\]', function(c)
+    return '"' .. tostring(s):gsub('[%z\1-\31\127"\\]', function(c)
         if c == '"' then return '\\"' end
         if c == "\\" then return "\\\\" end
         return string.format("\\u%04x", c:byte())
@@ -190,7 +208,7 @@ local record = nil       -- the host's { lines, seen, dirty, nextWrite, startedA
 local hinted = false
 local dirty = true
 local rowState = {}      -- row -> what it shows now (draw)
-local lift = { to = 0, now = 0, at = 0 } -- how far the lines and the box stand above their place (Chat.raise)
+local lift = { to = 0, now = 0, at = 0 } -- how far the lines and the box stand above their place
 
 local function valid(o)
     local ok, v = pcall(function() return o and o:IsValid() end)
@@ -240,13 +258,21 @@ end
 -- The widget
 --------------------------------------------------------------------------------
 
+-- ChatSize has 920 units. The panel takes 8 on each side, the message
+-- border another 12 + 16. Suggestions have 6 + 10 inset on each side.
+local function fitLine(block, budget)
+    if ctx.fit then ctx.fit.group(block, budget, 0, 0.5) end
+end
+
 local function ensureWidget()
     if valid(W) then return W end
     if ctx.now() < nextWidgetTry then return nil end
     nextWidgetTry = ctx.now() + 2
     W = ctx.createWidget(CLASS, 42)
     if not W then return nil end
+    L.bind(W, "chat")
     setVisibility(W, PASS)
+    lift.hidden = false
     local fonts = { NormativePro = ctx.font("NormativePro") or false, Oxanium = ctx.font("Oxanium") or false }
     local function face(block, family, typeface, spacing)
         local font = fonts[family]
@@ -270,14 +296,23 @@ local function ensureWidget()
     return W
 end
 
---- Room under the lines for the game's medals and their names, which come up
---- between them and the kill feed (Scripts/native_medals.lua): `units` of the
---- widget's 1440.
-function Chat.raise(units)
-    lift.to = units
+local function setHidden(hidden)
+    if hidden ~= lift.hidden and valid(W) then
+        setVisibility(W, hidden and COLLAPSED or PASS)
+        lift.hidden = hidden
+        if not hidden then dirty = true end
+    end
 end
 
---- The lines and the box glide to where Chat.raise has them, most of the way
+--- Leave room for the game's medal row. The board occupies the same area
+--- as longer chat lines. Hide the passive feed while it is covered, keeping
+--- input and the agreement usable, and keep receiving messages as usual.
+function Chat.layout(units, board)
+    lift.to = units
+    setHidden(ctx.hidden() or (board and not open and not rules.open) or false)
+end
+
+--- The lines and the box glide to where Chat.layout has them, most of the way
 --- in a fifth of a second. Their stack has no name of its own on the widget.
 local function glide(t)
     local step = math.min(t - lift.at, 0.1)
@@ -309,7 +344,8 @@ local function draw(t)
         rowState[i] = state
         if s then
             local l = s.l
-            if dirty or state.line ~= l then
+            local changed = dirty or state.line ~= l
+            if changed then
                 state.line = l
                 setText(W["ChatName" .. i], l.system and "" or (ctx.playerText.display(l.name) .. ":"))
                 pcall(function() W["ChatName" .. i]:SetColorAndOpacity({ SpecifiedColor = l.color, ColorUseRule = 0 }) end)
@@ -326,7 +362,7 @@ local function draw(t)
                 state.nextAvatar = t + 1
                 local tex = ctx.avatar and ctx.avatar(l.index)
                 if tex then
-                    state.avatar = true
+                    state.avatar, changed = true, true
                     pcall(function() W["ChatAvatar" .. i]:SetBrushFromTexture(tex, false) end)
                 end
                 setVisibility(W["ChatAvatar" .. i .. "Box"], tex and SHOWN or COLLAPSED)
@@ -338,6 +374,7 @@ local function draw(t)
                 state.shown = true
                 setVisibility(row, SHOWN)
             end
+            if changed then fitLine(W["ChatLineBox" .. i], 872) end
             local alpha = math.floor(s.alpha * 50 + 0.5) / 50
             if state.alpha ~= alpha then
                 state.alpha = alpha
@@ -379,7 +416,7 @@ end
 Chat.close = close
 
 --------------------------------------------------------------------------------
--- The chat rules (RULES)
+-- The chat rules
 --------------------------------------------------------------------------------
 
 local function rulesFile()
@@ -391,13 +428,23 @@ local function agreed()
         local f = io.open(rulesFile(), "rb")
         local text = f and f:read("*a") or ""
         if f then f:close() end
-        rules.agreed = tonumber(text:match("^%s*(%d+)")) == RULES.version
+        rules.agreed = tonumber(text:match("^%s*(%d+)")) == RULES_VERSION
     end
     return rules.agreed
 end
 
 local function cursor(on)
     pcall(function() ctx.pc().bShowMouseCursor = on end)
+end
+
+local function fitRules(w)
+    if not ctx.fit then return end
+    -- Body text wraps in the 1080-wide stack. Keep both buttons, their
+    -- hit targets and the entire agreement on screen if it grows taller.
+    fitLine(w.ChatRulesTitle, 1080)
+    fitLine(w.ChatRulesActions, 1080)
+    fitLine(w.ChatRulesKeys, 1080)
+    ctx.fit.group(w.ChatRules, 2240, 0.5, 0.5, 1, 1344)
 end
 
 local openBox -- below: agreeing opens the box the player asked for
@@ -407,10 +454,15 @@ local function updateHint(w, force)
     if not force and pad == lastHint then return end
     lastHint = pad
     if rules.open then
-        setText(w.ChatRulesKeys, pad and "A  SELECT      B  NOT NOW" or "ENTER  SELECT      ESC  NOT NOW")
+        setText(w.ChatRulesKeys, pad and L("chat.rules.pad", "A  SELECT      B  NOT NOW")
+            or L("chat.rules.keys", "ENTER  SELECT      ESC  NOT NOW"))
+        fitRules(w)
+        -- Auto-wrap picks up its allotted width after the first paint.
+        rules.measureAt = ctx.now() + 0.1
     elseif open then
-        setText(w.ChatHint, pad and "D-PAD  MOVE      A  TYPE      RB  SEND      B  CANCEL"
-            or "ENTER  SEND      ESC  CANCEL      /  COMMANDS      TAB  COMPLETE")
+        setText(w.ChatHint, pad and L("chat.hint.pad", "D-PAD  MOVE      A  TYPE      RB  SEND      B  CANCEL")
+            or L("chat.hint.keys", "ENTER  SEND      ESC  CANCEL      /  COMMANDS      TAB  COMPLETE"))
+        fitLine(w.ChatHint, 916)
     end
 end
 
@@ -426,7 +478,7 @@ local function agree()
     local channel = rules.channel
     local f = io.open(rulesFile(), "wb")
     if f then
-        f:write(tostring(RULES.version), "\n")
+        f:write(tostring(RULES_VERSION), "\n")
         f:close()
     end
     rules.agreed = true
@@ -454,12 +506,44 @@ local function hookRules()
     end)
 end
 
+local function rulesText(w)
+    setText(w.ChatRulesBody, L("chat.rules.body", "Everything said in match chat is recorded and logged to your player account. Public matches post their chat logs to the MJOLNIR hub with the match, and moderators read the chat when a player is reported."))
+    setText(w.ChatRulesList, rulesList())
+    setText(w.ChatRulesNote, L("chat.rules.note", "Breaking the rules can get you reported, kicked by the host, and banned from public matches. You can leave chat closed. Nothing you don't send is recorded."))
+end
+
+local function channelText(w, channel)
+    setText(w.ChatChannel, channel == "team" and L("chat.channel.team", "TEAM") or L("chat.channel.all", "ALL"))
+end
+
+local function startHint(pad, teams)
+    if pad then
+        return teams and L("chat.start.pad_team", "View + D-pad Left to chat, Right for team chat")
+            or L("chat.start.pad", "View + D-pad Left to chat")
+    end
+    return teams and L("chat.start.keys_team", "Press T to chat, Y for team chat")
+        or L("chat.start.keys", "Press T to chat")
+end
+
+-- Changing languages must not reopen a modal, alter the draft, accept
+-- rules, or replay the chat log. The next frame refreshes suggestions.
+function Chat.refreshLanguage()
+    if hinted then hinted.text = startHint(hinted.pad, hinted.teams) end
+    if not valid(W) then return end
+    L.bind(W, "chat")
+    dirty = true -- a localized team tag can change an existing row's width
+    if rules.open then rulesText(W) end
+    if open then
+        channelText(W, open)
+        suggest.text, suggest.tab = nil, nil
+    end
+    updateHint(W, true)
+end
+
 local function showRules(w, channel)
     hookRules()
     rules.open, rules.channel = true, channel
-    setText(w.ChatRulesBody, RULES.body)
-    setText(w.ChatRulesList, RULES.list)
-    setText(w.ChatRulesNote, RULES.note)
+    rulesText(w)
     setVisibility(w.ChatRules, VISIBLE)
     -- The panel takes the keyboard (Enter selects, Esc declines) and shows
     -- the mouse for its buttons; the viewport ignores both meanwhile.
@@ -472,6 +556,9 @@ openBox = function(channel, key)
     if Chat.inputActive() or not ctx.match() or ctx.hidden() then return end
     local w = ensureWidget()
     if not w then return end
+    -- Slate can only give focus to a visible control. Opening from the
+    -- scoreboard happens before the next HUD layout pass.
+    setHidden(false)
     if not agreed() then
         showRules(w, channel)
         return
@@ -480,7 +567,7 @@ openBox = function(channel, key)
     if channel == "team" and not ctx.teams() then channel = "all" end
     open, openedAt, openKey = channel, ctx.now(), key
     pcall(function() w.ChatInput:SetText(FText("")) end)
-    setText(w.ChatChannel, channel == "team" and "TEAM" or "ALL")
+    channelText(w, channel)
     pcall(function() w.ChatChannel:SetColorAndOpacity({ SpecifiedColor = channel == "team" and ctx.teamColor() or ACCENT, ColorUseRule = 0 }) end)
     setVisibility(w.ChatInputBar, PASS)
     setVisibility(w.ChatHint, SHOWN)
@@ -498,11 +585,7 @@ local function hostTake(sender, channel, text, senderPc)
     if not record then return end
     local t = ctx.now()
     if not Chat.allow(record.seen, sender, t) then
-        if senderPc then
-            pcall(function() senderPc:ClientMessage(Chat.encodeLine({ channel = "all", name = "", index = -1,
-                text = "(slow down: chat is limited to " .. Chat.RATE.count .. " lines in " .. Chat.RATE.seconds .. " s)" }),
-                FName("MJOLNIR"), 0) end)
-        end
+        if senderPc then sendNotice(senderPc, "rate") end
         return
     end
     local seat = ctx.seatOf(sender) or {}
@@ -559,7 +642,7 @@ end
 --- What the commands may do, on this machine.
 local function commandCx(isHost, remote)
     return {
-        isHost = isHost,
+        isHost = isHost, remote = remote,
         players = ctx.players,
         kick = function(name, ban) ctx.console("mjolnir_auto " .. (ban and "ban " or "kick ") .. name) end,
         unban = function(name) ctx.console("mjolnir_auto unban " .. name) end,
@@ -593,11 +676,13 @@ local function hostCommand(sender, text, pc)
             who.index = seat.index
         end
     end
-    local ok, answer = pcall(Commands.run, commandCx(who.here, pc ~= nil), who, text)
+    local ok, answer, notice = pcall(Commands.run, commandCx(who.here, pc ~= nil), who, text)
     if not ok then
         ctx.log("chat command: " .. tostring(answer))
-        answer = { "That command failed." }
+        if pc then return sendNotice(pc, "failed") end
+        answer = { noticeText(L, NOTICE.failed) }
     end
+    if pc and notice then return sendNotice(pc, notice) end
     for _, line in ipairs(answer) do
         if who.here then
             systemLine(line)
@@ -615,12 +700,10 @@ function Chat.command(text)
     local c = Commands.find(name)
     if ctx.isHost() then
         hostCommand(ctx.localName() or "Host", text, nil)
-    elseif c and c.here then
+    elseif not c or c.here or c.who == "host" then
+        -- Validate unknown and host-only commands through the same localized
+        -- error path as the host. Never forward them or local actions.
         for _, line in ipairs(Commands.run(commandCx(false), { here = false }, text)) do systemLine(line) end
-    elseif c and c.who == "host" then
-        systemLine("/" .. c.name .. " is for the host.")
-    elseif not c then
-        systemLine("Unknown command /" .. tostring(name) .. ". Type /help for the list.")
     else
         local pc = ctx.pc()
         if pc then pcall(function() pc:ServerExecRPC(Commands.PREFIX .. text) end) end
@@ -629,22 +712,21 @@ end
 
 --- The command list under the box, for the text typed so far.
 drawSuggestions = function(text)
-    if not (valid(W) and Commands) then return end
-    if text ~= suggest.text then
-        suggest.text = text
-        local names = {}
-        -- Every command that names a player names someone else.
-        for _, p in ipairs(ctx.players()) do
-            if p.index ~= ctx.localIndex() then names[#names + 1] = p.display or p.name end
-        end
-        table.sort(names)
-        -- Tab cycling keeps its list while the text is its own completion.
-        if not (suggest.tab and suggest.tab.text == text) then
-            suggest.list, suggest.tab = Commands.suggest(text or "", ctx.isHost(), names), nil
-        end
+    if not (valid(W) and Commands) or text == suggest.text then return end
+    suggest.text = text
+    local names = {}
+    -- Every command that names a player names someone else.
+    for _, p in ipairs(ctx.players()) do
+        if p.index ~= ctx.localIndex() then names[#names + 1] = p.display or p.name end
+    end
+    table.sort(names)
+    -- Tab cycling keeps its list while the text is its own completion.
+    if not (suggest.tab and suggest.tab.text == text) then
+        suggest.list, suggest.tab = Commands.suggest(text or "", ctx.isHost(), names), nil
     end
     local list = suggest.list
     local n = math.min(#list, Commands.ROWS)
+    if (n > 0) ~= (suggest.shown > 0) then setVisibility(W.ChatSuggest, n > 0 and PASS or COLLAPSED) end
     for i = 0, Commands.ROWS - 1 do
         local item = list[i + 1]
         if item then
@@ -654,11 +736,11 @@ drawSuggestions = function(text)
             pcall(function() W["ChatSugRow" .. i]:SetBrushColor(on and { R = 0.12, G = 0.32, B = 0.43, A = 0.9 }
                 or { R = 0, G = 0, B = 0, A = 0 }) end)
             setVisibility(W["ChatSugRow" .. i], SHOWN)
+            fitLine(W["ChatSugLine" .. i], 884)
         elseif i < suggest.shown then
             setVisibility(W["ChatSugRow" .. i], COLLAPSED)
         end
     end
-    if (n > 0) ~= (suggest.shown > 0) then setVisibility(W.ChatSuggest, n > 0 and PASS or COLLAPSED) end
     suggest.shown = n
 end
 
@@ -774,11 +856,10 @@ function Chat.tick(match)
         end
     end
     if not hinted and not match.second then
-        hinted = true
         local pad = Chat.controls and Chat.controls.available and Chat.controls.pad
-        local hint = pad and ("View + D-pad Left to chat" .. (ctx.teams() and ", Right for team chat" or ""))
-            or ("Press T to chat" .. (ctx.teams() and ", Y for team chat" or ""))
-        push({ text = hint, color = GREY, system = true })
+        local teams = ctx.teams()
+        hinted = { text = startHint(pad, teams), color = GREY, system = true, pad = pad, teams = teams }
+        push(hinted)
     end
     ensureWidget()
     -- The pause menu came up over the box (ESC opens it too): the box goes.
@@ -786,7 +867,10 @@ function Chat.tick(match)
         if open then close() end
         if rules.open then notNow() end
     end
-    if ctx.hidden() and valid(W) then setVisibility(W, COLLAPSED) elseif valid(W) then setVisibility(W, PASS) end
+    if rules.open and rules.measureAt and ctx.now() >= rules.measureAt then
+        fitRules(W)
+        rules.measureAt = nil
+    end
 end
 
 --- Each frame.

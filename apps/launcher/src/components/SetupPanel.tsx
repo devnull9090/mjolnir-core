@@ -1,6 +1,9 @@
+import { rich, t } from "../i18n";
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { verificationError } from "../launch/preflight";
+import { codeModSummary } from "./mod-settings/labels";
 import GameLocation, { type InstallStatus } from "./GameLocation";
 
 interface InstallProgress {
@@ -16,10 +19,43 @@ interface CodeModRow {
 }
 
 /** Fixed part of the bundle. The mods after it come from the signed set. */
-const RUNTIME_ITEMS = [
-  { name: "UE4SS 3.0.1 (experimental d0107f63)", desc: "Unreal Engine scripting framework" },
-  { name: "AOB Signatures", desc: "HCE-specific memory patterns" },
-];
+function runtimeItems() {
+  return [
+    { name: "UE4SS 3.0.1 (experimental d0107f63)", desc: t("shell.setup.framework", "Unreal Engine scripting framework") },
+    { name: t("shell.setup.signatures", "AOB Signatures"), desc: t("shell.setup.patterns", "HCE-specific memory patterns") },
+  ];
+}
+
+// Translate only the fixed portions emitted by install_modpack. The
+// filenames, paths and installed mod IDs are the original native values.
+function installMessage(message: string): string {
+  switch (message) {
+    case "Starting installation...": return t("shell.setup.starting", "Starting installation...");
+    case "Fetching runtime manifest...": return t("shell.setup.manifest", "Fetching runtime manifest...");
+    case "Verifying manifest signature...": return t("shell.setup.signature", "Verifying manifest signature...");
+    case "Downloading runtime...": return t("shell.setup.downloading", "Downloading runtime...");
+    case "Download complete.": return t("shell.setup.downloaded", "Download complete.");
+    case "Extracting runtime...": return t("shell.setup.extracting", "Extracting runtime...");
+    case "Extraction complete.": return t("shell.setup.extracted", "Extraction complete.");
+    case "Verifying file integrity...": return t("shell.setup.verifying", "Verifying file integrity...");
+    case "Installing default mods...": return t("shell.setup.installing", "Installing default mods...");
+  }
+  const amount = message.match(/^Downloading\.\.\. ([\d.]+ MB \/ [\d.]+ MB)$/);
+  if (amount) return t("shell.setup.amount", "Downloading... {progress}", { progress: amount[1] });
+  if (message.startsWith("Extracting: ")) return t("shell.setup.path", "Extracting: {path}", { path: message.slice("Extracting: ".length) });
+  if (message.startsWith("Checking: ")) return t("shell.setup.check", "Checking: {path}", { path: message.slice("Checking: ".length) });
+  const done = message.match(/^(Installation complete[!.] .+?\.)(?: (?:Installed (.+)\.|(Default mods could not be installed — add them from My Mods\.)))?$/);
+  if (!done) return message;
+  const files = done[1].match(/^Installation complete\. Kept your (\d+) existing config files\.$/);
+  const kept = done[1].match(/^Installation complete\. Kept your (.+)\.$/);
+  const note = files ? t("shell.setup.kept_many", "Installation complete. Kept your {count} existing config files.", { count: files[1] })
+    : kept ? t("shell.setup.kept", "Installation complete. Kept your {file}.", { file: kept[1] })
+    : done[1] === "Installation complete! All files verified." ? t("shell.setup.verified", "Installation complete! All files verified.")
+    : done[1];
+  if (done[2]) return note + " " + t("shell.setup.added", "Installed {mods}.", { mods: done[2] });
+  if (done[3]) return note + " " + t("shell.setup.partial", "Default mods could not be installed — add them from My Mods.");
+  return note;
+}
 
 interface SetupPanelProps {
   installStatus: InstallStatus;
@@ -84,11 +120,11 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" />
           </svg>
         </div>
-        <h2 className="text-xl font-bold text-text-primary mb-2">Game Not Found</h2>
+        <h2 className="text-xl font-bold text-text-primary mb-2">{t("shell.setup.missing", "Game Not Found")}</h2>
         <p className="text-sm text-text-secondary max-w-md mb-6">
-          Could not detect <strong>Halo Campaign Evolved</strong> in any of the usual places.
-          If it is installed somewhere else — another drive, a moved folder — point MJOLNIR
-          at it below. Otherwise install it first, then relaunch MJOLNIR.
+          {rich("shell.setup.locate", "Could not detect {game} in any of the usual places. If it is installed somewhere else — another drive, a moved folder — point MJOLNIR at it below. Otherwise install it first, then relaunch MJOLNIR.", {
+            game: <strong>Halo Campaign Evolved</strong>,
+          })}
         </p>
         <a
           href="https://store.steampowered.com/app/2806050/Halo_Campaign_Evolved/"
@@ -97,7 +133,7 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
           className="px-5 py-2.5 rounded-lg text-sm font-medium bg-accent-blue/15 border border-accent-blue/30 text-accent-blue
             hover:bg-accent-blue/25 transition-all duration-150 mb-8"
         >
-          View on Steam →
+          {t("shell.setup.steam", "View on Steam →")}
         </a>
 
         {/* The way out of the dead end this screen used to be. */}
@@ -118,16 +154,14 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
       </div>
 
       {/* Title */}
-      <h2 className="text-xl font-bold text-text-primary mb-2">Set Up MJOLNIR Mods</h2>
+      <h2 className="text-xl font-bold text-text-primary mb-2">{t("shell.setup.title", "Set Up MJOLNIR Mods")}</h2>
       <p className="text-sm text-text-secondary max-w-lg mb-2">
-        UE4SS and MJOLNIR mods are not installed yet. Click below to download and install
-        the modding framework — UE4SS, the signature overrides tuned for this game, and the
-        mods a MJOLNIR install needs to do anything.
+        {t("shell.setup.required", "UE4SS and MJOLNIR mods are not installed yet. Click below to download and install the modding framework — UE4SS, the signature overrides tuned for this game, and the mods a MJOLNIR install needs to do anything.")}
       </p>
 
       {(installStatus.binaries_path ?? installStatus.install_path) && (
-        <p className="text-xs text-text-secondary mb-6 font-mono opacity-60">
-          Target: {installStatus.binaries_path ?? `${installStatus.install_path}\\Meteorite\\Binaries\\Win64`}\
+        <p className="text-xs text-text-secondary mb-6 font-mono opacity-60 break-all">
+          {t("shell.setup.target", "Target: {path}", { path: (installStatus.binaries_path ?? `${installStatus.install_path}\\Meteorite\\Binaries\\Win64`) + "\\" })}
         </p>
       )}
 
@@ -146,7 +180,7 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
 
           {/* Stage label */}
           <div className="flex items-center justify-between text-xs">
-            <span className="text-text-secondary truncate max-w-[80%]">{progress.message}</span>
+            <span className="text-text-secondary break-words max-w-[80%]">{installMessage(progress.message)}</span>
             <span className={`font-semibold ${done ? "text-accent-green" : "text-mjolnir-gold"}`}>
               {Math.round(progress.percent)}%
             </span>
@@ -157,8 +191,8 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
       {/* Error */}
       {error && (
         <div className="w-full max-w-md mb-6 p-3 rounded-xl bg-accent-red/10 border border-accent-red/30 text-sm text-left">
-          <p className="font-semibold text-accent-red mb-1">Installation Failed</p>
-          <p className="text-text-secondary text-xs break-all">{error}</p>
+          <p className="font-semibold text-accent-red mb-1">{t("shell.setup.failed", "Installation Failed")}</p>
+          <p className="text-text-secondary text-xs break-all">{verificationError(error)}</p>
         </div>
       )}
 
@@ -172,7 +206,7 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
             transition-all duration-150 cursor-pointer
             shadow-lg shadow-mjolnir-gold/20"
         >
-          ⬇ Install MJOLNIR Mods
+          {t("shell.setup.install", "⬇ Install MJOLNIR Mods")}
         </button>
       )}
 
@@ -182,7 +216,7 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
           </svg>
-          Installation complete! Loading mods...
+          {t("shell.setup.done", "Installation complete! Loading mods...")}
         </div>
       )}
 
@@ -190,12 +224,12 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
       {!installing && !done && (
         <div className="mt-8 w-full max-w-md text-left">
           <p className="text-xs text-text-secondary uppercase tracking-wider mb-3 font-semibold">
-            What gets installed
+            {t("shell.setup.contents", "What gets installed")}
           </p>
           <div className="space-y-2">
             {[
-              ...RUNTIME_ITEMS,
-              ...(defaults ?? []).map((m) => ({ name: m.id, desc: m.summary })),
+              ...runtimeItems(),
+              ...(defaults ?? []).map((m) => ({ name: m.id, desc: codeModSummary(m.id, m.summary) })),
             ].map((item) => (
               <div
                 key={item.name}
@@ -210,8 +244,7 @@ export default function SetupPanel({ installStatus, onInstallComplete }: SetupPa
             ))}
           </div>
           <p className="text-xs text-text-secondary mt-3">
-            Everything else in the signed set — the developer, diagnostic and experimental
-            mods — is left off. You can install any of it from My Mods afterwards.
+            {t("shell.setup.extras", "Everything else in the signed set — the developer, diagnostic and experimental mods — is left off. You can install any of it from My Mods afterwards.")}
           </p>
         </div>
       )}

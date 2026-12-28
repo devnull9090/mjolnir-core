@@ -33,6 +33,7 @@
 -- condition, so the hub shows which of them a saving came off, and the held
 -- camera's place, so two runs on one map can be told apart.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Bench = {}
 
 local SETTLE_S, SAMPLE_S = 2.5, 6
@@ -412,7 +413,7 @@ end
 --------------------------------------------------------------------------------
 
 local function jstr(v)
-    return '"' .. tostring(v):gsub('[%c"\\]', function(c)
+    return '"' .. tostring(v):gsub('[%z\1-\31\127"\\]', function(c)
         if c == '"' then return '\\"' end
         if c == "\\" then return "\\\\" end
         return string.format("\\u%04x", c:byte())
@@ -483,24 +484,32 @@ local function chatLines(r, sent)
     local s, st = r.summary, r.settings
     local by = {}
     for _, x in ipairs(s.results) do by[x.name] = s.base - x.ms end
-    local lines = { string.format("Bench on %s at %sx%s: %.0f fps (%.1f ms a frame).", r.map,
-        tostring(st.viewport_w or "?"), tostring(st.viewport_h or "?"), 1000 / s.base, s.base) }
+    local function ms(value) return string.format("%.1f", value) end
+    local lines = {
+        L("chat.bench.result", "Bench on {map} at {width}x{height}: {fps} fps ({ms} ms a frame).", {
+            map = r.map, width = st.viewport_w or "?", height = st.viewport_h or "?",
+            fps = string.format("%.0f", 1000 / s.base), ms = ms(s.base),
+        }),
+    }
     if by["no foliage"] then
-        lines[#lines + 1] = string.format("Foliage costs %.1f ms (%.0f%%): its shadows %.1f, its wind %.1f.",
-            by["no foliage"], by["no foliage"] * 100 / s.base, by["no foliage shadows"] or 0, by["no foliage wind"] or 0)
+        lines[#lines + 1] = L("chat.bench.cost", "Foliage costs {ms} ms ({percent}%): its shadows {shadows}, its wind {wind}.", {
+            ms = ms(by["no foliage"]), percent = string.format("%.0f", by["no foliage"] * 100 / s.base),
+            shadows = ms(by["no foliage shadows"] or 0), wind = ms(by["no foliage wind"] or 0),
+        })
     end
     local bt = s.base_times
     if bt and bt.gpu and bt.draw and bt.game then
-        lines[#lines + 1] = string.format("Game thread %.1f ms, render thread %.1f, GPU %.1f.", bt.game, bt.draw, bt.gpu)
+        lines[#lines + 1] = L("chat.bench.threads", "Game thread {game} ms, render thread {draw}, GPU {gpu}.",
+            { game = ms(bt.game), draw = ms(bt.draw), gpu = ms(bt.gpu) })
     end
     if r.send then
-        lines[#lines + 1] = sent and "Sending it to the MJOLNIR team. Thanks!"
-            or "Not sent: the hub outbox could not be written."
+        lines[#lines + 1] = sent and L("chat.bench.sent", "Sending it to the MJOLNIR team. Thanks!")
+            or L("chat.bench.unsent", "Not sent: the hub outbox could not be written.")
     end
     return lines
 end
 
-local function finish(r, why)
+local function finish(r, why, cancelled)
     run = nil
     unlockView(r)
     if why then
@@ -508,7 +517,11 @@ local function finish(r, why)
         local step = r.steps[r.i]
         if step and step.applied then pcall(step.undo) end
         say("bench stopped: " .. why)
-        if r.notify then pcall(r.notify, { "Bench stopped: " .. why .. "." }) end
+        if r.notify then
+            local message = cancelled and L("chat.bench.cancelled", "Bench stopped: stopped from the console.")
+                or L("chat.bench.error", "Bench stopped: see bench.log for details.")
+            pcall(r.notify, { message })
+        end
         return
     end
     report(r)
@@ -574,12 +587,19 @@ local function interleave(conditions)
 end
 
 --- opts: { kind = "foliage" | "cvar", send, notify (lines) }.
+--- The first result goes to the console. On failure, return a localized
+--- explanation for /bench separately from any engine diagnostics.
 local function start(conditions, what, opts)
     local pc = pcOf()
-    if not (pc and pc:GetWorld()) then return "no player in a world to bench" end
+    if not (pc and pc:GetWorld()) then
+        return "no player in a world to bench", L("chat.bench.world", "Bench: no player in a world to bench")
+    end
     -- Turns advance only on the hitch log's frames: without them a held
     -- camera would never be let go.
-    if os.clock() - lastFrame > 2 then return "the frame timing is off (mjolnir_hitches on), so no bench" end
+    if os.clock() - lastFrame > 2 then
+        return "the frame timing is off (mjolnir_hitches on), so no bench",
+            L("chat.bench.timing", "Bench: the frame timing is off (mjolnir_hitches on), so no bench")
+    end
     local steps, order = interleave(conditions)
     local r = { steps = steps, order = order, i = 1, ms = {}, times = {}, map = mapOf(), what = what, kind = opts.kind,
         send = opts.send, notify = opts.notify, settings = Bench.settingsTable(), live = liveFor() }
@@ -589,7 +609,8 @@ local function start(conditions, what, opts)
     local okV, view = pcall(lockView, r)
     if not okV then
         unlockView(r)
-        return "could not hold the camera: " .. tostring(view)
+        return "could not hold the camera: " .. tostring(view),
+            L("chat.bench.camera", "Bench: could not hold the camera.")
     end
     local live = r.live
     append({ "", os.date("== %Y-%m-%d %H:%M:%S ") .. r.map .. ": " .. what .. " ==", Bench.settings(r.settings),
@@ -614,16 +635,20 @@ end
 --- `/bench` in match chat: the foliage bench, sent to the hub, its result
 --- back in the chat through `notify`. Returns the lines to answer with now.
 function Bench.chat(notify)
-    if run then return { "A bench is already running." } end
+    if run then return { L("chat.bench.running", "A bench is already running.") } end
     local live = liveFor()
     if not live or live < SEND_WARM then
-        return { string.format("Wait %d more seconds: the first minutes on a map run slow while it loads in.",
-            math.ceil(SEND_WARM - (live or 0))) }
+        return { L.plural("chat.bench.wait", math.ceil(SEND_WARM - (live or 0)),
+            "Wait {count} more second: the first minutes on a map run slow while it loads in.",
+            "Wait {count} more seconds: the first minutes on a map run slow while it loads in.") }
     end
-    local said = foliageBench({ send = true, notify = notify })
-    if not said then return { "This map has no MJOLNIR foliage to bench." } end
-    if not run then return { "Bench: " .. said } end
-    return { "Benching for about a minute: the camera is held, so stay somewhere safe." }
+    local said, failure = foliageBench({ send = true, notify = notify })
+    if not said then return { L("chat.bench.empty", "This map has no MJOLNIR foliage to bench.") } end
+    if failure then
+        log("bench: " .. said)
+        return { failure }
+    end
+    return { L("chat.bench.start", "Benching for about a minute: the camera is held, so stay somewhere safe.") }
 end
 
 --- `mjolnir_bench`, `mjolnir_bench send`, `mjolnir_bench <cvar> <value>`,
@@ -632,7 +657,7 @@ function Bench.command(args)
     local a, b = args and args[1], args and args[2]
     if a and a:lower() == "stop" then
         if not run then return "no bench running" end
-        finish(run, "stopped from the console")
+        finish(run, "stopped from the console", true)
         return "bench stopped"
     end
     if run then return "a bench is already running (mjolnir_bench stop)" end

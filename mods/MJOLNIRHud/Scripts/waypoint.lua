@@ -10,6 +10,7 @@
 -- every frame, from the camera, so it stays on the spot while the player turns:
 -- reading the camera costs about 10 microseconds.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Waypoint = {}
 
 local COLLAPSED = 1 -- ESlateVisibility
@@ -22,6 +23,7 @@ local WIDTH, HEIGHT = 420, 300 -- the widget, Slate units: about 0.36 of a pixel
 local BADGE_Y = 110 -- the badge's centre, down from the widget's top
 local BADGE, ICON, POINTER, ARROW_OFFSET = 88, 64, 52, 100
 local MARGIN_X, MARGIN_Y = 0.05, 0.14
+local SPLIT_MARGIN, SPLIT_SCALE = 0.08, 0.78
 -- The arrow or distance extends another 6% below the badge. Leave the
 -- bottom 10% for the visor, weapon and score, plus a little space.
 local MARGIN_BOTTOM = 0.18
@@ -41,7 +43,7 @@ local CARRIER_MARGIN = (WORDS_Y + 65) / 2160 -- text height and space over the h
 --- The words under the badge: `metres`, and `level` as Hill.bearing gives it.
 --- In words, not an arrow: the arrow on the badge says which way to turn.
 function Waypoint.label(metres, level)
-    return string.format("%d M%s", metres, level or "")
+    return L("hud.waypoint", "{metres} M{level}", { metres = metres, level = level or "" })
 end
 
 --- Put the words above a downward arrow and keep them off the grenade
@@ -185,11 +187,13 @@ local function text(canvas, tree, name, x, y, size)
 end
 
 --- `log(text)` reports a marker that cannot be made or has stopped working.
-function Waypoint.new(log, bounds)
+function Waypoint.new(log, bounds, fit)
     local self = {}
     local widget, badge, icon, words, arrow, arrowImage
     local target, label, colour, iconName, pulse
     local width, height, sizeAt = 0, 0, 0
+    local margin = bounds and SPLIT_MARGIN or MARGIN_X
+    local fittedWidth
     local originX, originY, screenHeight = 0, 0, 0
     local view, place = {}, {}
     local offsetX, offsetY = 0, 0
@@ -234,7 +238,7 @@ function Waypoint.new(log, bounds)
         if bounds then
             w:SetOwningPlayer(pc)
             w:SetRenderTransformPivot({ X = 0.5, Y = BADGE_Y / HEIGHT })
-            w:SetRenderScale({ X = 0.78, Y = 0.78 })
+            w:SetRenderScale({ X = SPLIT_SCALE, Y = SPLIT_SCALE })
         end
         w:SetDesiredSizeInViewport({ X = WIDTH, Y = HEIGHT })
         w:SetAlignmentInViewport({ X = 0.5, Y = BADGE_Y / HEIGHT })
@@ -295,8 +299,16 @@ function Waypoint.new(log, bounds)
                 arrow:SetColorAndOpacity(arrowImage and tint or { SpecifiedColor = tint, ColorUseRule = 0 })
             end
             if line ~= label then
-                label = line
+                label, fittedWidth = line, nil
                 words:SetText(FText(line))
+            end
+            if fit and screenHeight > 0 and width > 0 then
+                -- Each word line is centered on its badge, even when that
+                -- badge sits against an edge. Use the same 2160-high Slate
+                -- space as offset() and undo the split widget's magnification.
+                local side = margin * width * 2160 / screenHeight / (bounds and SPLIT_SCALE or 1)
+                local budget = math.max(1, math.min(WIDTH, 2 * side) - 8)
+                if budget ~= fittedWidth and fit.group(words, budget, 0.5, 0.5) then fittedWidth = budget end
             end
         end)
         if not ok then
@@ -326,7 +338,7 @@ function Waypoint.new(log, bounds)
     end
 
     local function move(now)
-        local spot = Waypoint.project(view, target, width, height, width * (bounds and 0.08 or MARGIN_X), height * MARGIN_Y,
+        local spot = Waypoint.project(view, target, width, height, width * margin, height * MARGIN_Y,
             place, height * MARGIN_BOTTOM)
         spot.at, spot.width, spot.height = now, width, height
         self.projected = spot

@@ -55,6 +55,20 @@ guest.name = string.rep("雪", 22)
 local wide = report({ variant = "slayer", teamKills = {}, teams = {}, players = { [0] = guest } })
 eq(wide:find('"name":"' .. guest.name .. '"', 1, true) ~= nil, true, "full UTF-8 name over 64 bytes")
 
+-- Exercise a Windows code page that treats certain bytes of UTF-8 as
+-- controls. The new outcome keeps the original name and legacy readers
+-- still get the English headline.
+local previous = os.setlocale(nil, "ctype")
+if previous then os.setlocale("English_United States.1252", "ctype") end
+guest.name = "Álex Martín Peña"
+local match = { variant = "slayer", teamKills = {}, teams = {}, players = { [0] = guest } }
+local accented = report(match)
+local result = Board.outcome(match)
+if previous then os.setlocale(previous, "ctype") end
+eq(accented:find('"name":"' .. guest.name .. '"', 1, true) ~= nil, true, "accented name survives the match report")
+eq(result.value, guest.name, "original winner name")
+eq(result.legacy, "ÁLEX MARTÍN PEÑA WINS", "English winner headline")
+
 -- Kills survive the penalty: three kills and two suicides are three kills.
 local later = report({ variant = "slayer", teamKills = {}, teams = {},
     players = { [0] = player(0, nil, 1, 3, 2) } })

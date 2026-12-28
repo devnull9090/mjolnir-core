@@ -2,6 +2,8 @@
 -- menu. Slate can move their focus without painting it and CU5 sometimes
 -- consumes Accept. Keep native movement and mouse clicks, fill in only
 -- missing activation, previews, focus feedback and section shortcuts.
+local locale = rawget(_G, "MJOLNIRLocale")
+local L = locale or function(_, english) return english end
 local Nav = {}
 local FOCUSED = { R = .18, G = 1, B = 1, A = 1 }
 local NORMAL = { R = 1, G = 1, B = 1, A = 1 }
@@ -62,22 +64,22 @@ local function hints(ui, screen, page, pad, own)
     local extended = page == "lobby" or page == "theater"
     local edit = FIELDS[page] and pad
     put(ui, screen, "HintKey0", pad and "A" or "ENTER")
-    put(ui, screen, "HintAct0", "SELECT")
+    put(ui, screen, "HintAct0", L("ui.select", "SELECT"))
     if extended then
         put(ui, screen, "HintKey1", page == "lobby" and (pad and "X" or "F1 / RMB") or (pad and "Y" or "PGUP / PGDN"))
-        put(ui, screen, "HintAct1", page == "lobby" and "PLAYER PROFILE" or (pad and "SEARCH" or "SECTION"))
+        put(ui, screen, "HintAct1", page == "lobby" and L("ui.profile", "PLAYER PROFILE") or (pad and L("menu.search", "SEARCH") or L("menu.section", "SECTION")))
     elseif page == "card" or page == "report" then
         put(ui, screen, "HintKey2", "")
         put(ui, screen, "HintAct2", "")
     end
     local last = extended and 2 or 1
     put(ui, screen, "HintKey" .. last, pad and "B" or "ESC")
-    local back = page == "download" and "CANCEL" or page == "settings" and "DONE" or page == "postgame" and "LOBBY" or "BACK"
-    local sections = pad and "LB/RB  SECTION" or "PGUP/PGDN  SECTION"
+    local back = page == "download" and L("ui.cancel", "CANCEL") or page == "settings" and L("ui.done", "DONE") or page == "postgame" and L("ui.lobby", "LOBBY") or L("ui.back", "BACK")
+    local sections = (pad and "LB/RB  " or "PGUP/PGDN  ") .. L("menu.section", "SECTION")
     if page == "theater" or page == "postgame" then
-        sections = (pad and sections .. "     VIEW+X" or "F7") .. "  FOCUS SHARE"
+        sections = (pad and sections .. "     VIEW+X" or "F7") .. "  " .. L("menu.focus_share", "FOCUS SHARE")
     elseif page == "download" then sections = "" end
-    if edit and page ~= "theater" then sections = "Y  " .. (page == "mapselect" and "SEARCH" or "TYPE") .. "     " .. sections end
+    if edit and page ~= "theater" then sections = "Y  " .. (page == "mapselect" and L("menu.search", "SEARCH") or L("menu.type", "TYPE")) .. "     " .. sections end
     put(ui, screen, "HintAct" .. last, back .. "          " .. sections)
 end
 
@@ -334,8 +336,13 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
             or edit.field:HasKeyboardFocus() or edit.field:HasFocusedDescendants() then
             return finishEdit(false, true)
         end
-        local value, action = keyboard:edit(input, edit.field:GetText():ToString(), edit.limit)
+        local draft = edit.field:GetText():ToString()
+        local value, action = keyboard:edit(input, draft, edit.limit)
         if action == "done" then return finishEdit(false) end
+        -- A pasted draft can already exceed the limit. Allow deletion without
+        -- silently dropping the tail of the draft on an insertion.
+        if value and edit.name == "ReportText" and #value > #draft
+            and ui.playerText.forHub(value, ui.playerText.REPORT_LIMIT) ~= value then return end
         if value then edit.field:SetText(FText(value)) end
     end
 
@@ -345,7 +352,9 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
         local field = target.widget
         if name == "ReportText" and field.bIsReadOnly then return end
         state.edit = { name = name, field = field, original = field:GetText():ToString(),
-            limit = target.spec.limit or name == "ReportText" and 1000 or 128,
+            -- PadKeyboard takes bytes. One UTF-16 unit needs at most three
+            -- UTF-8 bytes. The exact report limit is checked on insertion.
+            limit = target.spec.limit or name == "ReportText" and ui.playerText.REPORT_LIMIT * 3 or 128,
             returnTo = state.focus and state.focus.spec.key }
         state.pending = nil
         backHandler()
@@ -491,8 +500,9 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
         if not state.page or now >= state.readDevice then
             state.readDevice = now + .15
             local pad = route ~= 2 and input:isPad(ui.playerController())
-            if pad ~= state.pad then
-                state.pad = pad
+            local language = locale and locale.language
+            if pad ~= state.pad or state.language ~= language then
+                state.pad, state.language = pad, language
                 if state.page then hints(ui, s, state.page, pad, state.own) end
             end
         end

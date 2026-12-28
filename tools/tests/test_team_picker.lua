@@ -20,6 +20,7 @@ end
 -- The field: names are escaped so a comma, a pipe or a slash cannot split it.
 local field = Teams.encode({ { name = "devnull9090", team = 0 }, { name = "A, B|C/D é", team = 1 } })
 check(not field:find("|", 1, true) and select(2, field:gsub(",", "")) == 1, "one comma, no pipes: " .. field)
+check(Teams.escape("Álex Martín") == "%C3%81lex%20Mart%C3%ADn", "UTF-8 is escaped byte for byte")
 local back = Teams.decode(field)
 check(#back == 2 and back[1].name == "devnull9090" and back[1].team == 0, "first entry back")
 check(back[2].name == "A, B|C/D é" and back[2].team == 1, "an awkward name back")

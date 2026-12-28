@@ -1,4 +1,5 @@
 /** The small pieces every other shared component is built out of. */
+import { useHubText } from "./context";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
@@ -84,35 +85,37 @@ export function Explain({
  * signed, reviewed set — worth saying on every card that shows one.
  */
 export function TypeBadge({ type }: { type: "content" | "script" | "native" }) {
+  const { t } = useHubText();
   if (type === "content") {
     return (
-      <Badge tone="neutral" title="Game data only — scanned at upload, cannot execute code.">
-        data
+      <Badge tone="neutral" title={t("kit.badge.data_title", "Game data only — scanned at upload, cannot execute code.")}>
+        {t("kit.badge.data", "data")}
       </Badge>
     );
   }
   return (
     <Badge
       tone="blue"
-      title="Executes code. Ships only from the reviewed, Ed25519-signed mjolnir-core set."
+      title={t("kit.badge.code_title", "Executes code. Ships only from the reviewed, Ed25519-signed mjolnir-core set.")}
     >
       <ShieldIcon className="w-3 h-3" />
-      {type === "script" ? "signed script" : "signed native"}
+      {type === "script" ? t("kit.badge.script", "signed script") : t("kit.badge.native", "signed native")}
     </Badge>
   );
 }
 
 /** Verification state of something already on disk. */
 export function VerifiedBadge({ ok, detail }: { ok: boolean; detail: string }) {
+  const { t } = useHubText();
   return ok ? (
     <Badge tone="green" title={detail}>
       <ShieldIcon className="w-3 h-3" />
-      verified
+      {t("kit.badge.verified", "verified")}
     </Badge>
   ) : (
     <Badge tone="red" title={detail}>
       <AlertIcon className="w-3 h-3" />
-      unverified
+      {t("kit.badge.unverified", "unverified")}
     </Badge>
   );
 }
@@ -126,14 +129,15 @@ export function Stars({
   count?: number;
   size?: "sm" | "md";
 }) {
+  const { locale, t } = useHubText();
   const px = size === "sm" ? "w-3.5 h-3.5" : "w-4 h-4";
   if (value === null || count === 0) {
-    return <span className="text-xs text-[var(--mj-text-dim)]">No ratings yet</span>;
+    return <span className="text-xs text-[var(--mj-text-dim)]">{t("kit.rating.none", "No ratings yet")}</span>;
   }
   return (
     <span className="inline-flex items-center gap-1 text-xs text-[var(--mj-text-muted)]">
       <StarIcon filled className={`${px} text-[var(--mj-gold)]`} />
-      {value.toFixed(1)}
+      {locale === "en" ? value.toFixed(1) : value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
       {count !== undefined && <span className="text-[var(--mj-text-dim)]">({count})</span>}
     </span>
   );
@@ -149,6 +153,7 @@ export function StarPicker({
   onRate: (score: number) => void;
   disabled?: boolean;
 }) {
+  const { plural } = useHubText();
   const [hover, setHover] = useState(0);
   return (
     <div className="flex gap-1 [@media(pointer:coarse)]:-mx-2 [@media(pointer:coarse)]:gap-0" onMouseLeave={() => setHover(0)}>
@@ -157,7 +162,7 @@ export function StarPicker({
           key={s}
           type="button"
           disabled={disabled}
-          aria-label={`${s} star${s === 1 ? "" : "s"}`}
+          aria-label={plural("kit.rating.stars", s, "{count} star", "{count} stars")}
           aria-pressed={value === s}
           onMouseEnter={() => setHover(s)}
           onFocus={() => setHover(s)}
@@ -179,10 +184,11 @@ export function StarPicker({
 }
 
 export function Spinner({ className = "w-4 h-4" }: { className?: string }) {
+  const { t } = useHubText();
   return (
     <span
       role="status"
-      aria-label="Loading"
+      aria-label={t("kit.loading", "Loading")}
       className={`inline-block rounded-full border-2 border-[var(--mj-text-dim)] border-t-transparent animate-spin ${className}`}
     />
   );

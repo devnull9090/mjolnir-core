@@ -11,18 +11,24 @@ import { useCallback, useEffect, useState } from "react";
 
 import { HubError } from "../client";
 import type { RatingSummary } from "../types";
-import { useHub } from "./context";
-import { timeAgo } from "./format";
+import { useHub, useHubText } from "./context";
 import { StarIcon } from "./icons";
 import { Avatar } from "./Avatar";
 import { UserLink } from "./UserLink";
 import { ActionButton, ErrorNote, Spinner, StarPicker } from "./primitives";
 
 export function RatingPanel({ slug, compact = false }: { slug: string; compact?: boolean }) {
+  const { locale, plural, t, timeAgo } = useHubText();
   const { client, user, signIn } = useHub();
   const [summary, setSummary] = useState<RatingSummary | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | HubError | null>(null);
+  const error = !(failure instanceof HubError) ? failure
+    : failure.needsAuth
+      ? t("kit.rating.failed", "Sign in again — that write was not accepted.")
+      : failure.code === "private_metadata"
+        ? t("kit.rating.private", "Remove personal or local details from your review.")
+        : failure.message;
   const [review, setReview] = useState("");
   const [writing, setWriting] = useState(false);
 
@@ -31,9 +37,9 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
       .getRatings(slug)
       .then((s) => {
         setSummary(s);
-        setError(null);
+        setFailure(null);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => setFailure(e instanceof Error ? e.message : String(e)));
   }, [client, slug]);
 
   // The summary carries `mine`, so it is refetched when the identity changes
@@ -43,7 +49,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
   const rate = async (score: number, withReview = false) => {
     if (busy) return;
     setBusy(true);
-    setError(null);
+    setFailure(null);
     try {
       await client.putRating(slug, score, withReview ? review.trim() : undefined);
       if (withReview) {
@@ -52,13 +58,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
       }
       load();
     } catch (e) {
-      setError(
-        e instanceof HubError && e.needsAuth
-          ? "Sign in again — that write was not accepted."
-          : e instanceof Error
-            ? e.message
-            : String(e),
-      );
+      setFailure(e instanceof HubError ? e : e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -78,10 +78,10 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
     <div className="rounded-lg border border-[var(--mj-border)] p-4 space-y-3">
       <div className="flex items-end gap-2">
         <span className="text-3xl font-black text-[var(--mj-text)]">
-          {summary.mean === null ? "–" : summary.mean.toFixed(1)}
+          {summary.mean === null ? "–" : summary.mean.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
         </span>
         <span className="text-xs text-[var(--mj-text-dim)] pb-1">
-          {summary.count} rating{summary.count === 1 ? "" : "s"}
+          {plural("kit.rating.count", summary.count, "{count} rating", "{count} ratings")}
         </span>
       </div>
 
@@ -107,7 +107,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
       {user ? (
         <div className="pt-1 space-y-2">
           <p className="text-[11px] text-[var(--mj-text-dim)]">
-            {summary.mine ? `Your rating: ${summary.mine}★ — click to change` : "Rate this mod"}
+            {summary.mine ? t("kit.rating.mine", "Your rating: {score}★ — click to change", { score: summary.mine }) : t("kit.rating.rate", "Rate this mod")}
           </p>
           <StarPicker value={summary.mine} onRate={(s) => void rate(s)} disabled={busy} />
           {writing ? (
@@ -118,23 +118,23 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
                 onChange={(e) => setReview(e.target.value)}
                 rows={3}
                 maxLength={8192}
-                placeholder="What worked, what broke, what it pairs well with…"
+                placeholder={t("kit.rating.comment", "What worked, what broke, what it pairs well with…")}
                 className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--mj-bg)] border border-[var(--mj-border)] text-[var(--mj-text)] placeholder:text-[var(--mj-text-dim)] focus:border-[var(--mj-gold)]/60 focus:outline-none"
               />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <ActionButton
                   size="sm"
                   disabled={busy || !review.trim() || !summary.mine}
-                  title={summary.mine ? undefined : "Pick a score first"}
+                  title={summary.mine ? undefined : t("kit.rating.choose", "Pick a score first")}
                   onClick={() => void rate(summary.mine ?? 5, true)}
                 >
-                  Post review
+                  {t("kit.rating.post", "Post review")}
                 </ActionButton>
                 {!summary.mine && (
-                  <span className="self-center text-[11px] text-[var(--mj-text-dim)]">Pick a score first</span>
+                  <span className="self-center text-[11px] text-[var(--mj-text-dim)]">{t("kit.rating.choose", "Pick a score first")}</span>
                 )}
                 <ActionButton size="sm" tone="neutral" onClick={() => setWriting(false)}>
-                  Cancel
+                  {t("kit.cancel", "Cancel")}
                 </ActionButton>
               </div>
             </div>
@@ -144,7 +144,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
               onClick={() => setWriting(true)}
               className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-text)] cursor-pointer [@media(pointer:coarse)]:min-h-9"
             >
-              Write a review →
+              {t("kit.rating.write", "Write a review →")}
             </button>
           )}
         </div>
@@ -154,7 +154,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
           onClick={signIn}
           className="text-[11px] text-[var(--mj-gold)] hover:underline cursor-pointer [@media(pointer:coarse)]:min-h-9"
         >
-          Sign in to rate this mod
+          {t("kit.rating.login", "Sign in to rate this mod")}
         </button>
       )}
 
@@ -162,12 +162,12 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
         <div className="pt-2 border-t border-[var(--mj-border)] space-y-3">
           {summary.reviews.slice(0, compact ? 3 : 20).map((r, i) => (
             <div key={`${r.author_id}-${i}`} className="text-xs">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Avatar url={r.author_avatar} size="xs" />
                 <span className="text-[var(--mj-text)] font-medium">
                   <UserLink userId={r.author_id} name={r.author} />
                 </span>
-                <span className="inline-flex text-[var(--mj-gold)]" aria-label={`${r.score} of 5`}>
+                <span className="inline-flex text-[var(--mj-gold)]" aria-label={t("kit.rating.score", "{score} of 5", { score: r.score })}>
                   {[1, 2, 3, 4, 5].map((s) => (
                     <StarIcon key={s} filled={s <= r.score} className="w-3 h-3" />
                   ))}

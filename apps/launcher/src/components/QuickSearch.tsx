@@ -1,9 +1,15 @@
+import { languageSearchTerms, t } from "../i18n";
 import { useEffect, useState } from "react";
 import { Box, CornerDownLeft, Map, Search, type LucideIcon } from "lucide-react";
 import { type MapListing, type Mod } from "@mjolnir/hub-kit";
 import type { HubState } from "../hub/library";
 import { destinations, type View } from "./Sidebar";
 import Dialog from "./Dialog";
+
+// Match accented search results even on keyboards without the diacritic.
+function fold(text: string) {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}
 
 interface Result {
   id: string;
@@ -25,35 +31,35 @@ export default function QuickSearch({
 }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const term = query.trim().toLowerCase();
+  const term = fold(query.trim());
   const results: Result[] = [];
   const seen = new Set<string>();
   const add = (result: Result, keywords = "") => {
     if (seen.has(result.id)) return;
-    const text = [result.label, result.id, keywords].join(" ").toLowerCase();
+    const text = fold([result.label, result.id, keywords].join(" "));
     if (!text.includes(term)) return;
     seen.add(result.id);
     results.push(result);
   };
   const keywords: Partial<Record<View, string>> = {
-    game: "video resolution graphics display window size audio fps vsync volume",
-    settings: "install location launch crash verify console",
-    theater: "recordings films replays upload",
-    mods: "library profiles load order scripts",
+    game: t("shell.search.game_tags", "video resolution graphics display window size audio fps vsync volume"),
+    settings: t("shell.search.settings_tags", "install location launch crash verify console language") + " " + languageSearchTerms,
+    theater: t("shell.search.theater_tags", "recordings films replays upload"),
+    mods: t("shell.search.mods_tags", "library profiles load order scripts"),
   };
   for (const id of Object.keys(destinations) as View[]) {
-    add({ id, ...destinations[id], detail: "Launcher", open: () => onNavigate(id) }, keywords[id]);
+    add({ id, ...destinations[id], detail: t("shell.search.launcher", "Launcher"), open: () => onNavigate(id) }, keywords[id]);
   }
   for (const mod of library?.installed ?? []) {
     add({
       id: "mod/" + mod.slug, label: mod.name, icon: mod.map_code ? Map : Box,
-      detail: "Installed", open: () => onOpenMod(mod.slug),
+      detail: t("shell.search.installed", "Installed"), open: () => onOpenMod(mod.slug),
     }, mod.map_code ?? "");
   }
   for (const map of maps) {
     add({
       id: "mod/" + map.slug, label: map.title, icon: Map,
-      detail: "Map · " + map.code, open: () => onOpenMod(map.slug),
+      detail: t("shell.search.map", "Map · {code}", { code: map.code }), open: () => onOpenMod(map.slug),
     }, map.code);
   }
   for (const mod of mods) {
@@ -69,13 +75,13 @@ export default function QuickSearch({
   }, [selected, query]);
 
   return (
-    <Dialog title="Quick search" onClose={onClose}>
+    <Dialog title={t("shell.search.name", "Quick search")} onClose={onClose}>
       <div className="search-input">
         <Search size={16} aria-hidden />
         <input
           data-initial-focus
-          placeholder="Installed mods, maps, recent releases and pages"
-          aria-label="Search"
+          placeholder={t("shell.search.placeholder", "Installed mods, maps, recent releases and pages")}
+          aria-label={t("shell.search.input", "Search")}
           role="combobox"
           aria-autocomplete="list"
           aria-controls="quick-results"
@@ -96,7 +102,7 @@ export default function QuickSearch({
           }}
         />
       </div>
-      <div id="quick-results" role="listbox" aria-label="Results" className="mt-3 max-h-[50vh] overflow-y-auto">
+      <div id="quick-results" role="listbox" aria-label={t("shell.search.results", "Results")} className="mt-3 max-h-[50vh] overflow-y-auto">
         {results.map(({ id, label, detail, icon: Icon, open }, i) => (
           <button
             key={id} id={"result-" + i} type="button"
@@ -111,7 +117,7 @@ export default function QuickSearch({
           </button>
         ))}
       </div>
-      {!results.length && <p className="px-2 py-4 text-sm text-text-secondary">No matches here. Try searching the full catalog in Browse Hub.</p>}
+      {!results.length && <p className="px-2 py-4 text-sm text-text-secondary">{t("shell.search.no_results", "No matches here. Try searching the full catalog in Browse Hub.")}</p>}
     </Dialog>
   );
 }

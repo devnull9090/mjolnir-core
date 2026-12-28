@@ -23,6 +23,7 @@ local PENDING_TTL = 600         -- seconds a look from the launcher waits
 local function log(text) print("[MJOLNIR Armory] " .. tostring(text) .. "\n") end
 
 local folder = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*[\\/])") or ""
+local L = dofile(folder .. "Locale.lua").install(folder:gsub("[\\/][Ss]cripts[\\/]$", ""))
 local parts = dofile(folder .. "armory_api.lua").parts(log)
 local engine, paths = parts.engine, parts.paths
 local valid = engine.valid
@@ -65,6 +66,7 @@ local function makeView()
     })
     view = dofile(folder .. "screen.lua").new({ engine = engine, catalog = parts.catalog, ownership = parts.ownership,
         stage = stage, hub = hub, looks = parts.Looks, store = parts.store, log = log, paint = parts.paint,
+        hasHints = navigation ~= nil and polish ~= nil,
         changed = function() if navigation then navigation.refresh() end end })
 end
 
@@ -77,7 +79,9 @@ local function makeControls()
         local controls = dofile(core .. "Controls.lua")
         local input = assert(controls.menu(paths.mods), "no menu input")
         ui.readPress = package.loadlib(lobby .. "native\\mjolnir_lobby.dll", "mjolnir_menu_press")
-        local made = dofile(lobby .. "Scripts\\navigation.lua").new(ui, dofile(folder .. "pages.lua"), input,
+        local pages = dofile(folder .. "pages.lua")
+        pages.armory.hintsChanged = function() if view then view.hintsChanged() end end
+        local made = dofile(lobby .. "Scripts\\navigation.lua").new(ui, pages, input,
             dofile(core .. "PadKeyboard.lua").new(controls.focusAnchor), controls, "armory")
         assert(made.refresh and made.release, "update MJOLNIR Lobby")
         return made
@@ -179,6 +183,9 @@ local function open(key)
         if key then try("look", view.openLook, key) end
         return true
     end
+    -- Look up the game language on the game thread, including a
+    -- subsequent opening after changing it in the game's own settings.
+    L.refresh()
     local layout, class = engine.layout(), engine.loadClass(CLASS)
     if not layout then return false, "no menu to open it on" end
     class = class and retain(CLASS, class)

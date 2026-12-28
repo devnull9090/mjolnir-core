@@ -174,7 +174,11 @@ function Game.new(opts)
     end
     --- The line under the motion tracker, in the capitals the game gives it.
     function g.place()
-        return string.upper(g.main.MotionTracker.LocationText.text)
+        -- Only simulate ASCII casing here. A Windows C locale can uppercase
+        -- individual bytes inside UTF-8 letters and the final ellipsis.
+        return (g.main.MotionTracker.LocationText.text:gsub("[a-z]", function(c)
+            return string.char(c:byte() - 32)
+        end))
     end
     --- A HUD as the game makes it: the whole Firefight layer shut, no panel,
     --- and no place named.

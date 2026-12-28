@@ -13,6 +13,7 @@
 -- Race that hears nothing a few seconds after the first spawn keeps its own
 -- count: rank 0 first, on to the next when the pawn stands on the flag.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Race = {}
 
 local EVERY = 0.2 -- seconds between updates
@@ -27,16 +28,21 @@ end
 --- With a marker on the screen they leave the way to it, so Rally, whose only
 --- word is the way, has none: nil.
 function Race.flagLine(rank, count, rally, inside, metres, way, level, marked)
-    local name = rally and "FLAG" or string.format("FLAG %d OF %d", rank + 1, count)
-    if inside then return name .. (level == "" and " HERE" or level) end
+    local name = rally and L("hud.race.flag", "FLAG")
+        or L("hud.race.progress", "FLAG {flag} OF {total}", { flag = rank + 1, total = count })
+    if inside then
+        return level == "" and L("hud.race.here", "{flag} HERE", { flag = name }) or name .. level
+    end
     if marked then return not rally and name or nil end
-    return string.format("%s%s %d M %s%s", name, rally and "" or ",", metres, way, level)
+    local args = { flag = name, metres = metres, way = way, level = level }
+    return rally and L("hud.race.rally", "{flag} {metres} M {way}{level}", args)
+        or L("hud.race.direction", "{flag}, {metres} M {way}{level}", args)
 end
 
 --- "LAP 1 OF 3" after `done` laps of `limit`.
 function Race.lapLine(done, limit)
-    if limit <= 0 then return string.format("LAP %d", done + 1) end
-    return string.format("LAP %d OF %d", math.min(done + 1, limit), limit)
+    if limit <= 0 then return L("hud.race.lap", "LAP {lap}", { lap = done + 1 }) end
+    return L("hud.race.laps", "LAP {lap} OF {total}", { lap = math.min(done + 1, limit), total = limit })
 end
 
 --- One match's marker. `read` gives a map's level file text; `rally` is one

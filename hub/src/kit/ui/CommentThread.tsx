@@ -16,8 +16,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { HubError } from "../client";
 import type { Comment, User } from "../types";
-import { useHub } from "./context";
-import { timeAgo } from "./format";
+import { useHub, useHubText } from "./context";
 import { MessageIcon, ReplyIcon, TrashIcon } from "./icons";
 import { Avatar } from "./Avatar";
 import { UserLink } from "./UserLink";
@@ -38,6 +37,7 @@ function Composer({
   placeholder: string;
   autoFocus?: boolean;
 }) {
+  const { t } = useHubText();
   return (
     <div className="flex gap-2">
       <input
@@ -52,7 +52,7 @@ function Composer({
         className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg bg-[var(--mj-bg)] border border-[var(--mj-border)] text-[var(--mj-text)] placeholder:text-[var(--mj-text-dim)] focus:border-[var(--mj-gold)]/60 focus:outline-none"
       />
       <ActionButton onClick={onPost} disabled={busy || !value.trim()}>
-        Post
+        {t("kit.comments.post", "Post")}
       </ActionButton>
     </div>
   );
@@ -77,6 +77,7 @@ function CommentItem({
   onDelete: (id: string) => void;
   composer: (placeholder: string) => React.ReactNode;
 }) {
+  const { t, timeAgo } = useHubText();
   const mayDelete =
     !!user && !comment.deleted && (user.role !== "user" || comment.author_id === user.id);
   const replies = comments.filter((c) => c.parent_id === comment.id);
@@ -86,18 +87,18 @@ function CommentItem({
       <div className="flex items-start gap-3">
         <Avatar url={comment.author_avatar} className="mt-0.5" />
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-[var(--mj-text)]">
               {comment.deleted ? (
-                "[deleted]"
+                t("kit.comments.removed", "[deleted]")
               ) : (
-                <UserLink userId={comment.author_id} name={comment.author ?? "unknown"} />
+                <UserLink userId={comment.author_id} name={comment.author ?? t("kit.comments.unknown", "unknown")} />
               )}
             </span>
             <span className="text-[var(--mj-text-dim)]">{timeAgo(comment.created_at)}</span>
           </div>
           <p className="text-sm text-[var(--mj-text-muted)] mt-1 whitespace-pre-wrap break-words">
-            {comment.deleted ? "This comment was deleted." : comment.body_md}
+            {comment.deleted ? t("kit.comments.deleted", "This comment was deleted.") : comment.body_md}
           </p>
           {user && !comment.deleted && (
             <div className="flex gap-3 mt-1">
@@ -107,7 +108,7 @@ function CommentItem({
                 className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-text)] flex items-center gap-1 cursor-pointer [@media(pointer:coarse)]:min-h-9 [@media(pointer:coarse)]:pr-2"
               >
                 <ReplyIcon className="w-3 h-3" />
-                Reply
+                {t("kit.comments.reply", "Reply")}
               </button>
               {mayDelete && (
                 <button
@@ -116,13 +117,13 @@ function CommentItem({
                   className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-red)] flex items-center gap-1 cursor-pointer [@media(pointer:coarse)]:min-h-9 [@media(pointer:coarse)]:pr-2"
                 >
                   <TrashIcon className="w-3 h-3" />
-                  Delete
+                  {t("kit.comments.delete", "Delete")}
                 </button>
               )}
             </div>
           )}
           {replyTo === comment.id && user && (
-            <div className="mt-2">{composer(`Reply to ${comment.author}…`)}</div>
+            <div className="mt-2">{composer(t("kit.comments.reply_to", "Reply to {author}…", { author: comment.author ?? t("kit.comments.unknown", "unknown") }))}</div>
           )}
         </div>
       </div>
@@ -144,18 +145,25 @@ function CommentItem({
 }
 
 export function CommentThread({ slug }: { slug: string }) {
+  const { rich, t } = useHubText();
   const { client, user, signIn } = useHub();
   const [comments, setComments] = useState<Comment[]>([]);
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | HubError | null>(null);
+  const error = !(failure instanceof HubError) ? failure
+    : failure.status === 429
+      ? t("kit.comments.slow", "You are posting faster than the hub accepts. Try again shortly.")
+      : failure.code === "private_metadata"
+        ? t("kit.comments.private", "Remove personal or local details from your comment.")
+        : failure.message;
 
   const load = useCallback(() => {
     client
       .listComments(slug)
       .then(setComments)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => setFailure(e instanceof Error ? e.message : String(e)));
   }, [client, slug]);
 
   useEffect(load, [load]);
@@ -164,20 +172,14 @@ export function CommentThread({ slug }: { slug: string }) {
     const body = draft.trim();
     if (!body || busy) return;
     setBusy(true);
-    setError(null);
+    setFailure(null);
     try {
       await client.postComment(slug, body, replyTo ?? undefined);
       setDraft("");
       setReplyTo(null);
       load();
     } catch (e) {
-      setError(
-        e instanceof HubError && e.status === 429
-          ? "You are posting faster than the hub accepts. Try again shortly."
-          : e instanceof Error
-            ? e.message
-            : String(e),
-      );
+      setFailure(e instanceof HubError ? e : e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -185,12 +187,12 @@ export function CommentThread({ slug }: { slug: string }) {
 
   const remove = useCallback(
     async (id: string) => {
-      setError(null);
+      setFailure(null);
       try {
         await client.deleteComment(id);
         load();
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setFailure(e instanceof Error ? e.message : String(e));
       }
     },
     [client, load],
@@ -216,7 +218,7 @@ export function CommentThread({ slug }: { slug: string }) {
     <section>
       <h2 className="flex items-center gap-2 text-sm font-bold uppercase text-[var(--mj-text-dim)] mb-3">
         <MessageIcon className="w-4 h-4" />
-        Comments ({comments.filter((c) => !c.deleted).length})
+        {t("kit.comments.title", "Comments ({count})", { count: comments.filter((c) => !c.deleted).length })}
       </h2>
 
       {error && (
@@ -226,17 +228,20 @@ export function CommentThread({ slug }: { slug: string }) {
       )}
 
       {user ? (
-        replyTo === null && composer("Add a comment…")
+        replyTo === null && composer(t("kit.comments.add", "Add a comment…"))
       ) : (
         <p className="text-sm text-[var(--mj-text-dim)]">
-          <button
-            type="button"
-            onClick={signIn}
-            className="text-[var(--mj-gold)] hover:underline cursor-pointer [@media(pointer:coarse)]:min-h-9"
-          >
-            Sign in
-          </button>{" "}
-          to join the discussion.
+          {rich("kit.comments.login", "{signIn} to join the discussion.", {
+            signIn: (
+              <button
+                type="button"
+                onClick={signIn}
+                className="text-[var(--mj-gold)] hover:underline cursor-pointer [@media(pointer:coarse)]:min-h-9"
+              >
+                {t("kit.sign_in", "Sign in")}
+              </button>
+            ),
+          })}
         </p>
       )}
 

@@ -39,6 +39,66 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.34.0",
+      "tag": "launcher-v0.34.0",
+      "title": "Use the launcher in English or Latin American Spanish",
+      "date": "2026-12-28",
+      "summary": "The launcher follows your Windows display language, and you can switch between English and Latin American Spanish without restarting it.",
+      "body": "### Added\n\n- Open **Launcher settings → Launch → Launcher language**, or press **Ctrl+K** and search for **idioma**. The launcher remembers your choice. Choose **Use system language** to follow Windows again.\n- **Para cambiar el idioma**, presiona **Ctrl+K**, busca **idioma** y elige **Español (Latinoamérica)** o **English**. El cambio se aplica de inmediato.\n- You can use one language in the launcher and another in multiplayer. With Code Mods 0.89.0 installed, open **My Mods → Mod settings → MJOLNIRCore → In-game language** to change the multiplayer text. Save and restart Halo to apply that choice.\n\n### Changed\n\n- Navigation, setup, updates, mod settings and multiplayer menus now make room for longer labels. Player names, chat messages and community descriptions stay as written.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Open Launcher settings → Launch → Launcher language, or press Ctrl+K and search for idioma. The launcher remembers your choice. Choose Use system language to follow Windows again.",
+            "Para cambiar el idioma, presiona Ctrl+K, busca idioma y elige Español (Latinoamérica) o English. El cambio se aplica de inmediato.",
+            "You can use one language in the launcher and another in multiplayer. With Code Mods 0.89.0 installed, open My Mods → Mod settings → MJOLNIRCore → In-game language to change the multiplayer text. Save and restart Halo to apply that choice."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Navigation, setup, updates, mod settings and multiplayer menus now make room for longer labels. Player names, chat messages and community descriptions stay as written."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.34.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.34.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.34.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.89.0",
+      "tag": "mods-v0.89.0",
+      "title": "Play together in English and Latin American Spanish",
+      "date": "2026-12-28",
+      "summary": "Each player’s lobby, HUD and results follow Halo’s text language, and a fix keeps lobby clicks on the right player as the roster changes.",
+      "body": "### Added\n\n- Play in English or Latin American Spanish with friends using either language. The lobby, Armory, match objectives, medals, scoreboard, voting and Theater each use your own setting. Player names and chat stay as written.\n- To choose a different language from Halo’s, open **My Mods → Mod settings → MJOLNIRCore → In-game language** in the launcher. Save and restart Halo. This leaves Halo’s menus and audio alone.\n- **Para cambiar el idioma de MJOLNIR**, abre **Mis mods → Ajustes de mods → MJOLNIRCore → Idioma del juego**. Guarda los cambios y reinicia Halo.\n- Want to add another language? The [translation guide](https://github.com/devnull9090/mjolnir-core/blob/main/tools/localization/README.md) shows how to create a language pack and check your translations.\n\n### Fixed\n\n- Right-clicking as the lobby refreshed after a match could cause errors or open the wrong player’s profile. The lobby now checks who is on the selected row before opening a profile and skips missing controls in older menu layouts.\n- Longer labels fit around icons and score columns. On narrow screens, the results cards keep each number with its label, including the Spanish **B/M** ratio.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Play in English or Latin American Spanish with friends using either language. The lobby, Armory, match objectives, medals, scoreboard, voting and Theater each use your own setting. Player names and chat stay as written.",
+            "To choose a different language from Halo’s, open My Mods → Mod settings → MJOLNIRCore → In-game language in the launcher. Save and restart Halo. This leaves Halo’s menus and audio alone.",
+            "Para cambiar el idioma de MJOLNIR, abre Mis mods → Ajustes de mods → MJOLNIRCore → Idioma del juego. Guarda los cambios y reinicia Halo.",
+            "Want to add another language? The translation guide shows how to create a language pack and check your translations."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Right-clicking as the lobby refreshed after a match could cause errors or open the wrong player’s profile. The lobby now checks who is on the selected row before opening a profile and skips missing controls in older menu layouts.",
+            "Longer labels fit around icons and score columns. On narrow screens, the results cards keep each number with its label, including the Spanish B/M ratio."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.89.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.89.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.89.0"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.88.1",

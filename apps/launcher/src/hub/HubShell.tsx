@@ -6,11 +6,13 @@
  * browser where the user already has a Discord session, and waits. The key
  * that comes back is stored by the Rust side and never enters this webview.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ActionButton, ErrorNote, HubProvider, Spinner, useHub } from "@mjolnir/hub-kit";
 
+import { categoryName, formatBytes, formatCount, plural, rich, t, timeAgo, useLocale } from "../i18n";
+import Dialog from "../components/Dialog";
 import { hubClient } from "./client";
 
 interface Pairing {
@@ -18,6 +20,23 @@ interface Pairing {
   verification_url: string;
   interval: number;
   expires_in: number;
+}
+
+const noPairing = "No pairing in progress";
+const noKey = "Approved, but the hub sent no key. Start pairing again.";
+
+// Only translate known launcher text from auth_start and auth_poll.
+function pairingError(message: string) {
+  switch (message) {
+    case noPairing: return t("kit.pair.none", "No pairing in progress");
+    case noKey: return t("kit.pair.no_key", "Approved, but the hub sent no key. Start pairing again.");
+    case "Hub did not return a device code": return t("kit.pair.no_code", "Hub did not return a device code");
+  }
+  const offline = message.match(/^Cannot reach the hub: (.+)$/);
+  if (offline) return t("diagnostics.hub_error", "Cannot reach the hub: {reason}", { reason: offline[1] });
+  const response = message.match(/^Hub returned (\d{3}.*)$/);
+  if (response) return t("kit.pair.status", "Hub returned {status}", { status: response[1] });
+  return message;
 }
 
 export function HubShell({
@@ -28,12 +47,17 @@ export function HubShell({
   /** Shows a user's profile in-app; the kit links author names through it. */
   onOpenProfile: (userId: string) => void;
 }) {
-  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const locale = useLocale();
+  const text = useMemo(() => ({
+    locale, t, plural, rich, categoryName, formatBytes, formatCount, timeAgo,
+  }), [locale]);
   const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
 
   return (
     <HubProvider
       client={hubClient}
+      text={text}
       onSignIn={() => setOpen(true)}
       onSignOut={() => invoke("hub_sign_out")}
       onOpenUrl={(url) => {
@@ -44,77 +68,79 @@ export function HubShell({
       openProfile={onOpenProfile}
     >
       {children}
-      {open && (
-        <PairingDialog
-          pairing={pairing}
-          setPairing={setPairing}
-          onClose={() => {
-            setOpen(false);
-            setPairing(null);
-          }}
-        />
-      )}
+      {open && <PairingDialog onClose={close} />}
     </HubProvider>
   );
 }
 
-function PairingDialog({
-  pairing,
-  setPairing,
-  onClose,
-}: {
-  pairing: Pairing | null;
-  setPairing: (p: Pairing | null) => void;
-  onClose: () => void;
-}) {
+function PairingDialog({ onClose }: { onClose: () => void }) {
   const { refreshUser } = useHub();
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<"starting" | "waiting" | "done">("starting");
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [done, setDone] = useState(false);
+  const [failure, setError] = useState<string | { reason: "denied" | "expired" } | null>(null);
+  const error = failure === null ? null : typeof failure === "string" ? pairingError(failure)
+    : failure.reason === "denied"
+      ? t("kit.pair.denied", "The request was denied on the website.")
+      : t("kit.pair.expired", "That code expired. Start again for a fresh one.");
+  const active = useRef(false);
   const started = useRef(false);
 
   const start = useCallback(async () => {
     setError(null);
-    setStatus("starting");
     try {
       const p = await invoke<Pairing>("hub_auth_start");
+      if (!active.current) return;
       setPairing(p);
-      setStatus("waiting");
       await openUrl(p.verification_url);
     } catch (e) {
-      setError(String(e));
-      setStatus("starting");
+      if (active.current) setError(String(e));
     }
-  }, [setPairing]);
+  }, []);
 
   useEffect(() => {
     // React runs effects twice in development; one handshake is enough.
-    if (started.current) return;
-    started.current = true;
-    void start();
+    active.current = true;
+    if (!started.current) {
+      started.current = true;
+      void start();
+    }
+    return () => { active.current = false; };
   }, [start]);
+
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(onClose, 1200);
+    return () => clearTimeout(timer);
+  }, [done, onClose]);
 
   // Poll for the approval. The hub tells us how often it wants to be asked.
   useEffect(() => {
-    if (status !== "waiting" || !pairing) return;
+    if (!pairing) return;
     let live = true;
+    let polling = false;
     const timer = setInterval(
       async () => {
+        if (polling) return;
+        polling = true;
         try {
           const res = await invoke<{ status: string }>("hub_auth_poll");
           if (!live) return;
           if (res.status === "approved") {
-            setStatus("done");
+            setPairing(null);
+            setError(null);
+            setDone(true);
             refreshUser();
-            setTimeout(onClose, 1200);
-          } else if (res.status === "denied") {
-            setError("The request was denied on the website.");
-            setStatus("starting");
-          } else if (res.status === "expired") {
-            setError("That code expired. Start again for a fresh one.");
-            setStatus("starting");
+          } else if (res.status === "denied" || res.status === "expired") {
+            setPairing(null);
+            setError({ reason: res.status });
           }
         } catch (e) {
-          if (live) setError(String(e));
+          if (!live) return;
+          const message = String(e);
+          if (message === noPairing || message === noKey) setPairing(null);
+          setError(message);
+        } finally {
+          polling = false;
         }
       },
       Math.max(2, pairing.interval) * 1000,
@@ -123,72 +149,64 @@ function PairingDialog({
       live = false;
       clearInterval(timer);
     };
-  }, [status, pairing, refreshUser, onClose]);
+  }, [pairing, refreshUser]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Sign in to the hub"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-xl border border-border-subtle bg-surface-secondary p-6 space-y-4"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div>
-          <h2 className="text-lg font-bold">Sign in to the Hub</h2>
-          <p className="text-sm text-text-secondary mt-1">
-            Public multiplayer games, ratings and comments need a hub account. Your browser opens at
-            mjolnircore.com/link — approve the code below there, signed in with Discord.
-          </p>
-        </div>
+    <Dialog title={t("kit.pair.title", "Sign in to the Hub")} onClose={onClose}>
+      <div className="space-y-4 break-words">
+        <p className="text-sm text-text-secondary">
+          {t("kit.pair.help", "Public multiplayer games, ratings and comments need a hub account. Your browser opens at mjolnircore.com/link — approve the code below there, signed in with Discord.")}
+        </p>
 
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <div role="alert"><ErrorNote>{error}</ErrorNote></div>}
 
-        {status === "done" ? (
-          <p className="text-sm text-accent-green">Linked. Welcome back.</p>
+        {done ? (
+          <p role="status" className="text-sm text-accent-green">{t("kit.pair.linked", "Linked. Welcome back.")}</p>
         ) : pairing ? (
           <>
             <div className="rounded-lg border border-mjolnir-gold/40 bg-mjolnir-gold/5 py-4 text-center">
-              <p className="text-xs uppercase tracking-wide text-text-secondary mb-1">Your code</p>
+              <p className="text-xs uppercase tracking-wide text-text-secondary mb-1">{t("kit.pair.code", "Your code")}</p>
               <p className="text-3xl font-mono tracking-[0.3em] text-mjolnir-gold select-text">
                 {pairing.user_code}
               </p>
             </div>
-            <p className="flex items-center gap-2 text-xs text-text-secondary">
+            <p role="status" className="flex items-center gap-2 text-xs text-text-secondary">
               <Spinner className="w-3 h-3" />
-              Waiting for approval…
+              {t("kit.pair.wait", "Waiting for approval…")}
             </p>
-            <div className="flex gap-2">
+          </>
+        ) : !error && (
+          <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
+            <Spinner />
+            {t("kit.pair.request", "Asking the hub for a code…")}
+          </p>
+        )}
+
+        {!done && (
+          <div className="flex flex-wrap gap-2">
+            {pairing ? (
               <ActionButton
                 tone="neutral"
                 size="sm"
-                onClick={() => void openUrl(pairing.verification_url)}
+                onClick={() => void openUrl(pairing.verification_url).catch((e) => setError(String(e)))}
               >
-                Open the page again
+                {t("kit.pair.reopen", "Open the page again")}
               </ActionButton>
-              <ActionButton tone="neutral" size="sm" onClick={onClose}>
-                Cancel
+            ) : error && (
+              <ActionButton tone="neutral" size="sm" onClick={() => void start()}>
+                {t("kit.retry", "Retry")}
               </ActionButton>
-            </div>
-          </>
-        ) : (
-          <div className="flex items-center gap-2 text-sm text-text-secondary">
-            <Spinner />
-            Asking the hub for a code…
-            <ActionButton tone="neutral" size="sm" onClick={() => void start()}>
-              Retry
+            )}
+            <ActionButton tone="neutral" size="sm" onClick={onClose}>
+              {t("kit.cancel", "Cancel")}
             </ActionButton>
           </div>
         )}
 
         <p className="text-[11px] text-text-secondary">
-          The launcher receives a key limited to reading, rating, commenting, listing your
-          multiplayer games, sharing your looks and editing your profile's bio and links — it cannot publish mods. Revoke it any time under Account → API keys on the website.
+          {t("kit.pair.permissions", "The launcher receives a key limited to reading, rating, commenting, listing your multiplayer games, sharing your looks and editing your profile's bio and links — it cannot publish mods. Revoke it any time under Account → API keys on the website.")}
         </p>
       </div>
-    </div>
+    </Dialog>
   );
 }

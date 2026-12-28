@@ -1,6 +1,7 @@
 -- View alone remains the normal hold-to-show scoreboard. Only the primary
 -- local player can start chat, open the shared map or edit local settings.
 -- Use the existing HUD frame, and only sample directions while View is held.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Hud = {}
 local function direction(pc, down)
     if down(pc, "up") then return "up" end
@@ -20,17 +21,17 @@ function Hud.new(controls, keyboard, input, deps)
     end
 
     function self.hint(match, guest)
-        if guest then return "P2     RELEASE VIEW TO RETURN" end
+        if guest then return L("chat.board.guest", "P2     RELEASE VIEW TO RETURN") end
         if not self.pad then
-            local team = match.mode.teams and "     Y  TEAM" or ""
-            local map = match.variant == "warfare" and "     M  MAP" or ""
-            return "T  CHAT" .. team .. map .. "     RELEASE TAB TO RETURN"
+            local team = match.mode.teams and ("     " .. L("chat.board.team_key", "Y  TEAM")) or ""
+            local map = match.variant == "warfare" and ("     " .. L("chat.board.map_key", "M  MAP")) or ""
+            return L("chat.board.chat_key", "T  CHAT") .. team .. map .. "     " .. L("chat.board.release_key", "RELEASE TAB TO RETURN")
         end
-        if not input then return "RELEASE VIEW TO RETURN" end
-        local team = match.mode.teams and "   RIGHT  TEAM" or ""
-        local map = match.variant == "warfare" and "   UP  MAP" or ""
-        local mixer = controls.feature("mixer") and "   DOWN  MIXER" or ""
-        return "VIEW + D-PAD   /   LEFT  CHAT" .. team .. map .. mixer
+        if not input then return L("chat.board.release_pad", "RELEASE VIEW TO RETURN") end
+        local team = match.mode.teams and ("   " .. L("chat.board.team_pad", "RIGHT  TEAM")) or ""
+        local map = match.variant == "warfare" and ("   " .. L("chat.board.map_pad", "UP  MAP")) or ""
+        local mixer = controls.feature("mixer") and ("   " .. L("chat.board.mixer_pad", "DOWN  MIXER")) or ""
+        return L("chat.board.chat_pad", "VIEW + D-PAD   /   LEFT  CHAT") .. team .. map .. mixer
     end
 
     function self.frame(t, pc, match, map)

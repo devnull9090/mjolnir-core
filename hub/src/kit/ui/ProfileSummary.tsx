@@ -14,14 +14,14 @@ import type { ReactNode } from "react";
 
 import type { UserProfile } from "../types";
 import { Avatar } from "./Avatar";
-import { formatCount } from "./format";
+import { english, type HubText } from "./text";
 import { ProfileLinkList } from "./ProfileLinkList";
 
 /** SQLite writes "YYYY-MM-DD HH:MM:SS" and means UTC; `new Date` does not. */
-function joinedOn(sqlite: string): string {
+function joinedOn(sqlite: string, locale: string): string {
   const parsed = new Date(sqlite.includes("T") ? sqlite : `${sqlite.replace(" ", "T")}Z`);
   if (Number.isNaN(parsed.getTime())) return sqlite.slice(0, 10);
-  return parsed.toLocaleDateString("en-GB", { year: "numeric", month: "long", timeZone: "UTC" });
+  return parsed.toLocaleDateString(locale === "en" ? "en-GB" : locale, { year: "numeric", month: "long", timeZone: "UTC" });
 }
 
 /** One figure and what it counts. */
@@ -56,11 +56,13 @@ function Band({ title, children }: { title: string; children: React.ReactNode })
  */
 export function ProfileSummary({
   profile,
+  text = english,
   onOpenUrl,
   actions,
   editor,
 }: {
   profile: UserProfile;
+  text?: HubText;
   /** How the launcher opens a link; without it links are ordinary anchors. */
   onOpenUrl?: (url: string) => void;
   /** Beside the name: edit your own, report someone else's. */
@@ -68,6 +70,7 @@ export function ProfileSummary({
   /** Stands in for the bio and links while they are being edited. */
   editor?: ReactNode;
 }) {
+  const { t, plural, formatCount, locale } = text;
   const { user, stats } = profile;
   const name = user.display_name ?? user.username;
   const role = user.role === "user" ? null : user.role;
@@ -83,7 +86,8 @@ export function ProfileSummary({
             </h1>
             {role && (
               <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-[var(--mj-gold)]/15 text-[var(--mj-gold)]">
-                {role}
+                {role === "admin" ? t("kit.profile.admin", "admin")
+                  : role === "moderator" ? t("kit.profile.moderator", "moderator") : role}
               </span>
             )}
           </div>
@@ -91,7 +95,7 @@ export function ProfileSummary({
             {user.display_name && user.display_name !== user.username ? (
               <span className="text-[var(--mj-text-dim)]">{user.username} · </span>
             ) : null}
-            Member since {joinedOn(user.created_at)}
+            {t("kit.profile.since", "Member since {date}", { date: joinedOn(user.created_at, locale) })}
           </p>
         </div>
         {actions}
@@ -101,46 +105,46 @@ export function ProfileSummary({
               {user.bio && (
                 <p className="max-w-2xl whitespace-pre-line break-words text-[var(--mj-text)]">{user.bio}</p>
               )}
-              <ProfileLinkList links={user.links} onOpenUrl={onOpenUrl} />
+              <ProfileLinkList text={text} links={user.links} onOpenUrl={onOpenUrl} />
             </div>
           ))}
       </header>
 
-      <Band title="Published work">
-        <Stat label="Mods published" value={String(stats.mods_published)} />
+      <Band title={t("kit.profile.published", "Published work")}>
+        <Stat label={t("kit.profile.mods", "Mods published")} value={String(stats.mods_published)} />
         <Stat
-          label="Downloads"
+          label={t("kit.profile.downloads", "Downloads")}
           value={formatCount(stats.downloads_received)}
-          title={`${stats.downloads_received} downloads across their published mods`}
+          title={plural("kit.profile.total_downloads", stats.downloads_received, "{count} download across their published mods", "{count} downloads across their published mods")}
         />
         <Stat
-          label="Page views"
+          label={t("kit.profile.views", "Page views")}
           value={formatCount(stats.views_received)}
-          title={`${stats.views_received} views across their published mods`}
+          title={plural("kit.profile.total_views", stats.views_received, "{count} view across their published mods", "{count} views across their published mods")}
         />
         <Stat
-          label="Rating"
-          value={stats.rating_mean === null ? "—" : `${stats.rating_mean.toFixed(1)}★`}
+          label={t("kit.profile.rating", "Rating")}
+          value={stats.rating_mean === null ? "—" : `${stats.rating_mean.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★`}
           title={
             stats.ratings_received > 0
-              ? `Weighted across ${stats.ratings_received} rating${stats.ratings_received === 1 ? "" : "s"}`
-              : "No ratings yet"
+              ? plural("kit.profile.weighted", stats.ratings_received, "Weighted across {count} rating", "Weighted across {count} ratings")
+              : t("kit.rating.none", "No ratings yet")
           }
         />
       </Band>
 
-      <Band title="Activity">
+      <Band title={t("kit.profile.activity", "Activity")}>
         <Stat
-          label="Mods downloaded"
+          label={t("kit.profile.downloaded", "Mods downloaded")}
           value={formatCount(stats.mods_downloaded)}
-          title="Distinct mods downloaded while signed in. Anonymous downloads are never attributed, and none before August 2026 were recorded."
+          title={t("kit.profile.unique", "Distinct mods downloaded while signed in. Anonymous downloads are never attributed, and none before August 2026 were recorded.")}
         />
-        <Stat label="Ratings given" value={formatCount(stats.ratings_given)} />
-        <Stat label="Comments" value={formatCount(stats.comments_posted)} />
+        <Stat label={t("kit.profile.ratings", "Ratings given")} value={formatCount(stats.ratings_given)} />
+        <Stat label={t("kit.profile.comments", "Comments")} value={formatCount(stats.comments_posted)} />
         <Stat
-          label="Screenshots"
+          label={t("kit.profile.screens", "Screenshots")}
           value={formatCount(stats.media_contributed)}
-          title="Gallery items they submitted that a moderator approved"
+          title={t("kit.profile.approved", "Gallery items they submitted that a moderator approved")}
         />
       </Band>
     </div>

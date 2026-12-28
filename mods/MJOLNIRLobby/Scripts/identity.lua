@@ -215,7 +215,10 @@ local function resolve()
                         next_[t.sender] = { id = r.player.id, name = r.player.name, reports = tonumber(r.reports) or 0 }
                         log(string.format("identity: %s is %s", t.sender, tostring(r.player.name)))
                         if type(r.matchmaking_ban) == "table" and isPublic() then
-                            onBanned(t.sender, "Banned from matchmaking: " .. tostring(r.matchmaking_ban.reason))
+                            -- Keep the legacy notice for older clients. New clients
+                            -- can translate the prefix without parsing the reason.
+                            local reason = tostring(r.matchmaking_ban.reason)
+                            onBanned(t.sender, "Banned from matchmaking: " .. reason, reason)
                         end
                     end
                 end
@@ -322,7 +325,7 @@ function Identity.avatar(id)
 end
 
 --- deps: { Games, Net, log, modDir, coversDir, nameForHub, localName(), presentNames(),
---- isPublic(), onBanned(name, why), worldContext() }.
+--- isPublic(), onBanned(name, why, reason), worldContext() }.
 function Identity.init(deps)
     Games, Net, log = deps.Games, deps.Net, deps.log
     nameForHub = deps.nameForHub

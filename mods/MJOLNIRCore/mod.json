@@ -1,6 +1,21 @@
 {
-  "version": "1.2.1",
+  "version": "1.3.0",
   "summary": "Core runtime, shared settings, keyboard and gamepad input, and on-screen typing. Required by all MJOLNIR mods.",
   "category": "framework",
-  "default": true
+  "default": true,
+  "settings": [
+    {
+      "key": "language",
+      "type": "select",
+      "section": "Multiplayer / Multijugador",
+      "label": "Language / Idioma",
+      "description": "Lobby, match HUD and results. Restart Halo after changing this option. / Sala, HUD y resultados. Reinicia Halo al cambiar esta opción.",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "Follow game language / Usar el idioma del juego" },
+        { "value": "en", "label": "English" },
+        { "value": "es-419", "label": "Español (Latinoamérica)" }
+      ]
+    }
+  ]
 }

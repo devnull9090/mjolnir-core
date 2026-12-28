@@ -17,7 +17,7 @@ function Presence.registerModes(descriptors)
 end
 
 local function text(value, limit)
-    local s = tostring(value or ""):gsub("[%c]", " ")
+    local s = tostring(value or ""):gsub("[%z\1-\31\127]", " ")
     local parts, size, i = {}, 0, 1
     -- LuaJIT has no utf8 library. Walk complete UTF-8 sequences so neither a
     -- Discord byte limit nor the snapshot writer's bound splits a codepoint.
@@ -104,7 +104,7 @@ end
 function Presence.encode(value)
     if value == nil then return "null" end
     if type(value) == "string" then
-        return '"' .. value:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
+        return '"' .. value:gsub('[%z\1-\31\127"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
     end
     if type(value) ~= "table" then return tostring(value) end
     local parts = {}

@@ -1,33 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { resolve } from "node:path";
-
-const open = async (page: Page, query = "", heading = /Halo/) => {
-  await page.route("https://**/*", (route) => {
-    const { pathname } = new URL(route.request().url());
-    if (!pathname.startsWith("/fixtures/")) return route.abort();
-    const file = pathname.split("/").pop()!;
-    const folder = file === "crossline-overview.webp" ? "docs-images/forge-showcase"
-      : file === "valley.webp" ? "blog-images/pelican-warfare" : "blog-images/ce-maps-remastered";
-    return route.fulfill({ path: resolve("../../hub/public", folder, file) });
-  });
-  await page.goto("/tests/fixture.html?" + query);
-  await expect(page.getByRole("heading", { name: heading })).toBeVisible({ timeout: 15_000 });
-};
-
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name, exact: true });
-const snapshot = async (page: Page, name: string) => {
-  if (!process.env.LAUNCHER_PREVIEWS) return;
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    await Promise.all([...document.images].map((img) => img.decode().catch(() => {})));
-  });
-  await page.mouse.move(0, 0);
-  await page.screenshot({ path: resolve(process.env.LAUNCHER_PREVIEWS, name + ".png"), animations: "disabled" });
-};
+import { button, calls, nav, open, snapshot, type Command } from "./helpers";
 
 test.beforeEach(({page}) => {
   page.on("pageerror", e => { throw e; });
 });
+
 test("desktop layout", async ({page}) => {
   await open(page, "updates");
   await expect(page.getByText("Modded play")).toBeVisible();
@@ -39,11 +16,6 @@ test("desktop layout", async ({page}) => {
     await snapshot(page, view);
   }
 });
-
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-type Command = { cmd: string; args: unknown };
-const calls = (page: Page, command: string) =>
-  page.evaluate((cmd) => (window as Window & { calls?: Command[] }).calls?.filter((c) => c.cmd === cmd) ?? [], command);
 
 test("one launch action, crash report behind the bell, no automatic report", async ({page}) => {
   await open(page);
