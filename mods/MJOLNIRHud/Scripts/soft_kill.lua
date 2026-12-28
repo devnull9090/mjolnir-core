@@ -8,6 +8,7 @@
 --
 -- Pure-Lua helpers run under stock Lua / lupa in tools/tests/test_soft_kill_hud.lua.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local SoftKill = {}
 
 SoftKill.COLLAPSED = 1
@@ -18,7 +19,7 @@ SoftKill.URGENT_SECONDS = 3.0
 function SoftKill.format(seconds)
     local s = tonumber(seconds) or 0.0
     if s < 0.0 or s ~= s then s = 0.0 end
-    return string.format("RETURN TO BATTLEFIELD  %.1f", s)
+    return L("hud.return", "RETURN TO BATTLEFIELD  {time}", { time = string.format("%.1f", s) })
 end
 
 --- Linear RGBA tint: amber above 3.0s, urgent crimson at <= 3.0s.

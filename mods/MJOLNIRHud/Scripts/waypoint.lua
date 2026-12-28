@@ -10,6 +10,7 @@
 -- every frame, from the camera, so it stays on the spot while the player turns:
 -- reading the camera costs about 10 microseconds.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Waypoint = {}
 
 local COLLAPSED = 1 -- ESlateVisibility
@@ -41,7 +42,7 @@ local CARRIER_MARGIN = (WORDS_Y + 65) / 2160 -- text height and space over the h
 --- The words under the badge: `metres`, and `level` as Hill.bearing gives it.
 --- In words, not an arrow: the arrow on the badge says which way to turn.
 function Waypoint.label(metres, level)
-    return string.format("%d M%s", metres, level or "")
+    return L("hud.waypoint", "{metres} M{level}", { metres = metres, level = level or "" })
 end
 
 --- Put the words above a downward arrow and keep them off the grenade

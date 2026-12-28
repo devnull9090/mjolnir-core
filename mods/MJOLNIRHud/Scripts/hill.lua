@@ -16,6 +16,7 @@
 -- Hill.field is that drawing on its own, for anything else that marks a spot in
 -- the world: Scripts/race.lua's flags and Scripts/juggernaut.lua's beacon.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Hill = {}
 
 --- Scripts/waypoint.lua, set by Scripts/markers.lua. Without it, lines only.
@@ -149,36 +150,41 @@ function Hill.bearing(spot, at, yaw)
     local edge = distance(spot, dx, dy)
     local level = ""
     if dz > (spot.bottom and spot.bottom + PLAYER_HEIGHT_CM or LEVEL_DIFFERENCE_CM) then
-        level = " ABOVE"
+        level = " " .. L("hud.direction.above", "ABOVE")
     elseif dz < -(spot.top or LEVEL_DIFFERENCE_CM) then
-        level = " BELOW"
+        level = " " .. L("hud.direction.below", "BELOW")
     end
     local turn = (math.deg(math.atan(dy, dx)) - yaw + 540) % 360 - 180
     local way
     if math.abs(turn) <= 35 then
-        way = "AHEAD"
+        way = L("hud.direction.ahead", "AHEAD")
     elseif math.abs(turn) >= 145 then
-        way = "BEHIND"
+        way = L("hud.direction.behind", "BEHIND")
     elseif turn < 0 then
-        way = "LEFT"
+        way = L("hud.direction.left", "LEFT")
     else
-        way = "RIGHT"
+        way = L("hud.direction.right", "RIGHT")
     end
     -- Inside the circle on another floor the edge is no distance away: a joiner
     -- waiting to spawn under the hill read "-8 M ABOVE" (two PCs, 2026-11-07).
     return edge <= 0, math.floor(edge / CM_PER_METRE + 0.5), way, level
 end
 
---- The line for a player at `at` looking along `yaw`: the hill's distance and
---- bearing, or with a marker on the screen only what it cannot say, or nil.
-function Hill.describe(hill, at, yaw, marked)
-    local inside, metres, way, level = Hill.bearing(hill, at, yaw)
+local function hillLine(inside, metres, way, level, marked, holder)
     if inside then
-        if level == "" then return "ON THE HILL" end
-        return "HILL" .. level
+        if level ~= "" then return L("hud.hill.level", "HILL{level}", { level = level }) end
+        if holder == "contested" then return L("hud.hill.contested", "HILL CONTESTED") end
+        return L("hud.hill.inside", "ON THE HILL")
     end
     if marked then return nil end
-    return string.format("HILL %d M %s%s", metres, way, level)
+    return L("hud.hill.direction", "HILL {metres} M {way}{level}", { metres = metres, way = way, level = level })
+end
+
+--- The line for a player at 'at' looking along 'yaw', or, with a marker
+--- on the screen, only the information the marker cannot show.
+function Hill.describe(hill, at, yaw, marked, holder)
+    local inside, metres, way, level = Hill.bearing(hill, at, yaw)
+    return hillLine(inside, metres, way, level, marked, holder)
 end
 
 --- Where the screen marker for `spot` sits: above it, so it clears the wall.
@@ -698,7 +704,7 @@ function Hill.new(read)
                 return self.hideLine()
             end
             local at, yaw = pawn:K2_GetActorLocation(), pc:GetControlRotation().Yaw
-            local inside, metres, _, level = Hill.bearing(hill, at, yaw)
+            local inside, metres, way, level = Hill.bearing(hill, at, yaw)
             local marked = true
             if inside and level == "" then
                 self.unmark()
@@ -706,8 +712,7 @@ function Hill.new(read)
                 marked = self.mark(pc, Hill.markerSpot(hill), holder, "Koth",
                     Hill.Waypoint and Hill.Waypoint.label(metres, level) or "", now)
             end
-            local line = Hill.describe(hill, at, yaw, marked)
-            if line == "ON THE HILL" and holder == "contested" then line = "HILL CONTESTED" end
+            local line = hillLine(inside, metres, way, level, marked, holder)
             if line then self.say(line) else self.hideLine() end
         end)
     end
