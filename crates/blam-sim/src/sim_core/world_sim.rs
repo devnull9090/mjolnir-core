@@ -1247,6 +1247,10 @@ impl SimulationWorld {
             let device_groups_ref = &self.device_groups;
             let collision_ref = &self.collision;
             let lift_zones_ref = &self.lift_zones;
+            let halo2_lifts = matches!(
+                self.engine_profile,
+                SimEngineProfile::Halo2Classic | SimEngineProfile::Halo2Mcc
+            );
             let soft_ceilings_ref = &self.soft_ceilings;
             let soft_barriers_ref = &self.soft_ceiling_barriers;
             let water_z = self.water_plane_z;
@@ -1294,7 +1298,9 @@ impl SimulationWorld {
                         for lift in lift_zones_ref {
                             if lift.contains_point(obj.position) {
                                 negate_gravity |= lift.negates_gravity;
-                                obj.velocity = lift.apply_forces(obj.position, obj.velocity, SIM_TICK_DT);
+                                obj.velocity = lift.apply_lift_pairs(
+                                    obj.position, obj.velocity, SIM_TICK_DT, halo2_lifts,
+                                );
                             }
                         }
                     }
@@ -2354,6 +2360,45 @@ mod tests {
         world.step(&mut host);
         assert_eq!(world.tick, frozen_tick);
         assert_eq!(host.flush_count, 4);
+    }
+
+    #[test]
+    fn only_halo2_lifts_reverse_negative_pushes_and_skip_zero_speed_pairs() {
+        use SimEngineProfile::*;
+        let tick = |profile, speed| {
+            let mut world = SimulationWorld::new(GameOptionsMode::Multiplayer, 42);
+            world.engine_profile = profile;
+            world.lift_zones.push(PhantomLiftZone {
+                name: "pod".into(),
+                shape: PhantomLiftShape::Pill {
+                    a: [0.0; 3],
+                    b: [0.0, 0.0, 2.0],
+                    radius: 0.5,
+                },
+                bounds: [0.0, 0.0, 1.0, 2.0],
+                origin: [0.0; 3],
+                forward: [0.0, 0.0, 1.0],
+                center: [0.0, 7.0],
+                axis: [-3.0, 5.0],
+                direction: [3.0, 0.0],
+                negates_gravity: true,
+            });
+            let mut unit = SimObject::new(ObjectClass::Biped, 1, [0.1, 0.0, 1.0]);
+            unit.velocity[0] = speed;
+            let handle = world.spawn_object(unit).unwrap();
+            world.step(&mut RecordingHost::default());
+            world.objects.get(handle).unwrap().velocity
+        };
+        for profile in [Halo2Classic, Halo2Mcc] {
+            assert_eq!(tick(profile, 0.0), [3.0 * SIM_TICK_DT, 0.0, 0.0]);
+            assert_eq!(tick(profile, 4.99), [5.0, 0.0, 0.0]);
+        }
+        for profile in [
+            CampaignEvolved, Halo1Classic, Halo1Mcc, Halo3Mcc, Halo3OdstMcc, HaloReachMcc,
+            Halo4Mcc, Halo2AnniversaryMcc,
+        ] {
+            assert_eq!(tick(profile, 0.0), [0.0, 0.0, 3.0 * SIM_TICK_DT], "{profile:?}");
+        }
     }
 
     #[test]

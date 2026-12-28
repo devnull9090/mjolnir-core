@@ -243,3 +243,9 @@ __declspec(dllexport) int mjolnir_sim_lifts(void *L) {
     fireteam_log("lifts: %d phantom(s), %d plane(s) for the next tick", lifts_scratch.count, lifts_scratch.plane_count);
     return 0;
 }
+
+/* The loader checks for this entry point before sending signed H2 records.
+   Keep the original export for older loaders and ordinary lift sets. */
+__declspec(dllexport) int mjolnir_sim_lifts_v2(void *L) {
+    return mjolnir_sim_lifts(L);
+}
