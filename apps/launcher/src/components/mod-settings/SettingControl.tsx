@@ -5,6 +5,7 @@
  * `boolean`, `number`, `string`) to a consistent launcher-styled control,
  * with a per-field reset action whenever the value differs from default.
  */
+import { t } from "../../i18n";
 import { useEffect, useId, useState } from "react";
 import { Select } from "@mjolnir/hub-kit";
 import { normalizeHexDraft, type SettingField, type SettingValue } from "./types";
@@ -35,11 +36,11 @@ function ColorInput({
       <label
         className="relative w-9 h-9 rounded-lg border border-border-subtle overflow-hidden cursor-pointer shrink-0 shadow-inner"
         style={{ backgroundColor: pickerValue }}
-        title={`Pick ${label}`}
+        title={t("mods.settings.pick", "Pick {label}", { label })}
       >
         <input
           type="color"
-          aria-label={`${label} color picker`}
+          aria-label={t("mods.settings.picker", "{label} color picker", { label })}
           value={pickerValue}
           disabled={disabled}
           onChange={(e) => {
@@ -58,7 +59,7 @@ function ColorInput({
         maxLength={7}
         spellCheck={false}
         placeholder="#RRGGBB"
-        aria-label={`${label} hex value`}
+        aria-label={t("mods.settings.hex", "{label} hex value", { label })}
         onChange={(e) => {
           const text = e.target.value;
           setDraft(text);
@@ -239,10 +240,10 @@ export function SettingControl({
               type="button"
               disabled={disabled}
               onClick={() => onChange(defaultValue)}
-              title={`Reset ${field.label} to default`}
+              title={t("mods.settings.reset_field", "Reset {label} to default", { label: field.label })}
               className="text-[11px] text-mjolnir-gold hover:underline cursor-pointer disabled:opacity-50"
             >
-              reset
+              {t("mods.settings.reset", "reset")}
             </button>
           )}
         </div>

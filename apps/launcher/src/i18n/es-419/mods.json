@@ -1,0 +1,14 @@
+{
+  "mods.settings.defaults": "Restablecer valores",
+  "mods.settings.hex": "Valor hexadecimal de {label}",
+  "mods.settings.load_error": "No se pudieron cargar los ajustes de {modId}. {error}",
+  "mods.settings.loading": "Cargando ajustes…",
+  "mods.settings.path": "Guardado en {file}",
+  "mods.settings.pick": "Elegir {label}",
+  "mods.settings.picker": "Selector de color de {label}",
+  "mods.settings.reset": "restablecer",
+  "mods.settings.reset_field": "Restablecer el valor predeterminado de {label}",
+  "mods.settings.save": "Guardar ajustes",
+  "mods.settings.saved": "Guardado",
+  "mods.settings.saving": "Guardando…"
+}
