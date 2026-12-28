@@ -2465,6 +2465,10 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         if let Some(limits) = flight_limits(&sbsp) {
             bsp["flight_limits"] = limits;
         }
+        let seas = super::water::open_seas(cache, &sbsp);
+        if !seas.is_empty() {
+            bsp["open_seas"] = Value::Array(seas);
+        }
         for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
             bsp[k] = v.clone();
         }
