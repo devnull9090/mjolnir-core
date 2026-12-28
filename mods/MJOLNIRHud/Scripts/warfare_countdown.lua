@@ -15,6 +15,7 @@
 -- The face is the game's own match-start countdown's (WBP_MatchStartCountdown:
 -- Font_Oxanium, Medium, its cyan); 420 pt makes a digit about a sixth of the
 -- screen's height at any resolution (UI scale 0.333 at 720p, 1.0 at 2160p).
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Countdown = {}
 
 -- Seconds of warmup shown large. Earlier seconds stay in the status line.
@@ -47,13 +48,15 @@ function Countdown.view(s, now, launchedAt, openedAt)
             return tostring(left), left <= 3 and GOLD or CYAN
         end
     elseif s.phase == 1 then
-        if launchedAt and now - launchedAt < Countdown.DEPLOY_SECONDS then return "DEPLOY", GOLD end
+        if launchedAt and now - launchedAt < Countdown.DEPLOY_SECONDS then
+            return L("warfare.deploy", "DEPLOY"), GOLD
+        end
         local left = insertionLeft(s)
         if left and left > 0 and left <= Countdown.BIG then
             return tostring(left), left <= 3 and GOLD or CYAN
         end
     elseif s.phase == 2 and openedAt and now - openedAt < Countdown.DEPLOY_SECONDS then
-        return "CAPTURE", GOLD
+        return L("warfare.capture", "CAPTURE"), GOLD
     end
     return nil
 end

@@ -1,10 +1,17 @@
 -- Pelican Warfare presentation. The native snapshot is read twice a second;
 -- Megalo owns capture/score/phase and the native adapter owns all movement.
 -- There are no world scans, gameplay writes, or inferred objective scores.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Warfare = {}
 local EVERY, FLIGHT_EVERY, STALE = 0.5, 0.1, 2
-local OWNER = { [0] = "NEUTRAL", [1] = "RED", [2] = "BLUE", [3] = "COVENANT" }
 local COLOUR = { [0] = "empty", [1] = "Red", [2] = "Blue", [3] = "Covenant" }
+
+local function ownerName(owner)
+    if owner == 1 then return L("warfare.red", "RED") end
+    if owner == 2 then return L("warfare.blue", "BLUE") end
+    if owner == 3 then return L("warfare.covenant", "COVENANT") end
+    return L("warfare.neutral", "NEUTRAL")
+end
 
 -- Megalo publishes each site as one packed number (blam-megalo warfare.rs
 -- SiteState): owner in the low two bits (3: the Covenant hold it), who stands
@@ -246,50 +253,65 @@ end
 
 --- `jump` names the jump key (Space by default).
 function Warfare.describe(s, me, jump)
-    jump = jump or "SPACE"
-    if not s then return "PELICAN WARFARE  /  WAITING FOR LIVE MATCH STATE" end
+    jump = jump or L("warfare.space", "SPACE")
+    if not s then return L("warfare.waiting", "PELICAN WARFARE  /  WAITING FOR LIVE MATCH STATE") end
     local wave = Warfare.wave(s)
     if wave then
         local player = s.players[me]
         local stage = player and player.stage
-        if stage == 1 then return "REINFORCEMENTS  /  BOARDING YOUR TEAM'S PELICAN" end
+        if stage == 1 then return L("warfare.reinforcements.boarding", "REINFORCEMENTS  /  BOARDING YOUR TEAM'S PELICAN") end
         -- Native WF_WAITING: respawned at home while the Pelican cannot be
         -- boarded; shielded and unarmed, watching a teammate (warfare_spectate).
         if stage == 8 then
-            return "WAITING FOR YOUR PELICAN  /  IT LEAVES IN " .. clock(wave.departs) .. "  /  MOVE TO PLAY FROM BASE"
+            return L("warfare.reinforcements.wait", "WAITING FOR YOUR PELICAN  /  IT LEAVES IN {time}  /  MOVE TO PLAY FROM BASE",
+                { time = clock(wave.departs) })
         end
         if stage == 2 and not wave.flying then
-            return "REINFORCEMENTS DEPART IN " .. clock(wave.departs) .. "  /  " .. jump .. ": JUMP NOW"
+            return L("warfare.reinforcements.depart", "REINFORCEMENTS DEPART IN {time}  /  {key}: JUMP NOW",
+                { time = clock(wave.departs), key = jump })
         end
-        if stage == 2 then return "REINFORCEMENTS  /  " .. jump .. " TO JUMP" end
+        if stage == 2 then return L("warfare.reinforcements.jump", "REINFORCEMENTS  /  {key} TO JUMP", { key = jump }) end
     end
     if s.phase == 0 then
         local left = Warfare.warmupLeft(s)
-        local players = s.connected .. (s.connected == 1 and " PLAYER" or " PLAYERS") .. " CONNECTED"
-        if not left or left < 0 then return "WARMUP  /  WAITING FOR PLAYERS  /  " .. players end
-        return "WARMUP  /  DEPLOYMENT IN " .. clock(left) .. "  /  " .. players
+        local players = L.plural("warfare.connected", s.connected, "{count} PLAYER CONNECTED", "{count} PLAYERS CONNECTED")
+        if not left or left < 0 then
+            return L("warfare.warmup.wait", "WARMUP  /  WAITING FOR PLAYERS  /  {players}", { players = players })
+        end
+        return L("warfare.warmup.deploy", "WARMUP  /  DEPLOYMENT IN {time}  /  {players}",
+            { time = clock(left), players = players })
     end
-    if s.phase == 3 and Warfare.covenantWon(s) then return "OPERATION FAILED  /  THE COVENANT HOLD EVERY ZONE" end
-    if s.phase == 3 then return "OPERATION COMPLETE  /  RED " .. s.score[1] .. "  :  " .. s.score[2] .. " BLUE" end
+    if s.phase == 3 and Warfare.covenantWon(s) then
+        return L("warfare.lost", "OPERATION FAILED  /  THE COVENANT HOLD EVERY ZONE")
+    end
+    if s.phase == 3 then
+        return L("warfare.finished", "OPERATION COMPLETE  /  RED {red}  :  {blue} BLUE",
+            { red = s.score[1], blue = s.score[2] })
+    end
     local player = s.players[me]
     local stage = player and player.stage
     -- During insertion every line ends with when the zones open.
     local left = Warfare.insertionLeft(s)
-    local opens = left and ("  /  ZONES OPEN IN " .. clock(left)) or ""
-    if stage == 1 then return "INSERTION  /  BOARDING YOUR TEAM'S PELICAN" .. opens end
-    if stage == 2 then return "INSERTION  /  " .. jump .. " TO JUMP" .. opens end
-    if stage == 7 then return "INSERTION  /  EXITING PELICAN" .. opens end
-    if stage == 3 then return "FREEFALL  /  " .. jump .. " TO DEPLOY PARACHUTE" .. opens end
-    if stage == 4 then return "PARACHUTE DEPLOYED  /  STEER TOWARD A CAPTURE SITE" .. opens end
-    if stage == 6 then return "DEPLOYMENT UNAVAILABLE  /  RESPAWN AT YOUR HOME BASE" end
-    if s.phase == 1 then return "ZONES OPEN IN " .. clock(left or 0) .. "  /  PREPARE TO CAPTURE A, B AND C" end
+    local opens = left and ("  /  " .. L("warfare.opens", "ZONES OPEN IN {time}", { time = clock(left) })) or ""
+    if stage == 1 then return L("warfare.boarding", "INSERTION  /  BOARDING YOUR TEAM'S PELICAN") .. opens end
+    if stage == 2 then return L("warfare.jump", "INSERTION  /  {key} TO JUMP", { key = jump }) .. opens end
+    if stage == 7 then return L("warfare.exit", "INSERTION  /  EXITING PELICAN") .. opens end
+    if stage == 3 then return L("warfare.chute", "FREEFALL  /  {key} TO DEPLOY PARACHUTE", { key = jump }) .. opens end
+    if stage == 4 then return L("warfare.steer", "PARACHUTE DEPLOYED  /  STEER TOWARD A CAPTURE SITE") .. opens end
+    if stage == 6 then return L("warfare.respawn", "DEPLOYMENT UNAVAILABLE  /  RESPAWN AT YOUR HOME BASE") end
+    if s.phase == 1 then
+        return L("warfare.prepare", "ZONES OPEN IN {time}  /  PREPARE TO CAPTURE A, B AND C", { time = clock(left or 0) })
+    end
     -- In combat the zone bars in the top left say who holds what
     -- (warfare_zones.lua); the line keeps the match clock, and warns while
     -- the Covenant hold every zone.
     local defeat = Warfare.defeatIn(s)
-    if defeat then return "THE COVENANT HOLD EVERY ZONE  /  RETAKE ONE IN " .. clock(defeat) .. " OR LOSE THE ISLAND" end
+    if defeat then
+        return L("warfare.defeat", "THE COVENANT HOLD EVERY ZONE  /  RETAKE ONE IN {time} OR LOSE THE ISLAND",
+            { time = clock(defeat) })
+    end
     local played = Warfare.matchClock(s)
-    if played then return "MATCH TIME " .. clock(played) end
+    if played then return L("warfare.match_time", "MATCH TIME {time}", { time = clock(played) }) end
     return nil
 end
 
@@ -613,15 +635,17 @@ function Warfare.new(deps)
                 local jump
                 if player and self.input and self.input.labels then jump = self.input.labels(player.localUser) end
                 local text = Warfare.describe(s, me, jump)
-                if player and player.stage == 2 and jump and s.phase == 1 then
-                    local left = Warfare.insertionLeft(s)
-                    text = "INSERTION  /  " .. jump .. " TO JUMP" .. (left and ("  /  ZONES OPEN IN " .. clock(left)) or "")
-                end
-                local watched = self.spectate and self.spectate.watching()
-                local who = watched and match.players[watched] and match.players[watched].name
-                if text and watched then text = text .. "  /  WATCHING " .. string.upper(who or "A TEAMMATE") end
-                local mapHint = deps.gamepad and deps.gamepad() and "VIEW + UP" or "M"
-                if text then line.say(text .. "   /   " .. mapHint .. ": MAP") else line.hideLine() end
+                if text then
+                    local watched = self.spectate and self.spectate.watching()
+                    if watched then
+                        local who = match.players[watched] and match.players[watched].name
+                        text = text .. "  /  " .. L("warfare.watching", "WATCHING {name}",
+                            { name = who and L.upper(who) or L("warfare.a_teammate", "A TEAMMATE") })
+                    end
+                    local hint = deps.gamepad and deps.gamepad() and L("warfare.map.pad", "VIEW + UP: MAP")
+                        or L("warfare.map.key", "M: MAP")
+                    line.say(text .. "   /   " .. hint)
+                else line.hideLine() end
             end
             -- A zone's first draw spawns its wall and traces the ground under
             -- each panel; all three at once held the launch tick ~25 ms (GTX
@@ -638,7 +662,7 @@ function Warfare.new(deps)
                     end
                     field.paint(COLOUR[owner], now)
                     field.mark(pc, deps.Hill.markerSpot(spot), COLOUR[owner], "Koth",
-                        string.char(64 + i) .. "  /  " .. OWNER[owner], now)
+                        string.char(64 + i) .. "  /  " .. ownerName(owner), now)
                 else field.hide() end
             end
         end)
