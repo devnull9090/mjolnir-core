@@ -998,24 +998,56 @@ function Live.missingReason(code, modeId, have)
         { game = game })
 end
 
---- Leave the fireteam from the lobby: the game's own leave, on the local
---- player's view model (the one that can). BlamGameFlowSubsystem /
---- BlamCampaignFlowGameSubsystem LeaveGame only leaves a match. true when a
---- leave was asked for.
+--- A new guest can already receive a rejection while the previous menu's
+--- player models are still alive. CanLeaveFireteam reads through the player's
+--- world and game state in native code. A pcall cannot catch a null there.
+function Live.tryLeaveFireteam()
+    local pc = UI.playerController()
+    if not UI.valid(pc) then return false end
+    local world, player = pc:GetWorld(), pc.PlayerState
+    if not (UI.valid(world) and UI.valid(world.GameState) and UI.valid(player)) then return false end
+    local current, mine = UI.addressOf(world), UI.addressOf(player)
+    if not current or not mine or UI.addressOf(player:GetWorld()) ~= current then return false end
+    for _, vm in ipairs(FindAllOf("MeteoritePlayerViewModel") or {}) do
+        local ok, can = pcall(function()
+            return UI.valid(vm) and UI.valid(vm.PlayerState) and UI.addressOf(vm.PlayerState) == mine
+                and vm:CanLeaveFireteam()
+        end)
+        if ok and can then
+            Games.prepareFireteamLeave()
+            local left = pcall(function() vm:LeaveFireteam() end)
+            log("fireteam: " .. (left and "requested leave" or "could not leave"))
+            return left
+        end
+    end
+    return false
+end
+
+--- LeaveGame only leaves a match. A lobby must wait for its local player
+--- model to be ready. Stop on a new world, a new request or a return home.
 function Live.leaveFireteam()
     Games.leavePresence()
     -- This fireteam's teams go with it, and no team is asked of the next host.
     if UI.teams then UI.teams.forget() end
-    for _, vm in ipairs(FindAllOf("MeteoritePlayerViewModel") or {}) do
-        local ok, can = pcall(function() return vm:CanLeaveFireteam() end)
-        if ok and can then
-            local left = pcall(function() vm:LeaveFireteam() end)
-            log("fireteam: " .. (left and "left" or "could not leave"))
-            return left
+    local notice, request = Live.notice, Live.departure
+    local function attempt(remaining)
+        local ok, left = pcall(Live.tryLeaveFireteam)
+        if ok and left then
+            if request then request.retry = os.time() + 30 end
+            return true
         end
+        if remaining == 0 or not (notice and notice.world) then
+            log("fireteam: no local player ready to leave")
+            return false
+        end
+        ExecuteInGameThreadWithDelay(250, function()
+            if Live.notice ~= notice or Live.departure ~= request or Net.isHost() then return end
+            local pc = UI.playerController()
+            if UI.valid(pc) and UI.addressOf(pc:GetWorld()) == notice.world then attempt(remaining - 1) end
+        end)
+        return false
     end
-    log("fireteam: nothing to leave")
-    return false
+    return attempt(8)
 end
 
 --- A fireteam client leaving for a reason its game would not show (it says
@@ -6493,7 +6525,8 @@ local function initialize()
         -- In the lobby, LeaveGame does nothing (two PCs, 2026-10-09): the
         -- fireteam's own leave does it.
         if inFrontend() then
-            request.retry = now + (Live.leaveFireteam() and 30 or 5)
+            request.retry = now + 5
+            Live.leaveFireteam()
             return
         end
         local tries = 0

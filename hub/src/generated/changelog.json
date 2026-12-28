@@ -70,6 +70,28 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.89.1",
+      "tag": "mods-v0.89.1",
+      "title": "Return safely after a rejected fireteam join",
+      "date": "2026-12-28",
+      "summary": "If a multiplayer mod check fails while you join a fireteam, you now return to the main menu with instructions for fixing the problem.",
+      "body": "### Fixed\n\n- Joining a fireteam with missing, changed or unsupported mods could crash Halo or leave you stuck in the host’s fireteam. After you dismiss Halo’s disconnect message, MJOLNIR explains what to fix before you try again.\n- The fireteam panel could show a four-player limit after a rejected join. It now shows the current limit when you return to the menu.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Joining a fireteam with missing, changed or unsupported mods could crash Halo or leave you stuck in the host’s fireteam. After you dismiss Halo’s disconnect message, MJOLNIR explains what to fix before you try again.",
+            "The fireteam panel could show a four-player limit after a rejected join. It now shows the current limit when you return to the menu."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.89.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.89.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.89.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.89.0",
       "tag": "mods-v0.89.0",
       "title": "Play together in English and Latin American Spanish",

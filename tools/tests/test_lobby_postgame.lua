@@ -57,23 +57,32 @@ local function permissive()
 end
 
 local netDriver = nil           -- the world's net driver; nil: none to reach
+local gameState = { IsValid = function() return true end }
 local mainMenu = { IsValid = function() return true end, IsVisible = function() return true end,
     IsActivated = function() return true end }
 local pc = {
     IsValid = function() return true end,
     GetWorld = function()
         return {
+            IsValid = function() return true end,
+            GameState = gameState,
             GetFName = function() return { ToString = function() return worldName end } end,
             AuthorityGameMode = { IsValid = function() return host end },
             GetAddress = function() return worldAddress end,
             NetDriver = netDriver,
         }
     end,
-    PlayerState = { GetPlayerName = function() return { ToString = function() return "devnull" end } end },
+    PlayerState = {
+        IsValid = function() return true end,
+        GetAddress = function() return 100 end,
+        GetPlayerName = function() return { ToString = function() return "devnull" end } end,
+    },
 }
+pc.PlayerState.GetWorld = pc.GetWorld
 local UI = permissive()
 UI.log = function(m) logs[#logs + 1] = m end
 UI.valid = function(o) return type(o) == "table" and o.IsValid ~= nil and o:IsValid() end
+UI.addressOf = function(o) return o and o.GetAddress and o:GetAddress() end
 UI.playerController = function() return pc end
 UI.liveWidget = function(name, alive)
     if name == "WBP_MainMenu_C" and alive(mainMenu) then return mainMenu end
@@ -141,10 +150,13 @@ local function contents(path)
     return nil
 end
 local viewModel = {
+    IsValid = function() return true end,
+    PlayerState = pc.PlayerState,
     CanLeaveFireteam = function() return true end,
     -- The game's own leave loads the frontend again, a new world.
     LeaveFireteam = function() left = left + 1 worldAddress = worldAddress + 1 end,
 }
+local playerModels = { viewModel }
 local env = setmetatable({
     print = function() end,
     dofile = function(path)
@@ -168,7 +180,7 @@ local env = setmetatable({
     ExecuteInGameThreadWithDelay = function(_, fn) queued[#queued + 1] = fn end,
     StaticFindObject = function(path) return anything(path) end,
     FindFirstOf = function() return nil end,
-    FindAllOf = function(class) return class == "MeteoritePlayerViewModel" and { viewModel } or {} end,
+    FindAllOf = function(class) return class == "MeteoritePlayerViewModel" and playerModels or {} end,
     FName = function(s) return s end,
     FText = function(s) return s end,
 }, { __index = _G })
@@ -1315,5 +1327,72 @@ do
     handlers.kick({"Previous launcher version."})
     handlers.hostcheck({"clean"})
     eq(left - before, 2, "a new connection can still be refused, in either order")
+end
+
+-- The guest's first fireteam list can contain a stale row, the host and
+-- the current player, in that order. Calling native methods on the stale
+-- row crashed the client before the failed map check could be shown.
+do
+    local prepared, unsafe, before = 0, 0, left
+    local function wrongPlayer(player)
+        return {
+            IsValid = function() return true end, PlayerState = player,
+            CanLeaveFireteam = function() unsafe = unsafe + 1; return true end,
+            LeaveFireteam = function() unsafe = unsafe + 1 end,
+        }
+    end
+    local function reject()
+        host = true
+        Live.sendModCheck()
+        host = false
+        handlers.hostcheck({"failed"})
+        handlers.kick({"Host verification failed."})
+    end
+    Games.prepareFireteamLeave = function() prepared = prepared + 1 end
+    playerModels = { wrongPlayer(nil), wrongPlayer({ IsValid = function() return false end }),
+        wrongPlayer({ IsValid = function() return true end, GetAddress = function() return 101 end }), viewModel }
+    reject()
+    eq(unsafe, 0, "only the active local player can be asked to leave")
+    eq(prepared, 1, "an explicit rejection ends the join grace period")
+    eq(left - before, 1, "one real leave despite two rejections")
+
+    local state = gameState
+    gameState = nil
+    reject()
+    eq(prepared, 1, "never enter native code without a game state")
+    gameState = state
+    runQueued()
+    eq(left - before, 2, "ready on the next poll")
+    eq(prepared, 2, "prepare only the actual leave")
+    eq(Live.departure.retry >= os.time() + 29, true, "coalesce rejections after a deferred leave too")
+
+    pc.PlayerState.GetWorld = function() return { GetAddress = function() return worldAddress - 1 end } end
+    reject()
+    eq(prepared, 2, "ignore the previous world's player state")
+    pc.PlayerState.GetWorld = pc.GetWorld
+    Live.notice = nil
+    runQueued()
+    eq(left - before, 2, "a dismissed notice cancels its pending leave")
+
+    playerModels = {}
+    reject()
+    worldAddress = worldAddress + 1
+    playerModels = { viewModel }
+    runQueued()
+    eq(left - before, 2, "no leave in another world")
+    playerModels = {}
+    reject()
+    host = true
+    Live.sendModCheck()
+    host = false
+    playerModels = { viewModel }
+    runQueued()
+    eq(left - before, 2, "the old request cannot end a new connection")
+
+    playerModels = {}
+    reject()
+    runQueued()
+    eq(#queued, 0, "bounded retry if the player never appears")
+    eq(prepared, 2, "no session change during unsuccessful retries")
 end
 print("Lobby after a match: " .. checks .. " checks passed")

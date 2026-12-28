@@ -76,6 +76,9 @@ function header:GetText() return str(self.text) end
 function header:SetText(v) self.text = v end
 
 local widget = object({ SquadListView = list, FireteamHeader = header })
+local lobby = object({ active = true, IsActivated = function(self) return self.active end })
+local tree = object({ GetOuter = function() return lobby end })
+widget.GetOuter = function() return tree end
 widget.GetFullName = function() return "WBP_SquadWidget_C /Engine/Transient.GameEngine.WBP_SquadWidget_C_1" end
 widget.GetWorld = function()
     return { GameState = { PlayerArray = { ForEach = function(_, fn)
@@ -85,7 +88,8 @@ end
 local vm = object({ PlayerWidgetClass = PLAYER, BlankWidgetClass = BLANK })
 
 -- UE4SS, as far as the module uses it.
-function FindAllOf(class) return class == "WBP_SquadWidget_C" and { widget } or {} end
+local panels = { widget }
+function FindAllOf(class) return class == "WBP_SquadWidget_C" and panels or {} end
 function FindFirstOf(class) return class == "MeteoriteSquadLobbyViewModel" and vm or nil end
 function StaticFindObject(path) return { path = path } end
 function FName(s) return s end
@@ -204,4 +208,24 @@ for _, e in ipairs(entries) do shown[#shown + 1] = e.get().shown() end
 eq(table.concat(shown, ", "), "Host Hub, g4_hub, g1, g2")
 eq(list:names(), "host:" .. PLAYER .. ", g4:" .. PLAYER .. ", g1:" .. PLAYER .. ", g2:" .. PLAYER)
 
-print("Squad panel: four slots, extra players, INVITE + placement, leaving, duplicates and a full fireteam passed")
+-- A rejected join replaces the client lobby with the main layout. Both
+-- panels can remain valid in the same world until the next collection.
+SquadPanel.worldAddress = function() return 42 end
+SquadPanel.refresh(16)
+eq(header.text, "Fireteam 4/16", "client lobby cached")
+lobby.active = false
+local layout = object({ IsActivated = function() return true end })
+local newTree = object({ GetOuter = function() return layout end })
+local newHeader = object({ text = "Fireteam 4/4", GetText = header.GetText, SetText = header.SetText })
+local replacement = object({
+    GetFullName = widget.GetFullName, GetWorld = widget.GetWorld, GetOuter = function() return newTree end,
+    SquadListView = list, FireteamHeader = newHeader,
+})
+SquadPanel.refresh(12)
+eq(header.text, "Fireteam 4/16", "inactive lobby skipped during travel")
+panels = { widget, replacement }
+SquadPanel.refresh(12)
+eq(newHeader.text, "Fireteam 4/12", "active layout gets the actual capacity")
+eq(header.text, "Fireteam 4/16", "old lobby left alone")
+
+print("Squad panel: four slots, extra players, INVITE + placement, leaving, duplicates, capacity and reloading passed")

@@ -1377,6 +1377,12 @@ function Games.leavePresence()
     if guest then guest:leave() end
 end
 
+--- Tell the native session to honor the player model's explicit leave,
+--- even if a content rejection arrived during the join.
+function Games.prepareFireteamLeave()
+    native("mjolnir_fireteam_leaving")
+end
+
 --- deps: { modDir, json, net, log, version, info, world, worldObject, modes,
 --- inMatch, reportSlow }.
 
