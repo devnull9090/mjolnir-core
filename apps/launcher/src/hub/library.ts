@@ -7,6 +7,7 @@
  * goes through the shared HubClient instead.
  */
 import { t } from "../i18n";
+import { verificationError } from "../launch/errors";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -91,6 +92,27 @@ export interface Library {
   run: (key: string, command: string, args?: Record<string, unknown>) => Promise<boolean>;
 }
 
+// Keep command failures in their original form until render. The same
+// profile error may stay visible while the display language changes.
+function libraryError(message: string): string {
+  switch (message) {
+    case "Profile names are 1-40 characters":
+      return t("mods.installed.profile_length", "Profile names are 1-40 characters");
+    case "A profile with that name exists":
+      return t("mods.installed.profile_exists", "A profile with that name exists");
+    case "No such profile":
+      return t("mods.installed.profile_missing", "No such profile");
+    case "Cannot delete the last profile":
+      return t("mods.installed.profile_last", "Cannot delete the last profile");
+    case "Active profile missing":
+      return t("mods.installed.profile_active_missing", "Active profile missing");
+    case "Not in this profile":
+      return t("mods.installed.profile_excluded", "Not in this profile");
+    default:
+      return verificationError(message);
+  }
+}
+
 export function useHubLibrary(): Library {
   const [state, setState] = useState<HubState | null>(null);
   const [updates, setUpdates] = useState<UpdateInfo[]>([]);
@@ -161,9 +183,9 @@ export function useHubLibrary(): Library {
     verified,
     conflicts,
     busy,
-    error: error && typeof error === "object"
-      ? t("mods.read_error", "Cannot read the installed mods: {reason}", error)
-      : error,
+    error: error === null ? null : typeof error === "string"
+      ? libraryError(error)
+      : t("mods.read_error", "Cannot read the installed mods: {reason}", { reason: libraryError(error.reason) }),
     clearError: () => setError(null),
     refresh,
     checkUpdates,

@@ -106,7 +106,7 @@ export function InstalledPanel({
         </div>
       )}
 
-      {library.error && <ErrorNote>{library.error}</ErrorNote>}
+      {library.error && <div role="alert" className="break-words"><ErrorNote>{library.error}</ErrorNote></div>}
 
       {entries.length === 0 ? (
         <p className="text-sm text-text-secondary border border-dashed border-border-subtle rounded-xl p-6 text-center">
@@ -285,10 +285,10 @@ function ProfileBar({ library }: { library: Library }) {
       />
       {creating ? (
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            if (name.trim()) {
-              void run("profile", "hub_profile_create", { name: name.trim(), copyActive: true });
+            if (busy) return;
+            if (await run("profile", "hub_profile_create", { name: name.trim(), copyActive: true })) {
               setCreating(false);
               setName("");
             }
@@ -298,15 +298,18 @@ function ProfileBar({ library }: { library: Library }) {
           <input
             autoFocus
             value={name}
+            readOnly={!!busy}
+            aria-label={t("mods.installed.profile_name", "Profile name")}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => setCreating(false)}
             placeholder={t("mods.installed.profile_name", "Profile name")}
-            className="px-2 py-1.5 text-sm rounded-lg bg-surface-secondary border border-border-subtle w-32 focus:outline-none focus:border-mjolnir-gold/60"
+            className="px-2 py-1.5 text-sm rounded-lg bg-surface-secondary border border-border-subtle w-40 focus:outline-none focus:border-mjolnir-gold/60"
           />
         </form>
       ) : (
         <button
           onClick={() => setCreating(true)}
+            disabled={!!busy}
           className="px-2 py-1.5 text-sm rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary cursor-pointer"
           aria-label={t("mods.installed.new_profile", "New profile")} title={t("mods.installed.copy_profile", "New profile (copies the current one)")}
         >

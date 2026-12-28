@@ -114,11 +114,11 @@ export default function AccountChip() {
       {open && (
         <div
           role="menu"
-          className="launcher-view absolute right-0 top-full mt-2 w-56 z-50 rounded-xl border border-border-subtle bg-surface-card shadow-xl shadow-black/50 py-1"
+          className="launcher-view absolute right-0 top-full mt-2 w-56 max-h-[calc(100dvh-5rem)] overflow-y-auto z-50 rounded-xl border border-border-subtle bg-surface-card shadow-xl shadow-black/50 py-1"
         >
           <div className="px-3 py-2 border-b border-border-subtle/60">
-            <p className="text-sm text-text-primary truncate">{name}</p>
-            <p className="text-xs text-text-secondary truncate">{t("shell.account.signed_in", "Signed in to the Hub as @{username}", { username: user.username })}</p>
+            <p className="text-sm text-text-primary [overflow-wrap:anywhere]">{name}</p>
+            <p className="text-xs text-text-secondary [overflow-wrap:anywhere]">{t("shell.account.signed_in", "Signed in to the Hub as @{username}", { username: user.username })}</p>
           </div>
           <button
             role="menuitem"
