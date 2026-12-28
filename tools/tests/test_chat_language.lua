@@ -91,7 +91,41 @@ assert(w.ChatRulesKeys.value:find("AHORA NO") and not saved)
 Chat.controls.available, Chat.controls.pad = true, true
 keys[env.Key.RETURN]()
 assert(saved == "1" and w.ChatChannel.value == "EQUIPO" and w.ChatHint.value:find("CRUCETA"))
+
+-- A benchmark reports translated results without renaming measurements in logs.
+local Bench, seconds = env.dofile(hud .. "bench.lua"), 118
+local coord = function() return { X = 1, Y = 2, Z = 3, Pitch = 0, Yaw = 0 } end
+local pc = {
+    PlayerCameraManager = { GetCameraLocation = coord, GetCameraRotation = coord, GetFOVAngle = function() return 90 end },
+    GetViewTarget = noop, SetViewTargetWithBlend = noop,
+    GetWorld = function()
+        return { SpawnActor = function() return { CameraComponent = {}, K2_SetActorLocationAndRotation = noop } end }
+    end,
+}
+local result, logs = nil, {}
+local function notify(lines) result = lines end
+Bench.init({ log = function(line) logs[#logs + 1] = line end, liveFor = function() return seconds end,
+    pc = function() return pc end, map = function() return "map_%1_{width}" end })
+assert(Bench.chat(notify)[1]:find("2 segundos"))
+seconds = 119
+assert(Bench.chat(notify)[1]:find("1 segundo más"))
+seconds = 120
+env.FindAllOf = function() return {} end
+assert(Bench.chat(notify)[1]:find("vegetación"))
+env.FindAllOf = function()
+    return { { IsValid = yes, GetOwner = noop, IsVisible = yes, SetVisibility = noop,
+        GetFName = function() return { ToString = function() return "MJFol_Grass" end } end } }
+end
+assert(Bench.chat(notify)[1]:find("mjolnir_hitches on"))
+local now = os.clock()
+Bench.frame(now)
+assert(Bench.chat(notify)[1]:find("cámara"))
+assert(Bench.chat(notify)[1]:find("en curso"))
+for i = 1, 70 do Bench.frame(now + i) end
+assert(result[1]:find("Prueba en map_%1_{width}", 1, true) and result[2]:find("Vegetación"))
+assert(result[3]:find("bandeja de salida") and table.concat(logs):find("no foliage shadows"))
+
 detected = "en"
 assert(L.refresh() and Commands.suggest("/k", true)[1].label == "/kick <player>")
 assert(Chat.decodeLine(notice).text == text)
-print("Chat languages: commands, mixed-version notices, player text, rules and controls passed")
+print("Chat languages: commands, mixed-version notices, player text, rules, controls and benchmark passed")
