@@ -200,9 +200,14 @@ do
     local locale = _G.MJOLNIRLocale
     eq(locale.language, "es-419")
     local pages = dofile(F.SCRIPTS .. "pages.lua")
+    local changes = 0
+    pages.armory.hintsChanged = function() changes = changes + 1 end
     eq(pages.armory.hints(false)[1][2], "SELECCIONAR")
+    pages.armory.hints(false)
+    eq(changes, 1, "one layout per distinct set of controls")
     eq(pages.armory.hints(true)[3][2], "PESTAÑA")
     eq(pages.confirm.hints(true)[2][2], "CANCELAR")
+    eq(changes, 3, "controller and modal each need new labels")
     session.command("", { "close" })
     session.pass(1)
     language = "en"
@@ -210,6 +215,7 @@ do
     session.pass(1)
     eq(locale.language, "en")
     eq(pages.armory.hints(false)[1][2], "SELECT")
+    eq(changes, 4, "reload labels after a language change")
     restore()
 end
 
@@ -276,7 +282,7 @@ end
 
 -- The rules of the house, over the source: no per-frame hook or loop, no
 -- pack or map named as a condition, and room under Lua's 200 locals.
-for _, name in ipairs({ "main", "engine", "catalog", "ownership", "looks", "stage", "wardrobe", "screen", "pages", "hub", "armory_api" }) do
+for _, name in ipairs({ "main", "engine", "catalog", "ownership", "looks", "stage", "wardrobe", "screen", "text_fit", "pages", "hub", "armory_api" }) do
     local f = assert(io.open(F.SCRIPTS .. name .. ".lua", "rb"))
     local source = f:read("*a") f:close()
     eq(source:find("LoopAsync", 1, true), nil, name) eq(source:gsub("SetTickableWhenPaused", ""):gsub("SetComponentTickInterval", ""):find("Tick", 1, true), nil, name)

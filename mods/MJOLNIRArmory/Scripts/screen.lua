@@ -5,8 +5,9 @@
 -- Nothing is equipped before EQUIP or APPLY LOOK. Choosing a piece changes a
 -- draft, and the preview shows all of it, locked pieces too. Only what
 -- ownership.resolve() leaves of it can be equipped or shared.
-local L = rawget(_G, "MJOLNIRLocale")
-    or dofile((debug.getinfo(1, "S").source:match("^@(.*[\\/])") or "") .. "Locale.lua").english()
+local folder = debug.getinfo(1, "S").source:match("^@(.*[\\/])") or ""
+local L = rawget(_G, "MJOLNIRLocale") or dofile(folder .. "Locale.lua").english()
+local Fit = dofile(folder .. "text_fit.lua")
 local Screen = {}
 
 Screen.CELLS = 24
@@ -56,6 +57,7 @@ function Screen.new(deps)
 
     local widget            -- the screen, while it is open
     local parts, drawn      -- its widgets by name; what each last showed
+    local fit               -- queues only the affected section for layout
     local states            -- item -> how the player may have it, for drawing
     local v                 -- everything chosen since it was opened
     local epoch = 0         -- of one opening; a late reply for another is dropped
@@ -79,7 +81,10 @@ function Screen.new(deps)
         value = value or ""
         if drawn[key .. ".text"] == value then return end
         local w = part(key)
-        if w and pcall(function() w:SetText(FText(value)) end) then drawn[key .. ".text"] = value end
+        if w and pcall(function() w:SetText(FText(value)) end) then
+            drawn[key .. ".text"] = value
+            fit(key)
+        end
     end
 
     -- Update the cooked captions once per opening. Input hints are
@@ -137,7 +142,10 @@ function Screen.new(deps)
     local function show(key, how)
         if drawn[key .. ".vis"] == how then return end
         local w = part(key)
-        if w and pcall(function() w:SetVisibility(how) end) then drawn[key .. ".vis"] = how end
+        if w and pcall(function() w:SetVisibility(how) end) then
+            drawn[key .. ".vis"] = how
+            fit(key)
+        end
     end
 
     --- The light on a chosen button: a widget of its own in the cooked screen,
@@ -442,7 +450,7 @@ function Screen.new(deps)
         if not many then return drawCustom(false) end
         local own = customizes(colors)
         put("ColorTitle", v.tab == "helmet" and L("armory.color.helmet", "HELMET COLOR") or L("armory.color.armor", "ARMOR COLOR"))
-        put("ColorName", "")
+        local selectedName = ""
         for i = 0, Screen.SWATCHES - 1 do
             local c, key = colors[i + 1], "Swatch" .. i
             show(key, c and VISIBLE or HIDDEN)
@@ -459,7 +467,7 @@ function Screen.new(deps)
                 end
                 local chosen = c.item == v.viewing and not (own and v.color)
                 show("SwatchMark" .. i, chosen and INERT or HIDDEN)
-                if chosen then put("ColorName", c.name) end
+                if chosen then selectedName = c.name end
             elseif own and i == #colors then
                 -- The last one is the player's own.
                 show(key, VISIBLE)
@@ -474,6 +482,9 @@ function Screen.new(deps)
                 show("SwatchMark" .. i, v.color and INERT or HIDDEN)
             end
         end
+        -- Sliders can change each frame. Avoid clearing and rewriting
+        -- the same color caption, which would request a layout each time.
+        if not (own and v.color) then put("ColorName", selectedName) end
         drawCustom(own and v.color ~= nil)
     end
 
@@ -1307,11 +1318,16 @@ function Screen.new(deps)
     function self.open(screen, key)
         epoch = epoch + 1
         widget, parts, drawn, states = screen, {}, {}, {}
+        local opened = epoch
+        fit = Fit.new(engine, part, drawn, function(layout)
+            engine.after(32, function()
+                if opened == epoch and valid(widget) then layout(widget) end
+            end)
+        end)
         captions()
         v = { tab = "armor", page = 1, entries = {}, shown = {}, worn = {}, weapons = {}, weaponObjects = {},
             weapon = 1, key = key, bars = {}, hsv = { 0, 0, 0.5 },
             hub = { looks = {}, cursors = {}, sort = "newest", query = "", serial = 0 } }
-        local opened = epoch
         for i = 0, Screen.CELLS - 1 do show("Cell" .. i, HIDDEN) end
         show("ColorPanel", COLLAPSED)
         show("CustomPanel", COLLAPSED)
@@ -1333,6 +1349,11 @@ function Screen.new(deps)
     end
 
     function self.isOpen() return v ~= nil end
+
+    -- Navigation owns these labels and can switch devices at any time.
+    function self.hintsChanged()
+        if fit then fit("FooterBarRow") end
+    end
 
     --- The screen is on top again: from the store or a challenge page, what
     --- is owned may have changed, and a reward may have been put on there. What
@@ -1373,7 +1394,7 @@ function Screen.new(deps)
         epoch = epoch + 1
         local before = v.before
         if v.share then dropFiles(v.share) end
-        widget, parts, drawn, states, v = nil, nil, nil, nil, nil
+        widget, parts, drawn, fit, states, v = nil, nil, nil, nil, nil, nil
         stage.destroy()
         if before then
             local ok, err = pcall(ownership.restore, before)

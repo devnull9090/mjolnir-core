@@ -8,11 +8,19 @@ local RIFLE = R:sub(1, -2)
 local ID = "0f0e0d0c-0000-4000-8000-00000000000"
 
 local function widgets()
-    local w = F.object("WBP_MJOLNIRArmory", {})
+    local w = F.object("WBP_MJOLNIRArmory", { passes = 0 })
+    function w:ForceLayoutPrepass() self.passes = self.passes + 1 end
     return setmetatable(w, { __index = function(t, key)
         if type(key) ~= "string" or not key:find("^%u") or key == "Flat" then return nil end
         local c = F.object(key, { text = "" })
         function c:SetText(v) self.text = v.s end
+        function c:GetDesiredSize()
+            self.reads = (self.reads or 0) + 1
+            return { X = self.natural or utf8.len(self.text) * 12, Y = self.height or 60 }
+        end
+        function c:SetRenderTransformPivot(value) self.pivot = value end
+        function c:SetRenderScale(value) self.scale = value end
+        c.Slot = F.object("Slot", { SetSize = function(slot, size) slot.size = size end })
         function c:SetHintText(v) self.hint = v.s end
         function c:GetText() return F.name(self.text) end
         function c:SetVisibility(v) self.vis = v end
@@ -379,19 +387,35 @@ do
         loadout = function() return true end, paint = function(c, b) color, under = c, b return true end } })
     local y = x.w
     x.press(x.cell("Menus/Default")) eq(y.Swatch3.vis, 0, "after the game's own colors") eq(y.CustomPanel.vis, 1)
+    y.HexName.natural, y.ColorTitle.natural, y.ColorName.natural = 264, 520, 600
     x.press("Swatch3") eq(y.CustomPanel.vis, 0) eq(y.ColorName.text, "CUSTOM") eq(y.SwatchMark3.vis, 3) eq(x.stage.set.tag, A .. "MKV_Black_001", "over the nearest one owned")
+    x.g.run()
+    eq(y.HexName.scale.X, 0.5, "label before the hex field")
+    eq(y.ColorTitle.Slot.size.SizeRule, 1)
+    eq(y.ColorTitle.scale.X, 0.5) eq(y.ColorName.scale.X, 0.5) eq(y.ColorName.pivot.X, 1)
+    local reads = y.ColorTitle.reads
     eq(y.HexBox.text, x.stage.hue:upper()) eq(y.ItemName.text, "Menus/Default") eq(color, nil, "nothing is put on yet")
     y.HexBox.text = "00f" x.press("HexBox:changed") ok(x.stage.hue ~= "#0000ff") y.HexBox.text = "0000ff" x.press("HexBox:changed") eq(x.stage.hue, "#0000ff")
     eq(y.HueBar.at, 2 / 3) eq(y.SatBar.at, 1) eq(y.HexBox.text, "0000ff", "left as it was typed")
+    x.g.run() -- this color makes UNLOCK INFO visible
+    local before = y.passes
     y.LightBar.at = 0.5 x.press("LightBar:changed") eq(x.stage.hue, "#000080") eq(y.HexBox.text, "#000080")
+    x.g.run()
+    eq(y.passes, before, "dragging a slider without changing the controls needs no layout")
     x.press("LightBar:changed") eq(x.stage.hue, "#000080") for _ = 1, 30 do x.press("LightUp") end eq(x.stage.hue, "#0000ff")
     for _ = 1, 36 do x.press("HueUp") end eq(x.stage.hue:sub(1, 5), "#0000", "round once") for _ = 1, 40 do x.press("SatDown") end eq(x.stage.hue, "#ffffff")
+    x.g.run()
+    eq(y.ColorTitle.reads, reads, "color captions stay put even if UNLOCK INFO changes")
     y.HexBox.text = "#0000FF" x.press("HexBox:committed")
     x.press("Equip") eq(color, 127) eq(under, 5, "blue is the nearest, a reward") eq(y.EquipText.text, "EQUIPPED") x.press("HueUp") eq(y.EquipText.text, "EQUIP") eq(color, 127)
     x.press("HueDown") x.press("SaveLook") y.NameBox.text = "Blue" x.press("NameOk") eq(x.store.list[1].look.armor.color, "#0000ff")
     -- Another set has none; back, it is there again. One of the game's own ends it.
     x.press(x.cell("Menus/Mkiv_001")) eq(x.stage.hue, nil) eq(y.CustomPanel.vis, 1) x.press(x.cell("Menus/Default")) eq(x.stage.hue, "#0000ff")
-    x.press("Swatch1") eq(x.stage.hue, nil) eq(y.CustomPanel.vis, 1) eq(y.ColorName.text, "Menus/black") x.press("Equip") eq(color, nil)
+    y.ColorTitle.natural, y.ColorName.natural = 260, 220
+    x.press("Swatch1") x.g.run()
+    eq(y.ColorTitle.Slot.size.SizeRule, 0, "shorter color names restore automatic sizing")
+    eq(y.ColorTitle.scale.X, 1) eq(y.ColorName.scale.X, 1)
+    eq(x.stage.hue, nil) eq(y.CustomPanel.vis, 1) eq(y.ColorName.text, "Menus/black") x.press("Equip") eq(color, nil)
     x.press("TabLooks", "Cell0") eq(x.stage.hue, "#0000ff") ok(y.ItemText.text:find("Color: #0000FF", 1, true)) x.press("ApplyLook") eq(color, 127)
     x.press("TabArmor") eq(y.CustomPanel.vis, 0) eq(y.EquipText.text, "EQUIPPED")
     -- Changed under the screen, as a color resumed late is: shown, unless the player is choosing another.
@@ -403,6 +427,47 @@ do
 end
 -- Closed while the tables are being read.
 t = make({ closed = true }) t.screen.open(t.w) t.screen.close() t.g.run() eq(#t.g.sets, 0) eq(t.stage.up, false)
+-- Existing UMG panels use automatic sizing. Simulate wide glyphs and
+-- longer translations without touching any of the player's actual text.
+do
+    local original = rawget(_G, "MJOLNIRLocale")
+    local long = "ASPECTOS PERSONALIZADOS DE LAS ARMAS DEL PELOTÓN"
+    _G.MJOLNIRLocale = dofile(F.SCRIPTS .. "Locale.lua").english()
+    _G.MJOLNIRLocale.messages["armory.tab.weapons"] = long
+    local x = make({ closed = true })
+    _G.MJOLNIRLocale = original
+    local ui = x.w
+    ui.TabLooksText.natural = 272
+    ui.TabHubText.live = false -- stale handle from an earlier pack
+    ui.Watermark.natural, ui.FooterBarRow.natural = 480, 3480
+    ui.PagePrevText.natural, ui.PageNextText.natural, ui.PageText.natural = 298, 298, 580
+    ui.SaveLookText.natural, ui.ShareLookText.natural = 496, 124
+    x.screen.open(ui) x.g.run()
+    eq(ui.TabWeaponsText.text, long)
+    eq(ui.TabWeaponsText.scale.X, 136 / (utf8.len(long) * 12))
+    eq(ui.TabLooksText.scale.X, 0.5) eq(ui.TabLooksText.pivot.X, 0.5)
+    eq(ui.TabHubText.reads, nil)
+    eq(ui.PageText.scale.X, 0.5)
+    eq(ui.PagePrevText.scale.X, 0.5)
+    eq(ui.PageNext.Slot.size.SizeRule, 1)
+    eq(ui.SaveLookText.scale.X, 0.5) eq(ui.ShareLookText.scale.X, 1)
+    eq(ui.FooterBarRow.scale.X, 0.5)
+    local before = ui.passes
+    ui.FooterBarRow.natural = 920
+    x.screen.hintsChanged() x.screen.hintsChanged() x.g.run()
+    eq(ui.passes, before + 1, "batch device changes")
+    eq(ui.FooterBarRow.scale.X, 1)
+    eq(ui.TabLooksText.reads, 1, "unchanged tabs need no layout")
+    ui.SortNewText.natural, ui.SortLikedText.natural = 224, 224
+    x.with({ 200, { looks = {} } })
+    x.press("TabHub") x.g.run()
+    eq(ui.SortNewText.scale.X, 0.5)
+    eq(ui.SortLiked.Slot.size.SizeRule, 1, "keep the search field usable")
+    before = ui.passes
+    x.screen.hintsChanged() x.screen.close() x.g.run()
+    eq(ui.passes, before, "discard a pending layout when its screen closes")
+end
+
 -- Local labels never replace typed text, game-owned names or armor ids.
 do
     local original = rawget(_G, "MJOLNIRLocale")
@@ -432,7 +497,9 @@ do
     eq(ui.ListEmpty.text, "Aquí verás los estilos que guardes.")
     es.press("TabArmor")
     es.press(es.cell("Menus/Mkiv_001"))
-    es.press("SaveLook")
+    ui.NameTitle.natural = 1136
+    es.press("SaveLook") es.g.run()
+    eq(ui.NameTitle.scale.X, 0.5)
     local name = "Peña %1 {name}"
     ui.NameBox.text = name
     es.press("NameOk")
@@ -440,15 +507,27 @@ do
     eq(ui.Status.text, "Se guardó como «Peña %1 {name}» en MIS ESTILOS.")
     es.press("TabLooks", "Cell0")
     eq(ui.ItemState.text, "PUEDES EQUIPAR TODAS LAS PIEZAS")
-    es.press("DeleteLook")
+    ui.ConfirmYesText.natural, ui.ConfirmPanelFrame.height = 608, 2640
+    es.press("DeleteLook") es.g.run()
+    eq(ui.ConfirmYesText.scale.X, 0.5) eq(ui.ConfirmPanelFrame.scale.Y, 0.5)
     eq(ui.ConfirmText.text, "¿Quieres eliminar «Peña %1 {name}» de tus estilos?")
-    es.press("ConfirmNo", "ShareLook")
+    ui.SharePostText.natural, ui.ShareCancelText.natural = 640, 400
+    ui.ShareUnlistedText.natural, ui.SharePanelFrame.height = 488, 1650
+    es.press("ConfirmNo", "ShareLook") es.g.run()
+    eq(ui.ShareUnlistedText.scale.X, 0.5)
+    eq(ui.SharePostText.scale.X, 0.5)
+    eq(ui.ShareCancel.Slot.size.SizeRule, 1)
+    eq(ui.SharePanelFrame.scale.Y, 0.8)
     eq(#es.asked, 0)
     ok(ui.ShareText.text:find("tu nombre en el Hub", 1, true))
     es.press("ShareUnlisted")
     ok(ui.ShareText.text:find("el enlace o el código", 1, true))
     es.with({ 201, { id = ID .. 9, code = "ABCDEFG9" } })
-    es.press("SharePost")
+    ui.SharePanelFrame.height = 810
+    es.press("SharePost") es.g.run()
+    eq(ui.ShareCancelText.scale.X, 1, "completion releases the space for SHARE")
+    eq(ui.ShareCancel.Slot.size.SizeRule, 0)
+    eq(ui.SharePanelFrame.scale.Y, 1)
     eq(ui.ShareCancelText.text, "CERRAR")
     ok(ui.ShareState.text:find("ABCD-EFG9", 1, true))
     ok(es.asked[1].body:find('"unlisted"', 1, true))

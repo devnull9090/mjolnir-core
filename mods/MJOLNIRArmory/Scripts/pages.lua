@@ -109,10 +109,16 @@ local function localizeHints()
         { "Y", L("armory.hint.search", "HUB SEARCH") } }
     local panelKeyboard = { { "ENTER", selectAction }, { "ESC", cancel } }
     local panelPad = { { "A", selectAction }, { "B", cancel }, { "Y", L("armory.hint.type", "TYPE") } }
-    main.hints = function(gamepad) return gamepad and pad or keyboard end
+    local last
+    local function hints(list)
+        if last ~= list and main.hintsChanged then main.hintsChanged() end
+        last = list
+        return list
+    end
+    main.hints = function(gamepad) return hints(gamepad and pad or keyboard) end
     main.hintCount = 6
     for _, name in ipairs({ "name", "share", "confirm" }) do
-        pages[name].hints = function(gamepad) return gamepad and panelPad or panelKeyboard end
+        pages[name].hints = function(gamepad) return hints(gamepad and panelPad or panelKeyboard) end
         pages[name].hintCount = 6
     end
 end

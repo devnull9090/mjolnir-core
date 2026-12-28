@@ -79,7 +79,9 @@ local function makeControls()
         local controls = dofile(core .. "Controls.lua")
         local input = assert(controls.menu(paths.mods), "no menu input")
         ui.readPress = package.loadlib(lobby .. "native\\mjolnir_lobby.dll", "mjolnir_menu_press")
-        local made = dofile(lobby .. "Scripts\\navigation.lua").new(ui, dofile(folder .. "pages.lua"), input,
+        local pages = dofile(folder .. "pages.lua")
+        pages.armory.hintsChanged = function() if view then view.hintsChanged() end end
+        local made = dofile(lobby .. "Scripts\\navigation.lua").new(ui, pages, input,
             dofile(core .. "PadKeyboard.lua").new(controls.focusAnchor), controls, "armory")
         assert(made.refresh and made.release, "update MJOLNIR Lobby")
         return made
