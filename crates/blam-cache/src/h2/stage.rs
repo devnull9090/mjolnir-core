@@ -1023,6 +1023,9 @@ fn placements<'c>(
                 let jmad = object_jmad(cache, &object);
                 if let Some(record) = render.model_look(&model, jmad.as_ref(), object.name(), group, scale, &look)? {
                     entry["model"] = record["gltf"].clone();
+                    if let Some(stencils) = record["gltf"].as_str().and_then(|path| render.stencils(path, e.u32(0x28))) {
+                        entry["h2_stencils"] = stencils;
+                    }
                     if record["skeletal"].as_bool().unwrap_or(false) {
                         entry["skeletal"] = json!(true);
                     }

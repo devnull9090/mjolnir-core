@@ -940,6 +940,13 @@ def main():
                 if h3_light:
                     halo["h3_object_light"] = True
                 material = f"{p['material']}__lmobj"
+                # Keep one slot per image, shared by all static placements
+                # drawing it. A moving prop keeps its model's original slots
+                # and gets its own images at the spawn (prop_lit.py).
+                stencil = (e.get("h2_stencils") or {}).get(halo.get("material"))
+                if stencil and stencil["image"] and index not in moving:
+                    halo["h2_stencil"] = stencil["image"]
+                    material = f"{p['material']}__stencil{stencil['image']}__lmobj"
                 nodes = np.unique(p["joint"]) if e["kind"] == "machine" and p["joint"] is not None else []
                 motion = device_motion(e, models[path], int(nodes[0]), r, t) if len(nodes) == 1 else None
                 if motion:

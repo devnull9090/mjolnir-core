@@ -3986,15 +3986,15 @@ PROP_LIFT = 0.02
 def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta):
     """The props Halo 2's tags let players destroy (h2_breakable_props.py):
     each placement a crate in `blam.objects` (the simulation moves it, and
-    kills it at Halo 2's vitality), and each type a `dress` entry, the look
-    the level loader puts on its crates (props.lua): the prop's mesh, lit by
+    kills it at Halo 2's vitality). A `dress` entry for each look gives
+    the level loader (props.lua) the prop's mesh, lit by
     Unreal where it lies (prop_lit.py), the spots its crates start at, and
     its death look. The prop's mesh is not decor of its own: it was built
     into the map's mesh container in the prop's own space, so its spawn
     transform less the map's move (build_terrain_meshes.py --offset) is
     where it sits on the crate. Its copy in the merged meshes and its
     collision are already gone (convert_ce_map.sh)."""
-    from prop_lit import prop_lit
+    from prop_lit import prop_looks
     with open(props_json, encoding="utf-8") as _fh:
         specs = json.load(_fh)
     offset = [delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8]
@@ -4035,13 +4035,12 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
             continue
         item = by_mesh[spec["mesh"]]
         lift = [0.0, 0.0, -foot * 304.8]
-        source = placement["entries"][spec["placements"][0]] if spec["placements"] else {}
-        dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
-                      "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
-                      "scale": item.get("scale") or 1.0,
-                      "materials": [prop_lit(m, source) if isinstance(m, dict) else m for m in item.get("materials") or []],
-                      "spawns": spawns,
-                      **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
+        entries = [placement["entries"][n] for n in spec["placements"]]
+        for look in prop_looks(entries, spawns, item.get("materials")):
+            dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
+                          "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
+                          "scale": item.get("scale") or 1.0, **look,
+                          **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
     decor[:] = [item for item in decor if item.get("mesh") not in meshes]
     level["blam"]["objects"] += crates
     if dress:

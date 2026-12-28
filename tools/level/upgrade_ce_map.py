@@ -290,7 +290,7 @@ PROP_LIFT = 0.02  # world units the crate starts above the prop's origin
 
 
 from prop_lit import (PLAIN_GLOW_BRIGHTNESS, PROP_FUSION, PROP_GLOW, PROP_GLOW_PULSE, PROP_HIDDEN,  # noqa: E402,F401
-                      PROP_LIT, PROP_OVERLAY, prop_lit)
+                      PROP_LIT, PROP_OVERLAY, prop_lit, prop_looks)
 
 
 def breakable_props_guard(code, m, p):
@@ -472,6 +472,11 @@ def prop_placements(m, asset):
     return [(n, e) for n, e in enumerate(placement["entries"]) if e.get("asset") == asset]
 
 
+def prop_position(e):
+    x, y, z = e["pos"]
+    return [round(x * 304.8, 1), round(-y * 304.8, 1), round((z + PROP_LIFT) * 304.8, 1)]
+
+
 def physics_prop_objects(m):
     """blam.objects entries: one crate a placed prop. Positions are the level
     file's Unreal centimetres (Halo world units x 304.8, y flipped); the bake
@@ -480,10 +485,9 @@ def physics_prop_objects(m):
     out = []
     for prop in physics_props(m):
         for _n, e in prop_placements(m, prop["asset"]):
-            x, y, z = e["pos"]
             yaw = (e.get("rot") or [0, 0, 0])[0]
             out.append({"tag": prop["crate"], "group": "crates",
-                        "pos": [round(x * 304.8, 1), round(-y * 304.8, 1), round((z + PROP_LIFT) * 304.8, 1)],
+                        "pos": prop_position(e),
                         "rot": [0, round(-math.degrees(yaw), 2), 0],
                         "set": dict(prop.get("set") or {})})
     return out
@@ -3143,17 +3147,12 @@ def stage_assemble(code, m, p):
                       if t.get("mesh") == prop["mesh"]), None)
         if not entry:
             sys.exit(f"{code}: physics prop mesh {prop['mesh']} is not in {prop['terrain']}")
-        dress.append({"actor_class": prop["actor_class"], "mesh": prop["mesh"], "pos": entry.get("pos") or [0, 0, 0],
-                      "scale": entry.get("scale") or 1.0,
-                      "materials": [prop_lit(mat, prop) for mat in entry.get("materials") or []],
-                      # Where its crates start (Unreal cm, as the bake places
-                      # them): props.lua dresses a crate as the prop placed
-                      # nearest where it first appears, so prop types can
-                      # share one crate actor class.
-                      "spawns": [o["pos"] for o in physics_prop_objects(m) if o["tag"] == prop["crate"]],
-                      # Played where the prop dies (props.lua): Niagara
-                      # systems, a decal, Halo 2's own death sounds.
-                      **({"death_fx": prop["death_fx"]} if prop.get("death_fx") else {})})
+        entries = [e for _, e in prop_placements(m, prop["asset"])]
+        spawns = [prop_position(e) for e in entries]
+        for look in prop_looks(entries, spawns, entry.get("materials"), prop):
+            dress.append({"actor_class": prop["actor_class"], "mesh": prop["mesh"], "pos": entry.get("pos") or [0, 0, 0],
+                          "scale": entry.get("scale") or 1.0, **look,
+                          **({"death_fx": prop["death_fx"]} if prop.get("death_fx") else {})})
     # The redrawn textures, as the decor above: the props drew the
     # conversion's own low-resolution maps (Zanzibar's coils, 2026-11-15).
     if dress and m.get("redrawn") and os.path.exists(manifest):

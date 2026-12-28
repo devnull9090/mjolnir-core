@@ -565,6 +565,23 @@ impl Textures {
         self.stage_with(cache, tag, index, dir, notes, [1.0; 3], "")
     }
 
+    fn stage_overlay(
+        &mut self, cache: &Cache, tag: &Tag<'_>, index: u32, dir: &Path, notes: &mut Vec<String>, tint: [f32; 3],
+    ) -> Option<String> {
+        let key = format!("__overlay{}", tint_suffix(tint));
+        self.stage_mapped(cache, tag, index, dir, notes, "__overlay", &key, &mut |mips| {
+            for m in mips.iter_mut() {
+                for p in m.rgba.chunks_exact_mut(4) {
+                    let texel = std::array::from_fn(|k| p[k] as f32 / 255.0 * tint[k]);
+                    let (c, a) = overlay_texel(texel);
+                    p.copy_from_slice(&[(c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8,
+                                        (c[2] * 255.0).round() as u8, (a * 255.0).round() as u8]);
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// As [`Textures::stage`], each channel scaled by `gain` (clamped), the
     /// file named with `suffix` (a tinted copy of a map is
     /// `<stem>__t<rrggbb>.png`, the tint in hundredths; the lightmap pages,
@@ -1000,6 +1017,7 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         let slots = template_slots(stem.as_ref());
         let transforms = bitmap_transforms(&slots, &constants);
         let scroll = slot_scroll(post, &slots);
+        let mut stencils: Option<Vec<Value>> = None;
         // A map by the shader bitmap its role is (the template's slot order).
         let bitmap_of = |r: &str| tpl.slots.iter().position(|s| *s == r).unwrap_or(0);
         let map = |file: Option<String>, b: usize, function: i64| {
@@ -1186,18 +1204,19 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             let tinted = match (tags.get("base"), pixel.get(tint_at)) {
                 (Some(t), c) if template_name == "overlay" => {
                     let tint = c.map(|c| [c[0], c[1], c[2]]).unwrap_or([1.0; 3]);
-                    let key = format!("__overlay{}", tint_suffix(tint));
-                    tex.stage_mapped(cache, t, 0, dir, notes, "__overlay", &key, &mut |mips| {
-                        for m in mips.iter_mut() {
-                            for p in m.rgba.chunks_exact_mut(4) {
-                                let texel = std::array::from_fn(|k| p[k] as f32 / 255.0 * tint[k]);
-                                let (c, a) = overlay_texel(texel);
-                                p.copy_from_slice(&[(c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8,
-                                                    (c[2] * 255.0).round() as u8, (a * 255.0).round() as u8]);
-                            }
-                        }
-                        Ok(())
-                    })
+                    let first = tex.stage_overlay(cache, t, 0, dir, notes, tint);
+                    let count = bitmap::infos(t).len();
+                    if count > 1 && post.is_some_and(|p| random_bitmap(p, &slots, bitmap_of("base"), count)) {
+                        // The merged scene uses the tinted alpha blend. A moving
+                        // prop uses the original image in a multiply material.
+                        // A missing frame must never shift the remaining indices.
+                        stencils = (0..count as u32).map(|i| {
+                            let raw = tex.stage(cache, t, i, dir, notes)?;
+                            let overlay = tex.stage_overlay(cache, t, i, dir, notes, tint)?;
+                            Some(json!({"raw": raw, "overlay": overlay}))
+                        }).collect();
+                    }
+                    first
                 }
                 (Some(t), _) if template_name == "decorator_decal_paint_multiply" => {
                     tex.stage_mapped(cache, t, 0, dir, notes, "__multiply", "__multiply", &mut |mips| {
@@ -1248,6 +1267,9 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         });
         if let Some(p) = plasma {
             s["h2_plasma"] = p;
+        }
+        if let Some(images) = stencils {
+            s["h2_stencils"] = Value::Array(images);
         }
         if let Some(fade) = additive_fade {
             s["h2_additive_fade"] = json!(fade);
@@ -1865,6 +1887,53 @@ fn bitmap_transforms(slots: &Slots, constants: &[[f32; 4]]) -> BTreeMap<usize, [
     out
 }
 
+/// The bitmap and range of overlay references for each bound texture
+/// parameter. Image selection and UV animation follow the same remap.
+fn bitmap_parameters<'a>(post: Struct<'a>, slots: &'a Slots) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
+    let params = post.block(0x4C, 2);
+    post.block(0x54, 4).iter().filter_map(move |r| {
+        let slot = r.u16(0) as usize;
+        if slot >= 8 {
+            return None;
+        }
+        let index = usize::try_from(r.u8(3) as i8).ok()?;
+        let range = params.get(index)?.u16(0) as usize;
+        Some((slots.bitmap.get(&slot).copied().unwrap_or(slot), range & 0x1FF, range >> 9))
+    })
+}
+
+/// Transform 0 selects the image within a bitmap. Only the identity
+/// function of an object's random constant across the full image range is
+/// a stencil choice. The holiday sign and timed flipbooks use other inputs.
+fn random_bitmap(post: Struct<'_>, slots: &Slots, bitmap: usize, count: usize) -> bool {
+    let refs = post.block(0x44, 4);
+    let overlays = post.block(0x3C, 0x14);
+    let mut identity = [0u8; 20];
+    identity[8..12].copy_from_slice(&(count as f32).to_le_bytes());
+    let mut found = false;
+    for (target, first, len) in bitmap_parameters(post, slots) {
+        if target != bitmap {
+            continue;
+        }
+        for i in first..first + len {
+            let Some(reference) = refs.get(i) else { return false };
+            if reference.i16(2) != 0 {
+                continue;
+            }
+            let Some(o) = overlays.get(reference.u16(0) as usize) else { return false };
+            if found || o.sid(0) != "random_constant" || !o.sid(4).is_empty() || o.u32(0x0C) != 20 {
+                return false;
+            }
+            let Some(at) = o.file.offset(o.u32(0x10)) else { return false };
+            if o.file.data.get(at..at + 20) != Some(&identity[..]) {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
 /// A shader's animated texture transforms, by shader bitmap,
 /// from its postprocess definition: animated parameter refs (+0x54, 4
 /// bytes: u16 descriptor, u8, i8 parameter; a descriptor below 8 is a
@@ -1893,14 +1962,7 @@ fn slot_scroll(post: Option<Struct<'_>>, slots: &Slots) -> BTreeMap<usize, Scrol
         })
         .collect();
     let refs: Vec<(i16, i16)> = p.block(0x44, 4).iter().map(|r| (r.i16(0), r.i16(2))).collect();
-    let params: Vec<(usize, usize)> = p.block(0x4C, 2).iter().map(|r| ((r.u16(0) & 0x1FF) as usize, (r.u16(0) >> 9) as usize)).collect();
-    for r in p.block(0x54, 4).iter() {
-        let (descriptor, param) = (r.u16(0), r.u8(3) as i8);
-        if descriptor >= 8 || param < 0 {
-            continue;
-        }
-        let Some(&(first, count)) = params.get(param as usize) else { continue };
-        let bitmap = slots.bitmap.get(&(descriptor as usize)).copied().unwrap_or(descriptor as usize);
+    for (bitmap, first, count) in bitmap_parameters(p, slots) {
         let slot = out.entry(bitmap).or_default();
         for &(overlay, transform) in refs.iter().skip(first).take(count) {
             let Some(Some(motion)) = usize::try_from(overlay).ok().and_then(|i| overlays.get(i)) else { continue };
@@ -2293,6 +2355,8 @@ pub struct Renderer<'c> {
     shaders: Vec<Shader>,
     shader_index: BTreeMap<(usize, u32), usize>,
     models: BTreeMap<String, Option<Value>>,
+    /// Only the stencil materials drawn by the chosen model permutation.
+    model_stencils: BTreeMap<String, Vec<usize>>,
     pub notes: Vec<String>,
 }
 
@@ -2305,6 +2369,7 @@ impl<'c> Renderer<'c> {
             shaders: Vec::new(),
             shader_index: BTreeMap::new(),
             models: BTreeMap::new(),
+            model_stencils: BTreeMap::new(),
             notes: Vec::new(),
         }
     }
@@ -2659,8 +2724,31 @@ impl<'c> Renderer<'c> {
             "skeletal": emit_skin, "has_rigid_node_skin": emit_skin && used_rigid_node_skin,
             "animations": clips.len(), "triangles": triangles
         });
+        let slots: Vec<_> = order.into_iter().filter(|&m| self.shaders[m].summary.get("h2_stencils").is_some()).collect();
+        if !slots.is_empty() {
+            self.model_stencils.insert(rel.clone(), slots);
+        }
         self.models.insert(rel, Some(record.clone()));
         Ok(Some(record))
+    }
+
+    /// The simulation assigns a new object index at run time. Use the
+    /// placement's persistent identifier at build time, spreading neighboring
+    /// IDs with a multiplicative hash. All the object's slots share one
+    /// fraction, even when they have different numbers of images.
+    pub(super) fn stencils(&self, model: &str, id: u32) -> Option<Value> {
+        let slots = self.model_stencils.get(model)?;
+        let fraction = id.wrapping_mul(0x9E37_79B9) as u64;
+        let mut selected = serde_json::Map::new();
+        for &m in slots {
+            let sh = &self.shaders[m];
+            let frames = sh.summary["h2_stencils"].as_array()?;
+            let image = ((fraction * frames.len() as u64) >> 32) as usize;
+            selected.insert(sh.key.clone(), json!({
+                "image": image, "base": frames[0]["overlay"], "raw": frames[image]["raw"],
+            }));
+        }
+        Some(Value::Object(selected))
     }
 
     /// A decorator set's model as a glTF of its own
@@ -3295,6 +3383,75 @@ impl Gltf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_object_random_image_transform_over_the_full_bitmap_is_a_stencil() {
+        use crate::h2::testmap::TestMap;
+        let mut m = TestMap::new();
+        let (datum, root) = m.tag(b"shad", "box", 0x28);
+        let post = m.block(root + 0x20, 1, 0x7c);
+        let overlay = m.block(post + 0x3c, 5, 0x14);
+        for (i, input) in ["random_constant", "holiday", "", "random_constant", "random_constant"].iter().enumerate() {
+            let at = overlay + i * 0x14;
+            if !input.is_empty() {
+                m.string_id(at, input);
+            }
+            if i == 3 {
+                m.string_id(at + 4, "power");
+            }
+            let data = m.block(at + 0xc, 20, 1);
+            m.u32s(data, &[u32::from(i == 4), 0, 4.0f32.to_bits()]);
+        }
+        // A scroll on the same parameter, an image, and several
+        // lookalikes including a scroll alone and a bad reference.
+        let refs = m.block(post + 0x44, 7, 4);
+        m.u32s(refs, &[4 << 16, 0, 1, 2, 3, 4, 100]);
+        let params = m.block(post + 0x4c, 7, 2);
+        let desc = m.block(post + 0x54, 7, 4);
+        for (slot, (first, len)) in [(0u16, 2u16), (2, 1), (3, 1), (4, 1), (5, 1), (0, 1), (6, 1)].into_iter().enumerate() {
+            m.put(params + 2 * slot, &(first | len << 9).to_le_bytes());
+            m.u32s(desc + 4 * slot, &[slot as u32 | (slot as u32) << 24]);
+        }
+        let cache = m.open();
+        let shad = cache.tag(&cache.map, datum).unwrap();
+        let p = shad.root.block(0x20, 0x7c).get(0).unwrap();
+        let slots = Slots { bitmap: [(0, 7)].into(), rows: BTreeMap::new() };
+        assert!(random_bitmap(p, &slots, 7, 4));
+        assert!(!random_bitmap(p, &slots, 7, 6));
+        for slot in 0..7 {
+            assert!(!random_bitmap(p, &slots, slot, 4), "slot {slot}");
+        }
+    }
+
+    #[test]
+    fn a_shared_model_uses_one_stable_fraction_for_all_its_stencils() {
+        use crate::h2::testmap::TestMap;
+        let mut m = TestMap::new();
+        m.tag(b"shad", "box", 0x28);
+        let cache = m.open();
+        let mut renderer = Renderer::new(&cache, Path::new("."));
+        for (name, count) in [("left", 3), ("right", 6)] {
+            let mut sh = shader_summary(&cache, None, Path::new("."), &mut renderer.tex, &mut renderer.notes);
+            sh.key = name.into();
+            sh.summary["h2_stencils"] = Value::Array((0..count).map(|i| json!({
+                "raw": format!("{name}{i}.png"), "overlay": format!("{name}{i}__overlay.png"),
+            })).collect());
+            renderer.shaders.push(sh);
+        }
+        renderer.model_stencils.insert("box".into(), vec![0, 1]);
+        assert!(renderer.stencils("other", 1).is_none());
+        let first = renderer.stencils("box", 1).unwrap();
+        assert_eq!(first["right"], json!({"image": 3, "base": "right0__overlay.png", "raw": "right3.png"}));
+        let mut seen = [false; 6];
+        for id in 0..32 {
+            let images = renderer.stencils("box", id).unwrap();
+            let i = images["right"]["image"].as_u64().unwrap();
+            assert_eq!(images["left"]["image"], i / 2);
+            seen[i as usize] = true;
+        }
+        assert!(seen.into_iter().all(|s| s));
+        assert_eq!(renderer.stencils("box", 1).unwrap(), first);
+    }
 
     #[test]
     fn a_turn_follows_the_remapped_bitmap_and_keeps_the_scroll() {

@@ -8,7 +8,9 @@ def _missing_materials(spec, code, directory, stem):
     files = listing(directory, stem)
     chunk = spec["chunk"]
     root = f"MJOLNIR/Maps/{code.upper()}"
-    required = {f"ShaderArchive-Meteorite_Chunk{chunk}-PCD3D_SM6-PCD3D_SM6"}
+    required = {f"{root}/Textures/{image}" for image in spec.get("h2_stencil_textures", [])}
+    if spec.get("h2_sun_flare") or spec.get("h2_prop_glow"):
+        required.add(f"ShaderArchive-Meteorite_Chunk{chunk}-PCD3D_SM6-PCD3D_SM6")
     if spec.get("h2_sun_flare"):
         required.update({f"{root}/Materials/M_H2_SunFlare", f"{root}/Textures/{spec['h2_sun_flare']}"})
     if spec.get("h2_prop_glow"):
@@ -27,6 +29,7 @@ def cooked_map_container(conversion, code, *, staged=None, refresh=None):
     spec = json.loads(spec_path.read_text(encoding="utf-8")) if spec_path.is_file() else {}
     sun = spec.get("h2_sun_flare")
     glow = spec.get("h2_prop_glow")
+    stencils = spec.get("h2_stencil_textures")
     if glow:
         from ce_material_spec import cook_chunk
         if spec.get("root") != f"/Game/MJOLNIR/Maps/{code.upper()}" or spec.get("chunk") != cook_chunk(code):
@@ -34,16 +37,19 @@ def cooked_map_container(conversion, code, *, staged=None, refresh=None):
     chunk = int(spec["chunk"]) if spec.get("authored_surfaces") or sun or glow else 985
     if chunk <= 0:
         raise ValueError("Authored materials need a positive cook chunk")
-    if (sun or glow) and staged is not None:
-        missing = _missing_materials(spec, code, staged, f"pakchunk{chunk}-")
+    if (sun or glow or stencils) and staged is not None:
+        # Texture-only conversions keep the legacy mount name. Their
+        # staged files are still in the map's own numbered chunk.
+        staged_chunk = spec["chunk"]
+        missing = _missing_materials(spec, code, staged, f"pakchunk{staged_chunk}-")
         if missing:
-            kind = "sun flare" if sun and not glow else "Halo 2 material"
-            raise ValueError(f"Missing {kind} cook assets in pakchunk{chunk}: {missing}")
+            kind = "sun flare" if sun and not (glow or stencils) else "Halo 2 material"
+            raise ValueError(f"Missing {kind} cook assets in pakchunk{staged_chunk}: {missing}")
 
     stem = f"pakchunk{chunk}-MJOLNIRCOOK-{code}_P"
     if refresh is not None and (Path(refresh) / f"{stem}.utoc").is_file():
-        # A previous sky-only refresh can have the same number but lack
-        # the new prop master. Keep the verified conversion in that case.
-        if not glow or not _missing_materials(spec, code, refresh, stem):
+        # A previous refresh can have the same number but lack a new
+        # prop master or stencil. Keep the verified conversion in that case.
+        if not (glow or stencils) or not _missing_materials(spec, code, refresh, stem):
             return Path(refresh) / stem
     return conversion / stem
