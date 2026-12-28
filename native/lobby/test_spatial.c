@@ -128,6 +128,76 @@ static void test_parse_and_shapes(void) {
     assert(w.cluster_count == 1 && w.clusters[0].bsp_index == 2 && w.clusters[0].bmin[0] == -1797800.0f);
 }
 
+static void test_h2_flight_limits(void) {
+    static spatial_world w;
+    parse_ok("mjolnir-spatial 1\norigin 10 20 30\nend\n", &w);
+    assert(!spatial_world_has_work(&w));
+    const float cm = ROSTER_WU_CM, dt = 1.0f / 60.0f;
+    const float limits[6] = {0, 2 * cm, 5 * cm, 2 * cm, -3 * cm, 0};
+    spatial_set_flight(&w, limits);
+    const spatial_flight *f = &w.flight;
+    assert(spatial_world_has_work(&w) && f->has_floor && f->floor == 30.0f);
+    assert(f->center[0] == 10 + 2 * cm && f->center[1] == 20 - 3 * cm);
+
+    roster_snapshot r = make_roster(0, f->center[0], f->center[1], f->ceiling, 1, 1, 1, 1, 0x10001u);
+    roster_seat *s = &r.seats[0];
+    s->placed_by = 0x20002u;
+    float v[3];
+    assert(!spatial_flight_velocity(f, s, 1, dt, v)); /* on the ceiling */
+    s->at[2] += cm;
+    assert(!spatial_flight_velocity(f, s, 0, dt, v)); /* ground vehicle */
+    for (int flag = ROSTER_ALIVE; flag <= ROSTER_LOCAL; flag <<= 1) {
+        s->flags ^= flag;
+        assert(!spatial_flight_velocity(f, s, 1, dt, v)); /* dead, on foot, or another peer's pilot */
+        s->flags ^= flag;
+    }
+    s->velocity[0] = cm;
+    s->velocity[1] = -2 * cm;
+    s->velocity[2] = 3 * cm;
+    const float keep = powf(0.3f, dt);
+    assert(spatial_flight_velocity(f, s, 1, dt, v));
+    assert(v[0] == 1 && v[1] == 2 && fabsf(v[2] - (3 * keep - 0.1f)) < 1e-5f);
+    s->at[2] = f->floor - cm;
+    s->velocity[2] = -3 * cm;
+    assert(spatial_flight_velocity(f, s, 1, dt, v));
+    assert(fabsf(v[2] - (-3 * keep + 0.1f)) < 1e-5f);
+
+    /* Horizontal escape and then a 6-8-10 displacement from the centre.
+       Crossing the sphere and ceiling together also tests the order. */
+    s->at[1] = f->center[1] + 8 * cm;
+    s->at[2] = f->center[2];
+    assert(spatial_flight_velocity(f, s, 1, dt, v));
+    assert(fabsf(v[1] - 2.3f) < 1e-5f && fabsf(v[2] + 3 * keep) < 1e-5f);
+    s->at[2] += 6 * cm;
+    assert(spatial_flight_velocity(f, s, 1, dt, v));
+    assert(fabsf(v[1] - 2.4f) < 1e-5f && fabsf(v[2] - ((-3 * keep - 0.4f) * keep - 0.3f)) < 1e-5f);
+
+    /* Coagulation has no floor. A parked Banshee below zero can take off.
+       An aircraft coasting up through the ceiling returns under its own
+       restoring force at both supported test rates. */
+    const float ceiling_only[6] = {NAN, 15 * cm, NAN, NAN, NAN, NAN};
+    spatial_set_flight(&w, ceiling_only);
+    s->at[2] = -2 * cm;
+    assert(!spatial_flight_velocity(f, s, 1, dt, v));
+    for (int rate = 30; rate <= 60; rate *= 2) {
+        s->at[2] = f->ceiling + 0.1f * cm;
+        s->velocity[2] = 3 * cm;
+        for (int tick = 0; tick < 2 * rate && s->at[2] > f->ceiling; tick++) {
+            assert(spatial_flight_velocity(f, s, 1, 1.0f / (float)rate, v));
+            s->velocity[2] = v[2] * cm;
+            s->at[2] += s->velocity[2] / (float)rate;
+        }
+        assert(s->at[2] <= f->ceiling && s->velocity[2] < 0);
+        assert(!spatial_flight_velocity(f, s, 1, dt, v));
+    }
+    const float bad[6] = {NAN, INFINITY, cm, 0, NAN, 0};
+    spatial_set_flight(&w, bad);
+    assert(!spatial_world_has_work(&w));
+    spatial_set_flight(&w, limits);
+    parse_ok("mjolnir-spatial 1\nend\n", &w);
+    assert(!spatial_world_has_work(&w)); /* new level clears the previous limits */
+}
+
 static void test_kills_soft_ceilings_and_events(void) {
     static spatial_world w;
     const char *doc =
@@ -409,6 +479,7 @@ static void test_gen3_tris_slip_safe_boundary_and_rem_ds(void) {
 
 int main(void) {
     test_parse_and_shapes();
+    test_h2_flight_limits();
     test_kills_soft_ceilings_and_events();
     test_seams_clusters_and_pack();
     test_gen3_tris_slip_safe_boundary_and_rem_ds();

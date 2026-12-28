@@ -141,6 +141,35 @@ def _write_synthetic_staging(root, *, offset_wu=(0.0, 0.0, 0.0)):
 
 
 class SpliceParityTests(unittest.TestCase):
+    def test_h2_flight_limits_follow_the_map_transform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_synthetic_staging(tmp, offset_wu=(2.0, -4.0, 5.0))
+            limits = {"units": "halo_wu", "floor": -5, "ceiling": 11, "radius": 40, "center": [1, 2, 3]}
+            manifest = {"source": "halo2_mcc", "bsps": [{"index": 0, "flight_limits": limits}]}
+            with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as fh:
+                json.dump(manifest, fh)
+            level = _make_remastered_level()
+            result = splice_parity.splice_parity(level, tmp)
+            self.assertEqual(result["spliced"]["flight_limits"], 1)
+            self.assertEqual(level["flight_limits"], {
+                "floor": 0, "ceiling": 4876.8, "radius": 12192, "center": [914.4, 609.6, 2438.4],
+            })
+            self.assertNotIn("kill_floor", level)
+            level = _make_remastered_level()
+            level["game"] = "halo2a"
+            splice_parity.splice_parity(level, tmp)
+            self.assertNotIn("flight_limits", level)
+
+    def test_h2_flight_limits_require_one_bsp_and_known_units(self):
+        convert = splice_parity.gen_ce_level.h2_flight_limits
+        bounds = {"units": "halo_wu", "floor": 0, "ceiling": 15, "radius": 4, "center": [0, 0, float("nan")]}
+        stage = {"source": "halo2_mcc", "bsps": [{"flight_limits": bounds}]}
+        self.assertEqual(convert(stage, lambda p: [0, 0, p[2] * 304.8]), {"ceiling": 4572})
+        self.assertIsNone(convert(dict(stage, source="halo3_mcc"), None))
+        self.assertIsNone(convert(dict(stage, bsps=stage["bsps"] * 2), None))
+        bounds["units"] = "cm"
+        self.assertIsNone(convert(stage, None))
+
     def test_preserves_remaster_visual_keys_and_splices_parity(self):
         with tempfile.TemporaryDirectory() as tmp:
             _write_synthetic_staging(tmp)

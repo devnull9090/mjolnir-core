@@ -542,6 +542,11 @@ and the loader's comments beside each are the reference.
   (`halo1` or `halo2`: the map select's game filter), `warfare` (`{protocol, layout_revision}`,
   Pelican Warfare's layout contract), `lifts`, `doors` and `gears` (Halo 2's lifts, part-moving
   machines and turning parts, from `gen_ce_level.py`), `author` and `description`.
+- A Halo 2 level's optional `flight_limits` object gives a Banshee's
+  `floor` and `ceiling` heights and a spherical `radius` with a three-axis
+  `center`. All values are in centimetres relative to the canvas origin.
+  Omit unused limits. A height of zero here is a real boundary because
+  the generator has already translated the source map.
 - Written by `tools/level/upgrade_ce_map.py` for a remastered map, and unknown to
   `level validate` and `level bake`: `landscape` (an Unreal Landscape for the ground), `flux`
   (Fluid Flux over rivers and the sea), `decals` (the game's decal materials), `lights` (CE's

@@ -7,6 +7,7 @@
  *  - hard & soft kill volumes, exempting overlapping is_safe volumes;
  *  - dynamic trigger_volumes occupancy + enter/exit edge events (all 16 seats);
  *  - soft_ceilings (solid plane pushback & soft_kill ceilings);
+ *  - Halo 2 aircraft height and spherical limits for local pilots;
  *  - zone-set seam AABBs with hysteresis suppression & bidirectional latching;
  *  - tightest-volume BSP cluster containment + convex weather polyhedra.
  */
@@ -123,8 +124,15 @@ typedef struct {
     float bmin[3], bmax[3];
 } spatial_wpoly;
 
+/* Absolute Unreal centimetres, like the seated player's roster position. */
+typedef struct {
+    int has_floor, has_ceiling;
+    float floor, ceiling, radius, center[3];
+} spatial_flight;
+
 typedef struct {
     float origin[3];
+    spatial_flight flight;
     uint8_t has_floor;
     float floor_z;
     uint8_t has_init_zone;
@@ -218,10 +226,69 @@ static inline void spatial_copy_name(const char *src, char *dst, size_t cap) {
     dst[i] = 0;
 }
 
+static inline int spatial_has_flight(const spatial_flight *f) {
+    return f->has_floor || f->has_ceiling || f->radius > 0.0f;
+}
+
+/* Lua sends optional floor, ceiling, radius and centre after the host
+   flag. A missing number comes through as NaN. Only the source BSP uses
+   zero to mean unset, before its translation into level coordinates. */
+static inline void spatial_set_flight(spatial_world *w, const float limits[6]) {
+    spatial_flight *f = &w->flight;
+    memset(f, 0, sizeof *f);
+    f->has_floor = isfinite(limits[0]) && fabsf(limits[0]) <= SPATIAL_FAR;
+    f->has_ceiling = isfinite(limits[1]) && fabsf(limits[1]) <= SPATIAL_FAR;
+    if (f->has_floor && f->has_ceiling && limits[0] >= limits[1]) {
+        f->has_floor = f->has_ceiling = 0;
+        return;
+    }
+    if (f->has_floor) f->floor = limits[0] + w->origin[2];
+    if (f->has_ceiling) f->ceiling = limits[1] + w->origin[2];
+    if (limits[2] > 0.0f && limits[2] <= SPATIAL_FAR && roster_vector_ok(limits + 3, SPATIAL_FAR)) {
+        f->radius = limits[2];
+        for (int k = 0; k < 3; k++) f->center[k] = limits[3 + k] + w->origin[k];
+    }
+}
+
+/* Halo 2's soft boundary is a spring. Each world unit outside adds
+   6 wu/s² towards the boundary. Each active limit retains 30% of vertical
+   speed over a second. Crossing both applies the height response first.
+   Return a simulation velocity in wu/s, or 0 to leave the vehicle alone. */
+static inline int spatial_flight_velocity(const spatial_flight *f, const roster_seat *s, int live_aircraft,
+                                          float dt, float out[3]) {
+    const int pilot = ROSTER_ALIVE | ROSTER_SEATED | ROSTER_LOCAL;
+    if (!live_aircraft || (s->flags & pilot) != pilot || s->placed_by == s->unit
+        || s->placed_by == UINT32_MAX || !isfinite(dt) || dt <= 0.0f) return 0;
+    float height = 0.0f;
+    if (f->has_floor && s->at[2] < f->floor) height = f->floor - s->at[2];
+    if (f->has_ceiling && s->at[2] > f->ceiling) height = f->ceiling - s->at[2];
+    float delta[3] = {0}, distance_sq = 0.0f;
+    if (f->radius > 0.0f) {
+        for (int k = 0; k < 3; k++) {
+            delta[k] = f->center[k] - s->at[k];
+            distance_sq += delta[k] * delta[k];
+        }
+    }
+    int outside = distance_sq > f->radius * f->radius;
+    if (!outside && height == 0.0f) return 0;
+    const float spring = 6.0f * dt, retention = powf(0.3f, dt);
+    float v[3] = {s->velocity[0], s->velocity[1], s->velocity[2]};
+    if (height != 0.0f) v[2] = v[2] * retention + spring * height;
+    if (outside) {
+        float push = spring * (1.0f - f->radius / sqrtf(distance_sq));
+        v[2] *= retention;
+        for (int k = 0; k < 3; k++) v[k] += delta[k] * push;
+    }
+    out[0] = v[0] / ROSTER_WU_CM;
+    out[1] = -v[1] / ROSTER_WU_CM;
+    out[2] = v[2] / ROSTER_WU_CM;
+    return roster_vector_ok(out, 1000.0f);
+}
+
 static inline int spatial_world_has_work(const spatial_world *w) {
     if (!w) return 0;
     return w->has_floor || w->vol_count > 0 || w->ceil_count > 0 || w->zone_count > 0 || w->seam_count > 0
-           || w->cluster_count > 0 || w->wpoly_count > 0;
+           || w->cluster_count > 0 || w->wpoly_count > 0 || spatial_has_flight(&w->flight);
 }
 
 static inline int spatial_find_zone(const spatial_world *w, int32_t index, uint32_t *bsp_mask_out) {
