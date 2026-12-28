@@ -117,6 +117,56 @@ def _write_collision(staging, bsp_idx, triangles, materials):
 
 
 class MultiBspPipelineTests(unittest.TestCase):
+    def test_merge_collision_keeps_h2_body_and_shot_surfaces_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_collision(tmp, 0, [], [])
+            tri = [0, 0, 0, 1, 0, 0, 0, 1, 0]
+            entries = [{"kind": "scenery", "asset": "panel", "pos": [x, 0, 0], "collision": f"{k}.json"}
+                       for x, k in enumerate(["pad", "box", "solid", "box", "pad"])]
+            docs = {
+                "materials": {}, "placement": {"entries": entries},
+                "solid": {"triangles": tri},
+                "box": {"triangles": tri, "collision_mode": "physics_only"},
+                "pad": {"triangles": [0] * 9 + tri, "collision_mode": "ray_only",
+                        "surface_materials": ["unused", "hard_metal_thin"]},
+                "extra": {"triangles": [[[7, 0, 0], [7, 1, 0], [7, 0, 1]]],
+                          "materials": ["soft_organic_plant"], "skip_entries": [3]},
+            }
+            for name, doc in docs.items():
+                with open(os.path.join(tmp, name + ".json"), "w", encoding="utf-8") as stream:
+                    json.dump(doc, stream)
+            source = os.path.join(tmp, "bsp", "collision_0.json")
+            with open(source, encoding="utf-8") as stream:
+                src = json.load(stream)
+            for layout in ["h2_mcc", "h3_mcc", ""]:
+                with open(source, "w", encoding="utf-8") as stream:
+                    json.dump(dict(src, source_layout=layout), stream)
+                out = os.path.join(tmp, "merged.json")
+                subprocess.run([sys.executable, merge_ce_collision.__file__, tmp, out,
+                                "--extra", os.path.join(tmp, "extra.json")], check=True, capture_output=True)
+                meta, _, arrays = merge_ce_collision.load_collision_arrays(tmp, out)
+                tail = meta["scenery_surfaces"]
+                self.assertEqual(tail["surfaces"], 5)
+                xs = [v[0] for v in arrays["vertices"][::3]]
+                if layout == "h2_mcc":
+                    self.assertEqual(xs, [2, 7, 1, 0, 4])
+                    self.assertEqual((tail["physics_only"], tail["ray_only"]), (1, 2))
+                    self.assertEqual([s[2] for s in arrays["surfaces"]], [1, 1, 3, 1, 1])
+                    self.assertEqual([meta["materials"][s[4]]["game_material"] for s in arrays["surfaces"][2:]],
+                                     ["default_material", "hard_metal_thin", "hard_metal_thin"])
+                else:
+                    self.assertEqual(xs, [0, 1, 2, 4, 7])
+                    self.assertNotIn("physics_only", tail)
+                    self.assertNotIn("ray_only", tail)
+            with open(source, "w", encoding="utf-8") as stream:
+                json.dump(dict(src, source_layout="h2_mcc"), stream)
+            with open(os.path.join(tmp, "pad.json"), "w", encoding="utf-8") as stream:
+                json.dump({"triangles": tri, "collision_mode": "unknown"}, stream)
+            result = subprocess.run([sys.executable, merge_ce_collision.__file__, tmp, out],
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unknown collision_mode", result.stderr)
+
     def test_prop_materials_stay_with_source_triangles_across_degenerate_faces(self):
         with tempfile.TemporaryDirectory() as tmp:
             _write_collision(tmp, 0, [], [])

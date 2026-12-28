@@ -1936,7 +1936,12 @@ fn stage_object_collision(
         }
         let tris: Vec<f32> = solid.iter().flat_map(|v| v.map(|x| x * scale)).collect();
         let rel = format!("collision/{}{}.json", sanitize(object.name()), scale_suffix(scale));
-        write_json(&dir.join(&rel), &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris, "source": "phmo"}))?;
+        // This geometry is absent from the projectile collision model.
+        // An invisible surface alone can still be reached by a line test.
+        write_json(&dir.join(&rel), &json!({
+            "tag_path": object.name(), "units": "halo_wu", "triangles": tris,
+            "source": "phmo", "collision_mode": "physics_only",
+        }))?;
         return Ok(Some(rel));
     };
     let poses = follow(cache, model.root, 0x00, notes).map(|mode| rest_pose(&mode)).unwrap_or_default();
@@ -1982,10 +1987,11 @@ fn stage_object_collision(
         return Ok(None);
     }
     let rel = format!("collision/{}{}{}.json", sanitize(object.name()), scale_suffix(scale), look.collision_suffix());
-    write_json(
-        &dir.join(&rel),
-        &json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris, "surface_materials": surface_materials}),
-    )?;
+    let mut data = json!({"tag_path": object.name(), "units": "halo_wu", "triangles": tris, "surface_materials": surface_materials});
+    if model.root.tagref(0x20).and_then(|r| cache.follow(r)).is_some_and(super::phantom::only_phantoms) {
+        data["collision_mode"] = json!("ray_only");
+    }
+    write_json(&dir.join(&rel), &data)?;
     Ok(Some(rel))
 }
 

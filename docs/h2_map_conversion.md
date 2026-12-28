@@ -453,27 +453,39 @@ units and axes, so every later step reads them unchanged:
   new spawn sets have different numbers. Check any removed or moved
   starts before supplying their exact old records to `--removed-starts`.
 
-  Props are
-  scenery and crates (`bloc`), staged with their
+  Props are scenery and crates (`bloc`), staged with their
   render and collision models. For fixed props, each collision face picks
   the model material at its index. Staging resolves that material through
   the global palette and writes one `surface_materials` entry for each
   triangle cut from the face. A truck can have metal bodywork, glass
   windows and rubber tires. The merge uses the asset name only for
-  triangles without a material, including older stagings and physics-only
-  props. Rebuild from a new staging to change impact materials.
+  ordinary triangles without a material, including older stagings.
 
-  A prop with no collision model collides in
-  Halo 2 by its physics model's solid shapes alone (the boxes, polyhedra
-  and pills whose material is not a phantom's): Burial Mounds' and
-  Elongation's and Gemini's invisible boxes, Zanzibar's beach bushes. The
-  stage writes those as its collision (`crate::h2::phantom::solid_triangles`,
-  each shape's planes closed into a triangle mesh; a pill as the box round
-  it). The surfaces are in the built level (Elongation gains 96), but
-  no difference has been shown in play: dropped on Elongation's first box
-  a player lands on a real surface 0.2 world units above its top, with or
-  without it. A prop with both keeps its
-  collision model, which is what projectiles hit in Halo 2. Game-type props
+  A prop can block movement and still let shots through. If it has only
+  a physics model (`phmo`), the stage reads the phantom index on each
+  shape (signed byte at +0x1E). A value of −1 means solid even when the
+  material's phantom type is zero. This recovers the two invisible boxes
+  under the wreck on Burial Mounds. The stage closes each box or polyhedron
+  into a triangle mesh and approximates a pill with its enclosing box.
+  It skips single-body scenery in the two smallest size classes, including
+  Zanzibar's beach bushes. This rule applies to scenery alone.
+
+  For these `physics_only` meshes the converter keeps the polygons in
+  the static Havok tree and removes their line-test references. Shots can
+  travel through the eight invisible boxes on Elongation and two on Gemini.
+  When a prop has a collision model and every physics shape points back
+  to a matching phantom, the converter instead keeps that model for line
+  tests alone (`ray_only`). This covers 14 lift and jump pad placements on
+  Ascension, Backwash, Colossus, Desolation and Midship. A mixed model such
+  as Gemini's gravity column keeps ordinary collision.
+
+  Start with a fresh staging to pick up these rules. The merger places
+  the two runs at the end of the scenery, after any replacement geometry.
+  `level collision --own-bsp --receipt <path>` records each separate
+  instance's `collision_mode` and original surface range. Older stagings
+  without these fields keep ordinary collision.
+
+  Game-type props
   (the CTF and territory flag bases) are left out: the level's own CTF
   stands replace them. So is every placement marked as not placed
   automatically (flags +0x04 bit 0): Halo 2 starts the map without the
