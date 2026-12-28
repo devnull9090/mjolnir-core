@@ -1,0 +1,87 @@
+{
+  "launch.affected": "{files} y {tools} · {size}",
+  "launch.again": "Reinstalar v{version} porque faltan archivos",
+  "launch.aside_note": "Al apartarlos, estos archivos se mueven fuera de la carpeta del juego. Puedes restaurarlos en las opciones de juego de Inicio.",
+  "launch.behind": {
+    "one": "{count} sin actualizar",
+    "other": "{count} sin actualizar"
+  },
+  "launch.changed": "Archivos modificados: {files}",
+  "launch.changed_count": {
+    "one": "{count} modificado",
+    "other": "{count} modificados"
+  },
+  "launch.changed_files": {
+    "one": "{count} archivo modificado",
+    "other": "{count} archivos modificados"
+  },
+  "launch.checked": "Verificados: {done} de {total}",
+  "launch.code_files": "Archivos de mods de scripts",
+  "launch.containers_failed": "No se pudieron revisar los contenedores del juego: {reason}",
+  "launch.core": "Núcleo de MJOLNIR (UE4SS)",
+  "launch.core_files": "Archivos del núcleo de MJOLNIR",
+  "launch.current": "todos al día",
+  "launch.differ": "sus archivos difieren de la versión firmada",
+  "launch.enable": "Activa {mods}.",
+  "launch.files": {
+    "one": "{count} archivo",
+    "other": "{count} archivos"
+  },
+  "launch.folder_failed": "No se pudo revisar la carpeta del juego.",
+  "launch.found": {
+    "one": "{count} encontrado",
+    "other": "{count} encontrados"
+  },
+  "launch.hub_unreachable": {
+    "one": "el Hub para {count} mod",
+    "other": "el Hub para {count} mods"
+  },
+  "launch.install": "Instala {mods}.",
+  "launch.installed": "Archivos instalados",
+  "launch.intact": "sin cambios",
+  "launch.intact_count": {
+    "one": "{count} sin cambios",
+    "other": "{count} sin cambios"
+  },
+  "launch.launcher": "Iniciador de MJOLNIR",
+  "launch.launcher_unreachable": "las versiones del iniciador: {reason}",
+  "launch.linked": "No se pueden verificar los mods de UE4SS con enlaces simbólicos.",
+  "launch.missing_changed": "Faltan o cambiaron {bad} de {total} archivos ({names})",
+  "launch.missing_files": {
+    "one": "Falta {count} archivo",
+    "other": "Faltan {count} archivos"
+  },
+  "launch.mod_files": {
+    "one": "{total} archivo de mod",
+    "other": "{total} archivos de mods"
+  },
+  "launch.mods_failed": "No se pudieron revisar los mods de UE4SS: {reason}",
+  "launch.no_record": "sin registros",
+  "launch.none": "ninguno",
+  "launch.not_installed": "sin instalar",
+  "launch.other": "Otros mods",
+  "launch.rechecked": {
+    "one": "{count} modificado y verificado de nuevo",
+    "other": "{count} modificados y verificados de nuevo"
+  },
+  "launch.reinstall": "Reinstalar {name}",
+  "launch.release_unreachable": "el servidor de versiones: {reason}",
+  "launch.repair_multiplayer": "Restaurar los requisitos del multijugador",
+  "launch.repair_version": "Reparar {name} (v{version})",
+  "launch.requirements": "Requisitos del multijugador",
+  "launch.restart": "{update} y reiniciar el iniciador",
+  "launch.restore_list": "Restaura la lista de mapas multijugador a partir de tus mapas instalados.",
+  "launch.restore_mods": "Restaura UE4SS y los mods multijugador para tus mapas instalados.",
+  "launch.review_files": "Revisar los archivos afectados",
+  "launch.runtime": "Entorno de ejecución de CE",
+  "launch.signed": "Mods de scripts (conjunto firmado)",
+  "launch.signed_unreachable": "el conjunto firmado de mods de scripts: {reason}",
+  "launch.starting": "Iniciando…",
+  "launch.tools": {
+    "one": "{count} elemento de UE4SS o DLL",
+    "other": "{count} elementos de UE4SS o DLL"
+  },
+  "launch.unsupported_label": "Mods ajenos al conjunto multijugador",
+  "launch.update_version": "Actualizar {name}{installed} → {latest}",
+  "launch.updates": "Actualizaciones"
+}
