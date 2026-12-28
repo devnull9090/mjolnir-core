@@ -56,6 +56,20 @@ class Halo2Zones(unittest.TestCase):
         self.assertEqual(h2_spawns.scores(starts, zones, "ctf", 1), [3])
         self.assertEqual(h2_spawns.scores(starts, zones, "slayer"), [-90])
 
+    def test_dynamic_overrides_do_not_change_baked_spawns(self):
+        p = {"player_starts": [start(0, []), start(7, [])],
+             "spawn_zones": {"initial": [self.zone(teams=1), self.zone(7, teams=2)],
+                             "respawn": [self.zone(games=2, weight=-10)]}}
+        sets = {}
+        expected = g.h2_spawn_plan(p, sets, "ABC")
+        p["spawn_zones"]["dynamic"] = {
+            "lower": 3.0, "upper": 1.0,
+            "overrides": [{"type": "Opponent", "h2_type": 0, "inner": 4, "outer": 6, "weight": -0.75}],
+        }
+        actual_sets = {}
+        self.assertEqual(g.h2_spawn_plan(p, actual_sets, "ABC"), expected)
+        self.assertEqual(actual_sets, sets)
+
     def test_duplicates_ordinary_sharing_and_team_specific_exclusion(self):
         p = {"player_starts": [start(0, ["Territories"]), start(0, ["Slayer"]), start(7, [])],
              "spawn_zones": {"initial": [self.zone(teams=1), self.zone(7, teams=2)],
