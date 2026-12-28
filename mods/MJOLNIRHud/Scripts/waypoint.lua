@@ -50,8 +50,11 @@ end
 --- and secondary-weapon readouts in the two lower corners.
 function Waypoint.wordsOver(angle, spot)
     if angle ~= nil and math.abs(angle) > 120 then return true end
-    return spot ~= nil and spot.y >= spot.height * 0.70
-        and math.abs(spot.x - spot.width / 2) >= spot.width * 0.32
+    if not spot or spot.y < spot.height * 0.70 then return false end
+    -- The weapon and grenade readouts sit in the centred 16:9 area
+    -- even when a horizontal split makes the view twice as wide.
+    local hudWidth = math.min(spot.width, spot.height * 16 / 9)
+    return math.abs(spot.x - spot.width / 2) >= hudWidth * 0.32
 end
 
 --- Where `target` { x, y, z } falls on a `width` by `height` screen, from a

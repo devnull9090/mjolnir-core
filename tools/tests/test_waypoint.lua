@@ -173,6 +173,18 @@ do
     eq(Waypoint.wordsOver(nil, corner), true, "also protect the grenade readout for a visible flag")
     corner.y = 400
     eq(Waypoint.wordsOver(-90, corner), false, "back below the badge once clear of the corner")
+
+    -- A horizontal split keeps the readouts near the middle of each
+    -- half-height view. A long direction can otherwise cover the grenade
+    -- count or weapon shortcut even a quarter of the way across.
+    local split = { x = 480, y = 438, width = 1920, height = 540 }
+    eq(Waypoint.wordsOver(-110, split), true, "PLANT above the guest grenade count")
+    split.x = 1440
+    eq(Waypoint.wordsOver(nil, split), true, "RETURN above the guest weapon readout")
+    split.x = 960
+    eq(Waypoint.wordsOver(nil, split), false, "centre stays below")
+    split.x, split.y = 480, 245
+    eq(Waypoint.wordsOver(nil, split), false, "upper markers are unaffected")
 end
 
 -- Over the crosshair it fades, and a flashing one never vanishes.
