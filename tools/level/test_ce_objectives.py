@@ -10,6 +10,7 @@ import zipfile
 
 import add_objectives as ao
 import ce_objectives as co
+import h2_assault
 import release_loss
 
 
@@ -110,6 +111,142 @@ class AssaultRebake(unittest.TestCase):
                            ("staging/placement.json", {"netgame_flags": self.flags}),
                            ("example.sbsp.transform.json", self.bounds)]:
             (self.root / name).write_text(json.dumps(data))
+
+    def add_neutral(self):
+        for f in self.flags:
+            if f["type"] == "AssaultBombReturn":
+                f["variant_mask"] = 7
+        self.flags.extend([
+            # The normal returns can differ from the neutral goals.
+            dict(type="CtfFlagReturn", team=0, identifier=0, variant_mask=3, pos=[9, 9, 0], facing=0),
+            dict(type="CtfFlagReturn", team=0, identifier=0, variant_mask=4, pos=[2, 1, 1], facing=0),
+            dict(type="CtfFlagReturn", team=1, identifier=0, variant_mask=7, pos=[3, 2, 1], facing=0),
+            dict(type="AssaultBombReturn", team=0, identifier=0, variant_mask=7, pos=[3, 3, 1], facing=0),
+            dict(type="AssaultBombReturn", team=0, identifier=2, variant_mask=7, pos=[5, 3, 1], facing=0),
+            dict(type="CtfFlag", team=8, identifier=0, variant_mask=4, pos=[0, 3, 1], facing=math.pi / 2),
+            dict(type="AssaultBombSpawn", team=8, identifier=0, variant_mask=7, pos=[0, 4, 1], facing=-math.pi),
+        ])
+        self.manifest["placements"]["netgame_flags"] = len(self.flags)
+        self.save()
+
+    def test_one_pass_neutral_upgrade_matches_an_assault_pack_and_preserves_prior_edits(self):
+        self.add_neutral()
+        original = copy.deepcopy(self.old)
+        assault = ao.with_assault_points(self.old, self.root)
+        self.assertEqual(assault["modes"], ["slayer", "ctf"])
+        self.assertEqual([h2_assault.order(o) for o in assault["blam"]["objects"]], [101, 110, 112, 114, 111, 113])
+        new = ao.with_assault_points(self.old, self.root, neutral=True)
+        self.assertEqual(self.old, original)
+        self.assertEqual(new, ao.with_assault_points(assault, self.root, neutral=True))
+        self.assertEqual(new, ao.with_assault_points(new, self.root, neutral=True))
+        self.assertEqual(new, ao.with_assault_points(new, self.root))
+        self.assertEqual(new["modes"], [*original["modes"], "neutral_flag", "neutral_bomb"])
+        self.assertEqual(release_loss.check_h2_assault(self.root, new, neutral=True), 9)
+        self.assertEqual(release_loss.check_h2_assault(self.root, new), 5)
+        ctf = new["ctf"]
+        self.assertEqual(ctf["neutral_flag"], {"pos": [304.8, -1524, 0], "yaw": -90})
+        self.assertEqual(ctf["neutral_bomb"], {"pos": [304.8, -1828.8, 0], "yaw": 180})
+        self.assertEqual(ctf["neutral_flag_red"], [[914.4, -914.4, 0, 304.8]])
+        self.assertEqual(ctf["neutral_flag_blue"], [[1219.2, -1219.2, 0, 304.8]])
+        self.assertEqual(ctf["assault_red"][1], [1219.2, -1524, 0, 609.6])
+        objects = new["blam"]["objects"]
+        extra = objects[-4:]
+        self.assertEqual([h2_assault.order(o) for o in extra], [116, 117, 118, 119])
+        for o in extra:
+            self.assertEqual(o["set"][co.LABEL], "ctf_spawn_none")
+            self.assertEqual(o["set"]["multiplayer data.owner team"], "eighth party")
+            self.assertEqual(o["set"]["multiplayer data.spawn flags"], "0x4")
+        for origin, mode in zip(extra, co.H2_NEUTRAL_MODES):
+            self.assertEqual(origin["pos"], ctf[mode]["pos"])
+            self.assertEqual(origin["rot"][1], ctf[mode]["yaw"])
+        for goal, side in zip(extra[2:], ("red", "blue")):
+            self.assertEqual(goal["pos"], ctf["neutral_flag_" + side][0][:3])
+            self.assertEqual(goal["set"]["multiplayer data.boundary shape"], "sphere")
+            self.assertEqual(goal["set"]["multiplayer data.boundary width or radius"], "1.0")
+        del objects[-4:]
+        del new["modes"][-2:]
+        for k in h2_assault.NEUTRAL_FIELDS:
+            del ctf[k]
+        self.assertEqual(new, assault)
+
+    def test_neutral_modes_require_their_own_origin_and_matching_goals(self):
+        self.add_neutral()
+        for i, field, value, disabled in [
+            (-1, "team", 2, "neutral_bomb"), (-2, "team", 7, "neutral_flag"),
+            (-2, "identifier", 1, "neutral_flag"), (-1, "variant_mask", 3, "neutral_bomb"),
+            (-5, "identifier", 1, "neutral_flag"), (-6, "variant_mask", 3, "neutral_flag"),
+            (-4, "variant_mask", 3, "neutral_bomb"), (-3, "variant_mask", 3, "neutral_bomb"),
+        ]:
+            with self.subTest(i=i, field=field):
+                old = self.flags[i][field]
+                self.flags[i][field] = value
+                self.save()
+                _, info, _ = co.h2_ctf_points(self.flags, list, float, "0x4")
+                self.assertNotIn(disabled, info)
+                self.assertIn("neutral_bomb" if disabled == "neutral_flag" else "neutral_flag", info)
+                with self.assertRaisesRegex(ValueError, "neutral"):
+                    ao.with_assault_points(self.old, self.root, neutral=True)
+                self.flags[i][field] = old
+        self.flags.append(self.flags[-1].copy())
+        _, info, _ = co.h2_ctf_points(self.flags, list, float, "0x4")
+        self.assertNotIn("neutral_bomb", info)
+
+    def test_fresh_h2_conversion_matches_the_upgrade_and_h1_keeps_its_modes(self):
+        import gen_ce_level
+
+        self.add_neutral()
+        self.bounds.update(canvas="B40", bsp_index=8, bsp_tag="test", world_bounds={"min": [-15]*3, "max": [15]*3})
+        stage = self.root / "staging"
+        target = self.root / "new.level.json"
+        args = ["gen_ce_level.py", str(stage), str(self.root / "example.sbsp.transform.json"), str(target),
+                "--name", "example", "--code", "TST"]
+        for game in ("halo2", "halo1"):
+            self.manifest.update(game=game, source=game + "_mcc")
+            self.save()
+            start = dict(team=0, pos=[0, 0, 0], facing=0, game_types=["AllGames"])
+            placement = dict(netgame_flags=self.flags, entries=[], player_starts=[start])
+            (stage / "placement.json").write_text(json.dumps(placement))
+            with patch("sys.argv", args), patch("builtins.print"):
+                gen_ce_level.main()
+            fresh = json.loads(target.read_bytes())
+            if game == "halo2":
+                self.assertEqual(fresh["modes"], ["slayer", "ctf", "neutral_flag", "neutral_bomb"])
+                self.assertEqual(release_loss.check_h2_assault(self.root, fresh, neutral=True), 9)
+            else:
+                self.assertEqual(fresh["modes"], ["slayer", "ctf"])
+                self.assertFalse(any(map(h2_assault.is_neutral, fresh["blam"]["objects"])))
+
+    def test_neutral_upgrade_and_release_check_reject_incomplete_or_modified_layouts(self):
+        self.add_neutral()
+        fresh = ao.with_assault_points(self.old, self.root, neutral=True)
+        for fault in ("post", "duplicate", "bomb goal", "HUD", "mode", "extra mode", "owner"):
+            new = copy.deepcopy(fresh)
+            objects = new["blam"]["objects"]
+            if fault == "post":
+                objects.pop()
+                self.assertEqual(release_loss.lost([], fresh, [], new), ["neutral objective marker 119"])
+            elif fault == "duplicate":
+                objects.append(objects[-1])
+            elif fault == "bomb goal":
+                objects[2]["set"]["multiplayer data.boundary width or radius"] = "8"
+            elif fault == "HUD":
+                del new["ctf"]["neutral_flag_red"]
+                self.assertEqual(release_loss.lost([], fresh, [], new), ["HUD data in `ctf.neutral_flag_red`"])
+            elif fault == "mode":
+                new["modes"].pop()
+            elif fault == "extra mode":
+                new["modes"].append("neutral_flag")
+            else:
+                objects[-2]["set"]["multiplayer data.owner team"] = "neutral"
+            with self.subTest(fault=fault):
+                with self.assertRaises(ValueError):
+                    ao.with_assault_points(new, self.root, neutral=True)
+                with self.assertRaises(ValueError):
+                    release_loss.check_h2_assault(self.root, new, neutral=True)
+        assault = ao.with_assault_points(self.old, self.root)
+        assault["blam"]["objects"].pop()
+        with self.assertRaises(ValueError):
+            ao.with_assault_points(assault, self.root, neutral=True)
 
     def test_only_adds_verified_markers_and_display_data(self):
         original = copy.deepcopy(self.old)

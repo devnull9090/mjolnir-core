@@ -27,6 +27,9 @@ Work goes to <work>/<CODE>/; packs to <out>/<slug>-<version>.mjolnir.
 For an Assault-only update, pass one Halo 2 pack and --h2-assault DIR
 with fresh MCC staging and the pack's BSP transform. Keep the existing
 objectives, modes and all other edits. Check the two stands before baking.
+
+Use --h2-neutral DIR to add both neutral modes in one bake. This also
+adds Assault points if absent and verifies them if already present.
 """
 import argparse
 import copy
@@ -175,28 +178,42 @@ def with_hill_ids(level, fresh):
     return new
 
 
-def with_assault_points(level, root):
-    """Only add the missing Assault data. Keep an exact prior set intact."""
-    markers, info = h2_assault.expected(root, level)
-    if any(k in level["ctf"] for k in info) or any(map(h2_assault.is_point, level["blam"]["objects"])):
+def with_assault_points(level, root, *, neutral=False):
+    """Upgrade a pre-Assault pack or reuse its verified Assault points.
+    Never overwrite a partial or edited layout."""
+    markers, info = h2_assault.expected(root, level, neutral=neutral)
+    objects, ctf = level["blam"]["objects"], level["ctf"]
+    if neutral and (any(k in ctf for k in h2_assault.NEUTRAL_FIELDS)
+                    or any(map(h2_assault.is_neutral, objects))
+                    or any(m in level["modes"] for m in ce_objectives.H2_NEUTRAL_MODES)):
         h2_assault.check(level, markers, info)
         return level
+    if any(k in ctf for k in h2_assault.ASSAULT_FIELDS) or any(map(h2_assault.is_point, objects)):
+        h2_assault.check(level, [m for m in markers if h2_assault.is_point(m)],
+                         {k: info[k] for k in h2_assault.ASSAULT_FIELDS})
+        if not neutral:
+            return level
+        markers = [m for m in markers if h2_assault.is_neutral(m)]
+        info = {k: info[k] for k in h2_assault.NEUTRAL_FIELDS}
     new = copy.deepcopy(level)
     new["ctf"].update(info)
     new["blam"]["objects"].extend(markers)
+    if neutral:
+        new["modes"].extend(ce_objectives.H2_NEUTRAL_MODES)
     return new
 
 
 def one(pack, a, bots):
     p = Pack(pack, a)
     shipped_level = p.level
-    if a.h2_assault:
+    if a.h2_assault or a.h2_neutral:
+        what = "neutral objectives" if a.h2_neutral else "Assault points"
         try:
-            level = with_assault_points(shipped_level, a.h2_assault)
+            level = with_assault_points(shipped_level, a.h2_neutral or a.h2_assault, neutral=bool(a.h2_neutral))
         except (OSError, KeyError, TypeError, ValueError, IndexError, ArithmeticError, AttributeError) as exc:
-            sys.exit(f"{p.code}: Halo 2 Assault check failed: {exc}")
+            sys.exit(f"{p.code}: Halo 2 {what} check failed: {exc}")
         if level == shipped_level:
-            print(f"== {p.code}: already has its Assault points", flush=True)
+            print(f"== {p.code}: already has its {what}", flush=True)
             return None
         return repack(p, level, a, bots, preserve_bots=True)
     if a.hill_markers:
@@ -485,15 +502,19 @@ def main():
     ap.add_argument("--bake-only", action="store_true", help="rebake and check, pack nothing")
     ap.add_argument("--no-race", action="store_true", help="leave the map's race track out")
     ap.add_argument("--hill-markers", help="restore Halo 2 hill flag identifiers from a fresh level.json (one map)")
-    ap.add_argument("--h2-assault", metavar="DIR", help="add only the Assault markers from a Halo 2 conversion")
+    h2 = ap.add_mutually_exclusive_group()
+    h2.add_argument("--h2-assault", metavar="DIR", help="add only the Assault markers from a Halo 2 conversion")
+    h2.add_argument("--h2-neutral", metavar="DIR", help="add neutral flag and bomb plus any missing Assault layout")
     ap.add_argument("--vehicle-plan", help="ce_place_vehicles.py's plan: take its vehicle labels (one map)")
     ap.add_argument("--map", help="with --vehicle-plan: the CE .map, whose scenario names the vehicles")
     ap.add_argument("--tags", help="with --vehicle-plan: the map's staging tags.json")
     a = ap.parse_args()
+    if (a.h2_assault or a.h2_neutral) and (len(a.packs) != 1 or a.hill_markers or a.vehicle_plan or a.no_race):
+        sys.exit("a Halo 2 flag or bomb upgrade takes one pack and no other objective changes")
     if a.h2_assault:
-        if len(a.packs) != 1 or a.hill_markers or a.vehicle_plan or a.no_race:
-            sys.exit("--h2-assault takes one pack and no other objective changes")
         a.h2_assault = os.path.abspath(a.h2_assault)
+    if a.h2_neutral:
+        a.h2_neutral = os.path.abspath(a.h2_neutral)
     if a.hill_markers:
         if len(a.packs) != 1:
             sys.exit("--hill-markers takes one pack")

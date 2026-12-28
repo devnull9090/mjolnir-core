@@ -15,6 +15,7 @@ Check the actual cooked pictures in game.
 For Halo 2 Assault, use --h2-assault DIR with the matching conversion to
 check scenario marker positions, scoring boundaries and HUD points even
 when both releases have the old flag stands. Check the bake in game too.
+Use --h2-neutral DIR to include both neutral modes in the same check.
 
 A rebuild starts from a conversion, and a map's later work may have gone into
 its published pack alone: its King, Oddball and Race placements, its scripted
@@ -32,7 +33,7 @@ is named. The kinds:
 - a group of `blam.objects` (`machines`, `controls`, `crates`), a Megalo label
   among them (`koth_hill`), and a team a label's objects stand on (health
   pack spots on the eighth team);
-- each Halo 2 Assault marker's reserved order and the three HUD fields;
+- each Halo 2 Assault or neutral objective marker's reserved order and HUD data;
 - a vehicle's own tag;
 - a type of weapon or pickup placed (`battle_rifle`: a rebuild through a
   stale tag map turns a map's battle rifles back into assault rifles), and
@@ -242,10 +243,10 @@ def check_h2_decals(root, level):
     return len(updates)
 
 
-def check_h2_assault(root, level):
+def check_h2_assault(root, level, *, neutral=False):
     """Compare the shipped level with the MCC flags and BSP transform."""
     import h2_assault
-    return h2_assault.check(level, *h2_assault.expected(root, level))
+    return h2_assault.check(level, *h2_assault.expected(root, level, neutral=neutral))
 
 
 def main():
@@ -254,17 +255,20 @@ def main():
     parser.add_argument("new")
     parser.add_argument("--h2-conversion", metavar="DIR", help="verify a migration to Halo 2 spawn zones")
     parser.add_argument("--h2-decals", metavar="DIR", help="check projected decals against a fresh Halo 2 conversion")
-    parser.add_argument("--h2-assault", metavar="DIR", help="check Assault points against a fresh Halo 2 conversion")
+    h2 = parser.add_mutually_exclusive_group()
+    h2.add_argument("--h2-assault", metavar="DIR", help="check Assault points against a fresh Halo 2 conversion")
+    h2.add_argument("--h2-neutral", metavar="DIR", help="check Assault and neutral points, HUD and neutral modes")
     args = parser.parse_args()
     candidate = pack(args.new)
     missing = lost(*pack(args.old), *candidate, h2_conversion=args.h2_conversion)
-    if args.h2_assault:
+    if args.h2_assault or args.h2_neutral:
+        what = "Assault and neutral" if args.h2_neutral else "Assault"
         try:
-            count = check_h2_assault(args.h2_assault, candidate[1])
+            count = check_h2_assault(args.h2_neutral or args.h2_assault, candidate[1], neutral=bool(args.h2_neutral))
         except (OSError, KeyError, TypeError, ValueError, IndexError, ArithmeticError, AttributeError) as exc:
-            missing.append(f"Halo 2 Assault check failed: {exc}")
+            missing.append(f"Halo 2 {what} check failed: {exc}")
         else:
-            print(f"verified {count} Halo 2 Assault markers and their HUD data")
+            print(f"verified {count} Halo 2 {what} markers and their HUD data")
     if args.h2_decals:
         try:
             count = check_h2_decals(args.h2_decals, candidate[1])

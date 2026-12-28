@@ -116,6 +116,8 @@ def drop_teleporters(level, channels):
 
 
 CM_PER_WORLD_UNIT = 304.8
+CAPTURE_RADIUS = 1.0   # world units
+H2_NEUTRAL_MODES = ("neutral_flag", "neutral_bomb")
 # A polygon needs this many corners. One flag is CE's square (below); a map
 # whose only HillFlag is a stray one, as Night-Lockout's, still has no hill.
 HILL_MIN_CORNERS = 3
@@ -327,6 +329,13 @@ def h2_fall_markers(z, bounds, offset_z, hidden):
     return markers
 
 
+def _h2_pickup(start, order, to_ue, yaw_ue):
+    pos, yaw = to_ue(start["pos"]), yaw_ue(start["facing"])
+    marker = _marker_object(pos, "ctf_spawn_none", order, 0.5, 0.9, 0.1)
+    marker["rot"][1] = yaw
+    return marker, {"pos": pos, "yaw": yaw}
+
+
 def h2_assault_points(flags, to_ue, yaw_ue, hidden):
     """One-sided Assault. A side takes the objective at its own pickup
     to either post at the other base. All geometry is in world units."""
@@ -348,13 +357,11 @@ def h2_assault_points(flags, to_ue, yaw_ue, hidden):
         start = spawns[0]
         if start["type"] == "AssaultBombSpawn":
             used.append(start)
-        pos, yaw = to_ue(start["pos"]), yaw_ue(start["facing"])
-        pickup = _marker_object(pos, "ctf_spawn_none", 110 + side, 0.5, 0.9, 0.1)
-        pickup["rot"][1] = yaw
+        pickup, home = _h2_pickup(start, 110 + side, to_ue, yaw_ue)
         markers.append(pickup)
         # The defenders retain ownership of the object to keep its pickup
         # permissions and colour. The loader pins it by that colour.
-        homes.append({"team": ("blue", "red")[side], "pos": pos, "yaw": yaw})
+        homes.append({"team": ("blue", "red")[side], **home})
         goals = info["assault_" + team] = []
         for index, post in enumerate(posts[:2]):
             used.append(post)
@@ -374,6 +381,51 @@ def h2_assault_points(flags, to_ue, yaw_ue, hidden):
     for obj in markers:
         obj["set"]["multiplayer data.spawn flags"] = hidden
     return markers, info, used
+
+
+def h2_ctf_points(flags, to_ue, yaw_ue, hidden):
+    """Keep the existing Assault layout, then add each complete neutral
+    layout. A flag scores at the carrier's own return point. A bomb uses
+    the opponent's Assault cylinders only when the geometry matches."""
+    markers, info, used = h2_assault_points(flags, to_ue, yaw_ue, hidden)
+    neutral = [f for f in flags if type(f.get("variant_mask")) is int and f["variant_mask"] & 4
+               and type(f.get("identifier")) is int and type(f.get("team")) is int]
+
+    def one(kind, side):
+        rows = [f for f in neutral if f["type"] == kind and f["team"] == side and f["identifier"] == 0]
+        return rows[0] if len(rows) == 1 else None
+
+    def sites(rows):
+        # Pair alternate posts with their extent markers by identifier.
+        # Keep tag order within each group, including the two centres.
+        return sorted(((f["team"], f.get("identifier", -1), f["pos"]) for f in rows
+                       if f["type"] == "AssaultBombReturn"), key=lambda r: r[:2])
+
+    flag, bomb = one("CtfFlag", 8), one("AssaultBombSpawn", 8)
+    posts = [one("CtfFlagReturn", side) for side in (0, 1)]
+    bomb_posts = [f for f in neutral if f["type"] == "AssaultBombReturn" and f["team"] in (0, 1)]
+    shared_posts = bool(markers) and sites(bomb_posts) == sites(used)
+    extra = []
+    if flag and all(posts):
+        origin, info["neutral_flag"] = _h2_pickup(flag, 116, to_ue, yaw_ue)
+        extra.append(origin)
+        used.append(flag)
+    if bomb and shared_posts:
+        origin, info["neutral_bomb"] = _h2_pickup(bomb, 117, to_ue, yaw_ue)
+        extra.append(origin)
+        used.append(bomb)
+        used.extend(f for f in bomb_posts if f not in used)
+    if "neutral_flag" in info:
+        for side, team in enumerate(("red", "blue")):
+            pos = to_ue(posts[side]["pos"])
+            goal = _marker_object(pos, "ctf_spawn_none", 118 + side, CAPTURE_RADIUS, 0, 0)
+            goal["set"]["multiplayer data.boundary shape"] = "sphere"
+            extra.append(goal)
+            info["neutral_flag_" + team] = [[*pos, round(CAPTURE_RADIUS * CM_PER_WORLD_UNIT, 1)]]
+            used.append(posts[side])
+    for obj in extra:
+        obj["set"]["multiplayer data.spawn flags"] = hidden
+    return markers + extra, info, used
 
 
 def _lone_flag_corners(pos):
