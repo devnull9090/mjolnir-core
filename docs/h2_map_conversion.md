@@ -1180,10 +1180,20 @@ units and axes, so every later step reads them unchanged:
   to the listener. A sound with bounds of 2 and 10 world units plays
   at one sixth of its full gain at 6 units and falls silent at 10.
   Unreal evaluates a custom curve as the closest local listener moves.
-  Loops with the same ratio share a curve at load. One-shots bind a
-  fresh curve when they play. A placed detail also checks the other
+  Loops with the same distance ratio and cone share a curve at load.
+  One-shots bind a fresh curve when they play. A placed detail also checks the other
   local cameras before skipping an out-of-range play in split screen.
   These changes require no new cook and leave the gain lift alone.
+
+  Rebuild the sound manifest and level to carry directional cones on
+  sound scenery. Eleven spherical placements across four multiplayer
+  maps give both angles and reduce the gain behind the source. Their
+  four detail sounds follow the same cones as their loops. Elongation
+  switches to the outside gain at a right angle. District fades from
+  full gain to a reduction of 1, 3 or 5 dB as the angle increases from
+  90 to 120 degrees. The loader uses Unreal 5.5's cone shape. Its custom
+  curve uses negative inputs for the angle and positive inputs for the
+  distance ramp. Unreal multiplies the two gains.
 
   Prop deaths, doors and their switches use the selected sound's
   distance bounds, pitch and gain, with the same lift as ambient sounds.
@@ -1551,7 +1561,10 @@ hard, then breaks and lets players through, as in Halo 2.
   centred playback and a random first wait. Reversed ramps still use
   the launch gain. If Unreal cannot bind a custom curve, the loader
   logs the failure and keeps linear playback for subsequent sounds.
-  Sound scenery still uses spherical distance for cylinders and cones.
+  The 18 cylinder placements still use spherical distance. The converter
+  skips cones on named markers and partial angle overrides. Halo 2
+  ignores direction within 0.001 world unit of the source. Unreal's
+  cone keeps evaluating the angle inside that 3 mm radius.
 - On maps other than Lockout, CTF sides and vehicle teams come from the
   nearer CTF flag and vehicle game types from Halo 2's; Lockout and
   Ascension have been started, Ascension only by a test camera.

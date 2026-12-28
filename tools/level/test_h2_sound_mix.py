@@ -1,6 +1,7 @@
 """Cluster levels, weather alternates and listener-relative sounds on Halo 2 maps."""
 
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -64,6 +65,23 @@ class MapSounds(unittest.TestCase):
         self.assertEqual(moving["phase"], fixed["phase"])
         self.assertEqual(moving["group"]["playback"][0]["inner"], 609.6)
         self.assertEqual(fixed["group"]["source"], "crack")
+
+    def test_sound_cones_are_per_placement_for_loops_and_details(self):
+        self.data["loops"]["pipe"]["tracks"] = [{"loop": "wind"}]
+        source = self.data["emitters"][0]
+        self.data["emitters"].append(dict(source, pos=[0, 0, 1]))
+        source["cone"] = {"forward": [0, 0.6, 0.8], "inner": math.radians(89),
+                          "outer": math.radians(90), "gain": 0.125}
+        result = self.level()
+        for key in ("emitters", "details"):
+            aimed, plain = result[key]
+            self.assertEqual(aimed["cone"], {"pitch": 53.130102, "yaw": -90,
+                                             "inner": 89, "outer": 90, "gain": 0.125})
+            self.assertNotIn("cone", plain)
+            self.assertEqual(aimed["gain"], plain["gain"])
+        self.assertNotEqual(result["emitters"][0]["inner"], result["details"][0]["inner"])
+        self.data["source"] = "halo3_mcc"
+        self.assertNotIn("cone", self.level()["emitters"][0])
 
     def test_same_sound_across_rooms_and_sets(self):
         s = self.level()

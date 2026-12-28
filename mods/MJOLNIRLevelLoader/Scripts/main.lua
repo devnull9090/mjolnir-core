@@ -2442,7 +2442,7 @@ local function spawnSounds(world)
     for i, s in ipairs(type(sounds.emitters) == "table" and sounds.emitters or {}) do
         local wave = type(s.wave) == "string" and resolveMesh(s.wave)
         if wave and type(s.pos) == "table" then
-            local att
+            local att, rotation
             if attClass then
                 pcall(function()
                     att = StaticConstructObject(attClass, world, FName("MJOLNIR_Att_" .. i))
@@ -2453,7 +2453,10 @@ local function spawnSounds(world)
                     a.AttenuationShape = 0           -- sphere
                     a.AttenuationShapeExtents = { X = s.inner or 150.0, Y = 0, Z = 0 }
                     a.FalloffDistance = s.falloff or 600.0
-                    if Current.soundDistance then Current.soundDistance(world, a, s.inner, s.falloff, curves) end
+                    if Current.soundDistance then
+                        local _, facing = Current.soundDistance(world, a, s.inner, s.falloff, curves, s.cone)
+                        rotation = facing
+                    end
                 end)
             end
             local origin = Current.level.canvas.origin
@@ -2471,7 +2474,7 @@ local function spawnSounds(world)
             local ok, comp = pcall(function()
                 return gs:SpawnSoundAtLocation(world, wave,
                     { X = origin[1] + s.pos[1], Y = origin[2] + s.pos[2], Z = origin[3] + s.pos[3] },
-                    { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume * mix, s.pitch or 1.0, 0.0, att, limit(s), false)
+                    rotation or { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume * mix, s.pitch or 1.0, 0.0, att, limit(s), false)
             end)
             keep("__snd" .. i, ok and comp, s.fade_in, gain, category, volume, nil, tag)
             -- On a machine's moving part (Infinity's beams): moved with it

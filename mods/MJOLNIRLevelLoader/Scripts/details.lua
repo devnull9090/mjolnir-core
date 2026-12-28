@@ -66,6 +66,7 @@ function Details.new(d)
                 if type(s.pos) == "table" then
                     e.at = { X = origin[1] + s.pos[1], Y = origin[2] + s.pos[2], Z = origin[3] + s.pos[3] }
                     e.machine = s.machine
+                    e.cone = s.cone
                     e.inner, e.falloff = s.inner or 150.0, s.falloff or 600.0
                     e.reach = e.inner + e.falloff
                 elseif type(s.listener) == "table" then
@@ -123,10 +124,12 @@ function Details.new(d)
                 a.FalloffDistance = listener and math.max(0, e.falloff) or e.falloff
                 -- The custom curve already includes the inverse term. Keep
                 -- the launch gain only for a reversed ramp or a fallback.
-                if not (d.Current.soundDistance and d.Current.soundDistance(world, a, e.inner, e.falloff)) then
-                    volume = volume * launchGain
+                local native, rotation
+                if d.Current.soundDistance then
+                    native, rotation = d.Current.soundDistance(world, a, e.inner, e.falloff, nil, e.cone)
                 end
-                local comp = self.statics:SpawnSoundAtLocation(world, wave, at, { Pitch = 0, Yaw = 0, Roll = 0 },
+                if not native then volume = volume * launchGain end
+                local comp = self.statics:SpawnSoundAtLocation(world, wave, at, rotation or { Pitch = 0, Yaw = 0, Roll = 0 },
                     volume, pitch, 0.0, att, nil, true)
                 if e.machine and comp then d.Current.doors.attachSound(e.machine, comp) end
             else

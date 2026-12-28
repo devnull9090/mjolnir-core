@@ -126,22 +126,24 @@ env.MOD_DIR = "loader"
 env.dofile = function(path)
     assert(path == "loader\\Scripts\\sound_distance.lua")
     return { new = function()
-        return function(_, a, inner, falloff, curves)
+        return function(_, a, inner, falloff, curves, cone)
             assert(a.DistanceAlgorithm == 0 and inner == 100 and falloff == 200)
             assert(curves and (not batch or batch == curves))
             batch, bound = curves, bound + 1
             a.DistanceAlgorithm = 5
+            return true, { Yaw = cone.yaw, Pitch = 0, Roll = 0 }
         end
     end }
 end
 env.FName = function(name) return name end
 env.StaticConstructObject = function() return { Attenuation = {} } end
 local algorithms = {}
-function gs:SpawnSoundAtLocation(_, _, _, _, _, _, _, att)
+function gs:SpawnSoundAtLocation(_, _, _, rotation, _, _, _, att)
+    assert(rotation.Yaw == (current.level.game == "halo2" and 125 or 0))
     algorithms[#algorithms + 1] = att.Attenuation.DistanceAlgorithm
     return { IsValid = function() return true end }
 end
-local entry = { pos = { 0, 0, 0 }, wave = "hum", inner = 100, falloff = 200 }
+local entry = { pos = { 0, 0, 0 }, wave = "hum", inner = 100, falloff = 200, cone = { yaw = 125 } }
 sounds.background, sounds.emitters = {}, { entry, entry }
 current.level.game = "halo2"
 spawn({})

@@ -449,10 +449,16 @@ get directional panning. Sample the playback gain adjustment from zero
 to its signed endpoint in dB, and the playback pitch between the two
 cents values, which can be in descending order.
 
-Sound scenery uses the `scnr` block at
-0xD8 (0x50: palette index 0x00, position 0x08, rotation 0x14, distance
-override 0x3C, cone override 0x44), palette 0xE0 (0x28, `ssce` at 0x00). An
-object's attachments (+0x94 on every object tag, 0x18: reference 0x00,
+Sound scenery uses the `scnr` block at 0xD8, with 0x50 bytes per placement.
+The palette index at 0x00 selects a 0x28-byte entry from 0xE0 with an
+`ssce` at 0x00. Position and rotation are at 0x08 and 0x14. Volume type
+at 0x34 is 0 for a sphere and 1 for a cylinder with height at 0x38.
+Minimum and maximum distance overrides are at 0x3C and 0x40. The cone
+angles at 0x44 and 0x48 are radians from the forward axis. The value at
+0x4C is gain outside the cone in dB. The mixer packs each angle into 16
+bits over zero to pi and the forward direction into 11, 11 and 10 bits.
+
+An object's attachments (+0x94 on every object tag, 0x18: reference 0x00,
 marker 0x08, primary scale function 0x10) carry its loops. The BSP's
 background sound: sbsp clusters 0x9C (0xB0: background sound i16 0x72,
 sound environment i16 0x74) into the palettes at 0xD4 (0x64, `lsnd` 0x20)
