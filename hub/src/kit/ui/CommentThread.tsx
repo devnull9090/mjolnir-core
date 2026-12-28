@@ -151,16 +151,19 @@ export function CommentThread({ slug }: { slug: string }) {
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failure, setError] = useState<string | HubError | null>(null);
-  const error = failure instanceof HubError
-    ? t("kit.comments.slow", "You are posting faster than the hub accepts. Try again shortly.")
-    : failure;
+  const [failure, setFailure] = useState<string | HubError | null>(null);
+  const error = !(failure instanceof HubError) ? failure
+    : failure.status === 429
+      ? t("kit.comments.slow", "You are posting faster than the hub accepts. Try again shortly.")
+      : failure.code === "private_metadata"
+        ? t("kit.comments.private", "Remove personal or local details from your comment.")
+        : failure.message;
 
   const load = useCallback(() => {
     client
       .listComments(slug)
       .then(setComments)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => setFailure(e instanceof Error ? e.message : String(e)));
   }, [client, slug]);
 
   useEffect(load, [load]);
@@ -169,20 +172,14 @@ export function CommentThread({ slug }: { slug: string }) {
     const body = draft.trim();
     if (!body || busy) return;
     setBusy(true);
-    setError(null);
+    setFailure(null);
     try {
       await client.postComment(slug, body, replyTo ?? undefined);
       setDraft("");
       setReplyTo(null);
       load();
     } catch (e) {
-      setError(
-        e instanceof HubError && e.status === 429
-          ? e
-          : e instanceof Error
-            ? e.message
-            : String(e),
-      );
+      setFailure(e instanceof HubError ? e : e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -190,12 +187,12 @@ export function CommentThread({ slug }: { slug: string }) {
 
   const remove = useCallback(
     async (id: string) => {
-      setError(null);
+      setFailure(null);
       try {
         await client.deleteComment(id);
         load();
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setFailure(e instanceof Error ? e.message : String(e));
       }
     },
     [client, load],

@@ -48,6 +48,7 @@
   "kit.comments.deleted": "Se eliminó este comentario.",
   "kit.comments.login": "{signIn} para participar en la conversación.",
   "kit.comments.post": "Publicar",
+  "kit.comments.private": "Quita los datos personales o de tu equipo del comentario.",
   "kit.comments.removed": "[eliminado]",
   "kit.comments.reply": "Responder",
   "kit.comments.reply_to": "Responder a {author}…",
@@ -149,6 +150,7 @@
   "kit.rating.mine": "Tu calificación: {score}★. Haz clic para cambiarla.",
   "kit.rating.none": "Sin calificaciones",
   "kit.rating.post": "Publicar reseña",
+  "kit.rating.private": "Quita los datos personales o de tu equipo de la reseña.",
   "kit.rating.rate": "Califica este mod",
   "kit.rating.score": "{score} de 5",
   "kit.rating.stars": {

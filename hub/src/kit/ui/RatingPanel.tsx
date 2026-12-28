@@ -22,10 +22,13 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
   const { client, user, signIn } = useHub();
   const [summary, setSummary] = useState<RatingSummary | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failure, setError] = useState<string | HubError | null>(null);
-  const error = failure instanceof HubError
-    ? t("kit.rating.failed", "Sign in again — that write was not accepted.")
-    : failure;
+  const [failure, setFailure] = useState<string | HubError | null>(null);
+  const error = !(failure instanceof HubError) ? failure
+    : failure.needsAuth
+      ? t("kit.rating.failed", "Sign in again — that write was not accepted.")
+      : failure.code === "private_metadata"
+        ? t("kit.rating.private", "Remove personal or local details from your review.")
+        : failure.message;
   const [review, setReview] = useState("");
   const [writing, setWriting] = useState(false);
 
@@ -34,9 +37,9 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
       .getRatings(slug)
       .then((s) => {
         setSummary(s);
-        setError(null);
+        setFailure(null);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => setFailure(e instanceof Error ? e.message : String(e)));
   }, [client, slug]);
 
   // The summary carries `mine`, so it is refetched when the identity changes
@@ -46,7 +49,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
   const rate = async (score: number, withReview = false) => {
     if (busy) return;
     setBusy(true);
-    setError(null);
+    setFailure(null);
     try {
       await client.putRating(slug, score, withReview ? review.trim() : undefined);
       if (withReview) {
@@ -55,13 +58,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
       }
       load();
     } catch (e) {
-      setError(
-        e instanceof HubError && e.needsAuth
-          ? e
-          : e instanceof Error
-            ? e.message
-            : String(e),
-      );
+      setFailure(e instanceof HubError ? e : e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
