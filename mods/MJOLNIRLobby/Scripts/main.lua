@@ -2002,21 +2002,32 @@ local ROW_CHOSEN_BACKGROUND = { R = 1.8, G = 2.0, B = 2.0, A = 1.4 }
 local CHIP_ON_BACKGROUND = { R = 3.0, G = 3.5, B = 3.5, A = 1.3 }
 
 -- A column: its widget names' key, heading, and the footer's wording.
-local SORTS = {
-    name = { col = "Name", title = "SERVER", asc = "A TO Z", desc = "Z TO A" },
-    map = { col = "Map", title = "MAP", asc = "A TO Z", desc = "Z TO A" },
-    type = { col = "Type", title = "GAME TYPE", asc = "A TO Z", desc = "Z TO A" },
-    players = { col = "Players", title = "PLAYERS", asc = "FEWEST FIRST", desc = "MOST FIRST", descFirst = true },
-    ping = { col = "Ping", title = "PING", asc = "LOWEST FIRST", desc = "HIGHEST FIRST" },
-    state = { col = "State", title = "STATUS", asc = "OPEN FIRST", desc = "FULL FIRST" },
-}
 local SORT_UP, SORT_DOWN = "\226\150\178", "\226\150\188"   -- U+25B2, U+25BC
+local SORTS, STATES
+local function localizeFind()
+    local asc, desc = L("lobby.sort.asc", "A TO Z"), L("lobby.sort.desc", "Z TO A")
+    local full = L("lobby.state.full", "FULL")
+    SORTS = {
+        name = { col = "Name", title = L("lobby.sort.server", "SERVER"), asc = asc, desc = desc },
+        map = { col = "Map", title = L("lobby.sort.map", "MAP"), asc = asc, desc = desc },
+        type = { col = "Type", title = L("lobby.type", "GAME TYPE"), asc = asc, desc = desc },
+        players = { col = "Players", title = L("lobby.sort.players", "PLAYERS"),
+            asc = L("lobby.sort.fewest", "FEWEST FIRST"), desc = L("lobby.sort.most", "MOST FIRST"), descFirst = true },
+        ping = { col = "Ping", title = L("lobby.sort.ping", "PING"),
+            asc = L("lobby.sort.low", "LOWEST FIRST"), desc = L("lobby.sort.high", "HIGHEST FIRST") },
+        state = { col = "State", title = L("lobby.sort.status", "STATUS"),
+            asc = L("lobby.sort.open", "OPEN FIRST"), desc = L("lobby.sort.full", "FULL FIRST") },
+    }
 
-local STATES = {
-    open = { label = "LOBBY", kicker = "IN THE LOBBY", color = FIND.green, rank = 0 },
-    in_game = { label = "IN MATCH", kicker = "MATCH UNDER WAY", color = FIND.accent, rank = 1 },
-    full = { label = "FULL", kicker = "FULL", color = FIND.red, rank = 2 },
-}
+    STATES = {
+        open = { label = L("lobby.name", "LOBBY"),
+            kicker = L("lobby.state.lobby", "IN THE LOBBY"), color = FIND.green, rank = 0 },
+        in_game = { label = L("lobby.state.playing", "IN MATCH"),
+            kicker = L("lobby.state.ongoing", "MATCH UNDER WAY"), color = FIND.accent, rank = 1 },
+        full = { label = full, kicker = full, color = FIND.red, rank = 2 },
+    }
+end
+localizeFind()
 
 -- Saved: the sort, the game type filter and the three toggles. The map
 -- filter lasts while the screen is up.
@@ -2077,7 +2088,7 @@ end
 local function mapTitle(g)
     local map = ownMap(g)
     if map then return titleOf(map) end
-    return (string.upper(tostring(g.map_title or g.map_code or "?")):gsub(" %(CLASSIC CE%)", ""))
+    return (L.upper(tostring(g.map_title or g.map_code or "?")):gsub(" %(CLASSIC CE%)", ""))
 end
 
 local function stateOf(g)
@@ -2116,7 +2127,7 @@ local function tableLayout()
 end
 
 local function sortValue(g, key)
-    if key == "name" then return string.lower(tostring(g.name or "")) end
+    if key == "name" then return L.lower(tostring(g.name or "")) end
     if key == "map" then return mapTitle(g) end
     if key == "type" then return modeName(g.game_type) end
     if key == "players" then return g.players or 0 end
@@ -2221,9 +2232,9 @@ local function mapChoices()
 end
 
 local function ago(seconds)
-    if seconds < 5 then return "JUST NOW" end
-    if seconds < 60 then return string.format("%d S AGO", seconds) end
-    return string.format("%d MIN AGO", math.floor(seconds / 60))
+    if seconds < 5 then return L("lobby.find.now", "JUST NOW") end
+    if seconds < 60 then return L("lobby.find.seconds", "{count} S AGO", { count = seconds }) end
+    return L("lobby.find.minutes", "{count} MIN AGO", { count = math.floor(seconds / 60) })
 end
 
 --- The footer: a recent join message, the hub's error, or when the list
@@ -2234,15 +2245,15 @@ local function drawFindStatus()
     if Found.note and os.time() - Found.note.at < NOTE_SECONDS then
         text = Found.note.text
     elseif Found.error then
-        text = "Could not refresh: " .. Found.error
+        text = L("lobby.find.refresh_failed", "Could not refresh: {error}", { error = Found.error })
     elseif Found.fetchedAt then
-        text = string.format("UPDATED %s   /   REFRESHES EVERY %d S   /   SELECT A COLUMN HEADING TO SORT",
-            ago(os.time() - Found.fetchedAt), AUTO_REFRESH)
+        text = L("lobby.find.updated",
+            "UPDATED {ago}   /   REFRESHES EVERY {seconds} S   /   SELECT A COLUMN HEADING TO SORT", { ago = ago(os.time() - Found.fetchedAt), seconds = AUTO_REFRESH })
     else
-        text = Found.loading and "Looking for games..." or ""
+        text = Found.loading and L("lobby.find.searching", "Looking for games...") or ""
     end
     if not tableLayout() and not Found.note and not Found.error and Found.fetchedAt then
-        text = string.format("%d PUBLIC GAME%s   /   REFRESH FOR MORE", #Found.games, #Found.games == 1 and "" or "S")
+        text = L.plural("lobby.find.refresh", #Found.games, "{count} PUBLIC GAME   /   REFRESH FOR MORE", "{count} PUBLIC GAMES   /   REFRESH FOR MORE")
     end
     if text ~= Found.statusShown then
         Found.statusShown = text
@@ -2257,11 +2268,11 @@ end
 
 local function drawFilters()
     local typeValue = Find.FilterTypeValue
-    setText(typeValue, Prefs.type and modeName(Prefs.type) or "ALL")
+    setText(typeValue, Prefs.type and modeName(Prefs.type) or L("lobby.all", "ALL"))
     tint(typeValue, Prefs.type and FIND.gold or FIND.white)
     local _, titles = mapChoices()
     local mapValue = Find.FilterMapValue
-    setText(mapValue, Found.mapFilter and (titles[Found.mapFilter] or Found.mapFilter) or "ALL")
+    setText(mapValue, Found.mapFilter and (titles[Found.mapFilter] or Found.mapFilter) or L("lobby.all", "ALL"))
     tint(mapValue, Found.mapFilter and FIND.gold or FIND.white)
     pcall(function() Find.FilterType:SetBackgroundColor(Prefs.type and CHIP_ON_BACKGROUND or NORMAL_BACKGROUND) end)
     pcall(function() Find.FilterMap:SetBackgroundColor(Found.mapFilter and CHIP_ON_BACKGROUND or NORMAL_BACKGROUND) end)
@@ -2279,14 +2290,21 @@ local function drawHeadings()
         tint(Find["Head" .. sort.col .. "Label"], active and FIND.white or FIND.grey)
     end
     local sort = SORTS[Prefs.sort]
-    setText(Find.ListOrder, "SORTED BY " .. sort.title .. ", " .. (Prefs.desc and sort.desc or sort.asc))
+    setText(Find.ListOrder, L("lobby.find.order",
+            "SORTED BY {column}, {order}", { column = sort.title, order = Prefs.desc and sort.desc or sort.asc }))
     local total, hidden = #Found.all, #Found.all - Found.matching
-    local count = string.format("PUBLIC GAMES   /   %d", total)
-    if hidden > 0 then count = count .. string.format("   /   %d HIDDEN BY FILTERS", hidden) end
+    local count = L("lobby.find.public", "PUBLIC GAMES   /   {count}", { count = total })
+    if hidden > 0 then
+        count = count .. "   /   " .. L.plural("lobby.find.hidden", hidden, "{count} HIDDEN BY FILTERS", "{count} HIDDEN BY FILTERS")
+    end
     if Found.matching > #Found.games then
-        count = count .. string.format("   /   SHOWING %d OF %d", #Found.games, Found.matching)
+        count = count .. "   /   " .. L("lobby.find.showing", "SHOWING {visible} OF {total}", { visible = #Found.games, total = Found.matching })
     end
     setText(Find.ListCount, count)
+end
+
+local function openSlots(free)
+    return L.plural("lobby.find.open", free, "{count} OPEN", "{count} OPEN")
 end
 
 local function drawRow(i, g)
@@ -2305,18 +2323,18 @@ local function drawRow(i, g)
     tint(Find["GameMap" .. i], own and FIND.white or FIND.grey)
     local mapNote = Find["GameMapNote" .. i]
     local update = own and otherRelease(g)
-    setText(mapNote, update and ("UPDATE TO " .. tostring(g.map_version or "?")) or (own and "" or "NOT INSTALLED"))
+    setText(mapNote, update and L("lobby.find.update", "UPDATE TO {version}", { version = g.map_version or "?" }) or (own and "" or L("lobby.find.map_missing", "NOT INSTALLED")))
     tint(mapNote, update and FIND.gold or FIND.red)
 
     -- The table's column is narrow: CTF there, the full name in the details.
-    setText(Find["GameType" .. i], g.game_type == "ctf" and "CTF" or modeName(g.game_type))
-    setText(Find["GameTypeNote" .. i], teamsMode(g.game_type) and "TEAMS" or "FREE FOR ALL")
+    setText(Find["GameType" .. i], g.game_type == "ctf" and L.mode("ctf", "CTF", "short") or modeName(g.game_type))
+    setText(Find["GameTypeNote" .. i], teamsMode(g.game_type) and L("lobby.format.teams", "TEAMS") or L("lobby.format.ffa", "FREE FOR ALL"))
 
     local players, max = g.players or 0, g.max_players or 0
     setText(Find["GamePlayers" .. i], string.format("%d / %d", players, max))
     tint(Find["GamePlayers" .. i], stateOf(g) == "full" and FIND.red or FIND.white)
     local free = math.max(0, max - players)
-    setText(Find["GamePlayersNote" .. i], free > 0 and string.format("%d OPEN", free) or "NO SLOTS")
+    setText(Find["GamePlayersNote" .. i], free > 0 and openSlots(free) or L("lobby.find.no_slots", "NO SLOTS"))
 
     local bars, color = pingBars(g.ping_ms)
     for b = 0, 3 do brush(Find["GamePing" .. i .. "Bar" .. b], b < bars and color or FIND.dim) end
@@ -2326,7 +2344,7 @@ local function drawRow(i, g)
     setText(Find["GameState" .. i], state.label)
     tint(Find["GameState" .. i], state.color)
     local stateNote = Find["GameStateNote" .. i]
-    setText(stateNote, otherVersion(g) and ("VERSION " .. g.client_version) or "")
+    setText(stateNote, otherVersion(g) and L("lobby.find.version", "VERSION {version}", { version = g.client_version }) or "")
     tint(stateNote, FIND.gold)
 
     brush(Find["GameStripe" .. i], chosen and FIND.gold or state.color)
@@ -2338,12 +2356,12 @@ end
 
 --- The game JOIN would join, and why it can't.
 local function joinable(g)
-    if not g then return false, "JOIN" end
-    if Found.joining then return false, "JOINING..." end
-    if stateOf(g) == "full" then return false, "GAME FULL" end
-    if not ownMap(g) then return true, "DOWNLOAD AND JOIN" end
-    if otherRelease(g) then return true, "UPDATE AND JOIN" end
-    return true, stateOf(g) == "in_game" and "JOIN MATCH" or "JOIN"
+    if not g then return false, L("lobby.join", "JOIN") end
+    if Found.joining then return false, L("lobby.find.joining", "JOINING...") end
+    if stateOf(g) == "full" then return false, L("lobby.find.full", "GAME FULL") end
+    if not ownMap(g) then return true, L("lobby.download.download_join", "DOWNLOAD AND JOIN") end
+    if otherRelease(g) then return true, L("lobby.download.update_join", "UPDATE AND JOIN") end
+    return true, stateOf(g) == "in_game" and L("lobby.find.join_match", "JOIN MATCH") or L("lobby.join", "JOIN")
 end
 
 local function showGame(g)
@@ -2360,17 +2378,17 @@ local function showGame(g)
         setText(Find.GameKicker, STATES[stateOf(g)].kicker)
         setText(Find.GameTitle, g.name or "")
         local lines = {
-            "Host:  " .. tostring(g.host or "?"),
-            "Map:  " .. mapTitle(g),
-            "Game type:  " .. modeName(g.game_type),
-            string.format("Players:  %d / %d", g.players or 0, g.max_players or 0),
+            L("lobby.find.host_label", "Host:  {host}", { host = g.host or "?" }),
+            L("lobby.find.map_label", "Map:  {map}", { map = mapTitle(g) }),
+            L("lobby.find.type_label", "Game type:  {mode}", { mode = modeName(g.game_type) }),
+            L("lobby.find.players_label", "Players:  {players} / {max}", { players = g.players or 0, max = g.max_players or 0 }),
         }
-        if g.ping_ms then lines[#lines + 1] = string.format("Ping:  about %d ms", g.ping_ms) end
+        if g.ping_ms then lines[#lines + 1] = L("lobby.find.ping_label", "Ping:  about {ping} ms", { ping = g.ping_ms }) end
         if not ownMap(g) then
-            lines[#lines + 1] = "\nYou don't have this map. Install it from the MJOLNIR launcher's Maps tab."
+            lines[#lines + 1] = "\n" .. L("lobby.find.install", "You don't have this map. Install it from the MJOLNIR launcher's Maps tab.")
         end
         if otherVersion(g) then
-            lines[#lines + 1] = "\nThe host runs MJOLNIR Lobby " .. g.client_version .. "; you run " .. LOBBY_VERSION .. "."
+            lines[#lines + 1] = "\n" .. L("lobby.find.versions", "The host runs MJOLNIR Lobby {version}; you run {mine}.", { version = g.client_version, mine = LOBBY_VERSION })
         end
         setText(Find.GameDetails, table.concat(lines, "\n"))
         return
@@ -2393,7 +2411,7 @@ local function showGame(g)
     setShown(Find.MapImageSize, g ~= nil)
     if not g then
         setText(Find.GameKicker, "")
-        setText(Find.GameTitle, Found.loading and "LOOKING FOR GAMES" or "NO GAME SELECTED")
+        setText(Find.GameTitle, Found.loading and L("lobby.find.looking", "LOOKING FOR GAMES") or L("lobby.find.none_selected", "NO GAME SELECTED"))
         setText(Find.GameHost, "")
         setText(Find.GameDetails, "")
         return
@@ -2403,21 +2421,22 @@ local function showGame(g)
     setText(Find.GameKicker, look.kicker)
     tint(Find.GameKicker, look.color)
     setText(Find.GameTitle, g.name or "")
-    setText(Find.GameHost, "Hosted by " .. tostring(g.host or "?"))
+    setText(Find.GameHost, L("lobby.find.hosted", "Hosted by {host}", { host = g.host or "?" }))
 
     setText(Find.InfoMapValue, mapTitle(g))
     tint(Find.InfoMapValue, ownMap(g) and FIND.white or FIND.red)
-    setText(Find.InfoTypeValue, modeName(g.game_type) .. (teamsMode(g.game_type) and "   /   TEAMS" or "   /   FREE FOR ALL"))
+    setText(Find.InfoTypeValue, modeName(g.game_type) .. "   /   " ..
+        (teamsMode(g.game_type) and L("lobby.format.teams", "TEAMS") or L("lobby.format.ffa", "FREE FOR ALL")))
     local players, max = g.players or 0, g.max_players or 0
     local free = math.max(0, max - players)
     setText(Find.InfoPlayersValue, string.format("%d / %d", players, max)
-        .. (free > 0 and string.format("   /   %d OPEN", free) or "   /   FULL"))
+        .. "   /   " .. (free > 0 and openSlots(free) or STATES.full.label))
     for p = 0, PIPS - 1 do
         setShown(Find["Pip" .. p .. "Size"], p < max)
         brush(Find["Pip" .. p], p < players and (state == "full" and FIND.red or FIND.accent) or FIND.dim)
     end
     local _, color = pingBars(g.ping_ms)
-    setText(Find.InfoPingValue, g.ping_ms and string.format("About %d ms (estimated)", g.ping_ms) or "Unknown")
+    setText(Find.InfoPingValue, g.ping_ms and L("lobby.find.ping", "About {ping} ms (estimated)", { ping = g.ping_ms }) or L("lobby.find.unknown", "Unknown"))
     tint(Find.InfoPingValue, g.ping_ms and color or FIND.grey)
     local region = g.country or "?"
     if g.colo then region = region .. "   /   " .. g.colo end
@@ -2430,22 +2449,25 @@ local function showGame(g)
 
     local notes = {}
     if otherRelease(g) then
-        notes[#notes + 1] = "The host runs " .. mapTitle(g) .. " " .. tostring(g.map_version or "?") .. "; you have "
-            .. tostring((MapLive.release(g.map_code) or {}).version or "?")
-            .. ". UPDATE AND JOIN installs the host's version without leaving the game, then joins."
+        notes[#notes + 1] = L("lobby.find.map_update",
+            "The host runs {map} {version}; you have {mine}. UPDATE AND JOIN installs the host's version without leaving the game, then joins.", {
+            map = mapTitle(g), version = g.map_version or "?", mine = (MapLive.release(g.map_code) or {}).version or "?",
+        })
     end
     if not ownMap(g) then
         local listing = MapLive.cached(g.map_code)
         local size = listing and type(listing.release) == "table" and listing.release.file_size
-        notes[#notes + 1] = "You don't have " .. mapTitle(g) .. (size and (" (" .. MapLive.size(size) .. ")") or "")
-            .. ". DOWNLOAD AND JOIN installs it from mjolnircore.com without leaving the game, then joins."
+        notes[#notes + 1] = L("lobby.find.map_download",
+            "You don't have {map}{size}. DOWNLOAD AND JOIN installs it from mjolnircore.com without leaving the game, then joins.", {
+            map = mapTitle(g), size = size and (" (" .. MapLive.size(size) .. ")") or "",
+        })
     end
     if otherVersion(g) then
-        notes[#notes + 1] = "The host runs MJOLNIR Lobby " .. g.client_version .. "; you run " .. LOBBY_VERSION
-            .. ". Update from the launcher if the join fails."
+        notes[#notes + 1] = L("lobby.find.update_hint",
+            "The host runs MJOLNIR Lobby {version}; you run {mine}. Update from the launcher if the join fails.", { version = g.client_version, mine = LOBBY_VERSION })
     end
     if state == "in_game" and ownMap(g) then
-        notes[#notes + 1] = "The match is under way: you join it straight away."
+        notes[#notes + 1] = L("lobby.find.under_way", "The match is under way: you join it straight away.")
     end
     setText(Find.GameDetails, table.concat(notes, "\n\n"))
 end
@@ -2459,11 +2481,10 @@ local function shownGame()
 end
 
 local function emptyText()
-    if Found.loading and #Found.all == 0 then return "Looking for games..." end
-    if Found.error and #Found.all == 0 then return "Could not reach the game list.\n\n" .. Found.error end
-    if #Found.all == 0 then return "No public games right now.\n\nHost one, and set it to PUBLIC GAME in the lobby." end
-    return string.format("No games match your filters.\n\n%d game%s hidden: change the filters above.",
-        #Found.all, #Found.all == 1 and " is" or "s are")
+    if Found.loading and #Found.all == 0 then return L("lobby.find.searching", "Looking for games...") end
+    if Found.error and #Found.all == 0 then return L("lobby.find.unavailable", "Could not reach the game list.\n\n{error}", { error = Found.error }) end
+    if #Found.all == 0 then return L("lobby.find.empty", "No public games right now.\n\nHost one, and set it to PUBLIC GAME in the lobby.") end
+    return L.plural("lobby.find.filtered", #Found.all, "No games match your filters.\n\n{count} game is hidden: change the filters above.", "No games match your filters.\n\n{count} games are hidden: change the filters above.")
 end
 
 local function drawFind()
@@ -2561,7 +2582,7 @@ end
 local function joinGame(g)
     if not g or Found.joining then return end
     if stateOf(g) == "full" then
-        findNote("That game is full.")
+        findNote(L("lobby.hub.full", "That game is full."))
         return
     end
     if not ownMap(g) or otherRelease(g) then
@@ -2593,7 +2614,7 @@ local function joinGame(g)
     -- Joining needs the mod check's answer (outdated.lua): a join from a
     -- link right after the game started waits for it, up to two minutes.
     if Outdated.checking() then
-        findNote("Checking your game folder for mods...")
+        findNote(L("lobby.find.checking", "Checking your game folder for mods..."))
         local waited = 0
         local function again()
             waited = waited + 1
@@ -2611,7 +2632,7 @@ local function joinGame(g)
     local registered, notWhy = MapLive.register(g.map_code)
     if not registered then log("find games: " .. tostring(g.map_code) .. " not registered: " .. tostring(notWhy)) end
     Found.joining = g
-    findNote("Joining " .. tostring(g.host) .. "...")
+    findNote(L("lobby.find.join_host", "Joining {host}...", { host = g.host or "?" }))
     showGame(shownGame())
     -- Another fireteam: the last one's teams go, and its team is not asked
     -- of this host, which may be mid-match (#516). Its lobby sends its own.
@@ -2619,7 +2640,8 @@ local function joinGame(g)
     Games.join(g, function(ok, why)
         Found.joining = nil
         if not alive(Find) then return end
-        findNote(ok and ("Joining " .. tostring(g.host) .. "'s fireteam...") or ("Could not join: " .. tostring(why)))
+        findNote(ok and L("lobby.find.join_fireteam", "Joining {host}'s fireteam...", { host = g.host or "?" }) or
+            L("lobby.find.failed", "Could not join: {error}", { error = tostring(why) }))
         showGame(shownGame())
     end)
 end
@@ -2673,11 +2695,11 @@ function joinWanted()
     -- link that carries a join code. The hub looks it up (share.lua).
     if Pick.share and Games.parseCode(wanted.lobby) then
         log("join link: not in the list; asking the hub for it")
-        Pick.share.joinKey(wanted.lobby, "That game has ended or is no longer listed.")
+        Pick.share.joinKey(wanted.lobby, L("lobby.find.gone", "That game has ended or is no longer listed."))
         return
     end
     log("join link: that game is not listed")
-    findNote("That game has ended or is no longer listed.")
+    findNote(L("lobby.find.gone", "That game has ended or is no longer listed."))
 end
 
 --- From the main menu's poll, while signed in and in the frontend.
@@ -2741,7 +2763,9 @@ local function quickJoin()
         end
     end
     if not best then
-        findNote("No open game with a map you have" .. (filtering() and " matches your filters." or "."))
+        findNote(filtering() and
+            L("lobby.find.quick_filter", "No open game with a map you have matches your filters.") or
+            L("lobby.find.quick_empty", "No open game with a map you have."))
         return
     end
     Found.chosen, Found.hovered = best, nil
@@ -2815,6 +2839,14 @@ end
 -- For share.lua, which is made outside this block: the screen's footer line,
 -- its details panel and its own join.
 Pick.find = { note = findNote, show = showGame, join = joinGame }
+function Pick.find.localize()
+    localizeFind()
+    if alive(Find) then
+        UI.polish.refreshLocale(Find, "findgames")
+        Found.statusShown = nil
+        drawFind()
+    end
+end
 
 end
 
@@ -6136,6 +6168,41 @@ local function initialize()
     L.onChange(function()
         MODES.localize()
         Settings.localize()
+        -- Keep selections and wire data intact. A live screen gets the
+        -- authored labels first, then its current dynamic values.
+        nativeSeen = nil
+        if entry.button and UI.valid(entry.button.widget) then
+            UI.label(entry.button, L("lobby.multiplayer", "MULTIPLAYER"))
+        end
+        if alive(Lobby) then
+            UI.polish.refreshLocale(Lobby, "lobby")
+            listingStatus = nil
+            setText(Lobby.Status, Net.isHost() and
+                L("lobby.hint.host", "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY") or
+                L("lobby.hint.client", "THE HOST PICKS THE MAP AND GAME TYPE   /   THE GAME STARTS WHEN THE HOST IS READY"))
+            drawLobby()
+        end
+        if alive(Select) then
+            UI.polish.refreshLocale(Select, "mapselect")
+            drawSelect()
+        end
+        if alive(Tweak.screen) then
+            UI.polish.refreshLocale(Tweak.screen, "settings")
+            drawSettings()
+        end
+        if Pick.gameType then Pick.gameType.localize() end
+        Pick.find.localize()
+        Live.localizeDownload()
+        if Post and alive(Post.screen) then
+            UI.polish.refreshLocale(Post.screen, "postgame")
+            Post.resultsOn, Post.voteOn = nil, nil
+            drawPostGame()
+        end
+        local browser = Pick.theater.browser
+        if browser and alive(browser.screen) then
+            UI.polish.refreshLocale(browser.screen, "theater")
+            if browser.localize then browser.localize() end
+        end
     end)
     L.refresh()
     UI.init(MOD_DIR)

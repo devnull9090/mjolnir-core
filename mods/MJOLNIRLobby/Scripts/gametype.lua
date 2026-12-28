@@ -167,6 +167,7 @@ function M.new(deps)
 
     function self.localize()
         if not self.active() then return end
+        L.bind(screen, "gametype")
         tiles = split and Modes.families(modes) or Modes.engines(modes)
         draw()
     end

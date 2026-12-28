@@ -1041,7 +1041,6 @@ do
     end
     selected = "es-419"
     locale.refresh()
-    draw()
     eq(captions.StartLabel, "INICIAR PARTIDA")
     eq(captions.ListingLabel, "PARTIDA PRIVADA")
     eq(captions.FFAHeading, "PELOTÓN  /  3")
@@ -1086,6 +1085,42 @@ do
     dialog.event = { stage = "download", percent = 45, eta = 12, at = os.time() - 6 }
     Live.refreshEstimate()
     eq(dialog.event.eta, nil, "no old ETA in a silent download dialog")
+    -- An already-open browser re-renders the current selection and its
+    -- status, without refreshing the network list or rewriting its data.
+    local browserDraw = upvalue(pick.find.localize, "drawFind")
+    local found = upvalue(browserDraw, "Found")
+    local browser = { IsValid = function() return true end, IsActivated = function() return true end }
+    local text = {}
+    for _, key in ipairs({ "GameTitle", "GameHost", "GameType0", "GamePlayersNote0", "GameKicker", "GameState0",
+        "JoinLabel", "ListCount", "ListOrder", "Status", "InfoMapValue" }) do
+        browser[key] = { SetText = function(_, value) text[key] = value end }
+    end
+    local listing = { id = "a", name = "Sala 100% {host}", host = "Raúl", players = 3, max_players = 4, ping_ms = 50,
+        game_type = "slayer", map_code = "BGL", map_title = "El Cañón", state = "in_game" }
+    found.all, found.maps, found.table, found.fetchedAt = { listing }, { BGL = { title = "El Cañón" } }, true, os.time()
+    setUpvalue(browserDraw, "Find", browser)
+    browserDraw()
+    eq(text.GameKicker, "MATCH UNDER WAY")
+    selected = "es-MX"
+    locale.refresh()
+    eq(text.GameKicker, "PARTIDA EN CURSO")
+    eq(text.GameState0, "EN CURSO")
+    eq(text.GameTitle, listing.name)
+    eq(text.GameHost, "Anfitrión: Raúl")
+    eq(text.GameType0, "ASESINO")
+    eq(text.GamePlayersNote0, "1 LIBRE")
+    eq(text.JoinLabel, "UNIRSE A LA PARTIDA")
+    eq(text.ListCount, "PARTIDAS PÚBLICAS   /   1")
+    eq(text.InfoMapValue, "EL CAÑÓN")
+    has(text.ListOrder, "ORDEN POR PING")
+    has(text.Status, "ACTUALIZACIÓN")
+    eq(found.chosen, listing)
+    eq(found.chosen.game_type, "slayer")
+    selected = "en"
+    locale.refresh()
+    eq(text.GameKicker, "MATCH UNDER WAY")
+    eq(text.GamePlayersNote0, "1 OPEN")
+    setUpvalue(browserDraw, "Find", nil)
 end
 -- A guest with the Armory over the lobby: the host's messages keep coming,
 -- and none may put a lobby on top of it. The game's own client lobby is
