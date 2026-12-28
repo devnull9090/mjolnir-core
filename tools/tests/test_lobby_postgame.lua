@@ -1033,9 +1033,35 @@ do
     eq(slots["FFA:2"].download.pct, 30)
     eq(slots["FFA:2"].download.eta, nil)
     eq(lobbyStatus:find("64%", 1, true), nil, "no misleading overall percent for two downloads")
+    -- Host UI uses the local language. Its guests still receive game IDs
+    -- and the same language-independent download progress.
+    local captions = {}
+    for _, key in ipairs({ "StartLabel", "ListingLabel", "FFAHeading", "PlayersHeading", "MatchFormat" }) do
+        fakeLobby[key] = { SetText = function(_, text) captions[key] = text end }
+    end
+    selected = "es-419"
+    locale.refresh()
+    draw()
+    eq(captions.StartLabel, "INICIAR PARTIDA")
+    eq(captions.ListingLabel, "PARTIDA PRIVADA")
+    eq(captions.FFAHeading, "PELOTÓN  /  3")
+    eq(captions.PlayersHeading, "JUGADORES  /  3")
+    eq(captions.MatchFormat, "TODOS CONTRA TODOS")
+    has(lobbyStatus, "ESPERANDO A QUE 2 JUGADORES DESCARGUEN BLOOD GULCH")
+    local cached = MapLive.cached
+    MapLive.cached = function()
+        return { game = "halo2", size = "medium", players_min = 4, players_max = 8, vehicles = true }
+    end
+    eq(pick.facts(game.map), "HALO 2  /  MEDIANO  /  4-8 JUGADORES  /  VEHÍCULOS")
+    eq(pick.score({ title = "El Cañón", code = "XYZ" }, { "cañón" }), 3)
+    MapLive.cached = cached
     broadcast()
+    selected = "en"
+    locale.refresh()
     local fields = sent[#sent]
     eq(table.remove(fields, 1), "lobby")
+    eq(fields[1], "BGL")
+    eq(fields[2], "slayer")
     has(fields[8], "Player%20One:BGL:download:64:38")
     host = false
     Live.peers = {}

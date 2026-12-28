@@ -264,7 +264,7 @@ end
 end
 
 local function titleOf(map)
-    local title = string.upper(tostring(map.title or map.code)):gsub(" %(CLASSIC CE%)", "")
+    local title = L.upper(tostring(map.title or map.code)):gsub(" %(CLASSIC CE%)", "")
     return title
 end
 
@@ -316,13 +316,13 @@ local Live = { states = {}, prompted = {}, hostIndex = {}, hostRelease = {}, DOW
 
 local function startGame(map, mode)
     if not UI.startupReady() then
-        return false, "finish the title-screen sign-in and wait for the main menu before hosting"
+        return false, L("lobby.start.sign_in", "finish the title-screen sign-in and wait for the main menu before hosting")
     end
     local compiling, rem = UI.shadersCompiling()
     if compiling then
-        return false, "shaders are still compiling on the main menu"
-            .. (rem and (" (" .. tostring(rem) .. " remaining)") or "")
-            .. " — wait for Loading Shaders to finish before starting a match"
+        return false, L("lobby.start.shaders", "shaders are still compiling on the main menu{remaining} — wait for Loading Shaders to finish before starting a match", {
+            remaining = rem and (" (" .. L("lobby.start.remaining", "{count} remaining", { count = rem }) .. ")") or "",
+        })
     end
     local blocked = UI.split.startError(mode) or Live.startBlock()
     if blocked then return false, blocked end
@@ -330,7 +330,7 @@ local function startGame(map, mode)
     local helpers = StaticFindObject(HELPERS)
     local table_ = StaticFindObject(SCENARIOS)
     if not (UI.valid(pc) and UI.valid(helpers) and UI.valid(table_)) then
-        return false, "the frontend is not ready"
+        return false, L("lobby.start.wait", "the frontend is not ready")
     end
     -- Forge with the fireteam: clients would start the sandbox engine from
     -- slot 5 and edit through the engine's own requests (MJOLNIRForge's
@@ -343,7 +343,7 @@ local function startGame(map, mode)
         local members = 1
         if UI.valid(squad) then pcall(function() members = squad:GetNumSquadMembers() end) end
         if members > 1 then
-            return false, "FORGE is host only for now: start it without fireteam members"
+            return false, L("lobby.start.forge", "FORGE is host only for now: start it without fireteam members")
         end
         Games.setPublic(false, true)
     end
@@ -352,14 +352,15 @@ local function startGame(map, mode)
     -- SELECT and the fireteam on STARTING THE NEXT GAME (two PCs, 2026-11-07).
     local known = MapLive.worlds({ map.code }, true)
     if known and known[map.code] == false then
-        return false, titleOf(map) .. " is not installed on this PC: no container has its world. "
-            .. "Install it again from the MJOLNIR launcher"
+        return false, L("lobby.start.map_missing", "{map} is not installed on this PC: no container has its world. Install it again from the MJOLNIR launcher", { map = titleOf(map) })
     end
     -- A map installed after the game started (in game, or by the launcher
     -- with no relaunch since) is in no cooked registration: its scenario
     -- records go in now (maplive.lua); a cooked map's are already there.
     local registered, why = MapLive.register(map.code)
-    if not registered then return false, map.code .. " is not registered: " .. tostring(why) end
+    if not registered then
+        return false, L("lobby.start.map_register", "{map} is not registered: {error}", { map = map.code, error = tostring(why) })
+    end
     local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, map.code, mode.slot or 0)
     if not launchOk then return false, launch end
 
@@ -401,21 +402,19 @@ end
 -------------------------------------------------------------------------------
 
 local function lobbyScreen(map, mode)
-    local description = string.format(
-        "%s on %s.\n\nInvite friends with INVITE + on the right; they join your fireteam. Start when everyone is in.",
-        mode.name, titleOf(map))
+    local description = L("lobby.start.invite", "{mode} on {map}.\n\nInvite friends with INVITE + on the right; they join your fireteam. Start when everyone is in.", { mode = mode.name, map = titleOf(map) })
     local rec
     rec = UI.push({
-        title = "LOBBY",
+        title = L("lobby.name", "LOBBY"),
         subtitle = titleOf(map) .. "  -  " .. mode.name,
         description = description,
         buttons = {
             {
-                label = "START GAME",
+                label = L("lobby.start", "START GAME"),
                 description = description,
                 onClick = function()
                     local ok, err = startGame(map, mode)
-                    if not ok then UI.describe(rec, "Could not start: " .. tostring(err)) end
+                    if not ok then UI.describe(rec, L("lobby.start.error", "Could not start: {error}", { error = tostring(err) })) end
                 end,
             },
         },
@@ -432,9 +431,9 @@ local function modeScreen(map)
         }
     end
     UI.push({
-        title = "GAME TYPE",
+        title = L("lobby.type", "GAME TYPE"),
         subtitle = titleOf(map),
-        description = #buttons > 0 and buttons[1].description or "No game type is installed for this map.",
+        description = #buttons > 0 and buttons[1].description or L("lobby.map.no_modes", "No game type is installed for this map."),
         buttons = buttons,
     })
 end
@@ -449,10 +448,10 @@ local function mapScreen()
         }
     end
     UI.push({
-        title = "SELECT MAP",
-        subtitle = "HOST GAME",
+        title = L("lobby.map.select", "SELECT MAP"),
+        subtitle = L("lobby.host_game", "HOST GAME"),
         description = #buttons > 0 and buttons[1].description
-            or "No classic CE maps are installed. Install them from the MJOLNIR launcher's Multiplayer page.",
+            or L("lobby.map.no_classic", "No classic CE maps are installed. Install them from the MJOLNIR launcher's Multiplayer page."),
         buttons = buttons,
     })
 end
@@ -460,22 +459,20 @@ end
 local function notYet(title)
     UI.push({
         title = title,
-        subtitle = "MULTIPLAYER",
-        description = "Finding public games needs the MJOLNIR UI (pakchunk984-MJOLNIRUI). "
-            .. "Install the CE runtime from the MJOLNIR launcher, or HOST GAME and invite friends.",
-        buttons = {},
+        subtitle = L("lobby.multiplayer", "MULTIPLAYER"),
+        description = L("lobby.fallback.ui", "Finding public games needs the MJOLNIR UI (pakchunk984-MJOLNIRUI). Install the CE runtime from the MJOLNIR launcher, or HOST GAME and invite friends."),
     })
 end
 
 local function rootScreen()
     UI.push({
-        title = "MULTIPLAYER",
-        subtitle = "CLASSIC CE MAPS",
-        description = "Host a game for your fireteam, find a public game, or join a friend's private match.",
+        title = L("lobby.multiplayer", "MULTIPLAYER"),
+        subtitle = L("lobby.fallback.maps", "CLASSIC CE MAPS"),
+        description = L("lobby.fallback.menu", "Host a game for your fireteam, find a public game, or join a friend's private match."),
         buttons = {
-            { label = "HOST GAME", description = "Pick a map and a game type, invite your fireteam, and start.", onClick = mapScreen },
-            { label = "FIND GAMES", description = "Browse public games.", onClick = function() notYet("FIND GAMES") end },
-            { label = "JOIN PRIVATE", description = "Join a friend's private match.", onClick = function() notYet("JOIN PRIVATE") end },
+            { label = L("lobby.host_game", "HOST GAME"), description = L("lobby.fallback.pick", "Pick a map and a game type, invite your fireteam, and start."), onClick = mapScreen },
+            { label = L("lobby.find", "FIND GAMES"), description = L("lobby.fallback.browse", "Browse public games."), onClick = function() notYet(L("lobby.find", "FIND GAMES")) end },
+            { label = L("lobby.join_private", "JOIN PRIVATE"), description = L("lobby.fallback.join", "Join a friend's private match."), onClick = function() notYet(L("lobby.join_private", "JOIN PRIVATE")) end },
         },
     })
 end
@@ -561,7 +558,7 @@ end
 --- a word starting the title counts most, then one starting a word of it,
 --- then one anywhere in it, then one in the code or the game's names.
 function Pick.score(map, words)
-    local title = titleOf(map):lower()
+    local title = L.lower(titleOf(map))
     local rest = " " .. tostring(map.code):lower() .. " " .. (Pick.GAME_WORDS[Pick.gameOf(map) or ""] or "")
     local score = 0
     for _, word in ipairs(words) do
@@ -589,17 +586,24 @@ function Pick.facts(map, brief)
     local parts = {}
     local game = Pick.GAME_NAMES[Pick.gameOf(map) or ""]
     if game then parts[#parts + 1] = game end
-    if not brief and type(m.size) == "string" and m.size ~= "" then parts[#parts + 1] = string.upper(m.size) end
+    if not brief and type(m.size) == "string" and m.size ~= "" then
+        parts[#parts + 1] = m.size == "small" and L("lobby.map.small", "SMALL")
+            or m.size == "medium" and L("lobby.map.medium", "MEDIUM")
+            or m.size == "large" and L("lobby.map.large", "LARGE") or L.upper(m.size)
+    end
     local lo, hi = tonumber(m.players_min), tonumber(m.players_max)
-    if lo and hi then parts[#parts + 1] = (lo == hi and tostring(hi) or (lo .. "-" .. hi)) .. " PLAYERS" end
-    if not brief and m.vehicles == true then parts[#parts + 1] = "VEHICLES" end
+    if lo and hi then
+        parts[#parts + 1] = lo == hi and L.plural("lobby.players", hi, "{count} PLAYER", "{count} PLAYERS")
+            or L("lobby.map.capacity", "{min}-{max} PLAYERS", { min = lo, max = hi })
+    end
+    if not brief and m.vehicles == true then parts[#parts + 1] = L("lobby.map.vehicles", "VEHICLES") end
     return table.concat(parts, "  /  ")
 end
 
 --- A game type's match format, as its picker shows it.
 function Pick.format(mode)
     if not mode then return "" end
-    return mode.forge and "SANDBOX" or (mode.teams and "RED TEAM  /  BLUE TEAM" or "FREE FOR ALL")
+    return mode.forge and L("lobby.format.sandbox", "SANDBOX") or (mode.teams and L("lobby.format.red_blue", "RED TEAM  /  BLUE TEAM") or L("lobby.format.ffa", "FREE FOR ALL"))
 end
 
 --- Whether `screen` has the widget `name` (an older UI container lacks the
@@ -1393,12 +1397,12 @@ local function applyMaxPlayers()
     Games.setMaxPlayers(Game.maxPlayers)
     local native = MOD_DIR .. "\\native\\"
     local route = Games.put("lobby_max.txt", tostring(Game.maxPlayers), "lobby_max_reply.txt")
-    if not route then return "error cannot write lobby_max.txt" end
+    if not route then return "error " .. L("lobby.max.write", "cannot write lobby_max.txt") end
     local apply = package and package.loadlib and package.loadlib(native .. "mjolnir_lobby.dll", "mjolnir_lobby_max")
-    if not apply then return "error the native half is not installed" end
+    if not apply then return "error " .. L("lobby.download.native", "the native half is not installed") end
     local ok, err = pcall(apply)
     if not ok then return "error " .. tostring(err) end
-    local reply = (Games.reply("lobby_max_reply.txt", route) or "error no reply"):gsub("%s+$", "")
+    local reply = (Games.reply("lobby_max_reply.txt", route) or ("error " .. L("lobby.download.no_reply", "no reply"))):gsub("%s+$", "")
     return reply
 end
 
@@ -1426,7 +1430,7 @@ local function resizeLobby(delay, tries)
         local reply = applyMaxPlayers()
         log("max players: " .. Game.maxPlayers .. " (" .. reply .. ")")
         if reply:match("^error") then
-            setText(Lobby and Lobby.Status, "MAX PLAYERS NOT APPLIED: " .. reply:sub(7))
+            setText(Lobby and Lobby.Status, L("lobby.max.failed", "MAX PLAYERS NOT APPLIED: {error}", { error = reply:sub(7) }))
             return
         end
         if not reply:match("^ok") then return end   -- kept for the next lobby
@@ -1436,7 +1440,7 @@ local function resizeLobby(delay, tries)
             if not held or held == Game.maxPlayers then return end
             if tries >= RESIZE_TRIES then
                 log("max players: the lobby still holds " .. held .. " after " .. tries .. " tries")
-                setText(Lobby and Lobby.Status, "MAX PLAYERS NOT APPLIED: the lobby still holds " .. held)
+                setText(Lobby and Lobby.Status, L("lobby.max.unchanged", "MAX PLAYERS NOT APPLIED: the lobby still holds {total}", { total = held }))
                 return
             end
             log("max players: the lobby holds " .. held .. "; sending " .. Game.maxPlayers .. " again")
@@ -1456,7 +1460,7 @@ local function setMaxPlayers(size, present)
         f:write(tostring(size), "\n")
         f:close()
     end
-    setText(Lobby and Lobby.Status, "UP TO " .. size .. " PLAYERS CAN BE IN THIS FIRETEAM")
+    setText(Lobby and Lobby.Status, L("lobby.max.size", "UP TO {total} PLAYERS CAN BE IN THIS FIRETEAM", { total = size }))
     resizeLobby(RESIZE_DELAY_MS, 1)
 end
 
@@ -1502,7 +1506,7 @@ function Pick.openSite(screen, content)
     local url = Pick.SITE .. "?utm_source=game&utm_medium=menu&utm_campaign=logo&utm_content=" .. content
     local ok = Pick.launch(url)
     log((ok and "opened " or "could not open ") .. url)
-    setText(screen and screen.Status, ok and "OPENING MJOLNIRCORE.COM" or "VISIT MJOLNIRCORE.COM")
+    setText(screen and screen.Status, ok and L("lobby.link.opening", "OPENING MJOLNIRCORE.COM") or L("lobby.link.visit", "VISIT MJOLNIRCORE.COM"))
 end
 
 Pick.RULE_ROWS = 5   -- lines of the lobby card's settings, two settings a line
@@ -1516,7 +1520,7 @@ function Pick.drawRules(rules)
     local rows = math.min(Pick.RULE_ROWS, math.ceil(n / 2))
     local cells = {}
     for i = 1, math.min(n, rows * 2) do cells[i] = rules[i] end
-    if n > rows * 2 then cells[rows * 2] = string.format("+%d MORE", n - rows * 2 + 1) end
+    if n > rows * 2 then cells[rows * 2] = L("lobby.settings.more", "+{count} MORE", { count = n - rows * 2 + 1 }) end
     setShown(Lobby.RulesBox, true)
     setShown(Lobby.Rules, false)
     setShown(Lobby.RulesNone, n == 0)
@@ -1545,7 +1549,7 @@ end
 --- the description).
 function Pick.caption(mode)
     setText(Select.ModeName, mode and mode.name or "")
-    setText(Select.ModeDescription, mode and mode.description or "No game type is installed for this map.")
+    setText(Select.ModeDescription, mode and mode.description or L("lobby.map.no_modes", "No game type is installed for this map."))
     -- Only an older UI container's tiles step: this one has variant buttons.
     local more = false
     if not Pick.has(Select, "Variant0") then
@@ -1553,26 +1557,32 @@ function Pick.caption(mode)
             more = more or (#tile.variants > 1 and MODES.position(tile, mode.id) ~= nil)
         end
     end
-    setText(Select.ModeFormat, Pick.format(mode) .. (more and "  /  SELECT AGAIN FOR NEXT VARIANT" or ""))
+    setText(Select.ModeFormat, Pick.format(mode) .. (more and "  /  " .. L("lobby.map.next_variant", "SELECT AGAIN FOR NEXT VARIANT") or ""))
 end
 
 local function drawLobby()
     if not UI.valid(Lobby) then return end
     local map, mode = Game.map, Game.mode
-    setText(Lobby.MapTitle, map and (map.missing and Live.title(map.code) or titleOf(map)) or "NO MAPS INSTALLED")
-    setText(Lobby.MapDescription, map and (map.missing and "This map is not installed on this PC. DOWNLOAD MAP "
-        .. "installs it from mjolnircore.com without leaving the game."
-        or (map.update and ("The host runs version " .. tostring(map.update.version or "?") .. " of this map; you have "
-            .. tostring(map.update.have or "?") .. ". UPDATE MAP installs the host's version without leaving the game."))
-        or map.description) or
-        "Install the classic maps from the MJOLNIR launcher's Multiplayer page, or a map pack from mjolnircore.com.")
+    setText(Lobby.MapTitle, map and (map.missing and Live.title(map.code) or titleOf(map)) or L("lobby.map.none_installed", "NO MAPS INSTALLED"))
+    local description, meta
+    if not map then
+        description = L("lobby.map.install", "Install the classic maps from the MJOLNIR launcher's Multiplayer page, or a map pack from mjolnircore.com.")
+    elseif map.missing then
+        description = L("lobby.map.missing", "This map is not installed on this PC. DOWNLOAD MAP installs it from mjolnircore.com without leaving the game.")
+        meta = L("lobby.map.not_installed", "NOT INSTALLED ON THIS PC")
+    elseif map.update then
+        local versions = { version = map.update.version or "?", mine = map.update.have or "?" }
+        description = L("lobby.map.version", "The host runs version {version} of this map; you have {mine}. UPDATE MAP installs the host's version without leaving the game.", versions)
+        meta = L("lobby.map.version_short", "THE HOST HAS V{version}, YOU HAVE V{mine}", versions)
+    else
+        description, meta = map.description, Pick.facts(map, true)
+    end
+    setText(Lobby.MapDescription, description)
     Live.showCover(Lobby, map and map.code)
     -- The map tile's line (a UI container from mods-v0.39.0 on): its facts,
     -- or in gold why this PC cannot play it yet.
     local behind = map and (map.missing or map.update)
-    setText(Lobby.MapMeta, not map and "" or (map.missing and "NOT INSTALLED ON THIS PC")
-        or (map.update and ("THE HOST HAS V" .. tostring(map.update.version or "?") .. ", YOU HAVE V"
-            .. tostring(map.update.have or "?"))) or Pick.facts(map, true))
+    setText(Lobby.MapMeta, meta or "")
     pcall(function()
         Lobby.MapMeta:SetColorAndOpacity({ SpecifiedColor = behind and Pick.GOLD or Pick.GREY, ColorUseRule = 0 })
     end)
@@ -1591,9 +1601,9 @@ local function drawLobby()
     if UI.navigation then UI.navigation.adopt(Lobby, "lobby")
     elseif split then UI.splitMenu.watchLobby(Lobby) end
     local setup = host and UI.split.options.enabled and (split or #roster == 1)
-    setText(Lobby.InviteLabel, split and "SPLIT SCREEN" or setup and "INVITE / SPLIT SCREEN" or "INVITE FRIENDS")
+    setText(Lobby.InviteLabel, split and L("lobby.split.title", "SPLIT SCREEN") or setup and L("lobby.split.invite", "INVITE / SPLIT SCREEN") or L("lobby.invite", "INVITE FRIENDS"))
     setShown(Lobby.Invite, not split or setup)
-    setText(Lobby.SubTitle, split and "LOCAL SPLIT SCREEN  /  MJOLNIR" or "CUSTOM GAME  /  MJOLNIR")
+    setText(Lobby.SubTitle, split and L("lobby.split.header", "LOCAL SPLIT SCREEN  /  MJOLNIR") or L("lobby.custom", "CUSTOM GAME  /  MJOLNIR"))
     -- The lobby's teams (team_picker.lua, #516): the host's list follows the
     -- fireteam; a client shows the one its host sent. A host from before
     -- them sends none, and its players wait for the game's assignment.
@@ -1603,18 +1613,29 @@ local function drawLobby()
         for _, player in ipairs(roster) do names[#names + 1] = player.name end
         UI.teams.sync(names)
     end
-    setText(Lobby.PlayersHeading, "PLAYERS  /  " .. tostring(#roster))
+    setText(Lobby.PlayersHeading, L("lobby.roster", "PLAYERS  /  {count}", { count = #roster }))
     setText(Lobby.MatchFormat, Pick.format(mode))
     -- The player card is in UI containers built with MJOLNIRLobby 0.37.0 or
     -- later: an older one has nothing to open, so it is not offered.
     local card = Pick.has(Lobby, "PlayerCard")
-    setText(Lobby.TeamHint, split and not UI.split.managed() and "Two local players"
-        or split and (UI.split.options.keyboard and "P1   Keyboard and mouse\nP2   Controller 1"
-            or "P1   Controller 1\nP2   Controller 2") or (picker and (card and "Select your name to change team. The host can move any player."
-                or "The match starts on these teams.")
-            or (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves."))
-        .. (card and "  Select a player to open their profile." or "")
-        .. (card and UI.armory.label() and "  Your own opens the Armory." or ""))
+    local hint
+    if split then
+        hint = not UI.split.managed() and L("lobby.split.local", "Two local players")
+            or UI.split.options.keyboard and L("lobby.split.keyboard", "P1   Keyboard and mouse\nP2   Controller 1")
+            or L("lobby.split.pads", "P1   Controller 1\nP2   Controller 2")
+    else
+        if picker then
+            hint = card and L("lobby.team.change", "Select your name to change team. The host can move any player.")
+                or L("lobby.team.set", "The match starts on these teams.")
+        else
+            hint = teams and L("lobby.team.auto", "Teams are assigned by the game when the match starts.") or L("lobby.team.ffa", "Every Spartan for themselves.")
+        end
+        if card then
+            hint = hint .. "  " .. L("lobby.team.profile", "Select a player to open their profile.")
+            if UI.armory.label() then hint = hint .. "  " .. L("lobby.team.armory", "Your own opens the Armory.") end
+        end
+    end
+    setText(Lobby.TeamHint, hint)
     -- The card's tiles open their pickers for the host and only show for a
     -- fireteam client (HitTestInvisible); CHANGE marks the ones that open.
     UI.polish.lobbyChoices(Lobby, host, hasGameSettings())
@@ -1630,12 +1651,12 @@ local function drawLobby()
     setShown(Lobby.Listing, host and not split)
     -- A fireteam client without the host's map: START becomes its download.
     local fetch = not host and map and (map.missing or map.update)
-    setText(Lobby.StartLabel, fetch and (map.update and "UPDATE MAP" or "DOWNLOAD MAP") or "START GAME")
+    setText(Lobby.StartLabel, fetch and (map.update and L("lobby.update.map", "UPDATE MAP") or L("lobby.download.map", "DOWNLOAD MAP")) or L("lobby.start", "START GAME"))
     if fetch then
         setShown(Lobby.Start, true)
         pcall(function() Lobby.Start:SetIsEnabled(true) end)
     end
-    setText(Lobby.ListingLabel, Games.isPublic() and "PUBLIC GAME" or "PRIVATE GAME")
+    setText(Lobby.ListingLabel, Games.isPublic() and L("lobby.public", "PUBLIC GAME") or L("lobby.private", "PRIVATE GAME"))
     -- The share link or join code under it (share.lua; a UI container with
     -- ShareRow): the host's, and a public game's guests'.
     if Pick.share then Pick.share.drawLobby() end
@@ -1661,15 +1682,17 @@ local function drawLobby()
     -- A fireteam client that cannot play the host's map yet: what START
     -- (DOWNLOAD MAP or UPDATE MAP) does about it.
     if fetch then
-        status = map.missing and "THIS MAP IS NOT ON THIS PC   /   DOWNLOAD MAP INSTALLS IT WITHOUT LEAVING THE GAME"
-            or "UPDATE MAP INSTALLS THE HOST'S VERSION WITHOUT LEAVING THE GAME"
+        status = map.missing and L("lobby.map.download_hint", "THIS MAP IS NOT ON THIS PC   /   DOWNLOAD MAP INSTALLS IT WITHOUT LEAVING THE GAME")
+            or L("lobby.map.update_hint", "UPDATE MAP INSTALLS THE HOST'S VERSION WITHOUT LEAVING THE GAME")
     end
     -- The host: who is still getting the map.
     local waiting, pct = 0, nil
     if host and map then waiting, pct = Live.waitingOn(map.code) end
     if waiting > 0 then
-        status = string.format("WAITING FOR %d PLAYER%s TO DOWNLOAD %s%s", waiting, waiting == 1 and "" or "S",
-            titleOf(map), waiting == 1 and pct and string.format(" (%d%%)", pct) or "")
+        status = L.plural("lobby.download.waiting_players", waiting,
+            "WAITING FOR {count} PLAYER TO DOWNLOAD {map}{progress}",
+            "WAITING FOR {count} PLAYERS TO DOWNLOAD {map}{progress}",
+            { map = titleOf(map), progress = waiting == 1 and pct and string.format(" (%d%%)", pct) or "" })
     end
     if status ~= "" and status ~= listingStatus then setText(Lobby.Status, status) end
     -- A line that no longer holds gives way to the lobby's resting line. A
@@ -1677,8 +1700,8 @@ local function drawLobby()
     -- PC" stayed up after the download had finished and the map was in
     -- (two PCs, 2026-11-28): players read it as the download having failed.
     if status == "" and listingStatus and listingStatus ~= "" then
-        setText(Lobby.Status, host and "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY"
-            or "THE HOST PICKS THE MAP AND GAME TYPE   /   THE GAME STARTS WHEN THE HOST IS READY")
+        setText(Lobby.Status, host and L("lobby.hint.host", "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY")
+            or L("lobby.hint.client", "THE HOST PICKS THE MAP AND GAME TYPE   /   THE GAME STARTS WHEN THE HOST IS READY"))
     end
     listingStatus = status
     local okMine, mineName = pcall(function()
@@ -1701,7 +1724,8 @@ local function drawLobby()
                 local hub = not player.guest and Identity.lookup(player.name)
                 local isLocal = mine ~= nil and player.name == mine
                 members[#members + 1] = {
-                    name = hub and hub.name or player.name,
+                    name = hub and hub.name or (player.guest and player.name:match("^%d+$")
+                        and L("lobby.split.guest", "Player 2") or player.name),
                     rawName = player.name,
                     guest = player.guest,
                     id = hub and hub.id,
@@ -1713,8 +1737,8 @@ local function drawLobby()
         end
         setShown(Lobby[group .. "Roster"], (group == "FFA" and not teams) or
             (teams and group ~= "FFA" and (group ~= "Unassigned" or #members > 0)))
-        local title = group == "FFA" and "FIRETEAM" or
-            (group == "Unassigned" and "AWAITING ASSIGNMENT" or string.upper(group) .. " TEAM")
+        local title = group == "FFA" and L("lobby.fireteam", "FIRETEAM") or
+            Report.team(group, true)
         setText(Lobby[group .. "Heading"], title .. "  /  " .. tostring(#members))
         for i = 0, ROSTER_ROWS - 1 do
             local member = members[i + 1]
@@ -1755,7 +1779,7 @@ local function showDetails(map)
     -- only where it came from.
     local listing = MapLive.cached(map.code)
     local about = (listing and listing.summary) or map.description or ""
-    setText(Select.MapDescription, map.missing and ("NOT INSTALLED: SELECT DOWNLOADS IT.  " .. about) or about)
+    setText(Select.MapDescription, map.missing and L("lobby.map.install_hint", "NOT INSTALLED: SELECT DOWNLOADS IT.  {summary}", { summary = about }) or about)
     Live.showCover(Select, map.code)
     setText(Select.MapMeta, Live.metaLine(map.code))
     local modes = modesFor(map)
@@ -1799,7 +1823,7 @@ local function drawSelect()
         setShown(button, map ~= nil)
         if map then
             local label = Select["Map" .. i .. "Label"]
-            setText(label, titleOf(map) .. ((map.missing and not tagged) and "   /   DOWNLOAD" or ""))
+            setText(label, titleOf(map) .. ((map.missing and not tagged) and "   /   " .. L("lobby.download", "DOWNLOAD") or ""))
             local chosen = Pick.map and Pick.map.code == map.code
             local colour = chosen and ACCENT or (map.missing and { R = 0.6, G = 0.66, B = 0.72, A = 1 } or WHITE)
             pcall(function()
@@ -1810,7 +1834,7 @@ local function drawSelect()
                 local current = Game.map and Game.map.code == map.code
                 setText(Select["Map" .. i .. "Game"], Pick.GAME_BADGES[Pick.gameOf(map) or ""] or "")
                 local tag = Select["Map" .. i .. "Tag"]
-                setText(tag, map.missing and "DOWNLOAD" or (current and "CURRENT" or ""))
+                setText(tag, map.missing and L("lobby.download", "DOWNLOAD") or (current and L("lobby.map.current", "CURRENT") or ""))
                 pcall(function()
                     tag:SetColorAndOpacity({ SpecifiedColor = map.missing and Pick.GOLD or ACCENT, ColorUseRule = 0 })
                 end)
@@ -1819,25 +1843,29 @@ local function drawSelect()
     end
     -- The chips (a runtime pack from before them has none: these do nothing).
     local f = Pick.filters
-    setText(Select.FilterGameValue, f.game and Pick.GAME_NAMES[f.game] or "ALL")
-    setText(Select.FilterSourceValue, f.source and string.upper(f.source) or "ALL")
-    setText(Select.FilterInstalledValue, f.installedOnly and "INSTALLED" or "ALL")
+    setText(Select.FilterGameValue, f.game and Pick.GAME_NAMES[f.game] or L("lobby.all", "ALL"))
+    setText(Select.FilterSourceValue, f.source == "official" and L("lobby.map.official", "OFFICIAL")
+        or f.source == "community" and L("lobby.map.community", "COMMUNITY") or L("lobby.all", "ALL"))
+    setText(Select.FilterInstalledValue, f.installedOnly and L("lobby.download.installed", "INSTALLED") or L("lobby.all", "ALL"))
     for key, on in pairs({ Game = f.game ~= nil, Source = f.source ~= nil, Installed = f.installedOnly }) do
         pcall(function() Select["Filter" .. key]:SetBackgroundColor(on and SELECTED_BACKGROUND or NORMAL_BACKGROUND) end)
     end
     if Pick.query == "" then
-        setText(Select.ListCount, string.format("MAPS   /   %d", #maps)
-            .. (missing > 0 and string.format("   /   %d TO DOWNLOAD", missing) or ""))
+        local count = L("lobby.map.count", "MAPS   /   {count}", { count = #maps })
+        if missing > 0 then
+            count = count .. "   /   " .. L("lobby.map.pending", "{count} TO DOWNLOAD", { count = missing })
+        end
+        setText(Select.ListCount, count)
     elseif #maps == 0 then
-        setText(Select.ListCount, string.format("NO MAP MATCHES \"%s\"", string.upper(Pick.query)))
+        setText(Select.ListCount, L("lobby.map.none", "NO MAP MATCHES \"{query}\"", { query = L.upper(Pick.query) }))
     else
-        setText(Select.ListCount, string.format("%d OF %d MAPS MATCH", #maps, Pick.total or #maps))
+        setText(Select.ListCount, L("lobby.map.matches", "{count} OF {total} MAPS MATCH", { count = #maps, total = Pick.total or #maps }))
     end
     if Pick.has(Select, "SearchBox") then
         setShown(Select.SearchClear, Pick.query ~= "")
         setText(Select.Status, (Pick.query ~= "" and Pick.map)
-            and ("SELECT TO USE " .. titleOf(Pick.map))
-            or "SEARCH BY NAME   /   CHOOSE A MAP, THEN SELECT")
+            and L("lobby.map.use", "SELECT TO USE {map}", { map = titleOf(Pick.map) })
+            or L("lobby.map.search", "SEARCH BY NAME   /   CHOOSE A MAP, THEN SELECT"))
     end
     showDetails(Pick.map)
 end
@@ -1925,11 +1953,11 @@ Pick.gameType = dofile(MOD_DIR .. "\\Scripts\\gametype.lua").new({
 local function openFriends()
     local row = UI.liveWidget("WBP_SquadBlankListViewItem_C", function() return true end)
     if not row then
-        setText(Lobby.Status, "The fireteam panel is not loaded; invite from the main menu.")
+        setText(Lobby.Status, L("lobby.invite.unavailable", "The fireteam panel is not loaded; invite from the main menu."))
         return
     end
     local ok, err = pcall(function() row:BP_OnClicked() end)
-    if not ok then setText(Lobby.Status, "Could not open Friends: " .. tostring(err)) end
+    if not ok then setText(Lobby.Status, L("lobby.invite.failed", "Could not open Friends: {error}", { error = tostring(err) })) end
 end
 
 -------------------------------------------------------------------------------
@@ -2801,8 +2829,10 @@ local LOBBY_EVENTS = {
     -- The browser (or the Discord app, which takes the link) opens beside
     -- the game; the footer gives the link for a PC that has neither.
     discord = function()
-        setText(Lobby.Status, (Pick.launch(Pick.DISCORD) and "OPENING MJOLNIR'S DISCORD   /   "
-            or "JOIN MJOLNIR'S DISCORD AT   ") .. Pick.DISCORD:gsub("^https://", ""))
+        local url = { url = Pick.DISCORD:gsub("^https://", "") }
+        setText(Lobby.Status, Pick.launch(Pick.DISCORD) and
+            L("lobby.discord.open", "OPENING MJOLNIR'S DISCORD   /   {url}", url) or
+            L("lobby.discord.join", "JOIN MJOLNIR'S DISCORD AT   {url}", url))
     end,
     start = function()
         -- A fireteam client's START is DOWNLOAD MAP when it lacks the host's.
@@ -2820,20 +2850,22 @@ local LOBBY_EVENTS = {
         local lacking = Live.lacking(Game.map.code)
         if (waiting > 0 or #lacking > 0) and os.time() - (Live.confirmAt or 0) > 10 then
             Live.confirmAt = os.time()
-            local who = waiting > 0 and string.format("%d PLAYER%s STILL DOWNLOADING", waiting, waiting == 1 and " IS" or "S ARE")
-                or (string.upper(table.concat(lacking, ", ")) .. (#lacking == 1 and " DOESN'T" or " DON'T") .. " HAVE")
-            setText(Lobby.Status, who .. " " .. titleOf(Game.map) .. "   /   START GAME AGAIN TO START WITHOUT THEM")
+            local args = { map = titleOf(Game.map), players = L.upper(table.concat(lacking, ", ")) }
+            local who = waiting > 0 and
+                L.plural("lobby.start.downloading", waiting, "{count} PLAYER IS STILL DOWNLOADING {map}", "{count} PLAYERS ARE STILL DOWNLOADING {map}", args)
+                or L.plural("lobby.start.missing", #lacking, "{players} DOESN'T HAVE {map}", "{players} DON'T HAVE {map}", args)
+            setText(Lobby.Status, who .. "   /   " .. L("lobby.start.without", "START GAME AGAIN TO START WITHOUT THEM"))
             return
         end
         Live.confirmAt = nil
         Live.quitAt = nil   -- a new match: an earlier leave is not its end
         local removed = Live.removeLacking(Game.map.code)
-        setText(Lobby.Status, "Starting " .. titleOf(Game.map) .. " - " .. Game.mode.name .. "...")
+        setText(Lobby.Status, L("lobby.start.launch", "Starting {map} - {mode}...", { map = titleOf(Game.map), mode = Game.mode.name }))
         local map, mode = Game.map, Game.mode
         -- A moment for the removed to leave before the countdown takes them.
         ExecuteInGameThreadWithDelay(removed > 0 and 3000 or 0, function()
             local ok, err = startGame(map, mode)
-            if not ok and alive(Lobby) then setText(Lobby.Status, "Could not start: " .. tostring(err)) end
+            if not ok and alive(Lobby) then setText(Lobby.Status, L("lobby.start.error", "Could not start: {error}", { error = tostring(err) })) end
         end)
     end,
     changemap = function()
@@ -2934,7 +2966,7 @@ local SELECT_EVENTS = {
 -- so SELECT (and ENTER) takes the map the details show.
 SELECT_EVENTS.search = function()
     local ok, text = pcall(function() return Select.SearchBox:GetText():ToString() end)
-    local query = ok and tostring(text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local query = ok and L.lower(tostring(text or "")):gsub("^%s+", ""):gsub("%s+$", "") or ""
     if query == Pick.query then return end
     Pick.query = query
     local best = query ~= "" and Pick.list()[1]
@@ -3061,23 +3093,25 @@ local function onSettingsEvent(event)
 end
 
 Pick.theater.launchMap = function(code)
-    if UI.split.active() then return false, "Remove Player 2 before starting Theater." end
+    if UI.split.active() then return false, L("lobby.theater.split", "Remove Player 2 before starting Theater.") end
     if not UI.startupReady() then
-        return false, "finish title-screen sign-in before starting Theater"
+        return false, L("lobby.theater.login", "finish title-screen sign-in before starting Theater")
     end
     local up = string.upper(tostring(code or ""))
     local pc = UI.playerController()
     local helpers = StaticFindObject(HELPERS)
     local table_ = StaticFindObject(SCENARIOS)
     if not (UI.valid(pc) and UI.valid(helpers) and UI.valid(table_)) then
-        return false, "frontend is not ready"
+        return false, L("lobby.theater.wait", "frontend is not ready")
     end
     local known = MapLive.worlds({ up }, true)
     if known and known[up] == false then
-        return false, up .. " is not installed on this PC"
+        return false, L("lobby.theater.missing", "{map} is not installed on this PC", { map = up })
     end
     local registered, why = MapLive.register(up)
-    if not registered then return false, up .. " is not registered: " .. tostring(why) end
+    if not registered then
+        return false, L("lobby.start.map_register", "{map} is not registered: {error}", { map = up, error = tostring(why) })
+    end
     local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, up, 0)
     if not launchOk then return false, launch end
     Games.hosting(false)
@@ -3277,12 +3311,12 @@ local function adoptLobby(screen)
             setText(Lobby.Status, UI.splitMenu.status())
         else
             Games.defaultPublic()
-            setText(Lobby.Status, "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY")
+            setText(Lobby.Status, L("lobby.hint.host", "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY"))
         end
     else
         -- A fireteam client: the host's map and game type arrive as
         -- "lobby" messages (After a match, below).
-        setText(Lobby.Status, "THE HOST PICKS THE MAP AND GAME TYPE   /   THE GAME STARTS WHEN THE HOST IS READY")
+        setText(Lobby.Status, L("lobby.hint.client", "THE HOST PICKS THE MAP AND GAME TYPE   /   THE GAME STARTS WHEN THE HOST IS READY"))
     end
     drawLobby()
     pcall(function() (host and Lobby.Start or Lobby.Invite):SetFocus() end)
@@ -3396,7 +3430,7 @@ local function injectMainMenu()
     local menu = liveMainMenu()
     if not UI.valid(menu) or nativeEntry(menu) then return end
     if entry.menu == UI.addressOf(menu) and entry.button and UI.valid(entry.button.widget) then
-        UI.label(entry.button, "MULTIPLAYER")
+        UI.label(entry.button, L("lobby.multiplayer", "MULTIPLAYER"))
         return
     end
     local container = menu.MainButtonContainer
@@ -3408,7 +3442,7 @@ local function injectMainMenu()
         local ok, child = pcall(function() return container:GetChildAt(i) end)
         if ok and UI.addressOf(child) == remix then index = i end
     end
-    local button, err = UI.button(menu, "MULTIPLAYER", openLobby)
+    local button, err = UI.button(menu, L("lobby.multiplayer", "MULTIPLAYER"), openLobby)
     if not button then
         log("main menu entry: " .. tostring(err))
         return
@@ -3420,7 +3454,7 @@ local function injectMainMenu()
     end
     entry.menu, entry.button = UI.addressOf(menu), button
     ExecuteInGameThreadWithDelay(60, function()
-        UI.label(button, "MULTIPLAYER")
+        UI.label(button, L("lobby.multiplayer", "MULTIPLAYER"))
         pcall(function() button.widget:SetVisibility(0) end)
         UI.syncMainMenuShaderLock(menu)
     end)
@@ -5327,6 +5361,7 @@ local function watchMainMenu()
             if nativeEntry(menu) then
                 if nativeSeen ~= UI.addressOf(menu) then
                     nativeSeen = UI.addressOf(menu)
+                    UI.label({ widget = menu.MultiplayerButton }, L("lobby.multiplayer", "MULTIPLAYER"))
                     log("MULTIPLAYER is on the main menu (its own button)")
                 end
             elseif entry.menu ~= UI.addressOf(menu) or not (entry.button and UI.valid(entry.button.widget)) then
