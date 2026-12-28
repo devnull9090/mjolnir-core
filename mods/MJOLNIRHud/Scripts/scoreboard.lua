@@ -247,7 +247,7 @@ function Board.outcome(match)
     end
     local name = first.display or first.name or ("Player " .. tostring(first.index + 1))
     -- The guest's local seat label can differ from the name in the report.
-    return { kind = "player", value = name, localName = Board.playerName(first),
+    return { kind = "player", value = name, localName = Board.playerName(first), guestNumber = first.guestNumber,
         legacy = string.upper(name) .. " WINS", userId = first.userId }, first
 end
 
@@ -264,10 +264,11 @@ end
 --- The finished match as tab-separated lines, for the post-game screen on
 --- the menu (MJOLNIRLobby reads them back):
 ---   match  <code> <variant> <title> <mode title> <winner> <ended at> <match id or ->
----   outcome <team|player|draw|special> [<Red|Blue|player name|special id>]
+---   outcome <team|player|draw|special> [<Red|Blue|player name|special id>] [<guest number>]
 ---   team   <Red|Blue> <total>
 ---   player <name> <score> <kills> <deaths> <team or -> <1 if local>
 ---          <hub account id or -> <hub name or -> <reports>
+---   guest  <number> for a synthetic split-screen guest label only
 ---   medals <incident>=<count> ...   the player just above's, most earned
 ---          first, by the medal's incident name (MJOLNIRLobby's DLL has its
 ---          title and glyph); only when they earned any
@@ -340,7 +341,8 @@ function Board.results(match, localPlayer, endedAt, matchId)
     local outcome = match.over and match.over.outcome or Board.outcome(match)
     local lines = { table.concat({ "match", field(match.code), field(match.variant), field(match.title),
         field(match.mode.title), field(outcome.legacy), field(endedAt), field(matchId or "-") }, "\t") }
-    lines[#lines + 1] = table.concat({ "outcome", outcome.kind, outcome.value and field(outcome.value) }, "\t")
+    lines[#lines + 1] = table.concat({ "outcome", outcome.kind, outcome.value and field(outcome.value),
+        outcome.guestNumber and field(outcome.guestNumber) }, "\t")
     if match.mode.teams then
         local totals = Board.totals(match)
         for _, team in ipairs({ "Red", "Blue" }) do
@@ -355,8 +357,9 @@ function Board.results(match, localPlayer, endedAt, matchId)
                 field(Board.score(p, match.mode)), field(p.kills), field(p.deaths),
                 field(match.mode.teams and Board.team(p.team) or "-"), p.index == localPlayer and "1" or "0",
                 field(p.userId or "-"), field(p.display or "-"), field(p.reports or 0), seat or nil }, "\t")
-            -- Optional companion line keeps the seat and identity fields
-            -- readable by older lobbies and independent of medal suppression.
+            -- Supplemental lines leave the player row readable by older
+            -- lobbies. A real user named "Player 2" gets no guest label.
+            if p.guestNumber then lines[#lines + 1] = "guest\t" .. field(p.guestNumber) end
             if (p.assists or 0) > 0 then lines[#lines + 1] = "assists\t" .. field(p.assists) end
             local medals = Board.medals(p)
             if #medals > 0 then

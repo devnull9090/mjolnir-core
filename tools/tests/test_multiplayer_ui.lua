@@ -542,6 +542,8 @@ for layout = 0, 1 do
     eq(h.board.Name0.text, "Player 2"); eq(h.board.Marker0.text, "P2")
     h.incident("round_over", -1, -1, 0)
     assert(h.written():find("\tP2\n", 1, true)); assert(h.written():find("\tP1\n", 1, true))
+    assert(not h.written():find("\nguest\t", 1, true), "a real player name cannot become a synthetic label")
+    assert(h.written():find("\noutcome\tplayer\tPlayer 2\n", 1, true))
 end
 do
     local ui = { split = true, layout = 0, names = { "Bravo", "123" }, indices = { 0, -1 },
@@ -554,7 +556,8 @@ do
     eq(es.feed.RespawnLabel.text, "REAPARECIENDO")
     es.incident("round_over", -1, -1, 0)
     eq(es.board.Title.text, "GANA JUGADOR 2")
-    assert(es.written():find("\noutcome\tplayer\tPlayer 2\n", 1, true), "the seat label stays local")
+    assert(es.written():find("\noutcome\tplayer\tPlayer 2\t2\n", 1, true), "the seat label stays local")
+    assert(es.written():find("\tP2\nguest\t2\n", 1, true), "the lobby knows this name was generated")
 end
 print("Multiplayer UI: split-screen geometry, seats, scoring, medals, respawns and standings")
 
