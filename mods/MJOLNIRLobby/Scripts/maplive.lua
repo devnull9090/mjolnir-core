@@ -20,7 +20,11 @@
 -- screenshot) for the menus, and each map's screenshot on disk in
 -- MJOLNIRMaps\_covers, read into a texture when a screen shows it.
 
-local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
+-- The launcher's replay helper also loads this file in its own Lua state.
+-- It has no Lobby bootstrap, Core dependency or repository working directory.
+local L = rawget(_G, "MJOLNIRLocale") or function(_, english, args)
+    return (english:gsub("{([%w_]+)}", args or {}))
+end
 local MapLive = {}
 
 local Json, Games, log, nativeDir, loaderNative, mapsDir, worldContext
