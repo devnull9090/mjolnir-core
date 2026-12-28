@@ -170,6 +170,48 @@ test("long community translations grow their own sidebar targets and stay reacha
   await expect(page.getByLabel("Idioma del iniciador")).toBeVisible();
 });
 
+test("Spanish setup errors keep the profile draft, switch state and recovery advice", async ({page}) => {
+  await open(page, "uiLanguage=es-MX&localizedErrors");
+  await nav(page, "Mis mods").click();
+  const toggle = page.getByRole("switch", { name: "UE4SS", exact: true });
+  await toggle.click();
+  await expect(page.getByText("Cierra Halo antes de cambiar el ajuste de UE4SS.")).toBeVisible();
+  await expect(toggle).toBeChecked();
+  await button(page, "Nuevo perfil").click();
+  const input = page.getByLabel("Nombre del perfil", {exact: true});
+  const draft = "Pruebas de Ñandú en español";
+  await input.fill(draft);
+  await input.press("Enter");
+  await expect(page.getByText("Ya existe un perfil con ese nombre.")).toBeVisible();
+  await expect(input).toHaveValue(draft);
+  await nav(page, "Ajustes del iniciador").click();
+  await button(page, "Instalación").click();
+  await button(page, "🔍 Verificar instalación").click();
+  await expect(page.getByText(/No se encontró el manifiesto\. Instala o reinstala/)).toBeVisible();
+});
+
+for (const [state, expected] of [
+  ["denied", "La solicitud se rechazó en el sitio web."],
+  ["expired", "El código venció. Inicia el proceso de nuevo para obtener otro."],
+  ["failed", "HTTP 503"],
+]) {
+  test("Spanish sign-in dialog stays usable after " + state, async ({page}) => {
+    await page.setViewportSize({width: 720, height: 480});
+    await open(page, "uiLanguage=es-MX&signedout&pair=" + state);
+    await button(page, "Iniciar sesión en el Hub").click();
+    const dialog = page.getByRole("dialog", {name: "Iniciar sesión en el Hub"});
+    if (state !== "failed") await expect(dialog.getByText("ABCD")).toBeVisible();
+    await expect(dialog.getByRole("alert")).toContainText(expected);
+    await expect(dialog.getByText("ABCD")).not.toBeVisible();
+    await expect(dialog.getByText("Esperando aprobación…")).not.toBeVisible();
+    await expect(dialog.getByRole("button", {name: "Reintentar"})).toBeVisible();
+    await expect(dialog.getByRole("button", {name: "Cancelar"})).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+  });
+}
+
 test("one launch action, crash report behind the bell, no automatic report", async ({page}) => {
   await open(page);
   await expect(button(page, "Launch Game")).toHaveCount(1);

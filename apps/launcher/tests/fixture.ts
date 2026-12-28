@@ -101,7 +101,13 @@ mockIPC(async (cmd, raw) => {
         return { kind: "repair", loader_missing: true, detail: "Restore UE4SS and the multiplayer mods for your installed maps." };
       }
       return needsMultiplayer ? { kind: "repair", loader_missing: false, detail: "Install MJOLNIRLevelLoader, MJOLNIRLobby, MJOLNIRHud, CE runtime." } : { kind: "ready" };
-    case "set_modpack_enabled": paused = !args.enabled; return !paused;
+    case "set_modpack_enabled":
+      if (params.has("localizedErrors")) throw "Close Halo before changing the UE4SS setting.";
+      paused = !args.enabled;
+      return !paused;
+    case "hub_profile_create":
+      if (params.has("localizedErrors")) throw "A profile with that name exists";
+      return library;
     case "hub_install_multiplayer":
       if (params.has("installError") || params.has("offline")) throw Error("Cannot download the signed set.");
       fresh = needsMultiplayer = false;
@@ -110,7 +116,9 @@ mockIPC(async (cmd, raw) => {
     case "get_settings": return { show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true };
     case "check_install_path":
       return { valid: true, resolved: args.path, message: "Halo Campaign Evolved found. Using the install root: " + args.path };
-    case "verify_install": return { checked: 3, passed: 2, missing: ["test.dll"], failed: [] };
+    case "verify_install":
+      if (params.has("localizedErrors")) throw "No manifest found. Install the modpack first, or reinstall to generate a manifest.";
+      return { checked: 3, passed: 2, missing: ["test.dll"], failed: [] };
     case "get_launch_options": return launchOptions();
     case "set_launch_method":
       launchMethod = args.method;
@@ -177,8 +185,13 @@ mockIPC(async (cmd, raw) => {
     ];
     case "hub_session_check": return { state: signedIn ? "ok" : "signed_out", expires_at: null,
       missing_scopes: oldKey ? ["looks:write"] : [] };
-    case "hub_auth_start": return { user_code: "ABCD", verification_url: "https://mjolnircore.com/link", interval: 1, expires_in: 600 };
-    case "hub_auth_poll": oldKey = false; return { status: "approved", user: account };
+    case "hub_auth_start":
+      if (params.get("pair") === "failed") throw "HTTP 503";
+      return { user_code: "ABCD", verification_url: "https://mjolnircore.com/link", interval: 1, expires_in: 600 };
+    case "hub_auth_poll":
+      if (params.has("pair")) return { status: params.get("pair") };
+      oldKey = false;
+      return { status: "approved", user: account };
     case "hub_join_lobby":
       if (params.has("dirtySession")) throw "Single-player mods are active. Close Halo and restart.";
       return { launched: !running };
