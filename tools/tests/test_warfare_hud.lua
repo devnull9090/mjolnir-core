@@ -271,6 +271,7 @@ do
         playerController=function() return pc end, scenarioOf=function() return activeCode end,
         Hitches={poll=noop}, lastWorld=activeCode, Match=fixture,
         hookIncidents=noop, armTagWatch=noop, ensureWidgets=noop, Split={ hush=noop }, ensureFrameHook=noop,
+        ScoreStrip={ refreshLanguage=function(t) eq(t, stamp, "language check uses the poll clock") end },
         refreshLocalPlayer=noop, isHostWorld=function() return false end,
         findBipeds=noop, Markers=dispatch, now=function() return stamp end,
         HudHidden=true, LOCAL_PLAYER=0, boardDirty=false, Bots={tick=noop}, SetupBudget={ tick = 0, spent = -1 }, Steps={ mark = noop, reset = noop }, Standings={ tick = noop },

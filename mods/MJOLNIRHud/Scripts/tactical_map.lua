@@ -193,7 +193,7 @@ function Map.new(deps)
         if not valid(w) then return end
         L.bind(w, "tactical")
         if w.North then text(w.North, L("warfare.compass.n", "N")) end
-        self.drawn, self.next = false, 0
+        self.drawn = false -- repaint on the next scheduled telemetry update
     end
 
     local function ensure()
