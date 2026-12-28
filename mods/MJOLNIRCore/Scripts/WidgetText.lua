@@ -217,7 +217,6 @@ local function labels(L)
             LegendText0 = L("ui.friends", "YOU / TEAMMATES"),
             LegendText5 = L("ui.base", "TEAM BASE"),
             IntelNote = L("ui.vehicles", "FRIENDLY + AVAILABLE VEHICLES"),
-            Scale = L("ui.north", "NORTH UP  /  2 KM x 2 KM"),
         },
         warfare = {
             ["Zone0State Zone1State Zone2State"] = L("ui.neutral", "NEUTRAL"),
