@@ -2066,6 +2066,12 @@ fn fog_clusters(bytes: impl Iterator<Item = u8>) -> BTreeMap<u8, Vec<usize>> {
     groups
 }
 
+/// The root table follows the collision leaves in order. Keep empty slots
+/// so a leaf index from the 3D tree still names the right cluster.
+fn collision_leaf_clusters(sbsp: &Tag<'_>) -> Vec<i16> {
+    sbsp.root.block(0x2C, 8).iter().map(|l| l.i16(0)).collect()
+}
+
 /// Planes are 24 bytes. A plane picks a palette index at +0, with its
 /// equation at +4. A whole cluster has no plane, even when another cluster
 /// uses the same fog on one side of a plane (Waterworks).
@@ -2085,7 +2091,7 @@ fn planar_fog_regions(
     }
     // Each collision leaf gives the containing cluster. Keep bounding
     // boxes as well for surfaces outside the collision tree.
-    let leaf_clusters: Vec<i16> = sbsp.root.block(0x2C, 8).iter().map(|l| l.i16(0)).collect();
+    let leaf_clusters = collision_leaf_clusters(sbsp);
     for (code, clusters) in groups {
         let (index, equation) = if code & 0x80 != 0 {
             let slot = usize::from(code & 0x7F);
@@ -2385,6 +2391,7 @@ fn build_h2_clusters_json(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, bsp_idx
         "bsp_index": bsp_idx,
         "bsp": format!("bsp_{bsp_idx}"),
         "cluster_count": clusters.len(),
+        "leaf_clusters": collision_leaf_clusters(sbsp),
         "clusters": clusters,
         "portals": portals,
     })
@@ -2884,6 +2891,23 @@ mod tests {
     }
 
     #[test]
+    fn cluster_graph_keeps_leaf_indices_even_without_planar_fog() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (scenario, _) = map.tag(b"scnr", "scenario", 0x3E0);
+        let (structure, bsp) = map.tag(b"sbsp", "structure", 0xF0);
+        map.block(bsp + 0x9C, 2, 0xB0);
+        let leaves = map.block(bsp + 0x2C, 4, 8);
+        for (i, cluster) in [1i16, -1, 0, 1].into_iter().enumerate() {
+            map.put(leaves + 8 * i, &cluster.to_le_bytes());
+        }
+        let cache = map.open();
+        let scnr = cache.tag(&cache.map, scenario).unwrap();
+        let sbsp = cache.tag(&cache.map, structure).unwrap();
+        let graph = build_h2_clusters_json(&cache, &scnr, &sbsp, 0);
+        assert_eq!(graph["leaf_clusters"], json!([1, -1, 0, 1]));
+    }
+
+    #[test]
     fn planar_fog_uses_the_plane_stride_or_the_whole_cluster_palette_index() {
         let mut map = crate::h2::testmap::TestMap::new();
         let (scenario, root) = map.tag(b"scnr", "scenario", 0x3E0);
@@ -3329,6 +3353,7 @@ mod tests {
             let graph: Value = serde_json::from_slice(&std::fs::read(tmp.join("bsp/clusters_0.json")).unwrap()).unwrap();
             let clusters = graph["clusters"].as_array().unwrap();
             assert_eq!(clusters.len(), 25);
+            assert_eq!(graph["leaf_clusters"].as_array().unwrap().len(), 6909);
             let mut changed = Vec::new();
             for (i, c) in clusters.iter().enumerate() {
                 if let Some(sky) = c.get("sky_override") {

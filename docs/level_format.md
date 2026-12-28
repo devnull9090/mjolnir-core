@@ -557,6 +557,18 @@ and the loader's comments beside each are the reference.
   multiplier) and `fade_in` (`false` opts out of the fade-in the loader asks the Blam console
   for).
 
+Halo 2's optional `environment.sounds.room_bsp` selects a zone for the
+local camera when the background mix varies within a single BSP.
+Subtract its `origin` in level-local centimetres, divide by 304.8 and
+negate Y to get the camera in Halo world units. The two lowercase hex
+strings encode little-endian records. Each `nodes` record holds a
+zero-based plane index (u16) and the back and front children (i16 each).
+Each `planes` record holds four floats `nx, ny, nz, d`. Starting at node 1,
+take the front child for `dot(n, camera) >= d` and the back child otherwise.
+A positive child names a one-based node, a negative child names a
+one-based zone by its magnitude and zero falls back to the nearest box.
+The same fallback applies to older levels without the tree.
+
 Halo 2's `environment.sounds.zones` are cluster boxes in level-local
 centimetres (`min`, `max`). Each selects a background `set` or silence
 (`-1`). Optional `levels` gives a linear multiplier for each one-based

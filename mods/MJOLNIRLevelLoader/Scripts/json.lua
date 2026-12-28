@@ -38,6 +38,10 @@ end
 
 local function parseString(str, i)
     -- i points at the opening quote
+    -- Most strings, including the packed sound tree, have no escapes.
+    -- Copy them in one slice instead of allocating one slot per byte.
+    local stop = str:find('["\\]', i + 1)
+    if stop and str:sub(stop, stop) == '"' then return str:sub(i + 1, stop - 1), stop + 1 end
     local out, j = {}, i + 1
     while true do
         local c = str:sub(j, j)
