@@ -3857,6 +3857,18 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=Non
                                      "s0": m["s0"], "s1": m["s1"], "period": m["period"],
                                      "position": m["position"]}
             emitters.append(emitter)
+        if manifest.get("source") == "halo2_mcc" and e.get("cone"):
+            # Sound scenery faces along its packed forward vector. Mirror
+            # Y, preserving the precision of even a one-degree transition.
+            c = e["cone"]
+            x, y, z = c["forward"]
+            cone = {"yaw": round(math.degrees(math.atan2(-y, x)), 6),
+                    "pitch": round(math.degrees(math.atan2(z, math.hypot(x, y))), 6),
+                    "inner": min(180.0, round(math.degrees(c["inner"]), 6)),
+                    "outer": min(180.0, round(math.degrees(c["outer"]), 6)),
+                    "gain": c["gain"]}
+            for part in emitters[first_loop:] + details[first_detail:]:
+                part["cone"] = cone
         if moving is not None and manifest.get("source") == "halo2_mcc" and e.get("node"):
             index = e.get("machine_entry")
             # An older placement list may refer to another object here.

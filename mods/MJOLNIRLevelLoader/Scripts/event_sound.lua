@@ -15,6 +15,9 @@ local function attenuation(d, world, category, settings)
     a.AttenuationShape = 0
     a.AttenuationShapeExtents = { X = settings and settings.inner or 600.0, Y = 0, Z = 0 }
     a.FalloffDistance = settings and settings.falloff or 6000.0
+    if settings and d.Current.soundDistance then
+        d.Current.soundDistance(world, a, settings.inner, settings.falloff)
+    end
     return att
 end
 

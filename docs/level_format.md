@@ -576,6 +576,21 @@ Choose each independently on every play. For a positioned sound,
 `stereo` keeps the recorded channel mix. An entry without `distance`
 plays in 2D. A placed emitter instead has `pos` and its own range.
 
+For a Halo 2 spatial sound with positive `inner` and at least 1 cm of
+`falloff`, the outer radius is `inner + falloff`. Inside the inner radius
+the distance multiplier is 1. From there to the outer radius it is
+`(outer - distance) / falloff * inner / distance`. It is zero beyond
+that radius. A positioned background detail supplies `outer` directly.
+Unreal applies both parts of the fade, so the launch gain excludes
+this multiplier. A reversed ramp keeps its launch-time adjustment.
+
+A Halo 2 emitter or placed detail can also have a `cone`. Its `pitch`
+and `yaw` face along the source's forward axis in Unreal degrees.
+`cone.inner` and `cone.outer` are angles in degrees from that axis.
+Multiply the distance gain by 1 inside the cone and by `cone.gain`
+outside it. Interpolate linearly in amplitude between the two angles.
+Equal angles switch directly to the outside gain at the boundary.
+
 ### `decor`
 
 `mesh` is a full UE object path: `/Engine/BasicShapes/*`, any shipped `SM_` package

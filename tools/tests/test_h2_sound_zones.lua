@@ -4,7 +4,8 @@ local file = assert(io.open("mods/MJOLNIRLevelLoader/Scripts/main.lua"))
 local source = file:read("*a")
 file:close()
 local cam = { X = 101, Y = 1, Z = 1 }
-local current = { level = { canvas = { origin = { 100, 0, 0 } }, environment = {} },
+local current = { liveWorld = function() return true end,
+                  level = { canvas = { origin = { 100, 0, 0 } }, environment = {} },
                   actors = {}, volumed = {}, movingSounds = {} }
 local sounds = {
     zones = {
@@ -118,4 +119,37 @@ current.volumed, current.details, current.soundSet = {}, { zoned = true }, nil
 sounds.zones = { { min = { 0, 0, 0 }, max = { 10, 5, 5 }, set = 0 } }
 update()
 assert(current.soundSet == 0)
+
+-- Only Halo 2 creates a distance binder. One batch covers this load's
+-- emitters, and a subsequent map cannot inherit that batch or binder.
+local batch, bound = nil, 0
+env.MOD_DIR = "loader"
+env.dofile = function(path)
+    assert(path == "loader\\Scripts\\sound_distance.lua")
+    return { new = function()
+        return function(_, a, inner, falloff, curves, cone)
+            assert(a.DistanceAlgorithm == 0 and inner == 100 and falloff == 200)
+            assert(curves and (not batch or batch == curves))
+            batch, bound = curves, bound + 1
+            a.DistanceAlgorithm = 5
+            return true, { Yaw = cone.yaw, Pitch = 0, Roll = 0 }
+        end
+    end }
+end
+env.FName = function(name) return name end
+env.StaticConstructObject = function() return { Attenuation = {} } end
+local algorithms = {}
+function gs:SpawnSoundAtLocation(_, _, _, rotation, _, _, _, att)
+    assert(rotation.Yaw == (current.level.game == "halo2" and 125 or 0))
+    algorithms[#algorithms + 1] = att.Attenuation.DistanceAlgorithm
+    return { IsValid = function() return true end }
+end
+local entry = { pos = { 0, 0, 0 }, wave = "hum", inner = 100, falloff = 200, cone = { yaw = 125 } }
+sounds.background, sounds.emitters = {}, { entry, entry }
+current.level.game = "halo2"
+spawn({})
+current.level.game = "halo3"
+spawn({})
+assert(bound == 2 and not current.soundDistance)
+assert(table.concat(algorithms) == "5500")
 print("OK Halo 2 sound zones")

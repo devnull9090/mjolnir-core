@@ -414,6 +414,7 @@ local function resetState()
     Current.doors = nil
     Current.gears = nil
     Current.details = nil
+    Current.soundDistance = nil
     Current.dressGen = Current.dressGen + 1
     Current.dressing = false
     Current.dressQueue = nil
@@ -2272,6 +2273,7 @@ end
 --- category a pass, and a sound is only told when its volume changed.
 local function syncVolumes()
     if #Current.volumed == 0 and not (Current.details and Current.details.zoned) then return end
+    if not Current.liveWorld() then return end
     local volumes, changed = {}, {}
     -- Halo 2's background loops belong to BSP clusters (`zones`: bounds and
     -- the set of loops each plays): the set of the zone the camera is in,
@@ -2352,10 +2354,12 @@ end
 --- background sound and sound scenery: tools/level/ce_sounds.py), played
 --- through Unreal's own audio engine, which the game runs beside its own.
 --- Background loops are 2D and map-wide (a Halo 2 map's follow the BSP
---- cluster the camera is in, `zones`); emitters are 3D loops that fall off
---- linearly from `inner` to `inner + falloff` centimetres, as CE's distance
---- bounds do, at most `max` of one sound at a time.
+--- cluster the camera is in, `zones`). Emitters fade from `inner` to
+--- `inner + falloff` centimetres, at most `max` of one sound at a time.
+--- Halo 2 also scales the ramp by inner / distance.
 local function spawnSounds(world)
+    Current.soundDistance = Current.level and Current.level.game == "halo2"
+        and dofile(MOD_DIR .. "\\Scripts\\sound_distance.lua").new(findObject, Log) or nil
     local env = Current.level and Current.level.environment
     local sounds = type(env) == "table" and env.sounds
     if type(sounds) ~= "table" then return end
@@ -2435,10 +2439,11 @@ local function spawnSounds(world)
         end
     end
 
+    local curves = {}
     for i, s in ipairs(type(sounds.emitters) == "table" and sounds.emitters or {}) do
         local wave = type(s.wave) == "string" and resolveMesh(s.wave)
         if wave and type(s.pos) == "table" then
-            local att
+            local att, rotation
             if attClass then
                 pcall(function()
                     att = StaticConstructObject(attClass, world, FName("MJOLNIR_Att_" .. i))
@@ -2449,6 +2454,10 @@ local function spawnSounds(world)
                     a.AttenuationShape = 0           -- sphere
                     a.AttenuationShapeExtents = { X = s.inner or 150.0, Y = 0, Z = 0 }
                     a.FalloffDistance = s.falloff or 600.0
+                    if Current.soundDistance then
+                        local _, facing = Current.soundDistance(world, a, s.inner, s.falloff, curves, s.cone)
+                        rotation = facing
+                    end
                 end)
             end
             local origin = Current.level.canvas.origin
@@ -2466,7 +2475,7 @@ local function spawnSounds(world)
             local ok, comp = pcall(function()
                 return gs:SpawnSoundAtLocation(world, wave,
                     { X = origin[1] + s.pos[1], Y = origin[2] + s.pos[2], Z = origin[3] + s.pos[3] },
-                    { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume * mix, s.pitch or 1.0, 0.0, att, limit(s), false)
+                    rotation or { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume * mix, s.pitch or 1.0, 0.0, att, limit(s), false)
             end)
             keep("__snd" .. i, ok and comp, s.fade_in, gain, category, volume, nil, tag)
             -- On a machine's moving part (Infinity's beams): moved with it
@@ -3795,12 +3804,16 @@ Effects.FLUX_SURFACE = "/Game/FluidFlux/Surface/Templates/River/BP_FluxSurface_R
 --- A level change is polled, so a callback can run after travel and before
 --- resetState. Read the current world via the viewport, never via a saved
 --- actor. Even IsValid on a freed UE handle can crash outside Lua's pcall.
-function Effects.fluxWorld()
+function Current.liveWorld()
     if not Current.level or not Current.worldAddress then return nil end
     local world = getWorld()
     if world and world:GetAddress() == Current.worldAddress and world:GetFullName() == Current.worldName then
         return world
     end
+end
+
+function Effects.fluxWorld()
+    if Current.level and Current.level.flux then return Current.liveWorld() end
 end
 
 --- The same world can also be cleared and furnished again. Old water work
@@ -6467,7 +6480,7 @@ end
 local function spawnDecor(world)
     local level = Current.level
     Current.world = world
-    Current.worldAddress = level.flux and world:GetAddress() or nil
+    Current.worldAddress = world:GetAddress()
     Current.dressGen = Current.dressGen + 1
     Current.dressing = true
     Current.dressQueue = Dress.queue(function(err) Log("dressing: " .. tostring(err)) end)
@@ -7068,8 +7081,8 @@ local function watch()
     -- (build_ce_materials.py DEVICE_WPO_CODE).
     every(100, "moving sounds", function()
         if #Current.movingSounds == 0 then return end
-        local world = Current.world
-        if not (world and world:IsValid()) then return end
+        local world = Current.liveWorld()
+        if not world then return end
         -- The world's time (as GameplayStatics' GetTimeSeconds), through
         -- the library pulses keep: a StaticFindObject a run cost ~1 ms.
         KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
@@ -7245,6 +7258,7 @@ local function watch()
                             a.AttenuationShape = 0
                             a.AttenuationShapeExtents = { X = e.inner, Y = 0, Z = 0 }
                             a.FalloffDistance = e.falloff
+                            if Current.soundDistance then Current.soundDistance(world, a, e.inner, e.falloff) end
                             gs:SpawnSoundAtLocation(world, wave, m.at, m.rot, e.gain * gameVolume("ambient"),
                                 1.0, 0.0, att, nil, true)
                         end)
@@ -7391,7 +7405,7 @@ local function watch()
         if not Current.details then
             Current.details = dofile(MOD_DIR .. "\\Scripts\\details.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
-                getWorld = getWorld, gameVolume = gameVolume,
+                getWorld = Current.liveWorld, gameVolume = gameVolume,
                 getCamera = function()
                     local ok, cam = pcall(function() return getPlayerController().PlayerCameraManager:GetCameraLocation() end)
                     return ok and cam or nil
