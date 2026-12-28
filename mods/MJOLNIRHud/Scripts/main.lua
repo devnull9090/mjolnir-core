@@ -3319,6 +3319,7 @@ end
 
 -- Match chat (Scripts/chat.lua): what it needs of the match, read as used.
 Chat.init({
+    fit = ScoreStrip.fit,
     dir = MOD_DIR,
     playerText = PlayerText,
     log = Log,

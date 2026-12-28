@@ -7,23 +7,34 @@ Fit.__index = Fit
 
 local function measure(widget)
     widget:ForceLayoutPrepass()
-    return widget:GetDesiredSize().X
+    local size = widget:GetDesiredSize()
+    return size.X, size.Y
+end
+
+local function dimensions(widget)
+    local ok, width, height = pcall(measure, widget)
+    if ok and type(width) == "number" and width > 0 and width < math.huge then return width, height end
 end
 
 function Fit.width(widget)
-    local ok, width = pcall(measure, widget)
-    if ok and type(width) == "number" and width > 0 and width < math.huge then return width end
+    local width = dimensions(widget)
+    return width
 end
 
 -- For an auto-sized row, keep all its pieces together and shrink about
 -- its anchor. Always start at the normal scale when a row gets reused.
-function Fit.scale(widget, budget, normal)
-    local width = Fit.width(widget)
-    if width then return math.min(normal or 1, budget / width) end
+function Fit.scale(widget, budget, normal, heightBudget)
+    local width, height = dimensions(widget)
+    if not width then return end
+    local scale = math.min(normal or 1, budget / width)
+    if heightBudget and type(height) == "number" and height > 0 and height < math.huge then
+        scale = math.min(scale, heightBudget / height)
+    end
+    return scale
 end
 
-function Fit.group(widget, budget, x, y, normal)
-    local scale = Fit.scale(widget, budget, normal)
+function Fit.group(widget, budget, x, y, normal, heightBudget)
+    local scale = Fit.scale(widget, budget, normal, heightBudget)
     if not scale then return end
     pcall(function()
         widget:SetRenderTransformPivot({ X = x, Y = y })

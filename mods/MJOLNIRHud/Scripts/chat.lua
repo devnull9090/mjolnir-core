@@ -256,6 +256,12 @@ end
 -- The widget
 --------------------------------------------------------------------------------
 
+-- ChatSize has 920 units. The panel takes 8 on each side, the message
+-- border another 12 + 16. Suggestions have 6 + 10 inset on each side.
+local function fitLine(block, budget)
+    if ctx.fit then ctx.fit.group(block, budget, 0, 0.5) end
+end
+
 local function ensureWidget()
     if valid(W) then return W end
     if ctx.now() < nextWidgetTry then return nil end
@@ -326,7 +332,8 @@ local function draw(t)
         rowState[i] = state
         if s then
             local l = s.l
-            if dirty or state.line ~= l then
+            local changed = dirty or state.line ~= l
+            if changed then
                 state.line = l
                 setText(W["ChatName" .. i], l.system and "" or (ctx.playerText.display(l.name) .. ":"))
                 pcall(function() W["ChatName" .. i]:SetColorAndOpacity({ SpecifiedColor = l.color, ColorUseRule = 0 }) end)
@@ -343,7 +350,7 @@ local function draw(t)
                 state.nextAvatar = t + 1
                 local tex = ctx.avatar and ctx.avatar(l.index)
                 if tex then
-                    state.avatar = true
+                    state.avatar, changed = true, true
                     pcall(function() W["ChatAvatar" .. i]:SetBrushFromTexture(tex, false) end)
                 end
                 setVisibility(W["ChatAvatar" .. i .. "Box"], tex and SHOWN or COLLAPSED)
@@ -355,6 +362,7 @@ local function draw(t)
                 state.shown = true
                 setVisibility(row, SHOWN)
             end
+            if changed then fitLine(W["ChatLineBox" .. i], 872) end
             local alpha = math.floor(s.alpha * 50 + 0.5) / 50
             if state.alpha ~= alpha then
                 state.alpha = alpha
@@ -417,6 +425,16 @@ local function cursor(on)
     pcall(function() ctx.pc().bShowMouseCursor = on end)
 end
 
+local function fitRules(w)
+    if not ctx.fit then return end
+    -- Body text wraps in the 1080-wide stack. Keep both buttons, their
+    -- hit targets and the entire agreement on screen if it grows taller.
+    fitLine(w.ChatRulesTitle, 1080)
+    fitLine(w.ChatRulesActions, 1080)
+    fitLine(w.ChatRulesKeys, 1080)
+    ctx.fit.group(w.ChatRules, 2240, 0.5, 0.5, 1, 1344)
+end
+
 local openBox -- below: agreeing opens the box the player asked for
 local lastHint
 local function updateHint(w, force)
@@ -426,9 +444,13 @@ local function updateHint(w, force)
     if rules.open then
         setText(w.ChatRulesKeys, pad and L("chat.rules.pad", "A  SELECT      B  NOT NOW")
             or L("chat.rules.keys", "ENTER  SELECT      ESC  NOT NOW"))
+        fitRules(w)
+        -- Auto-wrap picks up its allotted width after the first paint.
+        rules.measureAt = ctx.now() + 0.1
     elseif open then
         setText(w.ChatHint, pad and L("chat.hint.pad", "D-PAD  MOVE      A  TYPE      RB  SEND      B  CANCEL")
             or L("chat.hint.keys", "ENTER  SEND      ESC  CANCEL      /  COMMANDS      TAB  COMPLETE"))
+        fitLine(w.ChatHint, 916)
     end
 end
 
@@ -487,6 +509,7 @@ end
 function Chat.refreshLanguage()
     if not valid(W) then return end
     L.bind(W, "chat")
+    dirty = true -- a localized team tag can change an existing row's width
     if rules.open then rulesText(W) end
     if open then
         channelText(W, open)
@@ -664,22 +687,21 @@ end
 
 --- The command list under the box, for the text typed so far.
 drawSuggestions = function(text)
-    if not (valid(W) and Commands) then return end
-    if text ~= suggest.text then
-        suggest.text = text
-        local names = {}
-        -- Every command that names a player names someone else.
-        for _, p in ipairs(ctx.players()) do
-            if p.index ~= ctx.localIndex() then names[#names + 1] = p.display or p.name end
-        end
-        table.sort(names)
-        -- Tab cycling keeps its list while the text is its own completion.
-        if not (suggest.tab and suggest.tab.text == text) then
-            suggest.list, suggest.tab = Commands.suggest(text or "", ctx.isHost(), names), nil
-        end
+    if not (valid(W) and Commands) or text == suggest.text then return end
+    suggest.text = text
+    local names = {}
+    -- Every command that names a player names someone else.
+    for _, p in ipairs(ctx.players()) do
+        if p.index ~= ctx.localIndex() then names[#names + 1] = p.display or p.name end
+    end
+    table.sort(names)
+    -- Tab cycling keeps its list while the text is its own completion.
+    if not (suggest.tab and suggest.tab.text == text) then
+        suggest.list, suggest.tab = Commands.suggest(text or "", ctx.isHost(), names), nil
     end
     local list = suggest.list
     local n = math.min(#list, Commands.ROWS)
+    if (n > 0) ~= (suggest.shown > 0) then setVisibility(W.ChatSuggest, n > 0 and PASS or COLLAPSED) end
     for i = 0, Commands.ROWS - 1 do
         local item = list[i + 1]
         if item then
@@ -689,11 +711,11 @@ drawSuggestions = function(text)
             pcall(function() W["ChatSugRow" .. i]:SetBrushColor(on and { R = 0.12, G = 0.32, B = 0.43, A = 0.9 }
                 or { R = 0, G = 0, B = 0, A = 0 }) end)
             setVisibility(W["ChatSugRow" .. i], SHOWN)
+            fitLine(W["ChatSugLine" .. i], 884)
         elseif i < suggest.shown then
             setVisibility(W["ChatSugRow" .. i], COLLAPSED)
         end
     end
-    if (n > 0) ~= (suggest.shown > 0) then setVisibility(W.ChatSuggest, n > 0 and PASS or COLLAPSED) end
     suggest.shown = n
 end
 
@@ -828,6 +850,10 @@ function Chat.tick(match)
         if rules.open then notNow() end
     end
     if ctx.hidden() and valid(W) then setVisibility(W, COLLAPSED) elseif valid(W) then setVisibility(W, PASS) end
+    if rules.open and rules.measureAt and ctx.now() >= rules.measureAt then
+        fitRules(W)
+        rules.measureAt = nil
+    end
 end
 
 --- Each frame.

@@ -3290,18 +3290,27 @@ do
     h.binds.T()
     local w = chatWidget(h)
     eq(w.ChatRules.visibility, 0)
+    w.ChatRules.desiredWidth, w.ChatRules.desiredHeight = 1176, 2688
+    w.ChatRulesActions.desiredWidth = 2160
+    w.ChatHint.desiredWidth, w.ChatLineBox9.desiredWidth = 1832, 1744
     ui.language = "es-419"
     h.poll(2.1)
     eq(w.ChatRules.visibility, 0)
     assert(w.ChatRulesBody.text:find("se registra", 1, true))
+    eq(w.ChatRules.scale.X, 0.5, "a tall translated agreement stays within the screen")
+    eq(w.ChatRulesActions.scale.X, 0.5)
+    eq(w.ChatLineBox9.scale.X, 0.5, "a wide translated line fits inside the message border")
     assert(not h.file("^chat_rules%.txt$"))
     h.binds.RETURN()
     eq(w.ChatChannel.text, "TODOS")
+    eq(w.ChatHint.scale.X, 0.5)
+    w.ChatHint.desiredWidth = 720
     w.ChatInput.text = "Ánimo {name}"
     ui.language = "en"
     h.poll(2.1)
     eq(w.ChatChannel.text, "ALL")
     assert(w.ChatHint.text:find("SEND", 1, true))
+    eq(w.ChatHint.scale.X, 1)
     eq(w.ChatInput.text, "Ánimo {name}", "do not touch the player's draft")
     eq(w.ChatInputBar.visibility, 4)
 end
@@ -3476,12 +3485,18 @@ local cmdHost = runHUD("slayer", false, nil, "lobby-1")
 for _ = 1, 4 do cmdHost.poll() end
 local hw = chatWidget(cmdHost)
 agreeFirst(cmdHost, cmdHost.binds.T)
+hw.ChatSugLine0.desiredWidth = 1768
 hw.ChatInput.text = "/k"
 cmdHost.poll()
+eq(hw.ChatSugLine0.scale.X, 0.5)
+cmdHost.poll()
+eq(hw.ChatSugLine0.measures, 1, "unchanged suggestions are not measured every frame")
+hw.ChatSugLine0.desiredWidth = 120
 eq(hw.ChatSugName0.text, "/kick <player>"); eq(hw.ChatSuggest.visibility, 4)
 cmdHost.binds.TAB()
 eq(hw.ChatInput.text, "/kick ")
 cmdHost.poll()
+eq(hw.ChatSugLine0.scale.X, 1, "a shorter completion restores the ordinary size")
 cmdHost.wait(0.3)
 cmdHost.binds.TAB()
 eq(hw.ChatInput.text, "/kick Alpha")
