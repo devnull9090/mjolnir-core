@@ -142,6 +142,14 @@ function M.ratio(p)
     return string.format("%.2f", d > 0 and k / d or k)
 end
 
+-- Let Slate wrap between stats on narrow cards. Bind each number to its
+-- unit and prevent a break after the slash inside abbreviations like B/M.
+-- This font draws U+2060 as a missing glyph, so use the zero-width no-break
+-- space U+FEFF. Keep these layout hints out of translations and match data.
+local function statGroups(line)
+    return (line:gsub("(%d) ([^ /])", "%1\u{A0}%2"):gsub("([^ /])/([^ /])", "%1/\u{FEFF}%2"))
+end
+
 --- The match's bests: { label, value, name } each, the ones with something
 --- to show.
 function M.bests(r)
@@ -309,11 +317,12 @@ function M.new(deps)
                 deps.setText(s["PodName" .. k], deps.displayName(M.playerName(p)))
                 deps.setText(s["PodScore" .. k], tostring(p.score or ""))
                 local kills, deaths = tonumber(p.kills) or 0, tonumber(p.deaths) or 0
-                deps.setText(s["PodLine" .. k], L("post.podium.line", "{kills} / {deaths} / {ratio} K/D", {
+                local line = L("post.podium.line", "{kills} / {deaths} / {ratio} K/D", {
                     kills = L.plural("post.kills", kills, "{count} KILL", "{count} KILLS"),
                     deaths = L.plural("post.deaths", deaths, "{count} DEATH", "{count} DEATHS"),
                     ratio = M.ratio(p),
-                }))
+                })
+                deps.setText(s["PodLine" .. k], statGroups(line))
                 deps.avatar(s["PodAvatar" .. k], p.userId)
                 local medals = M.medals(p, deps.info)
                 for j = 0, M.POD_MEDALS - 1 do medal(s, "PodMedal" .. k .. "_" .. j, medals[j + 1]) end
