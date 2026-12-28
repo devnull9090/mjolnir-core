@@ -2211,6 +2211,15 @@ static void mjolnir_set_join_time(void) {
     join_time_ms = GetTickCount64();
 }
 
+/* An explicit fireteam departure, including a failed content check, must
+   reach the engine even if the guest joined just a moment ago. Otherwise
+   the player model records a leave that the session never receives. */
+__declspec(dllexport) int mjolnir_fireteam_leaving(void *L) {
+    (void)L;
+    join_time_ms = 0;
+    return 0;
+}
+
 static void *__fastcall hook_leave_session_public(void *self, void *out, unsigned char *params) {
     char line[CALLER_STACK];
     caller_stack(line);

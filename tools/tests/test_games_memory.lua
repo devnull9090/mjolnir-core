@@ -12,8 +12,9 @@ end
 
 local opened, scheduled, sent, mailbox, requests, claims = {}, {}, {}, {}, {}, {}
 local time = 0
-local held, declines = false, false
+local held, declines, leaving = false, false, 0
 local exports = {
+    mjolnir_fireteam_leaving = function() leaving = leaving + 1 end,
     mjolnir_hub_send = function(request)
         if declines then return nil end
         sent[#sent + 1] = request
@@ -69,6 +70,9 @@ Games.init({
     info = function() return { map_code = "BGL", game_type = "slayer", players = 1, in_game = false } end,
     net = { isHost = function() return true end, on = function() end, toClients = function() end },
 })
+eq(leaving, 0, "initialization keeps the session unchanged")
+Games.prepareFireteamLeave()
+eq(leaving, 1, "a requested leave tells the native session first")
 local function advance(seconds)
     local target = time + seconds
     while true do
