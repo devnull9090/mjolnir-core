@@ -820,7 +820,7 @@ HANDLERS.kill = function(inc)
         weapon = shown.weapon, weaponGlyph = shown.glyph,
         mod = shown.mod, modColor = shown.mod == "Headshot" and FEED.headshot or nil,
         tailIndex = victim, tail = short(nameOf(victim)), tailColor = nameColor(victim, LOCAL_PLAYER), tailAvatar = avatarOf(victim),
-        note = betrayal and "BETRAYAL" or shown.note, noteColor = betrayal and FEED.kicked or FEED.words,
+        note = betrayal and L("hud.feed.betrayal", "BETRAYAL") or shown.note, noteColor = betrayal and FEED.kicked or FEED.words,
         accent = nameColor(killer, LOCAL_PLAYER), you = killer == LOCAL_PLAYER or victim == LOCAL_PLAYER,
         label = Icons.label(Icons.damageType(inc.damage)),
     })
@@ -852,23 +852,23 @@ HANDLERS.suicide = function(inc)
             Match.teamKills[#Match.teamKills + 1] = { player = victim, team = stats(victim).team, points = -1 }
         end
     end
-    eventLine(victim, "Skull", FEED.words, "committed suicide")
+    eventLine(victim, "Skull", FEED.words, L("hud.feed.suicide", "committed suicide"))
     boardDirty = true
 end
 
 --- One rocket can straddle the DLL's 50 ms settlement cutoff and reach
 --- the guest in two messages. Reuse the row and callout for a short
 --- burst, upgrading their text without restarting either animation.
-function MedalBook.mergeMultikill(award, rank, t, personal)
+function MedalBook.mergeMultikill(award, rank, t, personal, title)
     for _, row in ipairs(Match.feed.entries) do
         if row.multiPlayer == award.cause and row.personal == personal and t - row.at <= 0.35 and t < row.leaveAt then
             if rank > row.multiRank then
-                row.multiRank, row.tail, row.medal, row.fresh = rank, award.title, award.name, true
+                row.multiRank, row.tail, row.medal, row.fresh = rank, title, award.name, true
                 if row.mirror then
                     row.mirror.tail, row.mirror.medal, row.mirror.fresh = row.tail, row.medal, true
                 end
                 if row.callout then
-                    row.callout.title, row.callout.medal = string.upper(award.title), award.name
+                    row.callout.title, row.callout.medal = L.upper(title), award.name
                     row.callout.fresh = true
                 end
             end
@@ -894,18 +894,19 @@ function MedalBook.announce(awards, personal)
         local colour = FEED[a.colour] or FEED.medal
         if type(a.cause) == "number" and a.cause >= 0 then
             local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
-            if not rank or not MedalBook.mergeMultikill(a, rank, t, personal) then
+            local title = L.medal(a.name, a.title)
+            if not rank or not MedalBook.mergeMultikill(a, rank, t, personal, title) then
                 local callout
                 local view = Split.view(Match, LOCAL_PLAYER, a.cause)
                 if a.show ~= Medals.HIDDEN and not native[n] and view and (counts[view] or 0) < 3 then
-                    callout = { title = string.upper(a.title), medal = a.name, glyph = a.glyph, color = colour }
+                    callout = { title = L.upper(title), medal = a.name, glyph = a.glyph, color = colour }
                     counts[view] = (counts[view] or 0) + 1
                     Anim.callout(view.anim, callout, t)
                 end
                 if a.show == Medals.FEED then
-                    local row = lineFor(a.cause, a.glyph, colour, a.title, colour)
+                    local row = lineFor(a.cause, a.glyph, colour, title, colour)
                     row.medal, row.personal = a.name, personal
-                    if personal then row.lead, row.leadColor, row.leadAvatar = "You", YOU, nil end
+                    if personal then row.lead, row.leadColor, row.leadAvatar = L("hud.feed.personal", "You"), YOU, nil end
                     if rank then row.multiPlayer, row.multiRank, row.callout = a.cause, rank, callout end
                     Split.push(Rows, Match, row, t, nameColor)
                 end
@@ -1007,7 +1008,7 @@ end
 HANDLERS.hill_moved = markerIncident
 HANDLERS.checkpoint_reached = markerIncident
 HANDLERS.new_juggernaut = function(inc)
-    if markerIncident(inc) then eventLine(inc.cause, "Medal", FEED.medal, Match.mode.holder.feed, FEED.medal) end
+    if markerIncident(inc) then eventLine(inc.cause, "Medal", FEED.medal, Match.mode.holder.feed(), FEED.medal) end
 end
 
 HANDLERS.player_spawn = function(inc)
@@ -1042,11 +1043,12 @@ HANDLERS.flag_scored = function(inc)
     end
     local scorer = (inc.value == 0) and 1 or 0
     Match.teams[scorer] = (Match.teams[scorer] or 0) + 1
-    local words = "captured the " .. TEAM_NAMES[inc.value] .. " flag"
+    local words = inc.value == 0 and L("hud.feed.red_flag", "captured the Red flag")
+        or L("hud.feed.blue_flag", "captured the Blue flag")
     if type(inc.cause) == "number" and inc.cause >= 0 then
         eventLine(inc.cause, "Flag", TEAM_COLORS[TEAM_NAMES[scorer]], words)
     else
-        feedPush({ glyph = "Flag", glyphColor = TEAM_COLORS[TEAM_NAMES[scorer]], lead = TEAM_NAMES[scorer] .. " team",
+        feedPush({ glyph = "Flag", glyphColor = TEAM_COLORS[TEAM_NAMES[scorer]], lead = Scoreboard.teamFeed(TEAM_NAMES[scorer]),
             leadColor = TEAM_COLORS[TEAM_NAMES[scorer]], tail = words, tailColor = FEED.words,
             accent = TEAM_COLORS[TEAM_NAMES[scorer]] })
     end
@@ -1074,7 +1076,7 @@ local function announceJoins()
     local waiting = {}
     for _, j in ipairs(Match.joins or {}) do
         if stats(j.index).display or now() - j.at >= JOIN_WAIT then
-            eventLine(j.index, "Joined", FEED.joined, "joined the game")
+            eventLine(j.index, "Joined", FEED.joined, L("hud.feed.joined", "joined the game"))
         else
             waiting[#waiting + 1] = j
         end
@@ -1209,11 +1211,11 @@ end
 HANDLERS.player_quit = function(inc)
     if type(inc.cause) ~= "number" or inc.cause < 0 then return end
     if Bots.isBot(inc.cause) then
-        eventLine(inc.cause, "Left", FEED.words, Leave.PLAIN)
+        eventLine(inc.cause, "Left", FEED.words, Leave.words())
     else
         -- The line waits for its reason (Scripts/leave.lua); its name and
         -- colour are taken now.
-        Leave.quit(leaveState(), inc.cause, now(), Match.host == true, lineFor(inc.cause, "Left", FEED.words, Leave.PLAIN),
+        Leave.quit(leaveState(), inc.cause, now(), Match.host == true, lineFor(inc.cause, "Left", FEED.words, Leave.words()),
             stats(inc.cause).name)
         announceLeaves()
     end
@@ -1224,7 +1226,7 @@ end
 
 HANDLERS.player_booted_player = function(inc)
     if type(inc.effect) ~= "number" or inc.effect < 0 then return end
-    eventLine(inc.effect, "Kicked", FEED.kicked, "was kicked")
+    eventLine(inc.effect, "Kicked", FEED.kicked, Leave.words("kicked"))
     stats(inc.effect).left = true
     stats(inc.effect).biped = nil
     boardDirty = true
@@ -1508,13 +1510,13 @@ local function drain()
         if not explained then
             if t - d.at >= grace then
                 local kind = Icons.damageType(d.damage)
-                local glyph, words = "Skull", "died"
+                local glyph, words = "Skull", L("hud.feed.died", "died")
                 if kind == "FallingDamage" then
-                    glyph, words = "Fall", "fell to their death"
+                    glyph, words = "Fall", L("hud.feed.fall", "fell to their death")
                 elseif kind == "KnownGuardians" then
-                    glyph, words = "Guardians", "was taken by the Guardians"
+                    glyph, words = "Guardians", L("hud.feed.guardians", "was taken by the Guardians")
                 elseif kind == "Teleporter" then
-                    glyph, words = "Telefrag", "was telefragged"
+                    glyph, words = "Telefrag", L("hud.feed.telefrag", "was telefragged")
                 end
                 if d.pve and d.victim == LOCAL_PLAYER and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
                     and d.pve.token == Match.pve.token then
@@ -2784,7 +2786,7 @@ local function demoTick()
                     feedPush({ medal = s[7], glyph = s[5], glyphColor = FEED[s[6]], lead = lead, leadColor = leadColor,
                         leadAvatar = leadAvatar, tail = s[4], tailColor = FEED[s[6]], accent = FEED[s[6]], you = you })
                     if you and not MedalBook.native.show(s[7], LOCAL_PLAYER) then
-                        Anim.callout(Match.anim, { title = string.upper(s[4]), medal = s[7],
+                        Anim.callout(Match.anim, { title = L.upper(s[4]), medal = s[7],
                             glyph = s[5], color = FEED[s[6]] }, t)
                     end
                 else
@@ -2861,7 +2863,7 @@ end
 --- playing stay, new ones are placed, the last ones past `count` leave.
 --- Returns what to tell the host.
 local function setBots(count, kind, level)
-    if not (Match and Match.host) then return "Only the host can change the bots." end
+    if not (Match and Match.host) then return L("hud.bots.host_only", "Only the host can change the bots.") end
     count = math.max(0, math.min(math.floor(count), 15))
     if kind or level or not Bots.active() then
         -- Another kind or level: the bots there are leave, the new ones come in.
@@ -2878,8 +2880,9 @@ local function setBots(count, kind, level)
         if count == 0 then Bots.stop() end
     end
     boardDirty = true
-    if count == 0 then return "No bots." end
-    return string.format("%d bot(s). Maps built without bot squads have none.", count)
+    if count == 0 then return L("hud.bots.none", "No bots.") end
+    return L.plural("hud.bots.set", count, "{count} bot. Maps built without bot squads have none.",
+        "{count} bots. Maps built without bot squads have none.")
 end
 
 --- `mjolnir_bots <n>`: this match's bots, as `/bots <n>` in chat sets them
@@ -2887,7 +2890,7 @@ end
 pcall(RegisterConsoleCommandHandler, "mjolnir_bots", function(_, args, ar)
     local n = tonumber(args and args[1]) or 0
     ExecuteInGameThread(function() Log("bots: " .. setBots(n)) end)
-    pcall(function() ar:Log("MJOLNIR HUD: " .. n .. " bot(s)") end)
+    pcall(function() ar:Log(L.plural("hud.console.bots", n, "MJOLNIR HUD: {count} bot", "MJOLNIR HUD: {count} bots")) end)
     return true
 end)
 
@@ -2896,12 +2899,12 @@ end)
 pcall(RegisterConsoleCommandHandler, "mjolnir_medal_demo", function(_, args, ar)
     local name = string.lower(args and args[1] or "multikill_x4")
     if not Match or Match.over then
-        pcall(function() ar:Log("MJOLNIR HUD: start a MJOLNIR match to preview medals") end)
+        pcall(function() ar:Log(L("hud.console.medal_start", "MJOLNIR HUD: start a MJOLNIR match to preview medals")) end)
         return true
     end
     local info = #name <= 64 and name:match("^[%w_]+$") and (MedalBook.info(name) or MedalBook.personalInfo(name))
     if not info or info.show == Medals.HIDDEN then
-        pcall(function() ar:Log("MJOLNIR HUD: use a medal incident such as multikill_x4 or hero") end)
+        pcall(function() ar:Log(L("hud.console.medal_help", "MJOLNIR HUD: use a medal incident such as multikill_x4 or hero")) end)
         return true
     end
     local match = Match
@@ -2910,7 +2913,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_medal_demo", function(_, args, ar)
         MedalBook.announce({ { name = name, cause = LOCAL_PLAYER, title = info.title,
             glyph = info.glyph, colour = info.colour, show = info.show } }, {})
     end)
-    pcall(function() ar:Log("MJOLNIR HUD: previewing " .. info.title) end)
+    pcall(function() ar:Log(L("hud.console.preview", "MJOLNIR HUD: previewing {medal}", { medal = L.medal(name, info.title) })) end)
     return true
 end)
 
@@ -2922,7 +2925,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_feed_demo", function(_, _, ar)
         boardDirty = true
         for _, s in ipairs(Demo.STEPS) do DemoRun.steps[#DemoRun.steps + 1] = s end
     end)
-    pcall(function() ar:Log("MJOLNIR HUD: feed demo started") end)
+    pcall(function() ar:Log(L("hud.console.demo", "MJOLNIR HUD: feed demo started")) end)
     return true
 end)
 
@@ -3164,7 +3167,10 @@ end
 pcall(RegisterConsoleCommandHandler, "mjolnir_scoreboard", function(_, args, ar)
     local on = tostring(args and args[1] or ""):lower()
     BoardPin.on = on == "on" or on == "1"
-    pcall(function() ar:Log("MJOLNIR HUD: scoreboard " .. (BoardPin.on and "kept up" or "on Tab")) end)
+    pcall(function()
+        ar:Log(BoardPin.on and L("hud.console.board_pin", "MJOLNIR HUD: scoreboard kept up")
+            or L("hud.console.board_tab", "MJOLNIR HUD: scoreboard on Tab"))
+    end)
     return true
 end)
 
@@ -3175,7 +3181,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_markers", function(_, _, ar)
         local okD, said = pcall(Markers.describe, Match, playerController(), LOCAL_PLAYER)
         Log(okD and ("markers: " .. tostring(said)) or ("mjolnir_markers: " .. tostring(said)))
     end)
-    pcall(function() ar:Log("MJOLNIR HUD: see UE4SS.log") end)
+    pcall(function() ar:Log(L("hud.console.log", "MJOLNIR HUD: see UE4SS.log")) end)
     return true
 end)
 
@@ -3184,7 +3190,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_hitches", function(_, args, ar)
         local okC, said = pcall(Hitches.command, args)
         Log(okC and said or ("mjolnir_hitches: " .. tostring(said)))
     end)
-    pcall(function() ar:Log("MJOLNIR HUD: see UE4SS.log") end)
+    pcall(function() ar:Log(L("hud.console.log", "MJOLNIR HUD: see UE4SS.log")) end)
     return true
 end)
 
@@ -3193,7 +3199,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_bench", function(_, args, ar)
         local okC, said = pcall(Bench.command, args)
         Log(okC and said or ("mjolnir_bench: " .. tostring(said)))
     end)
-    pcall(function() ar:Log("MJOLNIR HUD: see UE4SS.log") end)
+    pcall(function() ar:Log(L("hud.console.log", "MJOLNIR HUD: see UE4SS.log")) end)
     return true
 end)
 
@@ -3235,7 +3241,7 @@ do
     end
     local function line(side, name)
         feedPush({ lead = short(name), leadColor = TEAM_COLORS[side] or FEED.name,
-            tail = "jumped from the Pelican", tailColor = FEED.words })
+            tail = L("hud.feed.jump", "jumped from the Pelican"), tailColor = FEED.words })
     end
     function WarfareJump.request(index)
         local pc = playerController()
@@ -3445,21 +3451,28 @@ do
         local taker, loser = side(owner), side(previous)
         if taker == "Covenant" then
             local color = TEAM_COLORS.Covenant
-            feedPush({ glyph = "Flag", glyphColor = color, lead = "The Covenant", leadColor = color,
-                tail = "took zone " .. letter, tailColor = FEED.words, accent = color })
+            feedPush({ glyph = "Flag", glyphColor = color, lead = L("hud.feed.covenant", "The Covenant"), leadColor = color,
+                tail = L("hud.feed.took_zone", "took zone {zone}", { zone = letter }), tailColor = FEED.words, accent = color })
         elseif taker then
             local color = TEAM_COLORS[taker]
-            feedPush({ glyph = "Flag", glyphColor = color, lead = taker .. " team", leadColor = color,
-                tail = "captured zone " .. letter, tailColor = FEED.words, accent = color })
+            feedPush({ glyph = "Flag", glyphColor = color, lead = Scoreboard.teamFeed(taker), leadColor = color,
+                tail = L("hud.feed.captured_zone", "captured zone {zone}", { zone = letter }), tailColor = FEED.words, accent = color })
         elseif loser then
             -- Back to neutral: the team standing in it took the other's hold away.
             local by = site and (site.red and not site.blue and "Red" or site.blue and not site.red and "Blue") or nil
             -- With no team in it, Covenant standing there drained it.
             local drained = not by and loser ~= "Covenant" and site and site.covenant
             local color = drained and TEAM_COLORS.Covenant or TEAM_COLORS[by or loser]
-            local tail = by and ((loser == "Covenant" and "cleared zone " or "neutralized zone ") .. letter)
-                or (drained and "was neutralized by the Covenant" or "is neutral again")
-            feedPush({ glyph = "Flag", glyphColor = TEAM_COLORS[loser], lead = by and (by .. " team") or ("Zone " .. letter),
+            local lead = by and Scoreboard.teamFeed(by) or L("hud.feed.zone", "Zone {zone}", { zone = letter })
+            local tail
+            if by then
+                tail = loser == "Covenant" and L("hud.feed.cleared_zone", "cleared zone {zone}", { zone = letter })
+                    or L("hud.feed.neutralized_zone", "neutralized zone {zone}", { zone = letter })
+            else
+                tail = drained and L("hud.feed.drained", "was neutralized by the Covenant")
+                    or L("hud.feed.neutral", "is neutral again")
+            end
+            feedPush({ glyph = "Flag", glyphColor = TEAM_COLORS[loser], lead = lead,
                 leadColor = color, tail = tail, tailColor = FEED.words, accent = color })
         end
         Log("warfare: zone " .. letter .. " " .. tostring(loser or "neutral") .. " -> " .. tostring(taker or "neutral"))
@@ -3555,7 +3568,8 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_podium", function(_, _, ar)
         end)
     end
     pcall(function()
-        ar:Log(on and "MJOLNIR HUD: the podium, as the match stands" or "MJOLNIR HUD: start a MJOLNIR match to see its podium")
+        ar:Log(on and L("hud.console.podium", "MJOLNIR HUD: the podium, as the match stands")
+            or L("hud.console.podium_start", "MJOLNIR HUD: start a MJOLNIR match to see its podium"))
     end)
     return true
 end)

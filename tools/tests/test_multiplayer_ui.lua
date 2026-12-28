@@ -994,6 +994,30 @@ assert(joins.feed["FeedGlyph" .. joined].brush.path:find("T_MJHud_Joined", 1, tr
 assert(hubResults:find("\nplayer\tBravo\t2\t2\t0\t%-\t1\t0000%-b\tbravo_hub\t3\n"), hubResults)
 assert(hubResults:find("\nplayer\tAlpha\t0\t0\t0\t%-\t0\t%-\t%-\t0\n"), hubResults)
 
+-- The same incident ids select localized messages and medal names,
+-- while glyphs, team ids, player names and the results file stay intact.
+do
+    local es = runHUD("slayer", false, nil, nil, nil, { language = "es" })
+    es.burst({ { "multikill_x2", 1, 0, 0 }, { "Kill", 1, 0, 0 } })
+    assert(feedHas(es, "Bravo", "Doble baja"))
+    eq(es.feed.CalloutTitle.text, "DOBLE BAJA")
+    es.incident("suicide", -1, 0, 0)
+    assert(feedHas(es, "Alpha", "se suicidó"))
+    es.incident("player_booted_player", 1, 2, 0)
+    assert(feedHas(es, "Charlie", "fue expulsado"))
+    es.incident("round_over", -1, -1, 0)
+    assert(es.written():find("multikill_x2=1", 1, true))
+
+    local flag = runHUD("ctf", false, nil, nil, nil, { language = "es-419" })
+    flag.incident("flag_scored", 1, -1, 0)
+    assert(feedHas(flag, "Bravo", "capturó la bandera roja"))
+    flag.incident("flag_scored", -1, -1, 1)
+    assert(feedHas(flag, "Equipo rojo", "capturó la bandera azul"))
+    local stalker = runHUD("stalker", false, nil, nil, nil, { language = "es-419" })
+    stalker.incident("new_juggernaut", 2, -1, 1)
+    assert(feedHas(stalker, "Charlie", "es el Acechador"))
+end
+
 -- The kill feed's rows (Scripts/feed.lua, docs/multiplayer_hud.md). The local
 -- player here is Bravo (index 1).
 local DT = "Blam.DamageReporting.Type."

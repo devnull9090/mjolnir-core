@@ -30,11 +30,21 @@ Board.modes = {
     oddball = timed("ODDBALL", "oddball", "ball_taken"),
     team_oddball = timed("TEAM ODDBALL", "oddball", "ball_taken", true),
     juggernaut = { title = "JUGGERNAUT", toWin = 15, unit = "points", stat = "objectiveScore", family = "juggernaut",
-        snapshot = "ball_taken", holder = { line = "YOU ARE THE JUGGERNAUT", feed = "is the Juggernaut" } },
+        snapshot = "ball_taken", holder = {
+            line = function() return L("hud.holder.juggernaut", "YOU ARE THE JUGGERNAUT") end,
+            feed = function() return L("hud.feed.juggernaut", "is the Juggernaut") end,
+        } },
     stalker = { title = "STALKER", toWin = 10, unit = "points", stat = "objectiveScore", family = "juggernaut",
-        snapshot = "ball_taken", holder = { line = "YOU ARE THE STALKER", feed = "is the Stalker", unseen = true } },
+        snapshot = "ball_taken", holder = {
+            line = function() return L("hud.holder.stalker", "YOU ARE THE STALKER") end,
+            feed = function() return L("hud.feed.stalker", "is the Stalker") end,
+            unseen = true,
+        } },
     reverse_tag = { title = "REVERSE TAG", toWin = 120, unit = "seconds", stat = "objectiveScore", family = "juggernaut",
-        snapshot = "ball_taken", holder = { line = "YOU ARE IT", feed = "is it" } },
+        snapshot = "ball_taken", holder = {
+            line = function() return L("hud.holder.reverse_tag", "YOU ARE IT") end,
+            feed = function() return L("hud.feed.reverse_tag", "is it") end,
+        } },
     koth = timed("KING OF THE HILL", "king", "hill_controlled"),
     crazy_king = timed("CRAZY KING", "king", "hill_controlled"),
     team_koth = timed("TEAM KING", "king", "hill_controlled", true),
@@ -129,6 +139,10 @@ function Board.teamHeading(team)
     if team == "Red" then return L("hud.red_team", "RED TEAM") end
     if team == "Blue" then return L("hud.blue_team", "BLUE TEAM") end
     return L("hud.unassigned", "AWAITING ASSIGNMENT")
+end
+
+function Board.teamFeed(team)
+    return team == "Red" and L("hud.feed.red_team", "Red team") or L("hud.feed.blue_team", "Blue team")
 end
 
 function Board.playerName(p)

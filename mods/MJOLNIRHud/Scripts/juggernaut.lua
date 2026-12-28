@@ -18,7 +18,7 @@ local MARKER_HEIGHT_CM = 230 -- above the pawn's middle: clear of the head
 local BEACON_UP_CM = 150 -- the beacon's foot, above the pawn's middle: over the head
 
 --- One match's marker. Scripts/hill.lua gives the drawing; `holder` is the
---- mode's row (Scripts/scoreboard.lua): { line, unseen }.
+--- mode's row (Scripts/scoreboard.lua): { line(), unseen }.
 function Juggernaut.new(Hill, holder)
     local self = Hill.field("mjolnir_juggernaut")
     local hideAll = self.hide
@@ -52,7 +52,7 @@ function Juggernaut.new(Hill, holder)
                 self.track(nil)
                 self.unpillar()
                 self.unmark()
-                self.say(holder.line)
+                self.say(holder.line())
                 return
             end
             self.hideLine()
