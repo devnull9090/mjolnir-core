@@ -46,7 +46,6 @@ local weaponNames = weapons()
 L.onChange(function() weaponNames = weapons() end)
 
 local REASONS = { "cheating", "betraying", "harassment", "griefing", "quitting", "name", "other" }
-local DETAIL_MAX = 1000
 local STATS_TTL = 60
 
 local NORMAL_BG = { R = 1, G = 1, B = 1, A = 1 }
@@ -470,8 +469,7 @@ function M.new(deps)
         local s = lobby()
         local detail = ""
         if valid(s) and valid(s.ReportText) then pcall(function() detail = s.ReportText:GetText():ToString() end) end
-        detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        detail = L.clip(detail, DETAIL_MAX)
+        detail = deps.playerText.reportDetail(detail)
         local p = report.player
         local body = {
             subject_id = p.userId,

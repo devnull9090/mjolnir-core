@@ -337,7 +337,13 @@ spanish.localize()
 check(lobby.ReportCount.text == "2 REPORTES EN EL HUB", "return to the previous language")
 spanish.onEvent("report_send")
 check(posted.reason == "cheating" and posted.subject_name == "Peña %1", "canonical reason and original user name")
-check(#posted.detail == 999 and utf8.len(posted.detail) == 999, "report detail ends on a character boundary")
+check(posted.detail == string.rep("a", 999) .. "ñ", "the thousandth character survives sending the report")
+check(PlayerText.reportDetail("  \r\n Bogotá, São João, déjà \t") == "Bogotá, São João, déjà",
+    "trim ASCII whitespace without damaging UTF-8")
+check(PlayerText.reportDetail(string.rep("ñ", 1001)) == string.rep("ñ", 1000),
+    "report details use UTF-16 units")
+check(PlayerText.reportDetail(string.rep("a", 999) .. "😃") == string.rep("a", 999),
+    "report detail cannot end on a partial surrogate pair")
 language = "en"
 locale.refresh()
 check(localCard.humanWeapon("Shotgun") == "SHOTGUN", "language change updates weapon names")

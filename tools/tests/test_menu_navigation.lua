@@ -36,6 +36,7 @@ local layout = { IsInViewport = function() return true end,
     ContentStack = { GetActiveWidget = function() return top end, WidgetList = {} },
     PopupsStack = { GetActiveWidget = function() return popup end } }
 local ui = {
+    playerText = dofile(root .. "player_text.lua"),
     layout = function() return layout end,
     addressOf = function(w) return w end,
     valid = function(w) return type(w) == "table" and not w.gone end,
@@ -324,6 +325,21 @@ eq(nav.event(lobby, "start"), false, "no lobby actions behind report")
 activate(lobby.Reason6, "reason:6")
 tick(32768)
 eq(keyboard.above, true, "report keyboard leaves the multiline field visible")
+lobby.ReportText.text = string.rep("ñ", 999)
+tick()
+tick(4096)
+eq(lobby.ReportText.text, string.rep("ñ", 999) .. "q", "accented letters count as one report unit")
+tick()
+tick(4096)
+eq(lobby.ReportText.text, string.rep("ñ", 999) .. "q", "stop at the Hub report limit")
+lobby.ReportText.text = string.rep("a", 999) .. "😃"
+tick()
+tick(4096)
+eq(lobby.ReportText.text, string.rep("a", 999) .. "😃", "do not truncate a long pasted draft on insert")
+tick()
+tick(16384)
+eq(lobby.ReportText.text, string.rep("a", 999), "can still erase a whole emoji")
+lobby.ReportText.text = ""
 tick()
 tick(4096)
 tick()

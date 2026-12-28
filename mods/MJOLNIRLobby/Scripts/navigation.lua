@@ -336,8 +336,13 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
             or edit.field:HasKeyboardFocus() or edit.field:HasFocusedDescendants() then
             return finishEdit(false, true)
         end
-        local value, action = keyboard:edit(input, edit.field:GetText():ToString(), edit.limit)
+        local draft = edit.field:GetText():ToString()
+        local value, action = keyboard:edit(input, draft, edit.limit)
         if action == "done" then return finishEdit(false) end
+        -- A pasted draft can already exceed the limit. Allow deletion without
+        -- silently dropping the tail of the draft on an insertion.
+        if value and edit.name == "ReportText" and #value > #draft
+            and ui.playerText.forHub(value, ui.playerText.REPORT_LIMIT) ~= value then return end
         if value then edit.field:SetText(FText(value)) end
     end
 
@@ -347,7 +352,9 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
         local field = target.widget
         if name == "ReportText" and field.bIsReadOnly then return end
         state.edit = { name = name, field = field, original = field:GetText():ToString(),
-            limit = target.spec.limit or name == "ReportText" and 1000 or 128,
+            -- PadKeyboard takes bytes. One UTF-16 unit needs at most three
+            -- UTF-8 bytes. The exact report limit is checked on insertion.
+            limit = target.spec.limit or name == "ReportText" and ui.playerText.REPORT_LIMIT * 3 or 128,
             returnTo = state.focus and state.focus.spec.key }
         state.pending = nil
         backHandler()

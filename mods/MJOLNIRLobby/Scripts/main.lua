@@ -4535,7 +4535,6 @@ end
 Report.REASONS = { "cheating", "betraying", "harassment", "griefing", "quitting", "name", "other" }
 Report.HOLD = 90         -- seconds a vote may be held for reports, in all
 Report.HOLD_EACH = 120   -- a player's hold lapses after this (a crashed panel)
-Report.DETAIL_MAX = 1000
 
 function Report.draw()
     local s, rep_ = Post.screen, Post.report
@@ -4607,8 +4606,7 @@ function Report.send()
     if not (rep_ and rep_.reason and not rep_.sending and not rep_.done) then return end
     local detail = ""
     if UI.valid(Post.screen.ReportText) then pcall(function() detail = Post.screen.ReportText:GetText():ToString() end) end
-    detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    detail = L.clip(detail, Report.DETAIL_MAX)
+    detail = UI.playerText.reportDetail(detail)
     local p = rep_.player
     local body = { subject_id = p.userId, reason = Report.REASONS[rep_.reason], subject_name = UI.playerText.forHub(p.name) }
     if detail ~= "" then body.detail = detail end
