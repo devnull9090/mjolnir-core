@@ -6,7 +6,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "../i18n";
 import { usePreflight } from "../launch/preflight";
+import { multiplayerMessage, multiplayerNeeds } from "./MultiplayerNotice";
 
 export interface LookRequest {
   code: string;
@@ -19,7 +21,7 @@ type LookPhase =
   | { kind: "installing" }
   | { kind: "not-ready"; message: string }
   | { kind: "started"; launched: boolean }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message?: string };
 
 export default function LookPanel({
   look,
@@ -68,7 +70,7 @@ export default function LookPanel({
       // Starting the game runs a launch's checks first, as a join does.
       if (running) await hand();
       else if (!(await preflight.run({ launch: hand }))) {
-        setPhase({ kind: "error", message: "Cancelled before the game started." });
+        setPhase({ kind: "error" });
         return;
       }
       setPhase(notReady !== null ? { kind: "not-ready", message: notReady } : { kind: "started", launched });
@@ -97,17 +99,18 @@ export default function LookPanel({
   const line = (() => {
     switch (phase.kind) {
       case "opening":
-        return "Handing the look to Halo…";
+        return t("play.look.open", "Handing the look to Halo…");
       case "installing":
-        return "Installing what the Armory needs…";
+        return t("play.look.preparing", "Installing what the Armory needs…");
       case "not-ready":
-        return phase.message;
+        return multiplayerNeeds(phase.message);
       case "started":
         return phase.launched
-          ? "Starting Halo. Press start at the title screen and the Armory previews the look. Nothing is equipped until you press Equip."
-          : "Halo is already running: switch to it and the Armory previews the look from the main menu. Nothing is equipped until you press Equip.";
+          ? t("play.look.start", "Starting Halo. Press start at the title screen and the Armory previews the look. Nothing is equipped until you press Equip.")
+          : t("play.look.running", "Halo is already running: switch to it and the Armory previews the look from the main menu. Nothing is equipped until you press Equip.");
       case "error":
-        return `Could not open the look: ${phase.message}`;
+        return t("play.look.failed", "Could not open the look: {reason}", { reason: phase.message === undefined
+          ? t("play.cancelled", "Cancelled before the game started.") : multiplayerMessage(phase.message) });
     }
   })();
 
@@ -115,7 +118,7 @@ export default function LookPanel({
     <div className="bg-surface-secondary border border-mjolnir-gold/40 rounded-xl p-4">
       <div className="flex items-start gap-4">
         <div className="flex-1 min-w-0">
-          <p className="text-xs uppercase tracking-wide text-mjolnir-gold">Shared look</p>
+          <p className="text-xs uppercase tracking-wide text-mjolnir-gold">{t("play.look.title", "Shared look")}</p>
           <p className="font-semibold mt-1">
             {code.slice(0, 4)}-{code.slice(4)}
           </p>
@@ -129,7 +132,7 @@ export default function LookPanel({
         <div className="flex items-center gap-2 shrink-0">
           {phase.kind === "not-ready" && (
             <button onClick={() => void install()} disabled={installing} className="gold-button">
-              Install and open
+              {t("play.look.install", "Install and open")}
             </button>
           )}
           {phase.kind === "error" && (
@@ -137,14 +140,14 @@ export default function LookPanel({
               onClick={() => void open()}
               className="px-3 py-1.5 rounded-lg text-sm border border-border-subtle hover:border-mjolnir-gold/40 cursor-pointer"
             >
-              Try again
+              {t("play.try_again", "Try again")}
             </button>
           )}
           <button
             onClick={onDismiss}
             className="px-3 py-1.5 rounded-lg text-sm text-text-secondary hover:text-text-primary cursor-pointer"
           >
-            {phase.kind === "started" ? "Done" : "Dismiss"}
+            {phase.kind === "started" ? t("play.done", "Done") : t("play.dismiss", "Dismiss")}
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getLocale, modeName, plural, t } from "../i18n";
 import { listen } from "@tauri-apps/api/event";
 import { Badge, GAME_TYPE_NAMES, HubError, RefreshIcon, type Lobby, type MapListing } from "@mjolnir/hub-kit";
 import { HUB_SITE, hubClient } from "../hub/client";
@@ -7,7 +8,7 @@ import { usePreflight } from "../launch/preflight";
 import type { Library } from "../hub/library";
 import type { HubPulse } from "../hub/useHubPulse";
 import { LiveLobbyCard } from "./Home";
-import MultiplayerNotice, { type MultiplayerStatus } from "./MultiplayerNotice";
+import MultiplayerNotice, { multiplayerMessage, multiplayerNeeds, type MultiplayerStatus } from "./MultiplayerNotice";
 import LookPanel, { type LookRequest } from "./LookPanel";
 import { MapTile, isHaloCeMap, mapGame, mapStatus, type MapStatus } from "./hub/MapTile";
 
@@ -23,8 +24,34 @@ interface MultiplayerInstall {
   failed: string[];
 }
 
+function progressLabel(message: string) {
+  switch (message) {
+    case "Checking multiplayer requirements…":
+      return t("play.progress.checking", "Checking multiplayer requirements…");
+    case "Installing UE4SS and MJOLNIR Core…":
+      return t("play.progress.core", "Installing UE4SS and MJOLNIR Core…");
+    case "Installing the multiplayer mods and CE runtime…":
+      return t("play.progress.setup", "Installing the multiplayer mods and CE runtime…");
+    case "Checking the multiplayer mods":
+      return t("play.progress.mods", "Checking the multiplayer mods");
+    case "Registering the maps with the game":
+      return t("play.progress.register", "Registering the maps with the game");
+    case "Done":
+      return t("play.done", "Done");
+  }
+  return message.startsWith("Installing ")
+    ? t("play.progress.install", "Installing {title}", { title: message.slice("Installing ".length) }) : message;
+}
+
+function installFailure(message: string) {
+  const suffix = ": no published release";
+  return message.endsWith(suffix)
+    ? t("play.progress.unpublished", "{title}: no published release", { title: message.slice(0, -suffix.length) }) : message;
+}
+
 function humanSize(bytes: number): string {
-  return `${(bytes / 1_048_576).toFixed(0)} MB`;
+  const mb = Math.round(bytes / 1_048_576);
+  return (getLocale() === "en" ? mb : mb.toLocaleString(getLocale())) + " MB";
 }
 
 /**
@@ -185,11 +212,11 @@ export default function Multiplayer({
   if (!status || status.kind === "noGame" || status.kind === "setAside" || status.kind === "paused") {
     return (
       <div className="collection-page">
-        <h1 className="page-title">Multiplayer</h1>
+        <h1 className="page-title">{t("play.multiplayer", "Multiplayer")}</h1>
         {!status ? (
-          <button className="text-link" onClick={() => void onInstalled()}>Check multiplayer requirements again</button>
+          <button className="text-link" onClick={() => void onInstalled()}>{t("play.requirements.retry", "Check multiplayer requirements again")}</button>
         ) : status.kind === "noGame" ? (
-          <p>Choose your Halo folder in Launcher settings → Installation first.</p>
+          <p>{t("play.requirements.choose", "Choose your Halo folder in Launcher settings → Installation first.")}</p>
         ) : (
           <MultiplayerNotice status={status} onChanged={after} />
         )}
@@ -206,13 +233,13 @@ export default function Multiplayer({
   return (
     <div className="collection-page">
       <div className="view-top">
-        <h1 className="page-title">Multiplayer</h1>
+        <h1 className="page-title">{t("play.multiplayer", "Multiplayer")}</h1>
         {onBrowseMaps && (
           <button
             onClick={onBrowseMaps}
             className="text-link"
           >
-            Community maps →
+            {t("play.maps.community", "Community maps")} →
           </button>
         )}
       </div>
@@ -238,9 +265,9 @@ export default function Multiplayer({
 
       {pulse && !pulse.loading && pulse.lobbies.length === 0 && (
         <div className="flex items-center gap-3 px-4 py-3 text-[13px] text-text-secondary bg-surface-secondary border border-border-subtle rounded-lg">
-          {pulse.lobbiesUnavailable ? "Couldn’t refresh public lobbies." : "No public lobbies right now."}
+          {pulse.lobbiesUnavailable ? t("play.lobby.offline", "Couldn’t refresh public lobbies.") : t("play.lobby.empty", "No public lobbies right now.")}
           <button className="ml-auto text-link" onClick={() => void pulse.refresh()} disabled={pulse.refreshing}>
-            <RefreshIcon className={`w-3.5 h-3.5 ${pulse.refreshing ? "animate-spin" : ""}`} /> Refresh
+            <RefreshIcon className={`w-3.5 h-3.5 ${pulse.refreshing ? "animate-spin" : ""}`} /> {t("play.refresh", "Refresh")}
           </button>
         </div>
       )}
@@ -251,10 +278,12 @@ export default function Multiplayer({
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-accent-green animate-pulse" />
               <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-text-secondary">
-                Live lobbies right now
+                {t("play.lobby.live", "Live lobbies right now")}
               </h3>
               <Badge tone="green">
-                {pulse.lobbies.length} open · {pulse.livePlayers} playing
+                {plural("play.lobby.available", pulse.lobbies.length,
+                  "{count} open",
+                  "{count} open")} · {t("play.lobby.online", "{count} playing", { count: pulse.livePlayers })}
               </Badge>
             </div>
             <button
@@ -264,7 +293,7 @@ export default function Multiplayer({
               className="inline-flex items-center gap-1.5 text-xs text-text-secondary hover:text-text-primary cursor-pointer disabled:opacity-50"
             >
               <RefreshIcon className={`w-3.5 h-3.5 ${pulse.refreshing ? "animate-spin" : ""}`} />
-              Refresh
+              {t("play.refresh", "Refresh")}
             </button>
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -280,18 +309,18 @@ export default function Multiplayer({
         </section>
       )}
 
-      <h2 className="font-semibold text-lg">Halo CE maps</h2>
-      {loadError && <button className="text-link" onClick={() => void load()}>Retry map list</button>}
+      <h2 className="font-semibold text-lg">{t("play.maps.ce", "Halo CE maps")}</h2>
+      {loadError && <button className="text-link" onClick={() => void load()}>{t("play.maps.retry", "Retry map list")}</button>}
       <PackPanel
         maps={maps}
         loadError={loadError}
         statusOf={statusOf}
         run={ce}
         busy={busy}
-        installLabel="Install multiplayer"
-        updateLabel="Update maps"
+        installLabel={t("play.maps.install", "Install multiplayer")}
+        updateLabel={t("play.maps.update", "Update maps")}
         repair={status.kind === "repair" || status.kind === "setup"}
-        missingNote="Also installs UE4SS, Core, Lobby, HUD, Level Loader and the shared CE runtime as needed."
+        missingNote={t("play.maps.includes", "Also installs UE4SS, Core, Lobby, HUD, Level Loader and the shared CE runtime as needed.")}
       />
 
       {maps && maps.length > 0 && tiles(maps)}
@@ -299,11 +328,15 @@ export default function Multiplayer({
       {halo2 && halo2.length > 0 && (
         <>
           <div className="pt-2">
-            <h3 className="text-lg font-bold">Halo 2 maps</h3>
+            <h3 className="text-lg font-bold">{t("play.maps.halo2", "Halo 2 maps")}</h3>
             <p className="text-sm text-text-secondary mt-0.5">
-              An optional pack of the {halo2.length} Halo 2 multiplayer maps
-              {halo2Size ? `, about ${humanSize(halo2Size)}` : ""}. Install multiplayer does not
-              include them.
+              {halo2Size
+                ? plural("play.maps.optional_size", halo2.length,
+                  "An optional pack with {count} Halo 2 multiplayer map, about {size}. Install multiplayer does not include it.",
+                  "An optional pack of the {count} Halo 2 multiplayer maps, about {size}. Install multiplayer does not include them.", { size: humanSize(halo2Size) })
+                : plural("play.maps.optional", halo2.length,
+                  "An optional pack with {count} Halo 2 multiplayer map. Install multiplayer does not include it.",
+                  "An optional pack of the {count} Halo 2 multiplayer maps. Install multiplayer does not include them.")}
             </p>
           </div>
           <PackPanel
@@ -312,8 +345,8 @@ export default function Multiplayer({
             statusOf={statusOf}
             run={h2}
             busy={busy}
-            installLabel="Install Halo 2 maps"
-            updateLabel="Update Halo 2 maps"
+            installLabel={t("play.maps.install_halo2", "Install Halo 2 maps")}
+            updateLabel={t("play.maps.update_halo2", "Update Halo 2 maps")}
           />
           {tiles(halo2)}
         </>
@@ -359,16 +392,23 @@ function PackPanel({
         <div className="flex-1 min-w-0">
           {maps === null ? (
             <p className="text-sm text-text-secondary">
-              {loadError ? `Cannot reach the hub: ${loadError}` : "Checking the hub…"}
+              {loadError ? t("play.maps.error", "Cannot reach the hub: {reason}", { reason: loadError }) : t("play.maps.check", "Checking the hub…")}
             </p>
           ) : !missing.length && repair ? (
-            <p className="text-sm">Your maps are installed. Repair multiplayer to play them.</p>
+            <p className="text-sm">{t("play.maps.ready_repair", "Your maps are installed. Repair multiplayer to play them.")}</p>
           ) : missing.length === 0 ? (
-            <p className="text-sm">All {maps.length} maps are installed and up to date.</p>
+            <p className="text-sm">{plural("play.maps.current", maps.length,
+              "{count} map is installed and up to date.",
+              "All {count} maps are installed and up to date.")}</p>
           ) : (
             <p className="text-sm">
-              {missing.length} of {maps.length} maps to install or update
-              {download ? ` · about ${humanSize(download)}` : ""}.
+              {download
+                ? plural("play.maps.missing_size", maps.length,
+                  "{missing} of {count} map to install or update · about {size}.",
+                  "{missing} of {count} maps to install or update · about {size}.", { missing: missing.length, size: humanSize(download) })
+                : plural("play.maps.missing", maps.length,
+                  "{missing} of {count} map to install or update.",
+                  "{missing} of {count} maps to install or update.", { missing: missing.length })}
               {missingNote ? <> {missingNote}</> : null}
             </p>
           )}
@@ -380,25 +420,30 @@ function PackPanel({
                   style={{ width: `${Math.round(progress.percent)}%` }}
                 />
               </div>
-              <p className="text-xs text-text-secondary mt-1">{progress.message}</p>
+              <p className="text-xs text-text-secondary mt-1">{progressLabel(progress.message)}</p>
             </div>
           )}
-          {error && <p className="text-xs text-red-400 mt-1">{error}</p>}
+          {error && <p className="text-xs text-red-400 mt-1">{multiplayerMessage(error)}</p>}
           {result && (
             <p className="text-xs text-text-secondary mt-1">
-              {result.installed.length} installed, {result.current.length} already current
-              {result.failed.length ? `, ${result.failed.length} failed` : ""}.
+              {result.failed.length
+                ? t("play.maps.partial", "{installed} installed, {current} already current, {failed} failed.", {
+                  installed: result.installed.length, current: result.current.length, failed: result.failed.length,
+                })
+                : t("play.maps.complete", "{installed} installed, {current} already current.", {
+                  installed: result.installed.length, current: result.current.length,
+                })}
             </p>
           )}
           {result?.failed.map((f) => (
             <p key={f} className="text-xs text-red-400 mt-0.5">
-              {f}
+              {installFailure(f)}
             </p>
           ))}
         </div>
         {(running || (maps && (repair || missing.length > 0))) && (
           <button onClick={() => void run.install()} disabled={busy || !maps} className="gold-button shrink-0">
-            {running ? "Installing…" : !missing.length && repair ? "Repair multiplayer"
+            {running ? t("play.installing", "Installing…") : !missing.length && repair ? t("play.maps.repair", "Repair multiplayer")
               : maps && missing.length < maps.length ? updateLabel : installLabel}
           </button>
         )}
@@ -418,7 +463,7 @@ type JoinPhase =
   | { kind: "joining" }
   | { kind: "not-ready"; message: string }
   | { kind: "started"; launched: boolean }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message?: string };
 
 /**
  * A game picked on the website (`mjolnir://join/<id>`). The launcher only
@@ -458,7 +503,7 @@ function JoinPanel({
       };
       if (running) await hand();
       else if (!(await preflight.run({ multiplayer: true, launch: hand }))) {
-        setPhase({ kind: "error", message: "Cancelled before the game started." });
+        setPhase({ kind: "error" });
         return;
       }
       const r = started as JoinStart | null;
@@ -517,23 +562,24 @@ function JoinPanel({
     };
   }, [lobby, join]);
 
-  const who = game ? `${game.host}'s game` : "the game";
+  const who = game ? t("play.join.host", "{host}'s game", { host: game.host }) : t("play.join.game", "the game");
   const line = (() => {
     switch (phase.kind) {
       case "looking":
-        return "Looking up the game…";
+        return t("play.join.looking", "Looking up the game…");
       case "gone":
-        return "That game has ended or is no longer listed.";
+        return t("play.join.ended", "That game has ended or is no longer listed.");
       case "joining":
-        return `Handing ${who} to Halo…`;
+        return t("play.join.joining", "Handing {who} to Halo…", { who });
       case "not-ready":
-        return phase.message || "Multiplayer is not installed yet.";
+        return multiplayerNeeds(phase.message) || t("play.join.missing", "Multiplayer is not installed yet.");
       case "started":
         return phase.launched
-          ? `Starting Halo. Press start at the title screen and it joins ${who} from the main menu.`
-          : `Halo is already running: switch to it and it joins ${who} from the main menu.`;
+          ? t("play.join.start", "Starting Halo. Press start at the title screen and it joins {who} from the main menu.", { who })
+          : t("play.join.running", "Halo is already running: switch to it and it joins {who} from the main menu.", { who });
       case "error":
-        return `Could not join: ${phase.message}`;
+        return t("play.join.failed", "Could not join: {reason}", { reason: phase.message === undefined
+          ? t("play.cancelled", "Cancelled before the game started.") : multiplayerMessage(phase.message) });
     }
   })();
 
@@ -541,13 +587,13 @@ function JoinPanel({
     <div className="bg-surface-secondary border border-mjolnir-gold/40 rounded-xl p-4">
       <div className="flex items-start gap-4">
         <div className="flex-1 min-w-0">
-          <p className="text-xs uppercase tracking-wide text-mjolnir-gold">Join from the website</p>
+          <p className="text-xs uppercase tracking-wide text-mjolnir-gold">{t("play.join.website", "Join from the website")}</p>
           {game ? (
             <p className="font-semibold mt-1 truncate">
               {game.name}
               <span className="font-normal text-text-secondary">
                 {" "}
-                · {game.map_title ?? game.map_code} · {GAME_TYPE_NAMES[game.game_type] ?? game.game_type} ·{" "}
+                · {game.map_title ?? game.map_code} · {modeName(game.game_type, GAME_TYPE_NAMES[game.game_type] ?? game.game_type)} ·{" "}
                 {game.players}/{game.max_players}
               </span>
             </p>
@@ -573,7 +619,7 @@ function JoinPanel({
                 bg-gradient-to-r from-mjolnir-gold to-mjolnir-gold-dim text-surface-primary
                 hover:brightness-110 disabled:opacity-50 cursor-pointer transition-all"
             >
-              {installing ? "Installing…" : "Install multiplayer and join"}
+              {installing ? t("play.installing", "Installing…") : t("play.join.install", "Install multiplayer and join")}
             </button>
           )}
           {phase.kind === "error" && (
@@ -581,14 +627,14 @@ function JoinPanel({
               onClick={() => void join()}
               className="px-3 py-1.5 rounded-lg text-sm border border-border-subtle hover:border-mjolnir-gold/40 cursor-pointer"
             >
-              Try again
+              {t("play.try_again", "Try again")}
             </button>
           )}
           <button
             onClick={onDismiss}
             className="px-3 py-1.5 rounded-lg text-sm text-text-secondary hover:text-text-primary cursor-pointer"
           >
-            {phase.kind === "started" ? "Done" : "Dismiss"}
+            {phase.kind === "started" ? t("play.done", "Done") : t("play.dismiss", "Dismiss")}
           </button>
         </div>
       </div>

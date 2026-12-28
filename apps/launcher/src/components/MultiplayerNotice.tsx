@@ -9,6 +9,56 @@ export type MultiplayerStatus =
   | { kind: "noGame" | "setup" | "setAside" | "paused" | "ready" }
   | { kind: "repair"; detail: string; loader_missing: boolean };
 
+// Commands currently return English diagnostics. Match only the messages
+// produced by hub::multiplayer, keeping IDs and unknown details untouched.
+export function multiplayerMessage(message: string): string {
+  switch (message) {
+    case "The game was not found.":
+      return t("play.requirements.missing", "The game was not found.");
+    case "Choose the game folder in Launcher settings first.":
+      return t("play.requirements.folder", "Choose the game folder in Launcher settings first.");
+    case "Close Halo before installing multiplayer.":
+      return t("play.requirements.running", "Close Halo before installing multiplayer.");
+    case "Mods are set aside for protected play. Restore Mods before installing.":
+      return t("play.requirements.aside", "Mods are set aside for protected play. Restore Mods before installing.");
+    case "UE4SS is paused. Enable it in My Mods before installing multiplayer.":
+      return t("play.requirements.paused", "UE4SS is paused. Enable it in My Mods before installing multiplayer.");
+    case "UE4SS setup did not finish. Retry the installation.":
+      return t("play.requirements.setup", "UE4SS setup did not finish. Retry the installation.");
+    case "The game folder changed. Try again.":
+      return t("play.requirements.changed", "The game folder changed. Try again.");
+    case "The hub lists no official maps yet.":
+      return t("play.requirements.maps", "The hub lists no official maps yet.");
+    case "The hub lists no official Halo 2 maps yet.":
+      return t("play.requirements.halo2", "The hub lists no official Halo 2 maps yet.");
+    case "Close Halo before repairing multiplayer.":
+      return t("play.requirements.repair", "Close Halo before repairing multiplayer.");
+    case "Multiplayer repair requires modded play with UE4SS enabled.":
+      return t("play.requirements.mods", "Multiplayer repair requires modded play with UE4SS enabled.");
+    case "The multiplayer mod manifest signature did not verify.":
+      return t("play.requirements.signature", "The multiplayer mod manifest signature did not verify.");
+    case "Halo could not load the CE runtime. Check your free space and try again.":
+      return t("play.requirements.runtime", "Halo could not load the CE runtime. Check your free space and try again.");
+  }
+  const signed = /^(MJOLNIR\w+) is not in the signed set yet$/.exec(message);
+  if (signed) return t("play.requirements.unsigned", "{mod} is not in the signed set yet", { mod: signed[1] });
+  const missing = /^(MJOLNIR\w+) is missing from the signed release\.$/.exec(message);
+  if (missing) return t("play.requirements.unavailable", "{mod} is missing from the signed release.", { mod: missing[1] });
+  return message;
+}
+
+// Needs::check reports one or both actions with the exact missing mod IDs.
+export function multiplayerNeeds(message: string): string {
+  const actions = /^(?:Install ([^.]+)\. ?)?(?:Enable ([^.]+)\.)?$/.exec(message);
+  if (!actions) return multiplayerMessage(message);
+  const mods = (list: string) => list.split(", ").map((id) =>
+    id === "CE runtime" ? t("play.requirements.ce", "CE runtime") : id).join(", ");
+  return [
+    actions[1] && t("play.requirements.install", "Install {mods}.", { mods: mods(actions[1]) }),
+    actions[2] && t("play.requirements.enable", "Enable {mods}.", { mods: mods(actions[2]) }),
+  ].filter(Boolean).join(" ");
+}
+
 /** Restoring protected files and resuming scripts are explicit player choices.
  * Checking for updates or visiting Multiplayer must never change either. */
 export default function MultiplayerNotice({ status, onChanged }: {
