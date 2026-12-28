@@ -66,8 +66,8 @@
     border-radius: 11px;
     background: var(--mj-surface);
   }
-  .setting-list:empty::before {
-    content: "No supported settings in this section. Save your options in Halo and reload the file.";
+  .setting-list-empty { display: none; }
+  .setting-list-empty:only-child {
     display: block;
     padding: 24px;
     color: var(--mj-text-muted);

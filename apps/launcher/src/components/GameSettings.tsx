@@ -1,5 +1,5 @@
 import { plural, t } from "../i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type PropsWithChildren, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ErrorNote, Spinner } from "@mjolnir/hub-kit";
@@ -266,6 +266,17 @@ interface PanelProps {
 const sizes = ["1280x720", "1366x768", "1600x900", "1920x1080", "1920x1200", "2560x1080", "2560x1440", "2560x1600", "3440x1440", "3840x2160", "5120x1440"];
 const limits = ["30", "60", "90", "120", "144", "165", "240", "360"];
 
+function SettingList({ children }: PropsWithChildren) {
+  return (
+    <div className="setting-list">
+      {children}
+      <p className="setting-list-empty">
+        {t("mods.game.empty", "No supported settings in this section. Save your options in Halo and reload the file.")}
+      </p>
+    </div>
+  );
+}
+
 function Display({ fields, change, customSize, setCustomSize, customLimit, setCustomLimit, unlimited }: PanelProps & {
   customSize: boolean;
   setCustomSize: (value: boolean) => void;
@@ -278,7 +289,7 @@ function Display({ fields, change, customSize, setCustomSize, customLimit, setCu
   const limit = fields.FrameRateLimit;
   const limitInput = customLimit || (limit !== "0" && limit !== "-1" && !limits.includes(limit));
   return (
-    <div className="setting-list">
+    <SettingList>
       {"FullscreenMode" in fields && (
         <label className="setting-row">
           <span>{t("mods.game.window_mode", "Window mode")}</span>
@@ -342,7 +353,7 @@ function Display({ fields, change, customSize, setCustomSize, customLimit, setCu
       )}
       <Toggle fields={fields} name="bUseVSync" label={t("mods.game.vsync", "VSync")} change={change} />
       <Toggle fields={fields} name="bUseDynamicResolution" label={t("mods.game.dynamic", "Dynamic resolution")} change={change} />
-    </div>
+    </SettingList>
   );
 }
 
@@ -380,12 +391,12 @@ function Graphics({ fields, change }: PanelProps) {
     t("mods.game.cinematic", "Cinematic"),
   ];
   const active = Object.entries(groups).filter(([key]) => key in fields);
-  if (!active.length) return <div className="setting-list" />;
+  if (!active.length) return <SettingList />;
   const first = fields[active[0][0]];
   const preset = active.every(([key]) => fields[key] === first) ? first : "custom";
   const options = levels.map((label, n) => <option key={n} value={n}>{label}</option>);
   return (
-    <div className="setting-list">
+    <SettingList>
       {active.length > 0 && (
         <>
           <label className="setting-row">
@@ -408,7 +419,7 @@ function Graphics({ fields, change }: PanelProps) {
           </div>
         </>
       )}
-    </div>
+    </SettingList>
   );
 }
 
@@ -420,7 +431,7 @@ function Audio({ fields, change }: PanelProps) {
     ScreenReaderVolume: t("mods.game.reader_volume", "Screen reader volume"),
   };
   return (
-    <div className="setting-list">
+    <SettingList>
       {Object.entries(volumes).filter(([key]) => key in fields).map(([key, label]) => {
         const volume = Math.round(Number(fields[key]) * 100);
         return (
@@ -435,6 +446,6 @@ function Audio({ fields, change }: PanelProps) {
         );
       })}
       <Toggle fields={fields} change={change} name="ScreenReaderEnabled" label={t("mods.game.reader", "Screen reader")} />
-    </div>
+    </SettingList>
   );
 }

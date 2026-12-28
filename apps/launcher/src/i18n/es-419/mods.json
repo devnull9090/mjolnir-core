@@ -36,6 +36,7 @@
   "mods.game.dynamic": "Resolución dinámica",
   "mods.game.edition": "Edición del juego",
   "mods.game.effects": "Efectos",
+  "mods.game.empty": "No hay ajustes compatibles en esta sección. Guarda tus opciones en Halo y vuelve a cargar el archivo.",
   "mods.game.encoding": "La codificación del archivo de ajustes no es compatible.",
   "mods.game.epic": "Épica",
   "mods.game.explorer": "Mostrar archivo de ajustes en el Explorador",
