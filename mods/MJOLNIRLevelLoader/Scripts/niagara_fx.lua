@@ -182,12 +182,24 @@ function NiagaraFx.applyParameters(component, params, scale, spriteTexture)
     return applied
 end
 
+NiagaraFx.MAX_EMITTERS_PER_MAP = 48
+
+-- H2 v1 exports only world-placed, looping object attachments as steam.
+-- Later manifests must opt in. A custom asset may play quite differently.
+local function loopingSteam(game, schema, spec)
+    if game ~= "halo2" or spec.tag_class ~= "effe" or spec.template ~= "NS_CE_Steam"
+        or spec.system_asset ~= NiagaraFx.TEMPLATES.NS_CE_Steam then return false end
+    return spec.looping == true or (spec.looping == nil and schema == "mjolnir-niagara-vfx-v1")
+end
+
+local function worldAddress(world)
+    return world:GetAddress()
+end
+
 --- Spawn validated Niagara emitters via `api` (`LoadAsset` + `SpawnSystemAtLocation`),
 --- deduplicating colocated templates and enforcing `MAX_EMITTERS_PER_MAP`,
 --- returning `{ spawned = {...}, skipped = {...} }`.
-NiagaraFx.MAX_EMITTERS_PER_MAP = 48
-
-function NiagaraFx.spawnEmitters(world, specs, api)
+function NiagaraFx.spawnEmitters(world, specs, api, game, schema)
     local out = { spawned = {}, skipped = {} }
     if type(specs) ~= "table" then return out end
     if type(api) ~= "table" or not api.SpawnSystemAtLocation then
@@ -251,12 +263,17 @@ function NiagaraFx.spawnEmitters(world, specs, api)
                                 if okT then tex = loaded end
                             end
                             NiagaraFx.applyParameters(comp, spec.params, scale, tex)
-                            out.spawned[#out.spawned + 1] = {
+                            local handle = {
                                 id = spec.id or ("emitter_" .. i),
                                 template = spec.template,
                                 asset = assetPath,
                                 component = comp,
                             }
+                            out.spawned[#out.spawned + 1] = handle
+                            if loopingSteam(game, schema, spec) then
+                                out.steam = out.steam or {}
+                                out.steam[#out.steam + 1] = handle
+                            end
                         else
                             out.skipped[#out.skipped + 1] = {
                                 index = i,
@@ -269,25 +286,81 @@ function NiagaraFx.spawnEmitters(world, specs, api)
             end
         end
     end
+    if out.steam then
+        local ok, address = pcall(worldAddress, world)
+        if ok and address and address ~= 0 then
+            out.owner = address
+        else
+            out.steam = nil
+        end
+    end
     return out
 end
 
+-- A new world can reuse a scenario name. Check the current world before
+-- touching even IsValid on any component left behind by the previous one.
+local function ownsComponents(handles, world)
+    if not handles.owner then return true end
+    local ok, address = pcall(worldAddress, world)
+    if ok and address == handles.owner then return true end
+    handles.steam, handles.spawned = nil, {}
+    return false
+end
+
+local function checkSteam(handle)
+    local comp = handle.component
+    if not comp:IsValid() then return false end
+    local active = comp:IsActive()
+    if active == true then
+        handle.restarting = nil
+        return true
+    end
+    -- A restart must show activity at the next poll. Retire an unresponsive
+    -- component instead of activating it again every tick.
+    if active ~= false or handle.restarting then return false end
+    handle.restarting = true
+    return comp:Activate(true) ~= false
+end
+
+--- The existing world tick drives these few handles. The native steam
+--- finishes after several seconds even with auto-destroy disabled.
+function NiagaraFx.tickSteam(handles, world)
+    local steam = handles.steam
+    if not steam or not ownsComponents(handles, world) then return end
+    for i = #steam, 1, -1 do
+        local ok, keep = pcall(checkSteam, steam[i])
+        if not ok or not keep then
+            steam[i] = steam[#steam]
+            steam[#steam] = nil
+        end
+    end
+    if #steam == 0 then handles.steam = nil end
+end
+
+local function release(comp)
+    if comp.IsValid and not comp:IsValid() then return false end
+    if comp.Deactivate then pcall(function() comp:Deactivate() end) end
+    if comp.K2_DestroyComponent then
+        pcall(function() comp:K2_DestroyComponent(comp) end)
+    elseif comp.DestroyComponent then
+        pcall(function() comp:DestroyComponent() end)
+    end
+    return true
+end
+
 --- Cleanly deactivate/destroy all spawned Niagara handles.
-function NiagaraFx.cleanup(handles)
+function NiagaraFx.cleanup(handles, world)
     if type(handles) ~= "table" then return 0 end
+    handles.steam = nil
+    if not ownsComponents(handles, world) then return 0 end
     local count = 0
     local list = handles.spawned or handles
     for i = #list, 1, -1 do
         local item = list[i]
         local comp = type(item) == "table" and (item.component or item) or nil
-        if comp and (not comp.IsValid or comp:IsValid()) then
-            if comp.Deactivate then pcall(function() comp:Deactivate() end) end
-            if comp.K2_DestroyComponent then
-                pcall(function() comp:K2_DestroyComponent(comp) end)
-            elseif comp.DestroyComponent then
-                pcall(function() comp:DestroyComponent() end)
-            end
-            count = count + 1
+        if comp then
+            local ok, released = pcall(release, comp)
+            if ok and released then count = count + 1 end
         end
         list[i] = nil
     end

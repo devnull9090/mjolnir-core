@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 use crate::h1::script::cstr_lossy;
 use crate::h2::collision::{self, Collision, ARRAY_ORDER, CE_SIZES, TWO_SIDED};
+use crate::h2::effect::{self, Emission};
 use crate::h2::render::Renderer;
 use crate::h2::sound::Sounds;
 use crate::h2::variant::{self, Look};
@@ -1055,33 +1056,36 @@ fn placements<'c>(
             if !lights.is_empty() {
                 entry["lights"] = json!(lights);
             }
-            for (gname, marker, fx_tag) in crate::h2::effect::object_vfx_refs(cache, &object) {
+            for (gname, attachment, fx_tag) in effect::object_vfx_refs(cache, &object) {
                 // World furniture only: a vehicle's or a character's effects
                 // are its own to raise.
                 if !matches!(group, "scen" | "mach" | "bloc") {
                     continue;
                 }
-                let local_xf = marker_local_transforms(cache, &object, marker, scale);
-                let xfs = if local_xf.is_empty() {
-                    vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])]
+                let parsed = if gname == "effe" {
+                    effect::parse_effect_with_emission(cache, &fx_tag)
                 } else {
-                    local_xf
+                    effect::parse_emitter(cache, &fx_tag).map(|d| (d, None))
                 };
+                let Some((descriptor, emission)) = parsed else { continue };
                 let obj_pos = e.vec3(0x08);
                 let obj_rot = e.vec3(0x14);
-                let parsed_fx = if gname == "effe" {
-                    crate::h2::effect::parse_effect(cache, &fx_tag)
-                } else {
-                    crate::h2::effect::parse_emitter(cache, &fx_tag)
-                };
-                let suggested = parsed_fx.as_ref().and_then(|d| d.suggested_niagara);
-                let color = parsed_fx.as_ref().and_then(|d| d.color);
-                let bitmaps = parsed_fx.map(|d| d.bitmaps).unwrap_or_default();
-                if suggested.is_none() {
+                let marker = emission.map_or(attachment, |s| s.marker);
+                let mut xfs = emission.map(|s| placed_emission(cache, &object, scale, obj_pos, obj_rot, s)).unwrap_or_default();
+                let suggested = descriptor.suggested_niagara.filter(|_| !xfs.is_empty());
+                if xfs.is_empty() {
+                    // Keep the inventory of undrawn attachments, including
+                    // light volumes. Never draw a missing socket at the pivot.
+                    let rotation = crate::h4::stage::halo_euler_to_ue_frotator(obj_rot);
+                    for (p, _, _) in marker_instances(cache, &object, marker, scale) {
+                        xfs.push((crate::h1::cinematic::halo_offset_to_world(obj_pos, obj_rot, p), rotation));
+                    }
+                    if xfs.is_empty() {
+                        xfs.push((obj_pos, rotation));
+                    }
                     *undrawn_vfx.entry(fx_tag.name().to_string()).or_default() += xfs.len();
                 }
-                for (offset, _) in xfs {
-                    let wpos = crate::h1::cinematic::halo_offset_to_world(obj_pos, obj_rot, offset);
+                for (wpos, rotation) in xfs {
                     let mut fx = json!({
                         "id": format!("placed_{}_{}_{}", group, placed_vfx.len(), sanitize(fx_tag.name())),
                         "tag_class": gname,
@@ -1090,12 +1094,12 @@ fn placements<'c>(
                         "marker": marker,
                         "suggested_niagara": suggested,
                         "pos": wpos,
-                        "rotation_deg": crate::h4::stage::halo_euler_to_ue_frotator(obj_rot),
+                        "rotation_deg": rotation,
                         "scale_hint": scale.clamp(0.25, 4.0),
-                        "bitmaps": bitmaps,
+                        "bitmaps": descriptor.bitmaps,
                         "world_placed": true,
                     });
-                    if let Some(color) = color {
+                    if let Some(color) = descriptor.color {
                         fx["color"] = json!(color);
                     }
                     placed_vfx.push(fx);
@@ -1437,11 +1441,6 @@ fn sky_atmosphere(s: Struct<'_>, entry: &mut Value) {
     }
 }
 
-/// Resolve ALL instances of a named marker on an object's render model
-/// (`mode +0x58` marker groups, stride `0x0C`: name sid, instances block stride
-/// `0x24`: region i8, permutation i8, node i8, pad, position f32x3 at `+0x04`,
-/// rotation f32x4 at `+0x10`), composed with its node's rest pose (`rest_pose`),
-/// scaled into object space (world units).
 fn rotate_quat(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
     if !n2.is_finite() || n2 < 1e-12 {
@@ -1471,13 +1470,46 @@ fn norm_dir(v: [f32; 3]) -> [f32; 3] {
     }
 }
 
-pub(crate) fn marker_local_transforms(
+/// Positions in world units and Niagara rotations in degrees for one
+/// looping effect. Its particle system chooses the socket, even on an
+/// attachment whose own marker is empty or names a different socket.
+fn placed_emission(
     cache: &Cache,
     object: &Tag<'_>,
-    marker: &str,
     scale: f32,
+    pos: [f32; 3],
+    rot: [f32; 3],
+    source: Emission<'_>,
 ) -> Vec<([f32; 3], [f32; 3])> {
-    marker_instances(cache, object, marker, scale).into_iter().map(|(p, d, _)| (p, d)).collect()
+    if !pos.iter().chain(&rot).all(|v| v.is_finite()) {
+        return Vec::new();
+    }
+    let object_up = rotate_euler(rot, [0.0, 0.0, 1.0]);
+    let rotation = |dir: [f32; 3]| {
+        // Preserve the system's roll about its axis when the object
+        // already points Niagara's +Z along the emission direction.
+        if dir.iter().zip(object_up).all(|(a, b)| (a - b).abs() < 1e-5) {
+            crate::h4::stage::halo_euler_to_ue_frotator(rot)
+        } else {
+            crate::h4::stage::halo_dir_to_ue_z_rot_deg(dir)
+        }
+    };
+    let Emission { marker, offset, direction } = source;
+    if matches!(marker, "up" | "gravity") {
+        // These vectors start at the object origin in world space. Forward
+        // is vertical, left is +X, and the third axis follows their sign.
+        let sign = if marker == "up" { 1.0 } else { -1.0 };
+        let world = |[x, y, z]: [f32; 3]| [y, sign * z, sign * x];
+        let delta = world(offset);
+        return vec![(std::array::from_fn(|i| pos[i] + delta[i]), rotation(world(direction)))];
+    }
+    let mut markers = marker_points(cache, object, marker, scale, offset, direction);
+    if markers.is_empty() && marker == "root" {
+        markers.push((offset, direction, None));
+    }
+    markers.into_iter().map(|(p, d, _)| {
+        (crate::h1::cinematic::halo_offset_to_world(pos, rot, p), rotation(rotate_euler(rot, d)))
+    }).collect()
 }
 
 pub(super) type MarkerInstance<'c> = ([f32; 3], [f32; 3], Option<&'c str>);
@@ -1487,6 +1519,22 @@ pub(super) fn marker_instances<'c>(
     object: &Tag<'c>,
     marker: &str,
     scale: f32,
+) -> Vec<MarkerInstance<'c>> {
+    marker_points(cache, object, marker, scale, [0.0; 3], [1.0, 0.0, 0.0])
+}
+
+/// Transform a point and direction from each named marker's frame into
+/// object space. The placement scales the marker's position on the model.
+/// An emitter's translation from that marker is already in world units.
+/// A marker group (`mode +0x58`, stride 0x0C) holds its name and instances
+/// (stride 0x24, node +0x02, position +0x04, quaternion +0x10).
+fn marker_points<'c>(
+    cache: &'c Cache,
+    object: &Tag<'c>,
+    marker: &str,
+    scale: f32,
+    offset: [f32; 3],
+    direction: [f32; 3],
 ) -> Vec<MarkerInstance<'c>> {
     let mut out = Vec::new();
     if marker.is_empty() {
@@ -1501,30 +1549,18 @@ pub(super) fn marker_instances<'c>(
         }
         for inst in mg.block(0x04, 0x24).iter() {
             let node = inst.u8(0x02) as i8;
-            let local = inst.vec3(0x04);
-            let local_dir = rotate_quat(
-                [inst.f32(0x10), inst.f32(0x14), inst.f32(0x18), inst.f32(0x1C)],
-                [1.0, 0.0, 0.0],
-            );
-            let (p, d) = if node >= 0 {
-                match poses.get(node as usize) {
-                    Some(&(r, t)) => (
-                        [
-                            (r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0]) * scale,
-                            (r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1]) * scale,
-                            (r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2]) * scale,
-                        ],
-                        norm_dir([
-                            r[0][0] * local_dir[0] + r[0][1] * local_dir[1] + r[0][2] * local_dir[2],
-                            r[1][0] * local_dir[0] + r[1][1] * local_dir[1] + r[1][2] * local_dir[2],
-                            r[2][0] * local_dir[0] + r[2][1] * local_dir[1] + r[2][2] * local_dir[2],
-                        ]),
-                    ),
-                    None => ([local[0] * scale, local[1] * scale, local[2] * scale], norm_dir(local_dir)),
-                }
-            } else {
-                ([local[0] * scale, local[1] * scale, local[2] * scale], norm_dir(local_dir))
+            let pose = usize::try_from(node).ok().and_then(|i| poses.get(i));
+            let rotate = |v: [f32; 3]| {
+                pose.map_or(v, |(r, _)| std::array::from_fn(|i| r[i][0] * v[0] + r[i][1] * v[1] + r[i][2] * v[2]))
             };
+            let q = [inst.f32(0x10), inst.f32(0x14), inst.f32(0x18), inst.f32(0x1C)];
+            let local = rotate(inst.vec3(0x04));
+            let mut p: [f32; 3] = std::array::from_fn(|i| pose.map_or(local[i], |(_, t)| local[i] + t[i]) * scale);
+            if offset != [0.0; 3] {
+                let delta = rotate(rotate_quat(q, offset));
+                p = std::array::from_fn(|i| p[i] + delta[i]);
+            }
+            let d = norm_dir(rotate(rotate_quat(q, direction)));
             if p.iter().all(|v| v.is_finite()) {
                 let name = usize::try_from(node).ok().and_then(|i| mode.root.block(0x48, 0x60).get(i)).map(|n| n.sid(0));
                 out.push((p, d, name));
@@ -2967,6 +3003,57 @@ mod tests {
         assert_eq!(norm_dir([0.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
     }
 
+    #[test]
+    fn an_emitter_follows_each_socket_through_its_node_and_object() {
+        let mut m = crate::h2::testmap::TestMap::new();
+        let (object, bloc) = m.tag(b"bloc", "lift", 0xC0);
+        let (model, hlmt) = m.tag(b"hlmt", "model", 0x10);
+        let (render, mode) = m.tag(b"mode", "render", 0x60);
+        m.tagref(bloc + 0x34, b"hlmt", model);
+        m.tagref(hlmt, b"mode", render);
+        let node = m.block(mode + 0x48, 1, 0x60);
+        m.u32s(node + 4, &[0xFFFF]);
+        // The node turns +X to +Y. Each socket turns +X to +Z.
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        m.u32s(node + 0x0C, &[1.0, 0.0, 0.0, 0.0, 0.0, s, s].map(f32::to_bits));
+        let group = m.block(mode + 0x58, 1, 0x0C);
+        m.string_id(group, "vent");
+        let markers = m.block(group + 4, 2, 0x24);
+        for (at, x) in [(markers, 1.0), (markers + 0x24, 2.0)] {
+            m.u32s(at + 4, &[x, 0.0, 0.0, 0.0, -s, 0.0, s].map(f32::to_bits));
+        }
+        let cache = m.open();
+        let object = cache.tag(&cache.map, object).unwrap();
+        let (sin, cos) = 10_f32.to_radians().sin_cos();
+        let source = Emission { marker: "vent", offset: [0.25, -0.1, 0.0], direction: [cos, 0.0, -sin] };
+        let rot = [std::f32::consts::FRAC_PI_2, 0.0, 0.0];
+        let points = placed_emission(&cache, &object, 2.0, [10.0, 20.0, 30.0], rot, source);
+        assert_eq!(points.len(), 2);
+        for (([x, y, z], [pitch, yaw, roll]), expected_x) in points.into_iter().zip([8.0, 6.0]) {
+            // Scale the socket, then add the emitter offset in the socket
+            // frame. Its own pitch turns the spray without moving its base.
+            assert!((x - expected_x).abs() < 1e-5 && (y - 22.1).abs() < 1e-5 && (z - 30.25).abs() < 1e-5);
+            assert!((pitch + 10.0).abs() < 1e-4 && (yaw.abs() - 180.0).abs() < 1e-4 && roll == 0.0);
+        }
+    }
+
+    #[test]
+    fn vertical_effect_locations_are_world_vectors_and_missing_sockets_stay_missing() {
+        let mut m = crate::h2::testmap::TestMap::new();
+        let (object, _) = m.tag(b"scen", "spray", 0xC0);
+        let cache = m.open();
+        let object = cache.tag(&cache.map, object).unwrap();
+        let rot = [0.0, 0.0, std::f32::consts::FRAC_PI_2];
+        let place = |marker| {
+            let source = Emission { marker, offset: [0.25, 0.0, 0.0], direction: [1.0, 0.0, 0.0] };
+            placed_emission(&cache, &object, 1.0, [1.0, 2.0, 3.0], rot, source)
+        };
+        assert_eq!(place("up"), [([1.0, 2.0, 3.25], [0.0; 3])]);
+        assert_eq!(place("gravity"), [([1.0, 2.0, 2.75], [180.0, 0.0, 0.0])]);
+        assert_eq!(place("root")[0].0, [1.25, 2.0, 3.0]);
+        assert!(place("vent").is_empty());
+    }
+
     /// Zanzibar's one group and Gemini's, as their scenarios have them.
     #[test]
     fn placed_devices_carry_their_groups_start_and_flags() {
@@ -3179,6 +3266,33 @@ mod tests {
         let [placement, manifest] = ["placement.json", "manifest.json"].map(|f| serde_json::from_slice(&std::fs::read(tmp.join(f)).unwrap()).unwrap());
         let _ = std::fs::remove_dir_all(&tmp);
         Some((placement, manifest))
+    }
+
+    #[test]
+    fn optional_live_h2_lift_steam_starts_at_the_vent() {
+        // The attachments use an empty marker or direction_in. The particle
+        // system itself asks for direction_up on all four maps.
+        for (map, count, height) in [
+            ("foundation.map", 4, 0.30),
+            ("headlong.map", 2, 0.0155),
+            ("cyclotron.map", 3, 0.0155),
+            ("highplains.map", 1, 0.0155),
+        ] {
+            let Some((p, _)) = live_stage(map, &format!("steam_{map}")) else { continue };
+            let vents: Vec<_> = p["vfx_descriptors"].as_array().unwrap().iter()
+                .filter(|v| v["world_placed"] == true && v["marker"] == "direction_up")
+                .collect();
+            assert_eq!(vents.len(), count, "{map}");
+            for v in vents {
+                assert_eq!(v["suggested_niagara"], "NS_CE_Steam", "{map}");
+                assert!((v["rotation_deg"][0].as_f64().unwrap() + 10.0).abs() < 0.001, "{map}");
+                let pos = &v["pos"];
+                assert!(p["lifts"].as_array().unwrap().iter().any(|lift| {
+                    let delta = |i: usize| pos[i].as_f64().unwrap() - lift["pos"][i].as_f64().unwrap();
+                    delta(0).hypot(delta(1)) < 0.001 && (delta(2) - height).abs() < 0.001
+                }), "{map} at {pos}");
+            }
+        }
     }
 
     #[test]

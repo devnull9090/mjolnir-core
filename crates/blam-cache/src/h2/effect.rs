@@ -12,6 +12,7 @@ use crate::h2::props::references;
 use crate::h2::{Cache, Group, Struct, Tag};
 use crate::ir::VfxEmitterHintIr;
 
+const MAX_EFFECT_LOCATIONS: usize = 32;
 const MAX_EFFECT_EVENTS: usize = 64;
 const MAX_VFX_TAGS: usize = 512;
 
@@ -43,10 +44,37 @@ pub struct H2VfxDescriptor {
     pub scale_hint: f32,
 }
 
-/// What one emitter of an effect throws out: the fields that tell water from
-/// steam from sparks.
+/// A particle system names a location in its effect. Its emitter adds a
+/// translation and a direction in that location's coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Emission<'a> {
+    pub marker: &'a str,
+    pub offset: [f32; 3],
+    pub direction: [f32; 3],
+}
+
+fn emission<'a>(effect: Struct<'a>, system: Struct<'_>, emitter: Struct<'_>) -> Option<Emission<'a>> {
+    // Index the original block. The catalogue skips empty names, which
+    // must not shift a later system to the wrong marker.
+    let index = system.u32(0x08) as usize;
+    if index >= MAX_EFFECT_LOCATIONS {
+        return None;
+    }
+    let marker = effect.block(0x0C, 4).get(index)?.sid(0);
+    let offset = emitter.vec3(0x9C);
+    let (yaw, pitch) = (emitter.f32(0xA8), emitter.f32(0xAC));
+    if marker.is_empty() || !offset.iter().all(|v| v.is_finite()) || !yaw.is_finite() || !pitch.is_finite() {
+        return None;
+    }
+    let (sy, cy) = yaw.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    Some(Emission { marker, offset, direction: [cp * cy, cp * sy, sp] })
+}
+
+/// What one emitter throws out and where it starts.
 #[derive(Debug, Clone, PartialEq)]
-struct Sprites {
+struct Sprites<'a> {
+    emission: Option<Emission<'a>>,
     /// The last name of the particle's shader template, which is how it
     /// blends.
     template: String,
@@ -113,7 +141,7 @@ fn tint(data: &[u8]) -> [f32; 3] {
 /// Every emitter of an effect's particle systems (event +0x30, 0x38: the
 /// particle at +0x00, emitters at +0x30, 0xB8). A particle that is a model
 /// (`PRTM`, Turf's bins) is left out: no sprite can stand for it.
-fn sprites(cache: &Cache, effect: Struct<'_>) -> Vec<Sprites> {
+fn sprites<'a>(cache: &Cache, effect: Struct<'a>) -> Vec<Sprites<'a>> {
     let mut out = Vec::new();
     for event in effect.block(0x14, 0x38).iter().take(MAX_EFFECT_EVENTS) {
         for system in event.block(0x30, 0x38).iter() {
@@ -132,6 +160,7 @@ fn sprites(cache: &Cache, effect: Struct<'_>) -> Vec<Sprites> {
                     .and_then(|b| b.block(0x04, 0x14).iter().find(|p| p.u32(0) == 0))
                     .map_or([0.0; 2], |p| ends(function(p, 0x04)));
                 out.push(Sprites {
+                    emission: emission(effect, system, e),
                     template: template.clone(),
                     speed: ends(function(e, 0x28))[1],
                     gravity,
@@ -159,7 +188,7 @@ fn sprites(cache: &Cache, effect: Struct<'_>) -> Vec<Sprites> {
 ///   steam system cannot be tinted to.
 /// - Sparks (`spark_iceblue_large`): small sprites that add their light,
 ///   thrown fast and falling.
-fn choose_system(sprites: &[Sprites]) -> Option<(&'static str, [f32; 3])> {
+fn choose_system<'s, 'a>(sprites: &'s [Sprites<'a>]) -> Option<(&'static str, &'s Sprites<'a>)> {
     let pale = |s: &Sprites| {
         let (least, most) = (s.tint[0].min(s.tint[1]).min(s.tint[2]), s.tint[0].max(s.tint[1]).max(s.tint[2]));
         most >= 0.3 && most - least <= 0.2 * most
@@ -171,10 +200,9 @@ fn choose_system(sprites: &[Sprites]) -> Option<(&'static str, [f32; 3])> {
     let sparks = |s: &&Sprites| {
         s.template.starts_with("particle_additive") && s.speed >= 1.0 && falls(s) && s.size[0].max(s.size[1]) <= 0.1
     };
-    let find = |system: &'static str, s: Option<&Sprites>| s.map(|s| (system, s.tint));
-    find("NS_CE_Waterfall", sprites.iter().find(splash))
-        .or_else(|| find("NS_CE_Steam", sprites.iter().find(steam)))
-        .or_else(|| find("NS_CE_Sparks", sprites.iter().find(sparks)))
+    sprites.iter().find(splash).map(|s| ("NS_CE_Waterfall", s))
+        .or_else(|| sprites.iter().find(steam).map(|s| ("NS_CE_Steam", s)))
+        .or_else(|| sprites.iter().find(sparks).map(|s| ("NS_CE_Sparks", s)))
 }
 
 fn linear(srgb: f32) -> f32 {
@@ -219,6 +247,15 @@ fn collect_refs(
 /// scans. Its locations are the block at +0x0C (4: a marker name) and its
 /// events the one at +0x14 (0x38).
 pub fn parse_effect(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
+    parse_effect_with_emission(cache, tag).map(|(descriptor, _)| descriptor)
+}
+
+/// Keep the source transform of the same emitter that supplied the template
+/// and tint. A catalogue entry can be classified without a usable location.
+pub(super) fn parse_effect_with_emission<'a>(
+    cache: &Cache,
+    tag: &Tag<'a>,
+) -> Option<(H2VfxDescriptor, Option<Emission<'a>>)> {
     if tag.entry.group != Group::new(b"effe") {
         return None;
     }
@@ -226,7 +263,7 @@ pub fn parse_effect(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
         .root
         .block(0x0C, 0x04)
         .iter()
-        .take(MAX_EFFECT_EVENTS)
+        .take(MAX_EFFECT_LOCATIONS)
         .map(|l| l.sid(0x00).to_string())
         .filter(|s| !s.is_empty())
         .collect();
@@ -238,8 +275,9 @@ pub fn parse_effect(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
     collect_refs(cache, tag, &mut parts, &mut seen_datums, &mut bitmaps, &mut seen_bitm);
 
     let tag_path = tag.name().to_string();
-    let chosen = choose_system(&sprites(cache, tag.root));
-    Some(H2VfxDescriptor {
+    let particles = sprites(cache, tag.root);
+    let chosen = choose_system(&particles);
+    let descriptor = H2VfxDescriptor {
         datum: tag.entry.datum,
         group: "effe".into(),
         tag_path,
@@ -249,9 +287,10 @@ pub fn parse_effect(cache: &Cache, tag: &Tag<'_>) -> Option<H2VfxDescriptor> {
         parts,
         bitmaps,
         suggested_niagara: chosen.map(|(system, _)| system),
-        color: chosen.map(|(_, tint)| tint.map(linear)),
+        color: chosen.map(|(_, s)| s.tint.map(linear)),
         scale_hint: 1.0,
-    })
+    };
+    Some((descriptor, chosen.and_then(|(_, s)| s.emission)))
 }
 
 /// Parse one Halo 2 standalone `prt3`, `pctl`, `cont`, `tdtl`, or `MGS2` tag
@@ -390,6 +429,66 @@ mod tests {
         m.put(at, &input.to_le_bytes());
         let to = m.block(at + 8, data.len(), 1);
         m.put(to, &data);
+    }
+
+    #[test]
+    fn the_matching_emitter_supplies_its_own_location_and_transform() {
+        let mut m = TestMap::new();
+        let (stem, _) = m.tag(b"stem", "particle_alpha_blend", 0x10);
+        let (prt3, particle) = m.tag(b"prt3", "particle", 0x40);
+        m.tagref(particle + 0x0C, b"stem", stem);
+        let (effe, root) = m.tag(b"effe", "effect", 0x30);
+        let locations = m.block(root + 0x0C, 3, 4);
+        m.string_id(locations, "other");
+        // An empty entry between the two names still occupies a slot.
+        m.string_id(locations + 8, "vent");
+        let event = m.block(root + 0x14, 1, 0x38);
+        let first = m.block(event + 0x30, 2, 0x38);
+        m.tagref(first, b"prt3", prt3);
+        m.block(first + 0x30, 1, 0xB8);
+        let second = first + 0x38;
+        m.tagref(second, b"prt3", prt3);
+        m.u32s(second + 8, &[2]);
+        let emitter = m.block(second + 0x30, 2, 0xB8) + 0xB8;
+        property(&mut m, emitter + 0x28, (2, "010000000000803f0000803f"));
+        property(&mut m, emitter + 0x48, (0, "000000000000003f0000803f"));
+        m.u32s(emitter + 0x9C, &[0.5_f32, -0.1, 0.0, 90_f32.to_radians(), 30_f32.to_radians()].map(f32::to_bits));
+        let cache = m.open();
+        let tag = cache.tag(&cache.map, effe).unwrap();
+        let (d, source) = parse_effect_with_emission(&cache, &tag).unwrap();
+        assert_eq!(d.suggested_niagara, Some("NS_CE_Steam"));
+        assert_eq!(d.locations, ["other", "vent"]);
+        let source = source.unwrap();
+        assert_eq!(source.marker, "vent");
+        assert_eq!(source.offset, [0.5, -0.1, 0.0]);
+        let [x, y, z] = source.direction;
+        assert!(x.abs() < 1e-6 && (y - 0.8660254).abs() < 1e-6 && (z - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_bad_location_or_transform_has_no_emission() {
+        for (index, offset, pitch) in [
+            (0, 0.0, 0.0),
+            (2, 0.0, 0.0),
+            (u32::MAX, 0.0, 0.0),
+            (1, f32::NAN, 0.0),
+            (1, 0.0, f32::INFINITY),
+        ] {
+            let mut m = TestMap::new();
+            let (effe, root) = m.tag(b"effe", "effect", 0x30);
+            let locations = m.block(root + 0x0C, 2, 4);
+            m.string_id(locations + 4, "vent");
+            let system = m.block(root + 0x14, 1, 0x38);
+            m.u32s(system + 8, &[index]);
+            let emitter = m.block(system + 0x30, 1, 0xB8);
+            m.u32s(emitter + 0x9C, &[offset.to_bits()]);
+            m.u32s(emitter + 0xAC, &[pitch.to_bits()]);
+            let cache = m.open();
+            let root = cache.tag(&cache.map, effe).unwrap().root;
+            let system = root.block(0x14, 0x38).get(0).unwrap();
+            let emitter = system.block(0x30, 0xB8).get(0).unwrap();
+            assert!(emission(root, system, emitter).is_none());
+        }
     }
 
     /// An effect of one emitter: its particle's shader template, and its
