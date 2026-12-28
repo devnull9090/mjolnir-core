@@ -1952,7 +1952,7 @@ local function drawBoard()
         -- The final standings: who won, over the game type and map.
         local outcome = Match.over.outcome
         setText(Board.BoardLabel, L("hud.final_standings", "MULTIPLAYER  /  FINAL STANDINGS"))
-        setText(Board.Title, L.winner(outcome.kind, PlayerText.display(outcome.value), outcome.legacy))
+        setText(Board.Title, L.winner(outcome.kind, PlayerText.display(outcome.localName or outcome.value), outcome.legacy))
         setText(Board.Subtitle, title .. "   /   " .. map)
         setText(Board.BoardHint, L("hud.returning", "RETURNING TO THE LOBBY"))
         pcall(BoardPin.face, Match.over.userId)

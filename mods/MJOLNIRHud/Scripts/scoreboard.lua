@@ -246,7 +246,9 @@ function Board.outcome(match)
         return { kind = "draw", legacy = "DRAW" }
     end
     local name = first.display or first.name or ("Player " .. tostring(first.index + 1))
-    return { kind = "player", value = name, legacy = string.upper(name) .. " WINS", userId = first.userId }, first
+    -- The guest's local seat label can differ from the name in the report.
+    return { kind = "player", value = name, localName = Board.playerName(first),
+        legacy = string.upper(name) .. " WINS", userId = first.userId }, first
 end
 
 --- Legacy headline and winning player for callers that still use this API.

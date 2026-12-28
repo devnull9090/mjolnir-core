@@ -284,5 +284,8 @@
     "other": "Cola del HUD llena. Se perdieron {count} eventos de distintos tipos."
   },
   "hud.ai.waiting": "El conteo de IA comenzará cuando se te asigne un lugar.",
-  "hud.ai.paused": "En pausa. Los invitados no pueden distinguir los bots con nombre de la IA del mapa."
+  "hud.ai.paused": "En pausa. Los invitados no pueden distinguir los bots con nombre de la IA del mapa.",
+  "hud.key.enter": "ENTER",
+  "hud.key.tab": "TAB",
+  "hud.key.view": "VISTA"
 }

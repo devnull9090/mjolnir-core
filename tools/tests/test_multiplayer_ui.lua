@@ -543,6 +543,19 @@ for layout = 0, 1 do
     h.incident("round_over", -1, -1, 0)
     assert(h.written():find("\tP2\n", 1, true)); assert(h.written():find("\tP1\n", 1, true))
 end
+do
+    local ui = { split = true, layout = 0, names = { "Bravo", "123" }, indices = { 0, -1 },
+        language = "es-419", localSeat = 0, roster = { seats = { [0] = { here = true, user = 0 }, [5] = { here = true, user = 1 } } } }
+    local es = runHUD("slayer", false, nil, nil, nil, ui)
+    es.burst({ { "multikill_x2", 5, 0, 0 }, { "Kill", 5, 0, 0 }, { "death", 5, 0, 0 } })
+    eq(es.board.Name0.text, "Jugador 2")
+    eq(es.board.Marker0.text, "P2")
+    eq(es.guest.CalloutTitle.text, "DOBLE BAJA")
+    eq(es.feed.RespawnLabel.text, "REAPARECIENDO")
+    es.incident("round_over", -1, -1, 0)
+    eq(es.board.Title.text, "GANA JUGADOR 2")
+    assert(es.written():find("\noutcome\tplayer\tPlayer 2\n", 1, true), "the seat label stays local")
+end
 print("Multiplayer UI: split-screen geometry, seats, scoring, medals, respawns and standings")
 
 -- Timed objectives display simulation totals, ignoring duplicate/older snapshots.

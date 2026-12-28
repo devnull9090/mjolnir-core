@@ -91,12 +91,16 @@ eq(Podium.tally(player(0, "a", 25, 1), slayer, 25), "25 KILLS   1 DEATH")
 eq(Podium.tally(player(0, "a", 7, 1), Scoreboard.modes.ctf, 1), "1 CAPTURE   7 KILLS")
 eq(Podium.tally(player(0, "a", 7, 2), { teamOnlyScore = true, stat = "objectiveScore", unit = "points" }, 0), "7 KILLS   2 DEATHS")
 
--- Each machine renders the same outcome in its own language.
-do
+local function spanishPodium()
     local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "es-419")
     local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
     env._G = env
-    local es = assert(loadfile("mods/MJOLNIRHud/Scripts/podium.lua", "t", env))()
+    return assert(loadfile("mods/MJOLNIRHud/Scripts/podium.lua", "t", env))()
+end
+
+-- Each machine renders the same outcome in its own language.
+do
+    local es = spanishPodium()
     local words = es.words(team, "Cañón", blue, { Blue = 7, Red = 3 }, 7, "team_slayer")
     eq(words.title, "VICTORIA DEL EQUIPO AZUL")
     eq(words.side, "Blue"); eq(words.chip, "7 - 3")
@@ -224,7 +228,7 @@ local function machine(options)
     m.match.over = { at = m.t, outcome = options.outcome or blue,
         native = options.native and m.t - (options.heardLate or 0) or nil }
     m.hud = true
-    m.podium = Podium.new({
+    m.podium = (options.module or Podium).new({
         stage = stage, available = function() return m.lacking ~= true end,
         create = function() m.created = (m.created or 0) + 1 if m.created > (options.late or 0) then m.widget = widget(options.lacks, options.unknown) return m.widget end end,
         font = function(family) return family end, display = function(s) return s end,
@@ -274,6 +278,16 @@ local function machine(options)
     function m.text(name) local b = m.widget.blocks[name] return b and b.text end
     function m.did() return table.concat(stage.calls, " ") end
     return m
+end
+
+do
+    local es = spanishPodium()
+    local client = machine({ module = es })
+    client.pad = true
+    client.begin(1.6)
+    eq(client.text("Title"), "VICTORIA DEL EQUIPO AZUL")
+    eq(client.text("SkipText"), "CONTINUAR")
+    eq(client.text("ScoresKey"), "VISTA")
 end
 
 -- The host alone, no key pressed.

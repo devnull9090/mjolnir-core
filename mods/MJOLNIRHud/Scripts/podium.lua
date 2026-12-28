@@ -116,7 +116,7 @@ function Podium.words(mode, map, outcome, totals, best, variant)
         over = L("hud.returning", "RETURNING TO THE LOBBY"),
         title = side == "Red" and L("hud.victory.red", "RED TEAM VICTORY")
             or side == "Blue" and L("hud.victory.blue", "BLUE TEAM VICTORY")
-            or L.winner(outcome.kind, outcome.value, outcome.legacy),
+            or L.winner(outcome.kind, outcome.localName or outcome.value, outcome.legacy),
         sub = L("hud.complete", "{mode}  •  MATCH COMPLETE", { mode = L.mode(variant, mode.title) }),
         chip = chip,
         kind = L.upper(map or ""),
@@ -288,8 +288,8 @@ function Podium.new(deps)
         local pad = deps.pad() == true
         if run.pad == pad then return end
         run.pad = pad
-        text("SkipKey", pad and "A" or "ENTER")
-        text("ScoresKey", pad and "VIEW" or "TAB")
+        text("SkipKey", pad and "A" or L("hud.key.enter", "ENTER"))
+        text("ScoresKey", pad and L("hud.key.view", "VIEW") or L("hud.key.tab", "TAB"))
     end
 
     local function votes()
