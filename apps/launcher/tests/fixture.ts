@@ -3,6 +3,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { profileLinks, type ProfileAbout, type ProfileLinksPatch } from "@mjolnir/hub-kit";
 
 const params = new URLSearchParams(location.search);
+const coreSettings = (window as Window & { coreSettings?: unknown[] }).coreSettings;
 const calls: { cmd: string; args: unknown }[] = [];
 Object.assign(window, { calls });
 const account = { id: "pilot", username: "devnull", display_name: "devnull", avatar_url: null, role: "user", created_at: "2026-08-14 10:00:00" };
@@ -105,7 +106,11 @@ mockIPC(async (cmd, raw) => {
       if (params.has("installError") || params.has("offline")) throw Error("Cannot download the signed set.");
       fresh = needsMultiplayer = false;
       return { installed: entries.map(m => m.name), failed: [], current: [] };
+    case "system_ui_language": return params.get("uiLanguage");
     case "get_settings": return { show_ue4ss_console: false, skip_intro: true, keep_shader_cache: true };
+    case "check_install_path":
+      return { valid: true, resolved: args.path, message: "Halo Campaign Evolved found. Using the install root: " + args.path };
+    case "verify_install": return { checked: 3, passed: 2, missing: ["test.dll"], failed: [] };
     case "get_launch_options": return launchOptions();
     case "set_launch_method":
       launchMethod = args.method;
@@ -139,11 +144,15 @@ mockIPC(async (cmd, raw) => {
     case "hub_check_conflicts": return { pairs: [] };
     case "check_modpack_update": return { update_available: fresh || (params.has("resumeCore") && !repaired), installed_version: null, latest_version: "2.0.2", latest_ue4ss_version: "3.0.1", file_count: 15 };
     case "code_mods_status": return { mods: [], signature_verified: true };
-    case "get_mods": return aside ? [] : ["MJOLNIRTheater", "MJOLNIRMaps", "Gameplay"].map((name, i) => ({
+    case "get_mods": return aside ? [] : [coreSettings ? "MJOLNIRCore" : "MJOLNIRTheater", "MJOLNIRMaps", "Gameplay"].map((name, i) => ({
       name, enabled: i !== 2, version: "0.3.2", has_settings: i === 0, description: i === 0 ? "Record and review matches." : null,
     }));
     case "get_mod_settings":
     case "save_mod_settings": {
+      if (args.modId === "MJOLNIRCore" && coreSettings) {
+        const defaults = { language: "auto" };
+        return { schema: coreSettings, values: args.values || defaults, defaults, mod_id: args.modId, file_path: "settings.json" };
+      }
       const defaults = { auto_record_matches: true, share_public_replays: false, bookmark_kills: true };
       const labels = ["Record matches automatically", "Auto-attach small replays to the Hub", "Bookmark kills and multikills"];
       const schema = Object.entries(defaults).map(([key, value], i) => ({ key, type: "boolean", label: labels[i], default: value }));

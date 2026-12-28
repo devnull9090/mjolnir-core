@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const open = async (page: Page, query = "", heading = /Halo/) => {
@@ -44,6 +45,110 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 type Command = { cmd: string; args: unknown };
 const calls = (page: Page, command: string) =>
   page.evaluate((cmd) => (window as Window & { calls?: Command[] }).calls?.filter((c) => c.cmd === cmd) ?? [], command);
+
+test("launcher language follows Windows, can be pinned and returns to automatic", async ({page}) => {
+  await open(page, "uiLanguage=es-MX");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es-419");
+  await expect(page).toHaveTitle("Iniciador de MJOLNIR Core");
+  await nav(page, "Ajustes del iniciador").click();
+  const choice = page.locator("#launcher-language");
+  await expect(choice).toHaveValue("auto");
+  await choice.selectOption("en");
+  await expect(page.getByLabel("Launcher language")).toHaveValue("en");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.reload();
+  await nav(page, "Launcher settings").click();
+  await expect(choice).toHaveValue("en");
+  await choice.selectOption("auto");
+  await expect(page.getByLabel("Idioma del iniciador")).toHaveValue("auto");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es-419");
+  await page.goto("/tests/fixture.html?uiLanguage=qaa-QM");
+  await expect(nav(page, "Launcher settings")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await nav(page, "Launcher settings").click();
+  await choice.selectOption("es-419");
+  await page.reload();
+  await expect(nav(page, "Ajustes del iniciador")).toBeVisible();
+  expect(await calls(page, "save_mod_settings")).toEqual([]);
+});
+
+test.describe("WebView fallback", () => {
+  test.use({ locale: "es-AR" });
+  test("Spanish browser fallback yields to a different Windows display language", async ({page}) => {
+    await open(page);
+    await expect(nav(page, "Inicio")).toBeVisible();
+    await page.goto("/tests/fixture.html?uiLanguage=en-US");
+    await expect(nav(page, "Home")).toBeVisible();
+  });
+});
+
+test("the language of the game stays separate and uses the published Core setting", async ({page}) => {
+  const manifest = JSON.parse(readFileSync(resolve("../../mods/MJOLNIRCore/mod.json"), "utf8"));
+  await page.addInitScript((coreSettings) => { Object.assign(window, { coreSettings }); }, manifest.settings);
+  await open(page, "uiLanguage=es");
+  await nav(page, "Mis mods").click();
+  await page.getByRole("button", { name: /Ajustes de mods/ }).click();
+  await expect(page.getByLabel("Configurar mod")).toHaveValue("MJOLNIRCore");
+  const control = page.getByLabel("Idioma del juego", { exact: true });
+  await expect(control).toContainText("Usar el idioma del juego");
+  await control.click();
+  await page.getByRole("option", {name: "English"}).click();
+  await button(page, "Guardar ajustes").click();
+  await expect(page.getByText("Guardado", { exact: true })).toBeVisible();
+  expect((await calls(page, "save_mod_settings"))[0].args).toMatchObject({
+    modId: "MJOLNIRCore", values: { language: "en" },
+  });
+  await expect(page.locator("html")).toHaveAttribute("lang", "es-419");
+});
+
+test("Spanish search, install status and safety prompts retain values and require intent", async ({page}) => {
+  await open(page, "uiLanguage=es-ES");
+  await button(page, "Jugar con mods").click();
+  await expect(button(page, "Apartar mods para el juego protegido")).toBeVisible();
+  await expect(page.getByText(/Easy Anti-Cheat/).first()).toBeVisible();
+  expect(await calls(page, "eac_set_aside_all_mods")).toEqual([]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", {name:"Buscar"});
+  await search.fill("graficos");
+  await expect(page.getByRole("option", {name:/Ajustes del juego/})).toBeVisible();
+  await search.fill("idioma");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Idioma del iniciador")).toBeVisible();
+  await button(page, "Instalación").click();
+  const folder = page.getByPlaceholder(/Steam.*steamapps/);
+  await folder.fill("D:\\Juegos\\Prueba {name} 100%\\Halo");
+  await expect(page.getByText(/Se usará la carpeta principal/)).toContainText("D:\\Juegos\\Prueba {name} 100%\\Halo");
+  await button(page, "🔍 Verificar instalación").click();
+  await expect(page.getByText("Se encontró 1 problema")).toBeVisible();
+  await expect(page.getByText(/test\.dll/)).toBeVisible();
+  await button(page, "🗑 Desinstalar mods").click();
+  await expect(button(page, "Sí, desinstalar")).toBeVisible();
+  await button(page, "Cancelar").click();
+  expect(await calls(page, "uninstall_modpack")).toEqual([]);
+});
+
+test("Spanish layouts fit the minimum, standard and wide launcher windows", async ({page}) => {
+  await open(page, "uiLanguage=es-419&updates");
+  for (const [width, height] of [[720, 480], [1000, 680], [1440, 900]]) {
+    await page.setViewportSize({width, height});
+    for (const view of ["Inicio", "Multijugador", "Repeticiones", "Mis mods", "Explorar el Hub", "Herramientas",
+      "Ajustes del juego", "Actualizaciones", "Ajustes del iniciador"]) {
+      const link = nav(page, view);
+      await link.click();
+      await expect(link).toHaveAttribute("aria-current", "page");
+      await expect(page.locator("main h1, main h2").first()).toBeVisible();
+      await page.evaluate(async () => { await document.fonts.ready; });
+      const overflow = await page.evaluate(() => {
+        const elements = document.querySelectorAll("html, .sidebar, .destination, .top-bar, main, .setting-row, .sections button");
+        return [...elements].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
+          .map(el => el.tagName + "." + el.className + " +" + (el.scrollWidth - el.clientWidth));
+      });
+      expect(overflow, view + " at " + width).toEqual([]);
+      await snapshot(page, "es-" + width + "-" + view);
+    }
+  }
+});
 
 test("one launch action, crash report behind the bell, no automatic report", async ({page}) => {
   await open(page);
