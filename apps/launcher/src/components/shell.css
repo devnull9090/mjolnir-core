@@ -77,6 +77,13 @@
     color: var(--mj-text);
     background: var(--mj-surface-hover);
   }
+  .destination > svg, .nav-badge { flex: none; }
+  .nav-label {
+    min-width: 0;
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .destination[aria-current] {
     color: var(--mj-gold);
     font-weight: 650;

@@ -1,3 +1,4 @@
+import { plural, t } from "../i18n";
 /**
  * The launcher's hub sign-in, checked at startup and after every sign-in.
  *
@@ -78,39 +79,41 @@ export default function SignInBanner({ onPair }: { onPair: () => void }) {
   if (!session || hidden) return null;
 
   let message: string | null = null;
-  let action = "Sign in again";
+  let action = t("shell.session.again", "Sign in again");
   let dismiss = () => setHidden(true);
   switch (session.state) {
     case "signed_out":
       if (dismissed) return null;
-      message = "Sign in to the MJOLNIR hub to host and join public multiplayer games, rate mods and comment.";
-      action = "Sign in";
+      message = t("shell.session.signed_out", "Sign in to the MJOLNIR hub to host and join public multiplayer games, rate mods and comment.");
+      action = t("shell.session.sign_in", "Sign in");
       dismiss = () => {
         writeDismissed(DISMISSED_KEY);
         setDismissed(true);
       };
       break;
     case "expired":
-      message = "Your hub sign-in has expired or was revoked. Public multiplayer games need it.";
+      message = t("shell.session.expired", "Your hub sign-in has expired or was revoked. Public multiplayer games need it.");
       break;
     case "missing_scope":
-      message = "Your hub sign-in is from before public games. Sign in again to list your games.";
+      message = t("shell.session.scope", "Your hub sign-in is from before public games. Sign in again to list your games.");
       break;
     case "ok": {
       const days = daysUntil(session.expires_at);
       if (days === null || days >= EXPIRY_WARNING_DAYS) {
         if (looksDismissed || !session.missing_scopes.includes("looks:write")) return null;
         message =
-          "Your hub sign-in is from before shared looks. Sign in again to share looks; everything else keeps working.";
+          t("shell.session.looks", "Your hub sign-in is from before shared looks. Sign in again to share looks; everything else keeps working.");
         dismiss = () => {
           writeDismissed(LOOKS_DISMISSED_KEY);
           setLooksDismissed(true);
         };
         break;
       }
-      message = `Your hub sign-in expires ${
-        days < 1 ? "today" : `in ${Math.ceil(days)} day${Math.ceil(days) === 1 ? "" : "s"}`
-      }. Sign in again to keep public multiplayer games working.`;
+      message = days < 1
+        ? t("shell.session.today", "Your hub sign-in expires today. Sign in again to keep public multiplayer games working.")
+        : plural("shell.session.soon", Math.ceil(days),
+            "Your hub sign-in expires in {count} day. Sign in again to keep public multiplayer games working.",
+            "Your hub sign-in expires in {count} days. Sign in again to keep public multiplayer games working.");
       break;
     }
     default:
@@ -134,7 +137,7 @@ export default function SignInBanner({ onPair }: { onPair: () => void }) {
           onClick={dismiss}
           className="px-2 py-1 rounded text-xs text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-all cursor-pointer"
         >
-          Not now
+          {t("shell.session.later", "Not now")}
         </button>
       </div>
     </div>
