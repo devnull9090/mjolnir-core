@@ -289,26 +289,26 @@ function Podium.new(deps)
     local function hints()
         local pad = deps.pad() == true
         if run.pad == pad then return end
-        run.pad = pad
+        run.pad, run.footerDirty = pad, true
         text("SkipKey", pad and "A" or L("hud.key.enter", "ENTER"))
         text("ScoresKey", pad and L("hud.key.view", "VIEW") or L("hud.key.tab", "TAB"))
     end
 
     local function votes()
         if run.asks ~= (run.all ~= 0) then
-            run.asks = run.all ~= 0
+            run.asks, run.footerDirty = run.all ~= 0, true
             shown("Skip", run.asks)
         end
         local all = run.all or 1
         local line = all > 1 and string.format("%d / %d", run.want or 0, all) or ""
         local ask = run.mine and all > 1 and L("hud.waiting", "WAITING FOR THE OTHERS") or L("hud.continue", "CONTINUE")
         if line ~= run.votesLine then
-            run.votesLine = line
+            run.votesLine, run.footerDirty = line, true
             text("Votes", line)
             shown("Votes", line ~= "")
         end
         if ask ~= run.askLine then
-            run.askLine = ask
+            run.askLine, run.footerDirty = ask, true
             text("SkipText", ask)
         end
     end
@@ -611,8 +611,13 @@ function Podium.new(deps)
         local left = math.max(0, math.min(Podium.SHOWN, run.ends - Podium.LEAVE - t))
         local number = math.max(1, math.ceil(left))
         if number < (run.number or math.huge) then
-            run.number = number
+            run.number, run.footerDirty = number, true
             text("Count", tostring(number))
+        end
+        if run.footerDirty and deps.fit then
+            -- FooterRow starts at x=156 and its shade ends at x=1180.
+            with("FooterRow", function(b) deps.fit.group(b, 1000, 0, 0.5) end)
+            run.footerDirty = false
         end
         move(run.bar, left / Podium.SHOWN)
     end

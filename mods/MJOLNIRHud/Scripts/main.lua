@@ -1629,6 +1629,7 @@ function ScoreStrip.respawn(view, widget)
         end
     end
     if count == view.respawnShown and label == view.respawnLabel then return end
+    local changed = label ~= view.respawnLabel
     view.respawnShown, view.respawnLabel = count, label
     if Match.legacyFeed then
         -- An older UI container: one line of text, as before.
@@ -1639,6 +1640,10 @@ function ScoreStrip.respawn(view, widget)
     setVisible(widget.RespawnBox, label ~= "")
     setText(widget.RespawnLabel, label)
     setText(widget.Respawn, count)
+    if changed and label ~= "" then
+        -- Split.place magnifies the whole countdown by 1.6.
+        ScoreStrip.fit.group(widget.RespawnLabel, Match.second and 1400 or 2240, 0.5, 0.5)
+    end
     if count ~= "" then Anim.value(view.anim, "Respawn", count, t) end
 end
 
@@ -1663,12 +1668,13 @@ local function drawLegacy(t)
 end
 
 function ScoreStrip.animate(view, widget, t)
-    Rows.draw(view.feed, widget, t, Icons)
+    Rows.draw(view.feed, widget, t, Icons, ScoreStrip.fit)
     local a = view.anim
     local wasShowing = a.call ~= nil
     Anim.nextCall(a, t)
     local c, scale, alpha = Anim.callPose(a, t)
     if c then
+        local changed = c.fresh
         if c.fresh then
             c.fresh = false
             setText(widget.CalloutTitle, c.title)
@@ -1682,9 +1688,15 @@ function ScoreStrip.animate(view, widget, t)
             setVisible(widget.Callout, true)
         elseif c.badgeWait then
             Rows.finishBadge(widget.CalloutIconBox, widget.CalloutIcon, Icons, c, t)
+            changed = not c.badgeWait
+        end
+        if changed then
+            -- Allow the full pulse at the chosen size, even on the first frame.
+            local normal = Match.second and 1.3 or 1
+            c.zoom = ScoreStrip.fit.scale(widget.Callout, 2240 / Anim.CALL_SCALE, normal) or normal
         end
         pcall(function()
-            local zoom = Match.second and scale * 1.3 or scale
+            local zoom = scale * (c.zoom or 1)
             widget.Callout:SetRenderScale({ X = zoom, Y = zoom })
             widget.Callout:SetRenderOpacity(alpha)
         end)
@@ -2520,6 +2532,12 @@ local BOARD_FONT_ROLES = {
     { "Deaths", "Oxanium", "Regular", 20, true },
 }
 
+function ScoreStrip.bind(widget)
+    L.bind(widget, "feed")
+    setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+    ScoreStrip.fit.group(widget.Watermark, 2400, 0.5, 1)
+end
+
 local function ensureWidgets()
     local second = Match.second
     if Feed and Feed:IsValid() and Board and Board:IsValid()
@@ -2530,8 +2548,7 @@ local function ensureWidgets()
     if not (Feed and Feed:IsValid()) then
         Feed = createWidget(FEED_CLASS, 40)
         if Feed then
-            L.bind(Feed, "feed")
-            setText(Feed.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+            ScoreStrip.bind(Feed)
             Steps.mark("feed build line")
             Match.stripFit = ScoreStrip.fit.feed(Feed, Icons, FONT_ROLES, Rows.ROWS)
             Steps.mark("feed fonts")
@@ -2573,9 +2590,8 @@ local function ensureWidgets()
         local widget = pc and createWidget(FEED_CLASS, 40, pc)
         if widget then
             second.widget = widget
-            L.bind(widget, "feed")
+            ScoreStrip.bind(widget)
             second.stripFit = ScoreStrip.fit.feed(widget, Icons, FONT_ROLES, Rows.ROWS)
-            setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
             if HudHidden then setVisible(widget, false) end
             second.respawnShown, second.respawnLabel, second.clockText = nil, nil, nil
             second.feed = Rows.new()
@@ -2607,8 +2623,7 @@ function ScoreStrip.refreshLanguage(t)
     boardDirty = true
     local function feed(view, widget)
         if not (widget and widget:IsValid()) then return end
-        L.bind(widget, "feed")
-        setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+        ScoreStrip.bind(widget)
         if view.stripFit then view.stripFit.goal = nil end
         view.respawnLabel = nil
     end
@@ -3475,6 +3490,7 @@ Podium = (function()
     end
     local Module = dofile(MOD_DIR .. "\\Scripts\\podium.lua")
     local podium = Module.new({
+        fit = ScoreStrip.fit,
         stage = Stage.new({ wardrobe = dofile(MOD_DIR .. "\\Scripts\\wardrobe.lua"), paint = paint, log = Log }),
         available = Stage.available,
         create = function() return createWidget(UI_ROOT .. "WBP_MJOLNIRPodium.WBP_MJOLNIRPodium_C", 41) end,

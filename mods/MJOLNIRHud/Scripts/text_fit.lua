@@ -17,10 +17,14 @@ end
 
 -- For an auto-sized row, keep all its pieces together and shrink about
 -- its anchor. Always start at the normal scale when a row gets reused.
-function Fit.group(widget, budget, x, y, normal)
+function Fit.scale(widget, budget, normal)
     local width = Fit.width(widget)
-    if not width then return end
-    local scale = math.min(normal or 1, budget / width)
+    if width then return math.min(normal or 1, budget / width) end
+end
+
+function Fit.group(widget, budget, x, y, normal)
+    local scale = Fit.scale(widget, budget, normal)
+    if not scale then return end
     pcall(function()
         widget:SetRenderTransformPivot({ X = x, Y = y })
         widget:SetRenderScale({ X = scale, Y = scale })

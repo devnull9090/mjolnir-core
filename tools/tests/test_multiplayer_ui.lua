@@ -123,6 +123,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             SetColorAndOpacity = function(self, v) self.tint = v end,
             SetRenderOpacity = function(self, v) self.opacity = v end,
             SetRenderTranslation = function(self, v) self.translation = v end,
+            ForceLayoutPrepass = function(self)
+                self.measures = (rawget(self, "measures") or 0) + 1
+            end,
+            GetDesiredSize = function(self) return { X = rawget(self, "desiredWidth") or 0, Y = rawget(self, "desiredHeight") or 0 } end,
             SetRenderScale = function(self, v) self.scale = v end,
             SetRenderTransformPivot = function(self, v) self.pivot = v end,
             SetAnchorsInViewport = function(self, v) self.bounds = v end,
@@ -552,20 +556,32 @@ do
     local ui = { split = true, layout = 0, names = { "Bravo", "123" }, indices = { 0, -1 },
         language = "es-419", localSeat = 0, roster = { seats = { [0] = { here = true, user = 0 }, [5] = { here = true, user = 1 } } } }
     local es = runHUD("slayer", false, nil, nil, nil, ui)
+    es.feed.RespawnLabel.desiredWidth = 2800
+    es.guest.Callout.desiredWidth = 3600
+    for i = 0, 6 do es.guest["FeedEdge" .. i].desiredWidth = 2240 end
     es.burst({ { "multikill_x2", 5, 0, 0 }, { "Kill", 5, 0, 0 }, { "death", 5, 0, 0 } })
     eq(es.board.Name0.text, "Jugador 2")
     eq(es.board.Marker0.text, "P2")
     eq(es.guest.CalloutTitle.text, "DOBLE BAJA")
     eq(es.feed.RespawnLabel.text, "REAPARECIENDO")
+    eq(es.feed.RespawnLabel.scale.X, 0.5, "1.6x split countdown fits in 2240")
+    assert(es.guest.Callout.scale.X * 3600 <= 2240.01, "even the first frame of the medal fits")
+    eq(es.guest.FeedEdge0.scale.X, 0.5, "a long line clears the middle")
+    local measures = es.guest.FeedEdge0.measures
+    es.poll(0.1)
+    eq(es.guest.FeedEdge0.measures, measures, "the row slides without remeasuring it")
+    eq(es.guest.Callout.measures, 1)
     es.incident("round_over", -1, -1, 0)
     eq(es.board.Title.text, "GANA JUGADOR 2")
     es.feed.ScoreTargetLabel.text, es.guest.ScoreTargetLabel.text = "A", "A"
     local written = es.written()
+    es.guest.Watermark.desiredWidth = 3000
     ui.language = "en"
     es.poll(2.1)
     eq(es.board.Title.text, "PLAYER 2 WINS")
     eq(es.feed.ScoreTargetLabel.text, "TO")
     eq(es.guest.ScoreTargetLabel.text, "TO")
+    eq(es.guest.Watermark.scale.X, 0.8)
     eq(es.written(), written, "switching language never rewrites results")
     assert(es.written():find("\noutcome\tplayer\tPlayer 2\t2\n", 1, true), "the seat label stays local")
     assert(es.written():find("\tP2\nguest\t2\n", 1, true), "the lobby knows this name was generated")
@@ -4103,11 +4119,14 @@ do
     do
         local ui = {}
         local h, did, podium = ended(false, ui)
+        podium.FooterRow.desiredWidth = 2000
         ui.language = "es-419"
         h.poll(2.1)
         eq(podium.Title.text, "VICTORIA DEL EQUIPO AZUL")
         eq(podium.Name1.text, "Bravo Hub")
         eq(podium.Tag1.text, "1 BAJA   0 MUERTES")
+        eq(podium.FooterRow.scale.X, 0.5)
+        eq(podium.FooterRow.pivot.X, 0)
         eq(podium.Votes.text, "1 / 2")
         eq(table.concat(did, " "), "build cut", "keep the running camera and votes")
     end
