@@ -450,6 +450,40 @@ function M.rowModel(film, maps)
     }
 end
 
+-- The browser and Theater HUD run in separate mod packages. Use the
+-- same playback translations without loading Theater's HUD in the lobby.
+local function shareError(code)
+    if code == "open_failed" then return L("playback.error.open", "CAN'T OPEN FILM") end
+    if code == "invalid_archive" then return L("playback.error.archive", "INVALID ARCHIVE") end
+    if code == "oom" then return L("playback.error.memory", "OUT OF MEMORY") end
+    if code == "read_failed" then return L("playback.error.read", "CAN'T READ FILM") end
+    if code == "unsupported_recording" then return L("playback.error.format", "UNSUPPORTED RECORDING") end
+    if code == "gzip_failed" then return L("playback.error.compression", "COMPRESSION FAILED") end
+    if code == "sha256_failed" then return L("playback.error.checksum", "CHECKSUM FAILED") end
+    if code == "json_overflow" then return L("playback.error.metadata", "METADATA TOO LARGE") end
+    if code == "thread_failed" then return L("playback.error.thread", "CAN'T START UPLOAD") end
+    local http = code:match("^post_(%d+)$") or code:match("^put_(%d+)$")
+    if http == "0" then return L("playback.error.network", "CONNECTION FAILED") end
+    if http then return "HTTP " .. http end
+    return code
+end
+
+function M.uploadNotice(state)
+    if state == "already_uploaded" then return L("theater.exists", "ALREADY ON MJOLNIR HUB — READY TO OPEN."), GREEN end
+    if state == "uploaded" then return L("theater.uploaded", "UPLOADED TO MJOLNIR HUB!"), GREEN end
+    if state == "local_only:too_large" then
+        return L("theater.limit", "FILM EXCEEDS 24 MIB HUB LIMIT (KEPT LOCALLY)."), GOLD
+    end
+    local code = state:match("^error:(.+)$")
+    if code then return L("theater.failed", "HUB SHARE FAILED: {reason}", { reason = shareError(code) }), RED end
+    local status = state
+    if state == "idle" then status = L("playback.idle", "IDLE")
+    elseif state == "skipped:no_film_found" then status = L("playback.no_film", "NO FILM FOUND")
+    elseif state == "skipped:empty" then status = L("playback.empty_film", "EMPTY FILM")
+    elseif state == "ready_for_optional_share" then status = L("theater.ready", "READY TO SHARE") end
+    return L("theater.status", "HUB STATUS: {status}", { status = status }), ACCENT
+end
+
 -------------------------------------------------------------------------------
 -- Runtime Unreal / Native DLL controller
 -------------------------------------------------------------------------------
@@ -735,22 +769,13 @@ function M.create(deps)
 
         ctrl.uploading = false
         reloadFilms()
+        setNotice(M.uploadNotice(ustate))
         if ustate == "uploaded" or ustate == "already_uploaded" then
             local url = st and tostring(st.last_replay_url or "") or ""
-            setNotice(ustate == "already_uploaded"
-                and L("theater.exists", "ALREADY ON MJOLNIR HUB — READY TO OPEN.")
-                or L("theater.uploaded", "UPLOADED TO MJOLNIR HUB!"), GREEN)
             if url ~= "" and ctrl.selected then
                 ctrl.selected.replay_url = url
                 drawInspector(ctrl.selected)
             end
-        elseif ustate == "local_only:too_large" then
-            setNotice(L("theater.limit", "FILM EXCEEDS 24 MIB HUB LIMIT (KEPT LOCALLY)."), GOLD)
-        elseif ustate:find("^error:", 1) then
-            local why = ustate:sub(7)
-            setNotice(L("theater.failed", "HUB SHARE FAILED: {reason}", { reason = L.upper(why) }), RED)
-        else
-            setNotice(L("theater.status", "HUB STATUS: {status}", { status = L.upper(ustate) }), ACCENT)
         end
     end
 

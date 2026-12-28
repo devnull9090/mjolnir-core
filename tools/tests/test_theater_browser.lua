@@ -304,6 +304,10 @@ eq(TB.runtimeNote(dated[2]), nil, "no stamp, no note")
 dated[1].installed_runtime = "1.36.1"
 eq(TB.runtimeNote(dated[1]), nil, "same runtime, no note")
 
+eq(TB.uploadNotice("error:open_failed"), "HUB SHARE FAILED: CAN'T OPEN FILM")
+eq(TB.uploadNotice("skipped:empty"), "HUB STATUS: EMPTY FILM")
+eq(TB.uploadNotice("already_uploaded"), "ALREADY ON MJOLNIR HUB — READY TO OPEN.")
+
 local code = "es-MX"
 local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return code end)
 local env = setmetatable({ MJOLNIRLocale = locale, FText = function(text) return text end }, { __index = _G })
@@ -312,6 +316,13 @@ local browser = assert(loadfile("mods/MJOLNIRLobby/Scripts/theater_browser.lua",
 assert(locale.refresh())
 eq(browser.formatRecorded(" on bgl, Saturday December 12, 2026 03:15:00"),
     "SÁBADO 12 DE DICIEMBRE DE 2026 03:15:00")
+eq(browser.uploadNotice("error:open_failed"), "NO SE PUDO COMPARTIR EN EL HUB: NO SE PUDO ABRIR LA REPETICIÓN")
+eq(browser.uploadNotice("error:post_0"), "NO SE PUDO COMPARTIR EN EL HUB: ERROR DE CONEXIÓN")
+eq(browser.uploadNotice("error:put_429"), "NO SE PUDO COMPARTIR EN EL HUB: HTTP 429")
+eq(browser.uploadNotice("error:future_Code %1"), "NO SE PUDO COMPARTIR EN EL HUB: future_Code %1")
+eq(browser.uploadNotice("skipped:empty"), "ESTADO DEL HUB: REPETICIÓN VACÍA")
+eq(browser.uploadNotice("ready_for_optional_share"), "ESTADO DEL HUB: LISTA PARA COMPARTIR")
+eq(browser.uploadNotice("future_Status"), "ESTADO DEL HUB: future_Status")
 eq(browser.formatRecorded("Grabación del sábado"), "GRABACIÓN DEL SÁBADO")
 eq(browser.rowModel(cu5[4]).title, "CESSPOOL  /  TIROTEO")
 eq(browser.filterFilms(films, "mp", "asesino", maps)[1], films[1])
