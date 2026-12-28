@@ -48,6 +48,16 @@ local Modes = {
                 "Attackers carry the objective to the marked goal. Teams swap sides after a score or when time runs out.")
         end,
         needs = "pakchunk990-MJOLNIRFLAGB_P" },
+    -- Only maps listing the neutral modes carry the shared pickups and
+    -- return posts. Do not derive these from CTF on an older map.
+    { id = "neutral_flag", engine = "ctf", slot = 1, name = "NEUTRAL FLAG", teams = true, scoreHeading = "CAPTURES",
+        describe = function()
+            return L("lobby.mode.neutral_flag", "Take the shared flag to your team's return post.")
+        end },
+    { id = "neutral_bomb", engine = "ctf", slot = 1, name = "NEUTRAL BOMB", teams = true, scoreHeading = "PLANTS",
+        describe = function()
+            return L("lobby.mode.neutral_bomb", "Carry the shared objective to an enemy bomb site. Reaching it scores immediately.")
+        end },
     { id = "oddball", engine = "oddball", slot = 4, name = "ODDBALL",
         describe = function()
             return L("lobby.mode.oddball", "Hold the skull to score.")

@@ -173,6 +173,18 @@ do
     eq(Waypoint.wordsOver(nil, corner), true, "also protect the grenade readout for a visible flag")
     corner.y = 400
     eq(Waypoint.wordsOver(-90, corner), false, "back below the badge once clear of the corner")
+
+    -- A horizontal split keeps the readouts near the middle of each
+    -- half-height view. A long direction can otherwise cover the grenade
+    -- count or weapon shortcut even a quarter of the way across.
+    local split = { x = 480, y = 438, width = 1920, height = 540 }
+    eq(Waypoint.wordsOver(-110, split), true, "PLANT above the guest grenade count")
+    split.x = 1440
+    eq(Waypoint.wordsOver(nil, split), true, "RETURN above the guest weapon readout")
+    split.x = 960
+    eq(Waypoint.wordsOver(nil, split), false, "centre stays below")
+    split.x, split.y = 480, 245
+    eq(Waypoint.wordsOver(nil, split), false, "upper markers are unaffected")
 end
 
 -- Over the crosshair it fades, and a flashing one never vanishes.
@@ -199,14 +211,19 @@ marker.hide()
 -- The texture and the older text fallback take different colour types.
 local function exercisePointer(hasArt)
     local parts = {}
+    local screenX, widgetScale
     local function noop() end
     local function valid() return true end
     FName, FText = tostring, tostring
     local lib = {
         IsValid = valid,
         Create = function()
+            screenX, widgetScale = nil, 1
             return { WidgetTree = {}, IsValid = valid, AddToViewport = noop, SetDesiredSizeInViewport = noop,
-                SetAlignmentInViewport = noop, SetPositionInViewport = noop, SetVisibility = noop, SetRenderOpacity = noop }
+                SetAlignmentInViewport = noop, SetVisibility = noop, SetRenderOpacity = noop,
+                SetOwningPlayer = noop, SetRenderTransformPivot = noop,
+                SetRenderScale = function(_, scale) widgetScale = scale.X end,
+                SetPositionInViewport = function(_, pos) screenX = pos.X end }
         end,
         MakeSoftObjectPath = function(_, path) return path end,
         Conv_SoftObjPathToSoftObjRef = function(_, path) return path end,
@@ -284,6 +301,46 @@ local function exercisePointer(hasArt)
     words.desired = 100
     assert(flag.point(controller, { x = 0, y = 1000, z = 0 }, { 1, 1, 1 }, "Ctf", "10 M", false, 6))
     near(words.RenderScale.X, 1, "a shorter label recovers its ordinary size")
+
+    -- Measure the actual line under the badge, including the split widget's
+    -- scale. The right seat starts halfway across the full viewport.
+    for _, bounds in ipairs({ false, { x = 0.5, y = 0, width = 0.5, height = 1 },
+                              { x = 0, y = 0.5, width = 1, height = 0.5 } }) do
+        local mark = dofile("mods/MJOLNIRHud/Scripts/waypoint.lua").new(error, bounds, fit)
+        local left, width = bounds and bounds.x * 1920 or 0, bounds and bounds.width * 1920 or 1920
+        assert(mark.point(controller, { x = 100, y = 0, z = 0 }, { 1, 1, 1 }, "Ctf", "1 M", false, 0))
+        local caption = parts.MJOLNIRWaypointWords
+        -- At these two bearings on Turf even moving the caption above
+        -- the badge could put PLANT on a weapon shortcut or grenade count.
+        local height = bounds and bounds.height * 1080 or 1080
+        local function delivery(y, goal)
+            local post = { x = -1000, y = y, z = 0, goal = goal }
+            assert(mark.point(controller, post, { 1, 1, 1 }, "Ctf", "PLANT 70 M", false, 0))
+            mark.frame(controller, 0)
+            return mark.projected
+        end
+        for _, y in ipairs({ -2700, 2700 }) do
+            local spot = delivery(y, true)
+            if height == 540 then
+                assert(spot.y <= height * 0.65, "direction clears both split HUD readouts")
+                near((spot.x - width / 2) / (spot.y - height / 2), y / 1000, "same bearing")
+                near(delivery(y, nil).y, height * 0.82, "drop restores the loose flag margin")
+            else
+                near(spot.x, y < 0 and width * (bounds and 0.08 or 0.05)
+                    or width * (bounds and 0.92 or 0.95), "ordinary side margin")
+            end
+        end
+        near(delivery(0, true).y, height * 0.82, "straight behind still fits between readouts")
+        for _, y in ipairs({ -9000, 9000 }) do
+            local line = y < 0 and "RETURN 123 M ABOVE" or "REGRESA 123 M ARRIBA"
+            caption.desired = y < 0 and 580 or 752
+            assert(mark.point(controller, { x = 3000, y = y, z = 0 }, { 1, 1, 1 }, "Ctf", line, false, 1))
+            mark.frame(controller, 1)
+            local half = caption.desired * caption.RenderScale.X * widgetScale * (1080 / 2160) / 2
+            assert(y < 0 and screenX < left + width / 4 or y > 0 and screenX > left + 3 * width / 4)
+            assert(screenX - half >= left and screenX + half <= left + width, line .. " crosses its viewport")
+        end
+    end
 end
 exercisePointer(true)
 exercisePointer(false)

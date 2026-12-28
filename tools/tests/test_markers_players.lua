@@ -131,6 +131,41 @@ do
     eq(views[2].posts.Blue[1].z, -3, "blue post")
 end
 
+-- Both views use the same neutral rules, with no Assault swap timer.
+for _, neutral in ipairs({ "flag", "bomb" }) do
+    local views, grips, reads = {}, {}, 0
+    local marks = dofile("mods/MJOLNIRHud/Scripts/markers.lua").new({
+        Hill = dofile("mods/MJOLNIRHud/Scripts/hill.lua"),
+        readLevel = function()
+            reads = reads + 1
+            return '{"ctf":{"assault_red":[[3,0,0,2]],"assault_blue":[[4,0,0,2]],'
+                .. '"neutral_flag_red":[[5,0,0,1]],"neutral_flag_blue":[[6,0,0,1]]}}'
+        end,
+        FlagPose = {},
+        OddballGrip = { new = function() return {} end },
+        FlagMark = { new = function(_, side, grip)
+            grips[#views + 1] = grip
+            views[#views + 1] = side
+            return { tick = function() end }
+        end },
+    })
+    local round = { code="TST", mode={ family="ctf", teams=true, neutral=neutral },
+        players={ [0]={team="Red"}, [1]={team="Blue"} }, second={index=1} }
+    for i = 1, 3 do marks.tick(round, i, {}, false, 0, "TST", {}) end
+    eq(#views, 2, "two neutral markers")
+    assert(grips[1] and grips[2] and grips[1] ~= grips[2], "two independent local grips")
+    eq(grips[1].team, "Red", "primary carrier's gloves")
+    eq(grips[2].team, "Blue", "guest carrier's gloves")
+    eq(reads, 1, "neutral site information read once")
+    eq(views[1].posts, views[2].posts, "shared parsed posts")
+    for _, side in ipairs(views) do
+        eq(side.neutral, neutral, "neutral variant retained per view")
+        eq(side.seconds, nil, "no timed side change")
+        eq(side.posts.Red[1].x, neutral == "flag" and 5 or 3, "correct red goal")
+        eq(side.posts.Blue[1].x, neutral == "flag" and 6 or 4, "correct blue goal")
+    end
+end
+
 -- The carrier's local seat can change as the roster fills in. Use the
 -- carrier's team for either objective, and no team in free-for-all.
 local function objective()

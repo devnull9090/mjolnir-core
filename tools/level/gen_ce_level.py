@@ -30,8 +30,9 @@ import re
 import struct
 import sys
 
-from ce_objectives import (H2_TELEPORTER_RADIUS, LEGACY_PAD_RADIUS, MARKER_TEAM,
-                           h2_assault_points, h2_fall_markers, hill_flags_for,
+from ce_objectives import (CAPTURE_RADIUS, H2_NEUTRAL_MODES, H2_TELEPORTER_RADIUS,
+                           LEGACY_PAD_RADIUS, MARKER_TEAM, h2_ctf_points,
+                           h2_fall_markers, hill_flags_for,
                            objective_objects, race_list, write_hills)
 from h2_sound_events import event_group, sound_lift
 from import_skinned_anims import build_skinned_plan
@@ -1526,7 +1527,6 @@ FLAG_STAND_SCENERY = r"objects\multi\ctf\flag_stand"
 FLAG_STAND_LABEL = "ctf_flag_return"
 CTF_TEAMS = {0: "defender", 1: "attacker"}
 CTF_TEAMS_UE = {0: "red", 1: "blue"}
-CAPTURE_RADIUS = 1.0   # world units
 CAPTURE_HEIGHT = 1.5
 
 # What the flags and stands look like: CE's own flag and flag base models
@@ -5857,9 +5857,9 @@ def main():
     if not ctf:
         flag_stands = []
 
-    points, assault, used = [], {}, []
+    points, ctf_info, used = [], {}, []
     if source == "halo2_mcc" and ctf:
-        points, assault, used = h2_assault_points(
+        points, ctf_info, used = h2_ctf_points(
             placement["netgame_flags"], to_ue, yaw_ue, HIDE_UNLESS_REQUIRED)
     markers = []
     for f in placement["netgame_flags"]:
@@ -5876,6 +5876,7 @@ def main():
         markers, hill_flags_for(source), halo2=source == "halo2_mcc")
     if source == "halo2_mcc":
         objectives.extend(points)
+        objective_modes.extend(mode for mode in H2_NEUTRAL_MODES if mode in ctf_info)
         reset_z = (placement.get("spawn_zones") or {}).get("objective_reset_z")
         objectives.extend(h2_fall_markers(reset_z, world_bounds, delta[2], HIDE_UNLESS_REQUIRED))
 
@@ -5975,8 +5976,8 @@ def main():
         # The game types the multiplayer menu (MJOLNIRLobby) offers for the
         # map; each needs its variants/<mode>.mglo installed. CTF needs a
         # flag for each team, King a HillFlag polygon, Oddball a ball spawn,
-        # Race its track. Only engines go here: the lobby derives the rest
-        # (Team King, Rally, ...) from these.
+        # Race its track. Neutral modes need their own markers. The lobby
+        # derives the other variants (Team King, Rally, ...) from these.
         "modes": ["slayer"] + (["ctf"] if ctf else []) + objective_modes,
         # The terrain's materials output CE's own colours; the level's
         # post-process volume keeps everything between them and the screen
@@ -6080,7 +6081,7 @@ def main():
         level["ctf"], _ = ctf_section([(CTF_TEAMS_UE[f["team"]], to_ue(f["pos"]), yaw_ue(f["facing"]))
                                        for f in placement["netgame_flags"]
                                        if f["type"] == "CtfFlag" and f["team"] in CTF_TEAMS])
-        level["ctf"].update(assault)
+        level["ctf"].update(ctf_info)
     if health_spots:
         level["health_pack"] = dict(HEALTH_PACK_MESH, materials=[ce_model_material("healthpack.png")])
     if vehicle_sets:

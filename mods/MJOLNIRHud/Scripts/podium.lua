@@ -81,6 +81,7 @@ local function counted(n, unit)
     if unit == "kills" then return L.plural("hud.tally.kills", n, "{count} KILL", "{count} KILLS") end
     if unit == "deaths" then return L.plural("hud.tally.deaths", n, "{count} DEATH", "{count} DEATHS") end
     if unit == "captures" then return L.plural("hud.tally.captures", n, "{count} CAPTURE", "{count} CAPTURES") end
+    if unit == "plants" then return L.plural("hud.tally.plants", n, "{count} PLANT", "{count} PLANTS") end
     if unit == "points" then return L.plural("hud.tally.points", n, "{count} POINT", "{count} POINTS") end
     if unit == "seconds" then return L.plural("hud.tally.seconds", n, "{count} SECOND", "{count} SECONDS") end
     if unit == "laps" then return L.plural("hud.tally.laps", n, "{count} LAP", "{count} LAPS") end

@@ -27,6 +27,10 @@ Board.modes = {
     ctf = { title = "CAPTURE THE FLAG", toWin = 3, unit = "captures", stat = "captures", teams = true, family = "ctf" },
     assault = { title = "ASSAULT", toWin = 3, unit = "captures", stat = "captures", teams = true, family = "ctf",
         sideSeconds = 300 },
+    neutral_flag = { title = "NEUTRAL FLAG", toWin = 3, unit = "captures", stat = "captures", teams = true,
+        family = "ctf", neutral = "flag" },
+    neutral_bomb = { title = "NEUTRAL BOMB", toWin = 3, unit = "plants", stat = "captures", teams = true,
+        scoreHeading = "PLANTS", family = "ctf", neutral = "bomb" },
     oddball = timed("ODDBALL", "oddball", "ball_taken"),
     team_oddball = timed("TEAM ODDBALL", "oddball", "ball_taken", true),
     juggernaut = { title = "JUGGERNAUT", toWin = 15, unit = "points", stat = "objectiveScore", family = "juggernaut",
@@ -111,6 +115,7 @@ end
 -- Translate the labels only when drawing the HUD on this machine.
 function Board.heading(mode)
     if mode.scoreHeading == "CONTROL" then return L("hud.control", "CONTROL") end
+    if mode.scoreHeading == "PLANTS" then return L("hud.plants", "PLANTS") end
     if mode.scoreHeading then return mode.scoreHeading end
     if mode.stat == "captures" then return L("hud.captures", "CAPTURES") end
     if mode.family == "race" then
@@ -124,6 +129,7 @@ function Board.goal(mode)
     if unit == "kills" then return L.plural("hud.goal.kills", n, "FIRST TO {count} KILL", "FIRST TO {count} KILLS") end
     if unit == "points" then return L.plural("hud.goal.points", n, "FIRST TO {count} POINT", "FIRST TO {count} POINTS") end
     if unit == "captures" then return L.plural("hud.goal.captures", n, "FIRST TO {count} CAPTURE", "FIRST TO {count} CAPTURES") end
+    if unit == "plants" then return L.plural("hud.goal.plants", n, "FIRST TO {count} PLANT", "FIRST TO {count} PLANTS") end
     if unit == "seconds" then return L.plural("hud.goal.seconds", n, "FIRST TO {count} SECOND", "FIRST TO {count} SECONDS") end
     if unit == "laps" then return L.plural("hud.goal.laps", n, "FIRST TO {count} LAP", "FIRST TO {count} LAPS") end
     if unit == "flags" then return L.plural("hud.goal.flags", n, "FIRST TO {count} FLAG", "FIRST TO {count} FLAGS") end

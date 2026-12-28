@@ -906,7 +906,9 @@ function MedalBook.announce(awards, personal)
                     counts[view] = (counts[view] or 0) + 1
                     Anim.callout(view.anim, callout, t)
                 end
-                if a.show == Medals.FEED then
+                -- A neutral plant already has the carrier's score line.
+                -- Keep the medal and its toast without a second feed row.
+                if a.show == Medals.FEED and not (a.name == "bomb_planted" and Match.mode.neutral == "bomb") then
                     local row = lineFor(a.cause, a.glyph, colour, title, colour)
                     row.medal, row.personal = a.name, personal
                     if personal then row.lead, row.leadColor, row.leadAvatar = L("hud.feed.personal", "You"), YOU, nil end
@@ -1037,9 +1039,10 @@ HANDLERS.player_spawn = function(inc)
     boardDirty = true
 end
 
---- flag_scored: the carrier is the cause; the value is the captured flag's
---- team (0 red, 1 blue), so the point is the other team's (blam_megalo::ctf).
+--- A capture or a plant carries the conceding team. Only the neutral bomb
+--- awards a point through bomb_planted (blam_megalo::ctf).
 HANDLERS.flag_scored = function(inc)
+    if (inc.name == "bomb_planted") ~= (Match.mode.neutral == "bomb") then return end
     if inc.value ~= 0 and inc.value ~= 1 then return end
     if type(inc.cause) == "number" and inc.cause >= 0 then
         stats(inc.cause).captures = stats(inc.cause).captures + 1
@@ -1048,6 +1051,8 @@ HANDLERS.flag_scored = function(inc)
     Match.teams[scorer] = (Match.teams[scorer] or 0) + 1
     local words = inc.value == 0 and L("hud.feed.red_flag", "captured the Red flag")
         or L("hud.feed.blue_flag", "captured the Blue flag")
+    if Match.mode.neutral == "flag" then words = L("hud.feed.neutral_flag", "captured the neutral flag") end
+    if Match.mode.neutral == "bomb" then words = L("hud.feed.neutral_bomb", "delivered the neutral bomb") end
     if type(inc.cause) == "number" and inc.cause >= 0 then
         eventLine(inc.cause, "Flag", TEAM_COLORS[TEAM_NAMES[scorer]], words)
     else
@@ -1057,6 +1062,7 @@ HANDLERS.flag_scored = function(inc)
     end
     boardDirty = true
 end
+HANDLERS.bomb_planted = HANDLERS.flag_scored
 
 --- A joiner's hub account reaches the host a few seconds after the join
 --- (its identity ticket, docs/player_identity.md), and every client a moment

@@ -232,8 +232,33 @@ end
 
 --- The insertion point slot of every game type (MJOLNIRLobby's modes.lua).
 VariantSettings.VARIANT_SLOTS = { slayer = 0, ctf = 1, assault = 1, team_slayer = 2,
+    neutral_flag = 1, neutral_bomb = 1,
     koth = 3, crazy_king = 3, team_koth = 3, oddball = 4, team_oddball = 4, juggernaut = 4,
     stalker = 4, reverse_tag = 4, forge = 5, race = 6, team_race = 6, rally = 6, team_rally = 6 }
+
+--- A pending choice (including a client's match_variant.txt) can outlive
+--- the map that supplied it. Only a neutral bake has the shared pickup and
+--- both teams' goals. Recheck the actual level before staging the rules.
+function VariantSettings.forLevel(id, level)
+    if id ~= "neutral_flag" and id ~= "neutral_bomb" then return id end
+    local listed, fallback = false, "slayer"
+    for _, mode in ipairs(type(level.modes) == "table" and level.modes or {}) do
+        if mode == id then listed = true end
+        if mode == "ctf" then fallback = "ctf" end
+    end
+    local ctf = level.ctf
+    local goals = id == "neutral_flag" and "neutral_flag" or "assault"
+    local function hasGoal(team)
+        local sites = ctf[goals .. "_" .. team]
+        return type(sites) == "table" and type(sites[1]) == "table" and #sites[1] >= 4
+    end
+    if listed and type(ctf) == "table" and type(ctf[id]) == "table"
+        and type(ctf[id].pos) == "table" and #ctf[id].pos == 3 and hasGoal("red") and hasGoal("blue") then
+        return id
+    end
+    return fallback, "this map cannot run " .. id .. ". Update the map before joining a match using these rules. "
+        .. "Falling back to " .. fallback
+end
 
 --- The exact variant out of match_variant.txt's `text` ("CODE<TAB>id") for a
 --- travel to map `code` at insertion point `slot`, or nil for the slot's

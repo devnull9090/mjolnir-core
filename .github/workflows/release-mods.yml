@@ -168,6 +168,8 @@ jobs:
           ./target/release/mjolnir megalo write --mode team-slayer --vehicle-label-pool --out variants/team_slayer.mglo
           ./target/release/mjolnir megalo write --mode ctf --vehicle-label-pool --out variants/ctf.mglo
           ./target/release/mjolnir megalo write --mode assault --vehicle-label-pool --out variants/assault.mglo
+          ./target/release/mjolnir megalo write --mode neutral-flag --vehicle-label-pool --out variants/neutral_flag.mglo
+          ./target/release/mjolnir megalo write --mode neutral-bomb --vehicle-label-pool --out variants/neutral_bomb.mglo
           ./target/release/mjolnir megalo write --mode koth --vehicle-label-pool --out variants/koth.mglo
           ./target/release/mjolnir megalo write --mode crazy-king --vehicle-label-pool --out variants/crazy_king.mglo
           ./target/release/mjolnir megalo write --mode team-koth --vehicle-label-pool --out variants/team_koth.mglo
@@ -324,6 +326,8 @@ jobs:
                       mods/MJOLNIRLevelLoader/variants/slayer.layout.json mods/MJOLNIRLevelLoader/variants/ctf.layout.json \
                       mods/MJOLNIRLevelLoader/variants/team_slayer.mglo mods/MJOLNIRLevelLoader/variants/team_slayer.layout.json \
                       mods/MJOLNIRLevelLoader/variants/assault.mglo mods/MJOLNIRLevelLoader/variants/assault.layout.json \
+                      mods/MJOLNIRLevelLoader/variants/neutral_flag.mglo mods/MJOLNIRLevelLoader/variants/neutral_flag.layout.json \
+                      mods/MJOLNIRLevelLoader/variants/neutral_bomb.mglo mods/MJOLNIRLevelLoader/variants/neutral_bomb.layout.json \
                       mods/MJOLNIRLevelLoader/variants/koth.mglo mods/MJOLNIRLevelLoader/variants/koth.layout.json \
                       mods/MJOLNIRLevelLoader/variants/crazy_king.mglo mods/MJOLNIRLevelLoader/variants/crazy_king.layout.json \
                       mods/MJOLNIRLevelLoader/variants/team_koth.mglo mods/MJOLNIRLevelLoader/variants/team_koth.layout.json \
@@ -368,6 +372,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Draw the shared objective cloth
+        run: node scripts/neutral-cloth.mjs mods/MJOLNIRLevelLoader/neutral_cloth.png
 
       # A release with no changelog entry is a release nobody can read. The
       # entry it finds is what the GitHub release body and the Discord

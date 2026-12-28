@@ -2699,6 +2699,8 @@ local START_EVENTS = {
     { "ball", "ball_game_start" },
     { "ctf", "ctf_game_start" },
     { "assault", "ctf_game_start" },
+    { "neutral_flag", "ctf_game_start" },
+    { "neutral_bomb", "assault_game_start" },
     { "race", "race_game_start" },
     { "rally", "race_game_start" },
 }
@@ -2738,6 +2740,12 @@ local function preloadEventSounds()
                 n = n + #waves
             end
         end
+    end
+    -- Neutral Bomb sends the conceding team on a plant. Reuse the two
+    -- team score lines and keep the incident name for the HUD and medals.
+    for team = 0, 1 do
+        local key = "bomb_planted:" .. team
+        EventWaves[key] = EventWaves[key] or EventWaves["flag_scored:" .. team]
     end
     Log(string.format("event sounds: %d wave(s) loaded, %d failed", n, failed))
 end
@@ -2852,7 +2860,7 @@ end
 local function relayed(e)
     local name = e[1]
     if name == "player_spawn" then return false end
-    return name:find("^flag_") ~= nil or EventWaves[name] ~= nil
+    return name:find("^flag_") ~= nil or name == "bomb_planted" or EventWaves[name] ~= nil
         or (e[3] ~= nil and EventWaves[name .. ":" .. tostring(e[3])] ~= nil)
 end
 
@@ -7961,7 +7969,9 @@ local function loadMegaloSwitch()
             -- The game type: the host's choice from the multiplayer menu, which a
             -- client has from match_variant.txt or the travel's slot; else the
             -- map's default.
-            chosen = pending or level.variant
+            local note
+            chosen, note = VariantSettings.forLevel(pending or level.variant, level)
+            if note then Log("multiplayer switch (" .. how .. "): " .. note) end
             Teams.warfare.select(code, chosen, level.warfare)
             switched.code, switched.at = code, os.clock()
             if chosen == "forge" then

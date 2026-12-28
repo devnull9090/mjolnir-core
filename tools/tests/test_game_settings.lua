@@ -25,13 +25,23 @@ end
 
 -- Defaults: the rules MJOLNIR's variants have always had.
 eq(Settings.variantLine(),
-    "bot_level=2;bot_type=0;bots=0;map_flags=31;respawn_seconds=5;score.assault=3;score.ctf=3;score.jump_height=134;score.slayer=25;score.team_slayer=50;suicide_seconds=5;"
+    "bot_level=2;bot_type=0;bots=0;map_flags=31;respawn_seconds=5;score.assault=3;score.ctf=3;score.jump_height=134;"
+        .. "score.neutral_bomb=3;score.neutral_flag=3;score.slayer=25;score.team_slayer=50;suicide_seconds=5;"
         .. "time_limit=0;trait.camo=0;trait.shields=0;vehicles.blue=0;vehicles.red=0",
     "defaults")
 -- The loader keeps the score of the game type it stages.
 local forCtf = VariantSettings.forMode(VariantSettings.parse(Settings.variantLine()), "ctf")
 eq(forCtf.score, 3, "CTF's score for a CTF variant")
 eq(forCtf["score.slayer"], nil, "other game types' scores dropped")
+for _, id in ipairs({ "neutral_flag", "neutral_bomb" }) do
+    local option = Settings.option("score", id)
+    Settings.step(option, 1)
+    local rules = VariantSettings.parse(Settings.variantLine())
+    eq(VariantSettings.forMode(rules, id).score, 5, id .. " score override")
+    eq(VariantSettings.forMode(rules, "ctf").score, 3, "CTF keeps its own target")
+    eq(VariantSettings.forMode(rules, "assault").score, 3, "Assault keeps its own target")
+    Settings.step(option, -1)
+end
 eq(#Settings.changes("slayer"), 0, "no changes at the defaults")
 -- A variant without a score row keeps its file's score, and every field still
 -- patches: nothing in the line is keyed to the first six game types.
@@ -68,7 +78,8 @@ for _, id in ipairs({ "time_limit", "shields", "invisible", "grenades", "powerup
 end
 Settings.step(Settings.option("respawn"), -1)
 local line = Settings.variantLine()
-eq(line, "bot_level=2;bot_type=0;bots=0;map_flags=22;respawn_seconds=0;score.assault=3;score.ctf=3;score.jump_height=134;score.slayer=50;score.team_slayer=50;suicide_seconds=5;"
+eq(line, "bot_level=2;bot_type=0;bots=0;map_flags=22;respawn_seconds=0;score.assault=3;score.ctf=3;score.jump_height=134;"
+        .. "score.neutral_bomb=3;score.neutral_flag=3;score.slayer=50;score.team_slayer=50;suicide_seconds=5;"
     .. "time_limit=5;trait.camo=4;trait.shields=1;vehicles.blue=0;vehicles.red=0", "changed line")
 eq(table.concat(Settings.changes("slayer"), "|"),
     "KILLS TO WIN: 50|TIME LIMIT: 5 MINUTES|RESPAWN TIME: INSTANT|SHIELDS: OFF|INVISIBLE PLAYERS: YES|"
@@ -236,6 +247,9 @@ eq(table.concat(Settings.describe(vline, "slayer"), "|"), table.concat(Settings.
 local saved = Settings.save()
 language = "es-419"
 locale.refresh()
+eq(Settings.option("score", "neutral_flag").label, "CAPTURAS PARA GANAR")
+eq(Settings.option("score", "neutral_bomb").label, "BOMBAS PARA GANAR")
+eq(Settings.value(Settings.option("score", "neutral_bomb")), 3)
 eq(Settings.variantLine(), vline)
 eq(Settings.save(), saved)
 eq(table.concat(Settings.changes("slayer"), "|"), "VEHÍCULOS (ROJO): PERSONALIZADO|GHOSTS (ROJO): 2|VEHÍCULOS (AZUL): NINGUNO")

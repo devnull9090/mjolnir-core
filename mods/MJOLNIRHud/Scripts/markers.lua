@@ -168,6 +168,13 @@ function Markers.new(deps)
         return mine.objectiveScore or 0
     end
 
+    local function objectiveSides(match)
+        local mode = match.mode
+        if mode.sideSeconds or mode.neutral then
+            return { seconds = mode.sideSeconds, host = match.host, neutral = mode.neutral, posts = match.posts }
+        end
+    end
+
     local function made(match)
         local family = match.mode.family
         if family == "king" and not match.hill then
@@ -179,11 +186,11 @@ function Markers.new(deps)
         elseif family == "juggernaut" and not match.juggernaut then
             match.juggernaut = deps.Juggernaut.new(deps.Hill, match.mode.holder)
         elseif family == "ctf" and not match.flags then
-            local seconds = match.mode.sideSeconds
-            local side = seconds and { seconds = seconds, host = match.host } or nil
+            local side = objectiveSides(match)
             if side and deps.readLevel then
                 local text = deps.readLevel(match.code)
-                match.posts = { Red = deps.Hill.parse(text, "assault_red"), Blue = deps.Hill.parse(text, "assault_blue") }
+                local prefix = side.neutral == "flag" and "neutral_flag_" or "assault_"
+                match.posts = { Red = deps.Hill.parse(text, prefix .. "red"), Blue = deps.Hill.parse(text, prefix .. "blue") }
                 side.posts = match.posts
             end
             match.grip = deps.OddballGrip and deps.FlagPose and deps.OddballGrip.new(deps.log, deps.FlagPose)
@@ -218,9 +225,12 @@ function Markers.new(deps)
             view.juggernaut = deps.Juggernaut.new(deps.Hill, match.mode.holder)
             view.juggernaut.screenOnly, view.juggernaut.it = true, match.juggernaut.it
         elseif match.flags and not view.flags then
-            local seconds = match.mode.sideSeconds
-            local side = seconds and { seconds = seconds, host = match.host, posts = match.posts } or nil
-            view.flags = deps.FlagMark.new(deps.Hill, side, nil, guestCarrier)
+            -- First-person arms belong to the local pawn. A shared objective
+            -- can be carried by either seat, independent of the other view.
+            if match.mode.neutral and deps.OddballGrip and deps.FlagPose then
+                view.grip = deps.OddballGrip.new(deps.log, deps.FlagPose)
+            end
+            view.flags = deps.FlagMark.new(deps.Hill, objectiveSides(match), view.grip, guestCarrier)
         elseif match.ball and not view.ball then
             view.ball = deps.FlagMark.ball(deps.Hill, nil, guestCarrier)
         end

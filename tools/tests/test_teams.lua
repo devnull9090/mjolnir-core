@@ -127,6 +127,15 @@ do
     eq(Teams.homeStand(homes, "blue", {4100,0,5}, 50), homes[1], "blue objective pinned at the red pickup")
     eq(Teams.homeStand(homes, "blue", {0,0,5}, 50), nil, "no pin on the old base")
     eq(Teams.standsForMode(ctf, "ctf"), ctf.stands, "the CTF flag stays home")
+    eq(Teams.standsForMode(ctf, "neutral_flag"), nil, "no stand fallback for a missing neutral point")
+    ctf.neutral_flag = { pos={120,0,0}, yaw=45 }
+    ctf.neutral_bomb = { pos={720,0,0}, yaw=90 }
+    local shared = Teams.standsForMode(ctf, "neutral_flag")
+    eq(Teams.homeStand(shared, "neutral", {120,0,0}), ctf.neutral_flag, "neutral flag at its return point")
+    eq(Teams.homeStand(shared, "red", {120,0,0}), nil, "regular flag ignores a shared start")
+    local bomb = Teams.standsForMode(ctf, "NEUTRAL_BOMB")
+    eq(Teams.homeStand(bomb, "neutral", {720,0,0}), ctf.neutral_bomb, "neutral bomb at the other point")
+    eq(Teams.homeStand(bomb, "neutral", {120,0,0}), nil, "shared origins are distinct")
 end
 
 local variantNow = "slayer"
@@ -141,6 +150,11 @@ variantNow = "ctf"
 eq(Teams.clothTick(), 100, "cloth: CTF with no flag dressed yet only looks")
 variantNow = "assault"
 eq(Teams.clothTick(), 100, "cloth: Assault's bomb is a flag too")
+for _, mode in ipairs({ "neutral_bomb", "neutral_flag" }) do
+    variantNow = mode
+    eq(Teams.clothTick(), 100, "watch the shared objective in " .. mode)
+end
+variantNow = "assault"
 do
     local eye = { X=2, Y=-1, Z=189 }
     local me = { X=0, Y=0, Z=0 }
@@ -195,6 +209,27 @@ do
     eq(atlas.parent, nil, "level materials stay unchanged")
     flag.mesh = "/Game/CustomFlag"
     eq(Teams.flagMaterials(flag, "blue"), list, "custom meshes keep their materials")
+end
+
+do
+    local dir = "C:\\Loader"
+    local open, present, closed = io.open, true, false
+    io.open = function(path, access)
+        eq(path, dir .. "\\neutral_cloth.png", "use only the packaged neutral art")
+        eq(access, "rb")
+        if present then return {close=function() closed = true end} end
+    end
+    Teams.init({modDir=dir, resolveMesh=function() return true end})
+    local shared, gpu = Teams.clothMaterial("neutral")
+    eq(shared.textures.Base, dir .. "\\neutral_cloth.png")
+    eq(closed and gpu, true, "the compass uses the normal waving cloth")
+    present = false
+    eq(Teams.clothMaterial("neutral").textures.Base, "/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture")
+    for _, team in ipairs({"red", "blue"}) do
+        local path = Teams.clothMaterial(team).textures.Base
+        assert(path:find("T_flag_cloth_" .. team, 1, true), "shared texture cannot replace " .. team)
+    end
+    io.open = open
 end
 
 -- The GPU-waved cloth's phase is Time * rate + offset (M_CE_FlagCloth). A

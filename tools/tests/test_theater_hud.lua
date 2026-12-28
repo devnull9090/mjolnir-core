@@ -190,6 +190,12 @@ assert(es.render(playing, 600, true, false))
 eq(panel.ControlBar.passes, 1)
 eq(panel.TheaterBadgeCard.passes, 1)
 eq(panel.ScrubPanel.passes, 2, "only the timeline changed")
+playing.recent_bookmarks = { { kind = "objective", tick = 60, label = "bomb_planted" } }
+assert(es.render(playing, 600, true, false))
+eq(panel.BookmarkNow.text, "BOMBA COLOCADA")
+playing.recent_bookmarks[1].kind = "medal"
+assert(es.render(playing, 600, true, false))
+eq(panel.BookmarkNow.text, "bomb_planted", "only the typed objective is translated")
 panel.ControlBar.width, panel.ScrubPanel.height = 1800, 110
 local noLabel = es.parseStatusJson([[{"recent_bookmarks":[{"kind":"medal","tick":60}]}]])
 playing.recent_bookmarks, playing.play_state = noLabel.recent_bookmarks, "idle"

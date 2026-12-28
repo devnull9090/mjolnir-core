@@ -67,44 +67,66 @@ end
 -- Every flag actor since the mod started: the watch outlives a match, and an
 -- actor of an old world fails its check and goes.
 local actors, watching = {}, false
-local watchingFP, newFP = false, false
+local watchingFP, fpRevision = false, 0
 
 -- Keep the game's own weapon icon material, tint and layout. Watch the HUD
 -- as it is created. Finding all weapon widgets mid-pickup cost 25 ms on CU5.
-local hud, watchingHud
+local recent, watchingHud = {}, false
 function FlagMark.watchHud(onHud)
     if watchingHud then return end
     watchingHud = pcall(NotifyOnNewObject, "/Game/UI/Hud/WBP_HUD_Main.WBP_HUD_Main_C",
         function(widget)
-            hud = widget
+            recent[2], recent[1] = recent[1], widget
             if onHud then onHud(widget) end
         end)
 end
 
 local function valid(obj) return obj and obj:IsValid() end
 
+-- Both HUDs can arrive before the first frame, before their children have
+-- owners. Keep each view's last match too, across the other seat's respawns.
+local function hudPart(view, pc, name)
+    local address = pc:GetAddress()
+    for i = 1, 3 do
+        local hud = i == 3 and view.hud or recent[i]
+        local part = valid(hud) and hud[name]
+        local owner = valid(part) and part:GetOwningPlayer()
+        if valid(owner) and owner:GetAddress() == address then
+            view.hud = hud
+            return part
+        end
+    end
+end
+
 -- CU5 builds the action, key and hold meter before the weapon reaches
 -- the cradle. Update just the visible flag prompt. The next interaction
 -- repopulates both widgets. Keep the weapon's shared data asset intact.
-local function pickupPrompt(pc, glyph, key)
-    if not valid(hud) then return end
-    local prompt = hud.InteractPrompt
-    if not valid(prompt) or not prompt:IsVisible() then return end
+local function pickupPrompt(view, pc, glyph, key, bomb)
+    local prompt = hudPart(view, pc, "InteractPrompt")
+    if not prompt or not prompt:IsVisible() then return end
     local image = prompt.UpperPromptIcon_Image
     if not valid(image) or not image:IsVisible() then return end
-    local owner = prompt:GetOwningPlayer()
-    if not valid(owner) or owner:GetAddress() ~= pc:GetAddress() then return end
     local material = prompt.PromptIconMaterialInstance
     local current = valid(material) and material:K2_GetTextureParameterValue(key)
-    if not valid(current) or current:GetFName():ToString() ~= "T_UI_SkullBase" then return end
+    if not valid(current) or not valid(glyph) then return end
+    -- The icon identifies the interaction in any base-game language.
+    local marked = current:GetAddress() == glyph:GetAddress()
+    if marked then
+        if not view.promptLabel or view.promptLanguage == L.language then return end
+    elseif current:GetFName():ToString() ~= "T_UI_SkullBase" then
+        return
+    end
     local label = prompt.InteractPromptTextBlock
-    if not valid(label) or not valid(glyph) then return end
-    -- The icon above identifies the interaction regardless of the base game's language.
-    label:SetText(FText(L("hud.flag.pickup", "PICK UP FLAG")))
-    prompt:UpdatePromptIconImage(glyph) -- uses the flag's square dimensions
+    if not valid(label) then return end
+    -- A language change may relabel only the same, untouched prompt.
+    if marked and (view.promptLabel ~= label:GetAddress() or label:GetText():ToString() ~= view.promptText) then return end
+    local text = bomb and L("hud.bomb.pickup", "PICK UP BOMB") or L("hud.flag.pickup", "PICK UP FLAG")
+    label:SetText(FText(text))
+    view.promptLabel, view.promptText, view.promptLanguage = label:GetAddress(), text, L.language
+    if not marked then prompt:UpdatePromptIconImage(glyph) end
 end
 
-local function weaponIcon(glyph, key)
+local function weaponIcon(view, glyph, key)
     local changed, skull
     return function(pc)
         if not pc then
@@ -119,10 +141,8 @@ local function weaponIcon(glyph, key)
             end
             return
         end
-        if not valid(hud) or not valid(glyph) then return end
-        local cradle = hud.WeaponCradle
-        local owner = valid(cradle) and cradle:GetOwningPlayer()
-        if not valid(owner) or owner:GetAddress() ~= pc:GetAddress() then return end
+        local cradle = hudPart(view, pc, "WeaponCradle")
+        if not cradle or not valid(glyph) then return end
         local material = cradle.PrimaryWeaponDynamicMaterial
         if not valid(material) then return end
         local current = material:K2_GetTextureParameterValue(key)
@@ -139,7 +159,7 @@ local function add(actor)
     local address = actor:GetAddress()
     -- The carrier's first-person copy stands at their camera: never a place.
     local fp = name:find(FP_CLASS, 1, true) ~= nil
-    if fp then newFP = true end
+    if fp then fpRevision = fpRevision + 1 end
     for _, known in ipairs(actors) do
         if known.address == address then
             known.actor, known.fp = actor, fp
@@ -296,15 +316,26 @@ end
 -- Bind on the first local frame after pickup. The normal HUD update
 -- handles late components, movement changes, drops and pooled reuse.
 local function onPickup(grip, now, pc)
-    if grip and (newFP or grip.pending) then
-        local spawned = newFP
-        newFP = false
+    if not grip then return end
+    -- A notification can precede attachment. Let both seats check their
+    -- own pawn once, regardless of which controller draws first.
+    local spawned = (grip.fpRevision or 0) ~= fpRevision
+    if spawned or grip.pending then
+        grip.fpRevision = fpRevision
         grip.tick(now, pc, actors, spawned)
     end
 end
 
---- Only a carrier needs a different target. On a base with two posts
---- lead them to the nearer one. The objective's colour is the defender.
+--- The shared objective uses one model regardless of the carrier's team.
+--- Never guess the target while a local player's team is still unknown.
+function FlagMark.goalTeam(neutral, mine, flagTeam)
+    if not neutral then return flagTeam end
+    if mine ~= "Red" and mine ~= "Blue" then return nil end
+    if neutral == "flag" then return mine end
+    return mine == "Red" and "Blue" or "Red"
+end
+
+--- On a base with two posts lead the carrier to the nearer one.
 local function nearestPost(posts, at)
     local best, distance
     for _, post in ipairs(posts or {}) do
@@ -314,14 +345,15 @@ local function nearestPost(posts, at)
     return best
 end
 
---- One match's markers. Scripts/hill.lua gives the drawing. `side` is Assault's:
---- { seconds = a side's length, host = whether this machine is the host }.
+--- One match's markers. Scripts/hill.lua gives the drawing. Only one-sided
+--- Assault has a side clock. Shared objectives use the carrier's team.
 function FlagMark.new(Hill, side, grip, carrierByUnit)
     local self = { next = 0 }
+    local bomb = side and side.neutral == "bomb"
     -- Already resident in the kill feed's palette. Never block on a load.
     local glyph = watchingHud and StaticFindObject("/Game/MJOLNIR/UI/Icons/T_MJHud_Flag.T_MJHud_Flag")
     local key = valid(glyph) and FName("InputTexture")
-    local icon = grip and key and weaponIcon(glyph, key)
+    local icon = grip and key and weaponIcon(self, glyph, key)
     local fields = { Red = Hill.field("mjolnir_flag_red"), Blue = Hill.field("mjolnir_flag_blue") }
     local line = fields.Red -- one line, on either field
     watchGrip(grip)
@@ -342,7 +374,7 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
 
     function self.frame(pc, now)
         onPickup(grip, now, pc)
-        if key then pcall(pickupPrompt, pc, glyph, key) end
+        if key then pcall(pickupPrompt, self, pc, glyph, key, bomb) end
         for _, field in pairs(fields) do field.frame(pc, now) end
         if Hill.Waypoint and Hill.Waypoint.spaceFlags then
             Hill.Waypoint.spaceFlags(fields.Red.marker, fields.Blue.marker, now)
@@ -397,7 +429,7 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
             local pawn = pc.Pawn
             local at = pawn and pawn:IsValid() and pawn:K2_GetActorLocation() or nil
             local flags = flagsNow(side ~= nil)
-            if side then sayRole(now, pc, flags, mine) end
+            if side and side.seconds then sayRole(now, pc, flags, mine) end
             for team, field in pairs(fields) do
                 local flag = flags[team]
                 local inside, metres, _, level = false, 0, nil, ""
@@ -406,15 +438,19 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
                     inside, metres, _, level = Hill.bearing(flag, at, 0)
                 end
                 local carrying = flag and (flag.mine or (grip and grip.carrying))
-                local goal = carrying and at and side and side.posts and nearestPost(side.posts[team], at)
+                local goalTeam = side and FlagMark.goalTeam(side.neutral, mine, team)
+                local goal = carrying and at and goalTeam and side.posts and nearestPost(side.posts[goalTeam], at)
                 if goal then
                     local _, distance, _, elevation = Hill.bearing(goal, at, 0)
                     local words = Hill.Waypoint and Hill.Waypoint.label(distance, elevation) or ""
                     field.track(nil)
-                    field.mark(pc, { x = goal.x, y = goal.y, z = goal.z + HEIGHT_CM },
-                        team, "Ctf", L("hud.flag.plant", "PLANT {distance}", { distance = words }), now)
+                    local action = side.neutral == "flag" and L("hud.flag.return", "RETURN {distance}", { distance = words })
+                        or L("hud.flag.plant", "PLANT {distance}", { distance = words })
+                    local post = { x = goal.x, y = goal.y, z = goal.z + HEIGHT_CM, goal = true }
+                    field.mark(pc, post, goalTeam, "Ctf", action, now)
                 elseif flag and at and not (inside or flag.mine) then
-                    markObjective(Hill, field, pc, flag, team, "Ctf", metres, level, now)
+                    local colour = side and side.neutral and "empty" or team
+                    markObjective(Hill, field, pc, flag, colour, "Ctf", metres, level, now)
                 else
                     field.track(nil)
                     field.unmark()

@@ -383,6 +383,22 @@ units and axes, so every later step reads them unchanged:
   to the nearest valid post. A new conversion and updated Assault rules,
   loader and HUD are needed together. Older maps keep their flag stands.
 
+  Neutral Flag and Neutral Bomb each have a shared pickup. The converter
+  reads the neutral variant bit on the scenario flags and checks the team
+  and identifier. It keeps the two origins separate even where they happen
+  to coincide. A flag carrier scores at their own team's neutral return
+  post. A bomb carrier scores at an enemy plant site. Bomb sites reuse the
+  Assault cylinders only when both variants specify the same sites.
+  Each mode appears in the map's mode list only with its complete layout.
+
+  To add both to an existing Halo 2 pack, run
+  `python tools/level/add_objectives.py <pack> --h2-neutral <conversion-dir> --paks <Paks> --work <work-dir> --out <output-dir>`.
+  This also supplies missing one-sided Assault points. Check the result with
+  `python tools/level/release_loss.py <pack> <new-pack> --h2-neutral <conversion-dir>`.
+  The pack needs the matching Level Loader rules, lobby and HUD. Both
+  neutral modes use a silver flag with a gold compass and score on delivery.
+  A separate bomb model and timed arming and defusing remain open.
+
   Single-ball Oddball places only the first ball flag
   in scenario order. All the other flags stay in the level's markers.
   In Oddball and Team Oddball a loose ball returns after 40 seconds

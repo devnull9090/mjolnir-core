@@ -50,8 +50,11 @@ end
 --- and secondary-weapon readouts in the two lower corners.
 function Waypoint.wordsOver(angle, spot)
     if angle ~= nil and math.abs(angle) > 120 then return true end
-    return spot ~= nil and spot.y >= spot.height * 0.70
-        and math.abs(spot.x - spot.width / 2) >= spot.width * 0.32
+    if not spot or spot.y < spot.height * 0.70 then return false end
+    -- The weapon and grenade readouts sit in the centred 16:9 area
+    -- even when a horizontal split makes the view twice as wide.
+    local hudWidth = math.min(spot.width, spot.height * 16 / 9)
+    return math.abs(spot.x - spot.width / 2) >= hudWidth * 0.32
 end
 
 --- Where `target` { x, y, z } falls on a `width` by `height` screen, from a
@@ -78,7 +81,16 @@ function Waypoint.project(view, target, width, height, marginX, marginY, out, ma
     else
         ex, ey = right, math.max(-ahead, 1)
     end
-    if ey > 0 and marginBottom then limitY = halfH - marginBottom end
+    if ey > 0 and marginBottom then
+        limitY = halfH - marginBottom
+        if target.splitGoal and ex ~= 0 then
+            -- In a horizontal split the weapon shortcut starts 72% down
+            -- the view. Allow 10% for the PLANT or RETURN line and arrow.
+            -- Clip along the bearing, above the readouts or between them.
+            local gap = math.min(width, height * 16 / 9) * 0.20
+            limitY = math.min(limitY, math.max(height * 0.12, gap * ey / math.abs(ex)))
+        end
+    end
     if ahead > 1 and math.abs(ex) <= limitX and math.abs(ey) <= limitY then
         -- A fixed world height loses its screen clearance with distance.
         -- Project the helmet too. Only lift a visible carrier's badge,
@@ -319,6 +331,7 @@ function Waypoint.new(log, bounds, fit)
         target = target or {}
         target.x, target.y, target.z = spot.x, spot.y, spot.z
         target.helmetGap = spot.helmetGap
+        target.splitGoal = spot.goal and bounds and bounds.height < bounds.width
         pulse = flashing
         return true
     end

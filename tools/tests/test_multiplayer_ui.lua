@@ -678,6 +678,26 @@ for mode, line in pairs({ juggernaut = "is the Juggernaut", stalker = "is the St
     eq(juggLines(), 1, mode .. ": a resend")
 end
 
+for _, game in ipairs({
+    { "neutral_bomb", "bomb_planted", "flag_scored", "PLANTS" },
+    { "neutral_flag", "flag_scored", "bomb_planted", "CAPTURES" },
+}) do
+    local h = runHUD(game[1])
+    h.teams[0], h.teams[1] = "Red", "Blue"
+    h.incident("player_spawn", 0, -1, 0)
+    h.incident("player_spawn", 1, -1, 0)
+    h.incident(game[3], 1, -1, 0)
+    h.incident(game[2], 1, -1, 8)
+    eq(h.board.Score2.text, "0", "wrong incident or neutral owner does not score")
+    h.incident(game[2], 1, -1, 0)
+    eq(h.board.ScoreH.text, game[4])
+    eq(h.board.Score2.text, "1")
+    eq(h.board.Score3.text, "1", "blue carrier credited")
+    h.incident(game[2], 0, -1, 1)
+    eq(h.board.Score0.text, "1")
+    eq(h.board.Score1.text, "1", "red carrier credited")
+end
+
 local ctf = runHUD("ctf")
 eq(ctf.board.Name0.text, "RED TEAM  /  0 PLAYERS")
 eq(ctf.board.Name2.text, "AWAITING ASSIGNMENT  /  3 PLAYERS")
@@ -878,6 +898,9 @@ do
 
     local flags = runHUD("ctf", false, nil, nil, nil, { language = "es-419" })
     eq(flags.board.Title.text, "CAPTURAR LA BANDERA")
+    local bomb = runHUD("neutral_bomb", false, nil, nil, nil, { language = "es-419" })
+    eq(bomb.board.Title.text, "BOMBA NEUTRAL")
+    eq(bomb.board.ScoreH.text, "BOMBAS")
     eq(flags.board.ScoreH.text, "CAPTURAS")
     flags.teams[1] = "Blue"
     flags.incident("player_spawn", 1, -1, 0)
@@ -1341,7 +1364,7 @@ eq(Relay.decode("MJOLNIR|clock|30.0", 7), nil)
 -- Every medal crosses, not only the multi-kills; a capture crosses as it
 -- comes (it scores), a medal once settled.
 eq(Relay.carried("sniper_headshot_kill"), true); eq(Relay.carried("technician_comm"), false)
-eq(Relay.raw("flag_scored"), true); eq(Relay.raw("headshot_kill"), false)
+eq(Relay.raw("flag_scored"), true); eq(Relay.raw("bomb_planted"), true); eq(Relay.raw("headshot_kill"), false)
 -- A burst longer than one message is split, never cut short.
 local burst = {}
 for i = 1, Relay.MAX + 3 do burst[i] = { name = "kill", cause = i % 16, effect = 0, value = 0 } end
@@ -1677,6 +1700,11 @@ do
     h, game = native("ctf")
     settle(h, { { "flag_scored", 1, -1 } })
     row(h, "medal_ctf_flag_captured", "a capture", 0, 1)
+    h, game = native("neutral_bomb")
+    settle(h, { { "bomb_planted", 1, -1, 0 } })
+    row(h, "medal_assault_bomb_planted", "a plant", 0, 1)
+    assert(feedRow(h, "Bravo", "delivered the neutral bomb"))
+    assert(not feedRow(h, "Bravo", "Bomb Planted"), "a plant has one scoring line")
     -- The VIP incident names a row the table does not have.
     h, game = native("slayer")
     settle(h, { { "vip_kill", 1, 2 } })

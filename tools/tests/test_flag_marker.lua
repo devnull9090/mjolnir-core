@@ -27,7 +27,20 @@ _G.StaticFindObject = function()
     return { IsValid = function() return true end }
 end
 
-local FlagMark = dofile("mods/MJOLNIRHud/Scripts/flagmark.lua")
+local language = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return language end)
+local function localizedFlags()
+    local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+    env._G = env
+    return assert(loadfile("mods/MJOLNIRHud/Scripts/flagmark.lua", "t", env))()
+end
+local FlagMark = localizedFlags()
+eq(FlagMark.goalTeam(nil, "Blue", "Red"), "Red", "Assault targets the defender")
+eq(FlagMark.goalTeam("flag", "Blue", "Red"), "Blue", "blue brings the flag home")
+eq(FlagMark.goalTeam("flag", "Red", "Blue"), "Red", "red brings the flag home")
+eq(FlagMark.goalTeam("bomb", "Blue", "Blue"), "Red", "blue takes the bomb to red")
+eq(FlagMark.goalTeam("bomb", "Red", "Red"), "Blue", "red takes the bomb to blue")
+eq(FlagMark.goalTeam("bomb", nil, "Red"), nil, "wait for the carrier team")
 
 -- Hill's drawing, recorded.
 local marks = {}
@@ -280,6 +293,35 @@ do
     eq(marks.Blue.spot.x, 5000, "a drop shows the objective")
     armed.hide()
     blue.variant = "Default"
+    function blue:GetAttachParentActor() return parent end
+    mine = true
+    local flag = FlagMark.new(Hill, { neutral="flag", posts=posts }, nil, carrier)
+    at(flag, 65, "Blue")
+    eq(marks.Red.spot.x, 4800, "the shared model leads blue home")
+    eq(marks.Red.holder, "Blue", "the carrier's own goal colour")
+    eq(marks.Red.words, "RETURN 46 M", "flag return prompt")
+    eq(marks.Red.spot.goal, true, "reserve room for the return direction")
+    eq(marks.line, nil, "no side clock")
+    local bomb = FlagMark.new(Hill, { neutral="bomb", posts=posts }, nil, carrier)
+    at(bomb, 66, "Blue")
+    eq(marks.Red.spot.x, -1200, "the same carrier takes a bomb to the nearest enemy post")
+    eq(marks.Red.words, "PLANT 10 M", "bomb delivery prompt")
+    eq(marks.Red.spot.goal, true, "reserve room for the plant direction")
+    language = "es-MX"
+    assert(locale.refresh())
+    at(flag, 68, "Blue")
+    eq(marks.Red.words, "REGRESA 46 M", "the return instruction follows the HUD language")
+    at(bomb, 69, "Blue")
+    eq(marks.Red.words, "COLOCAR 10 M", "the plant instruction follows the HUD language")
+    language = "en"
+    assert(locale.refresh())
+    mine = false
+    at(bomb, 70, "Red")
+    eq(marks.Red.holder, "empty", "other players see a neutral marker")
+    eq(marks.Red.spot.x, 3400, "neutral marker follows carrier")
+    eq(marks.Red.spot.goal, nil, "the carrier is not a delivery post")
+    blue.GetAttachParentActor = was
+    bomb.hide()
 end
 
 -- Handles: the salt (high half) counts up as a slot is reused, and wraps.
@@ -488,6 +530,31 @@ eq(stops,1,"hiding CTF markers does not remove the hands")
 ctf.hide()
 eq(stops,2,"CTF teardown releases the hands")
 
+-- A new first-person actor may belong to either local controller. Neither
+-- seat can consume the other seat's first frame, even on a pooled pickup.
+do
+    local seen = { 0, 0 }
+    local function seat(i)
+        return Ball.new(Hill, { neutral = "flag" }, {
+            tick = function(_, _, _, spawned)
+                assert(spawned)
+                seen[i] = seen[i] + 1
+            end,
+        })
+    end
+    local a, b = seat(1), seat(2)
+    notify(fp)
+    a.frame(pc, clock)
+    b.frame(pc, clock)
+    b.frame(pc, clock + 0.01)
+    notify(fp)
+    b.frame(pc, clock + 0.02)
+    a.frame(pc, clock + 0.02)
+    a.frame(pc, clock + 0.03)
+    eq(seen[1], 2, "one check per pickup on the primary view")
+    eq(seen[2], 2, "one check per pickup on the guest view")
+end
+
 -- One mesh class and one object class for every update above, for each of the
 -- two loads of the module (flags, then the ball): a lookup a flag every 0.2 s
 -- cost about 20 ms a second in a match.
@@ -563,19 +630,66 @@ do
     assault.frame(pc, clock)
     eq(mid.input, glyph, "Assault uses the flag even without a grip")
     eq(label.text, "PICK UP FLAG", "a repeated pickup gets its own label")
+    mid.input, label.text = skull, "RECOGER CRÁNEO"
+    Ball.new(Hill, {neutral="bomb"}).frame(pc, clock)
+    eq(label.text, "PICK UP BOMB", "the prompt uses the HUD language, independent of the game")
+    mid.input, label.text = skull, "SKULL"
+    Ball.new(Hill, {neutral="flag"}).frame(pc, clock)
+    eq(label.text, "PICK UP FLAG", "a flag match after a bomb clears its prompt")
 
-    local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "es-419")
-    local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
-    env._G = env
-    local es = assert(loadfile("mods/MJOLNIRHud/Scripts/flagmark.lua", "t", env))()
+    language = "es-419"
+    assert(locale.refresh())
+    local es = localizedFlags()
     eq(es.sideLine("Blue", "Red", 222), "ATACA  /  CAMBIO DE LADO EN 3:42", "side and clock")
     eq(es.sideLine("Red", "Red", nil), "DEFIENDE", "role")
-    es.watchHud()
+    local seen = 0
+    es.watchHud(function() seen = seen + 1 end)
     notify(hud)
     mid.input, label.text = skull, "RECOGER CRÁNEO"
     es.new(Hill, { seconds = 60 }).frame(pc, clock)
     eq(label.text, "RECOGER BANDERA", "the icon identifies the prompt even on a non-English game")
     eq(mid.input, glyph, "same flag asset in both languages")
+
+    -- Both HUDs can be constructed before either controller's first frame.
+    local guest = actor()
+    local function replaceGuest()
+        local root, p, text, icon = actor(), actor(), actor(), actor()
+        notify(root) -- the child and its owner arrive after the notification
+        root.InteractPrompt = p
+        p.GetOwningPlayer = function() return guest end
+        p.InteractPromptTextBlock, p.UpperPromptIcon_Image = text, image
+        p.IsVisible, p.PromptIconMaterialInstance = prompt.IsVisible, icon
+        icon.input, icon.K2_GetTextureParameterValue = skull, material.K2_GetTextureParameterValue
+        text.text, text.GetText, text.SetText = "SKULL", label.GetText, label.SetText
+        function p:UpdatePromptIconImage(t) icon.input = t end
+        return text, icon
+    end
+    local guestText, guestIcon = replaceGuest()
+    local one, two = es.new(Hill, { neutral = "bomb" }), es.new(Hill, { neutral = "bomb" })
+    mid.input, label.text = skull, "SKULL"
+    one.frame(pc, clock)
+    eq(label.text, "RECOGER BOMBA", "seat one still has a prompt after seat two arrives")
+    eq(guestText.text, "SKULL", "seat one never rewrites seat two's prompt")
+    two.frame(guest, clock)
+    eq(guestText.text, "RECOGER BOMBA", "seat two gets its own prompt without a grip")
+    eq(guestIcon.input, glyph, "seat two gets its own icon")
+    local written = changes
+    language = "en"
+    assert(locale.refresh())
+    one.frame(pc, clock)
+    eq(label.text, "PICK UP BOMB", "live language change updates an already visible prompt")
+    eq(changes, written, "relabeling leaves the icon alone")
+    guestText.text = "PICK UP RIFLE"
+    two.frame(guest, clock)
+    eq(guestText.text, "PICK UP RIFLE", "a new action wins even before its icon changes")
+    local oldGuest, newGuest = replaceGuest(), replaceGuest()
+    two.frame(guest, clock)
+    eq(oldGuest.text, "SKULL", "an older HUD for the same owner is ignored")
+    eq(newGuest.text, "PICK UP BOMB", "the respawned guest gets the new prompt")
+    mid.input, label.text = skull, "SKULL"
+    one.frame(pc, clock)
+    eq(label.text, "PICK UP BOMB", "guest respawns cannot evict the first seat")
+    eq(seen, 4, "the native HUD observer still receives every replacement")
     _G.FText, owner = oldText, actor()
     ctfGrip.carrying = true
     tick(flags)

@@ -68,6 +68,10 @@ pub enum Mode {
     /// Assault: CTF with one flag at a time. Attackers carry the defender's
     /// flag to their own stand; a capture or the clock swaps the sides.
     Assault,
+    /// Both teams can take the shared flag to their own return post.
+    NeutralFlag,
+    /// Carry the shared objective to an enemy bomb site for an immediate score.
+    NeutralBomb,
     /// Free-for-all Oddball: hold the neutral skull to score seconds.
     Oddball,
     /// Team Oddball: Oddball, the carrier's seconds counting for their team.
@@ -452,7 +456,7 @@ pub fn random_item_runtime_problems(level: &serde_json::Value, runtime: &str) ->
 pub fn item_family(mode: Mode, game: Option<&str>) -> Option<&'static str> {
     Some(match mode {
         Mode::Slayer | Mode::TeamSlayer | Mode::Warfare => "slayer",
-        Mode::Ctf | Mode::Assault => "ctf",
+        Mode::Ctf | Mode::Assault | Mode::NeutralFlag | Mode::NeutralBomb => "ctf",
         Mode::Koth | Mode::CrazyKing | Mode::TeamKoth => "king",
         Mode::Oddball | Mode::TeamOddball | Mode::Stalker | Mode::ReverseTag => "oddball",
         // Halo 2 on has Juggernaut placements of its own; CE's plays as Oddball.
@@ -609,22 +613,32 @@ pub fn run(a: MegaloArgs) -> Result<()> {
                 Mode::TeamRace => Variant::team_race(w.score.unwrap_or(6)),
                 Mode::Rally => Variant::rally(w.score.unwrap_or(15)),
                 Mode::TeamRally => Variant::team_rally(w.score.unwrap_or(15)),
-                Mode::Ctf | Mode::Assault => Variant::ctf(blam_megalo::ctf::Ctf {
-                    flag_type: w.flag_type,
-                    blue_flag_type: (!w.single_flag).then_some(w.blue_flag_type),
-                    score_to_win: w.score.unwrap_or(3),
-                    reset_ticks: i16::try_from(u32::from(w.reset_seconds) * u32::from(w.tick_rate))
-                        .context("--reset-seconds times --tick-rate is past 32767 ticks")?,
-                    assault: if matches!(w.mode, Mode::Assault) {
-                        Some(
-                            i16::try_from(u32::from(w.side_seconds) * u32::from(w.tick_rate))
-                                .context("--side-seconds times --tick-rate is past 32767 ticks")?,
+                Mode::Ctf | Mode::Assault | Mode::NeutralFlag | Mode::NeutralBomb => {
+                    use blam_megalo::ctf::{Ctf, Neutral};
+                    let rules = Ctf {
+                        flag_type: w.flag_type,
+                        blue_flag_type: (!w.single_flag).then_some(w.blue_flag_type),
+                        score_to_win: w.score.unwrap_or(3),
+                        reset_ticks: i16::try_from(
+                            u32::from(w.reset_seconds) * u32::from(w.tick_rate),
                         )
-                    } else {
-                        None
-                    },
-                    debug: w.debug_capture,
-                }),
+                        .context("--reset-seconds times --tick-rate is past 32767 ticks")?,
+                        assault: if matches!(w.mode, Mode::Assault) {
+                            let ticks = u32::from(w.side_seconds) * u32::from(w.tick_rate);
+                            Some(i16::try_from(ticks).context(
+                                "--side-seconds times --tick-rate is past 32767 ticks",
+                            )?)
+                        } else {
+                            None
+                        },
+                        debug: w.debug_capture,
+                    };
+                    match w.mode {
+                        Mode::NeutralFlag => Variant::neutral(rules, Neutral::Flag),
+                        Mode::NeutralBomb => Variant::neutral(rules, Neutral::Bomb),
+                        _ => Variant::ctf(rules),
+                    }
+                }
             };
             let mut v = Variant {
                 rounds: w.rounds,
@@ -1052,6 +1066,8 @@ mod tests {
         assert_eq!(slots(Mode::Slayer), vec![(0, 1), (1, 3), (7, 4)]);
         assert_eq!(slots(Mode::Warfare), slots(Mode::Slayer));
         assert_eq!(slots(Mode::Ctf), vec![(0, 1), (1, 2)]);
+        assert_eq!(slots(Mode::NeutralFlag), slots(Mode::Ctf));
+        assert_eq!(slots(Mode::NeutralBomb), slots(Mode::Ctf));
         assert_eq!(slots(Mode::Empty), vec![]);
     }
 }

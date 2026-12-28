@@ -1,5 +1,7 @@
 {
   "mode.assault": "ASALTO",
+  "mode.neutral_flag": "BANDERA NEUTRAL",
+  "mode.neutral_bomb": "BOMBA NEUTRAL",
   "mode.crazy_king": "REY LOCO",
   "mode.ctf": "CAPTURAR LA BANDERA",
   "mode.ctf.short": "CTF",

@@ -20,7 +20,7 @@ local function arm(missing)
         os = { remove = function(name) files[name] = nil end, clock = os.clock },
         io = { open = function() return nil end },
         Json = { decode = nothing }, VehicleSets = {},
-        VariantSettings = { exactVariant = function() end, parse = function() return {} end, sprintExport = nothing },
+        VariantSettings = dofile("mods/MJOLNIRLevelLoader/Scripts/variant_settings.lua"),
         Teams = { TEAM_GAMES = {}, colors = function(get, paint) files.colors = type(get) .. " " .. paint end, warfare = { init = nothing, select = nothing },
             Script = { call = function() return true end } },
         dofile = function(name) return name == "mod\\Scripts\\helmet_mask.lua" and "3f" or name == "mod\\Scripts\\armor_paint.lua" and "painter"
