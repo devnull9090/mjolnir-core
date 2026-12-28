@@ -27,12 +27,12 @@ end
 os.remove(native .. "update_check.json")
 
 -- The native half: records each request, answers ok.
-local requests = {}
+local requests, launcherReply = {}, "ok\n"
 package.loadlib = function(_, name)
     assert(name == "mjolnir_launcher", "unexpected export " .. tostring(name))
     return function()
         requests[#requests + 1] = (read("launcher_request.txt") or ""):match("%S+")
-        write("launcher_reply.txt", "ok\n")
+        write("launcher_reply.txt", launcherReply)
     end
 end
 
@@ -315,5 +315,33 @@ eq(select(3, Outdated.peerStatus({ at = 300, verdict = "unchecked" }, 1, 301, fa
 local esTitle, esText = localCheck.describe({ items = { { name = "Mod ñ", repair = true } }, unsupported = {} })
 eq(esTitle, "ACTUALIZACIÓN DISPONIBLE")
 assert(esText:find("Mod ñ   (FALTAN ARCHIVOS)", 1, true))
+
+eq(localCheck.itemLine({ kind = "launcher", name = "MJOLNIR Launcher", installed = "2", latest = "3" }),
+    "Iniciador de MJOLNIR   2 > 3")
+eq(localCheck.itemLine({ kind = "core", name = "MJOLNIR core (UE4SS)", installed = "1", latest = "2" }),
+    "Núcleo de MJOLNIR (UE4SS)   1 > 2")
+eq(localCheck.itemLine({ kind = "content", name = "MJOLNIR Launcher", repair = true }),
+    "MJOLNIR Launcher   (FALTAN ARCHIVOS)", "keep community names")
+local _, names = localCheck.describe({ items = {}, unsupported = {
+    { kind = "ue4ss", name = "Extra scripts in Mod ñ", files = { "Game/ue4ss/Mods/Mod ñ/foo.lua" } },
+    { kind = "ue4ss", name = "Extra scripts in Custom", files = { "Game/ue4ss/Mods/Extra scripts in Custom" } },
+    { kind = "pak", name = string.rep("ñ", 40) },
+} })
+assert(names:find("Scripts adicionales en Mod ñ", 1, true))
+assert(names:find("Extra scripts in Custom", 1, true))
+assert(names:find(string.rep("ñ", 33) .. "...", 1, true))
+
+os.remove(native .. "update_check.json")
+localCheck.init({ json = Json, ui = UI, nativeDir = native, log = function() end })
+localCheck.tick(menu)
+answer('"multiplayer_allowed":false,"unsupported":[{"kind":"hub","name":"Other gameplay mod"}]', os.time())
+localCheck.tick(menu)
+local prompt = pushed[#pushed].spec
+launcherReply = "error the MJOLNIR launcher was not found; open it once\n"
+prompt.buttons[1].onClick()
+assert(prompt.description:find("no se encontró el iniciador de MJOLNIR", 1, true))
+launcherReply = "error future diagnostic %1 {path}\n"
+prompt.buttons[1].onClick()
+assert(prompt.description:find("future diagnostic %1 {path}", 1, true))
 
 print("test_outdated: ok")

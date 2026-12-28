@@ -85,14 +85,43 @@ function Outdated.findings(result)
     return { items = items, unsupported = unsupported, failed = failed }
 end
 
-local KIND_NOTE = { core = "MJOLNIR core", code = "mod", content = "hub" }
+-- Keep the native reply intact for logs. Only known launcher failures
+-- have display text, since other versions can include technical details.
+local function launcherFailure(reason)
+    local L = defaultLanguage
+    if reason == "cannot write the request" then return L("lobby.download.request", "cannot write the request") end
+    if reason == "the native half has no mjolnir_launcher (update MJOLNIR Lobby)" then
+        return L("menu.native_old", "the native half has no mjolnir_launcher (update MJOLNIR Lobby)")
+    end
+    if reason == "no answer from the native half" then return L("menu.native_silent", "no answer from the native half") end
+    if reason == "not a request" then return L("menu.bad_request", "not a request") end
+    if reason == "a check is still running" then return L("menu.check_busy", "a check is still running") end
+    if reason == "the MJOLNIR launcher is too old for this; update it and open it once" then
+        return L("menu.launcher_old", "the MJOLNIR launcher is too old for this; update it and open it once")
+    end
+    if reason == "the MJOLNIR launcher was not found; open it once" then
+        return L("menu.launcher_missing", "the MJOLNIR launcher was not found; open it once")
+    end
+    if reason == "could not start the MJOLNIR launcher" then
+        return L("menu.launcher_failed", "could not start the MJOLNIR launcher")
+    end
+    return reason
+end
 
 --- One line for an out-of-date item.
 function Outdated.itemLine(o)
     local L = defaultLanguage
     local name = tostring(o.name or o.id or "?")
+    local note
+    if o.kind == "launcher" and name == "MJOLNIR Launcher" then
+        name = L("menu.launcher_name", "MJOLNIR Launcher")
+    elseif o.kind == "core" and name == "MJOLNIR core (UE4SS)" then
+        name = L("menu.core_name", "MJOLNIR core (UE4SS)")
+    elseif o.kind == "core" then
+        note = L("menu.core_note", "MJOLNIR core")
+    elseif o.kind == "code" then note = L("menu.code_note", "mod")
+    elseif o.kind == "content" then note = L("menu.content_note", "hub") end
     if o.repair then return L("menu.missing_files", "{mod}   (FILES MISSING)", { mod = name }) end
-    local note = KIND_NOTE[o.kind]
     local label = note and note ~= name and (name .. " (" .. note .. ")") or name
     local from = type(o.installed) == "string" and o.installed or "?"
     return string.format("%s   %s > %s", label, from, tostring(o.latest or "?"))
@@ -118,13 +147,16 @@ function Outdated.describe(found)
         for i = 1, math.min(u, 3) do
             local entry = found.unsupported[i]
             if type(entry) == "table" and type(entry.name) == "string" then
-                local name = entry.name:gsub("%c", " ")
-                if #name > 70 then
-                    -- The launcher supplies UTF-8. Keep a whole last character on LuaJIT too.
-                    local cut = 68
-                    while cut > 1 and name:byte(cut) >= 128 and name:byte(cut) < 192 do cut = cut - 1 end
-                    name = name:sub(1, cut - 1) .. "..."
+                -- scan_ue4ss generates a label for extra files under a known
+                -- folder. Leave actual mod names (even lookalikes) alone.
+                local name = entry.name
+                local file = entry.kind == "ue4ss" and type(entry.files) == "table" and entry.files[1]
+                local folder = type(file) == "string" and file:match("/ue4ss/Mods/([^/]+)/")
+                if folder and name == "Extra scripts in " .. folder then
+                    name = L("menu.extra_scripts", "Extra scripts in {folder}", { folder = folder })
                 end
+                name = name:gsub("%c", " ")
+                if #name > 70 then name = L.clip(name, 67) .. "..." end
                 lines[#lines + 1] = name
             end
         end
@@ -179,7 +211,7 @@ local function show(found, automatic)
                         log("update: " .. tostring(why))
                         if rec then UI.describe(rec, L("menu.launcher_error",
                             "Could not open the MJOLNIR launcher: {reason}\n\nOpen it yourself and update there.",
-                            { reason = why })) end
+                            { reason = launcherFailure(why) })) end
                         return
                     end
                     updating = true
