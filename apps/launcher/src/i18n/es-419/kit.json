@@ -77,6 +77,50 @@
   "kit.pair.request": "Solicitando un código al Hub…",
   "kit.pair.title": "Iniciar sesión en el Hub",
   "kit.pair.wait": "Esperando aprobación…",
+  "kit.profile.activity": "Actividad",
+  "kit.profile.add": "Agregar biografía y enlaces",
+  "kit.profile.admin": "administrador",
+  "kit.profile.approved": "Contenido enviado a la galería y aprobado por un moderador",
+  "kit.profile.bad_link": "Esa dirección no corresponde a un perfil de {platform}. Prueba con {example}.",
+  "kit.profile.bad_name": "Ese nombre de usuario no parece válido para {platform}.",
+  "kit.profile.bio": "Biografía",
+  "kit.profile.bio_hint": "Cuenta algo sobre ti",
+  "kit.profile.bluesky": "nombre.bsky.social",
+  "kit.profile.channel": "Canal de YouTube",
+  "kit.profile.comments": "Comentarios",
+  "kit.profile.downloaded": "Mods descargados",
+  "kit.profile.downloads": "Descargas",
+  "kit.profile.edit": "Editar perfil",
+  "kit.profile.form": "Editar tu perfil",
+  "kit.profile.handle": "@usuario",
+  "kit.profile.instructions": "Escribe tu nombre de usuario en cada plataforma o pega la dirección de tu perfil. Estos enlaces son públicos.",
+  "kit.profile.link_label": "{platform}: {name}",
+  "kit.profile.links": "Enlaces",
+  "kit.profile.moderator": "moderador",
+  "kit.profile.mods": "Mods publicados",
+  "kit.profile.published": "Publicaciones",
+  "kit.profile.rating": "Calificación",
+  "kit.profile.ratings": "Calificaciones dadas",
+  "kit.profile.report": "Reportar perfil",
+  "kit.profile.saved": "Perfil guardado",
+  "kit.profile.screens": "Capturas",
+  "kit.profile.sign_in": "Tu sesión actual no permite editar el perfil. Vuelve a iniciar sesión y guarda los cambios.",
+  "kit.profile.since": "Miembro desde {date}",
+  "kit.profile.total_downloads": {
+    "one": "{count} descarga de sus mods publicados",
+    "other": "{count} descargas de sus mods publicados"
+  },
+  "kit.profile.total_views": {
+    "one": "{count} visita a sus mods publicados",
+    "other": "{count} visitas a sus mods publicados"
+  },
+  "kit.profile.unique": "Mods distintos descargados con la sesión iniciada. Las descargas anónimas no se asocian con usuarios. Solo se registran descargas desde agosto de 2026.",
+  "kit.profile.username": "usuario",
+  "kit.profile.views": "Visitas",
+  "kit.profile.weighted": {
+    "one": "Promedio ponderado de {count} calificación",
+    "other": "Promedio ponderado de {count} calificaciones"
+  },
   "kit.rating.choose": "Elige una calificación primero",
   "kit.rating.comment": "Qué funcionó, qué falló, con qué combina bien…",
   "kit.rating.count": {
@@ -125,6 +169,9 @@
   "kit.report.title": "Reportar",
   "kit.report.unsafe": "Malicioso o peligroso",
   "kit.retry": "Reintentar",
+  "kit.save": "Guardar",
+  "kit.saving": "Guardando…",
   "kit.select": "Seleccionar…",
-  "kit.sign_in": "Inicia sesión"
+  "kit.sign_in": "Inicia sesión",
+  "kit.sign_in_again": "Volver a iniciar sesión"
 }

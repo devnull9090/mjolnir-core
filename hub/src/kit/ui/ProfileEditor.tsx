@@ -13,11 +13,12 @@ import {
   parseHandle,
   PLATFORM_IDS,
   PLATFORMS,
+  type HandleIssue,
   type PlatformId,
   type ProfileLinksPatch,
 } from "../profile";
 import type { ProfileAbout, ProfileAboutPatch } from "../types";
-import { useHub } from "./context";
+import { useHub, useHubText } from "./context";
 import { ActionButton, ErrorNote } from "./primitives";
 import { PlatformIcon } from "./ProfileLinkList";
 
@@ -33,14 +34,23 @@ export function ProfileEditor({
   onSaved: (about: ProfileAbout) => void;
   onCancel: () => void;
 }) {
+  const { t } = useHubText();
   const { client, signIn, openProfile, openUrl } = useHub();
   const id = useId();
+  const placeholder = (p: PlatformId) => {
+    switch (PLATFORMS[p].placeholder) {
+      case "@handle": return t("kit.profile.handle", "@handle");
+      case "username": return t("kit.profile.username", "username");
+      case "name.bsky.social": return t("kit.profile.bluesky", "name.bsky.social");
+      default: return PLATFORMS[p].placeholder;
+    }
+  };
   const saved = (p: PlatformId) => about.links?.find((l) => l.platform === p)?.handle ?? "";
   const [bio, setBio] = useState(about.bio ?? "");
   const [handles, setHandles] = useState(
     () => Object.fromEntries(PLATFORM_IDS.map((p) => [p, saved(p)])) as Record<PlatformId, string>,
   );
-  const [errors, setErrors] = useState<Partial<Record<PlatformId, string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<PlatformId, HandleIssue>>>({});
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ message: string; needsAuth: boolean } | null>(null);
 
@@ -66,7 +76,7 @@ export function ProfileEditor({
     const wrong: typeof errors = {};
     for (const p of PLATFORM_IDS) {
       const parsed = parseHandle(p, handles[p]);
-      if ("error" in parsed) wrong[p] = parsed.error;
+      if ("error" in parsed) wrong[p] = parsed.issue;
       else if ((parsed.handle ?? "") !== saved(p)) links[p] = parsed.handle;
     }
     setErrors(wrong);
@@ -87,11 +97,7 @@ export function ProfileEditor({
     } catch (e) {
       const needsAuth = e instanceof HubError && e.needsAuth;
       setFailure({
-        message: needsAuth
-          ? "Your sign-in cannot edit your profile. Sign in again, then save."
-          : e instanceof Error
-            ? e.message
-            : String(e),
+        message: e instanceof Error ? e.message : String(e),
         needsAuth,
       });
       setBusy(false);
@@ -101,13 +107,13 @@ export function ProfileEditor({
   return (
     <form
       onSubmit={(e) => void submit(e)}
-      aria-label="Edit your profile"
+      aria-label={t("kit.profile.form", "Edit your profile")}
       className="basis-full space-y-5 rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-4 sm:p-5"
     >
       <div>
         <div className="mb-1.5 flex items-baseline justify-between gap-3">
           <label htmlFor={`${id}-bio`} className="text-sm font-semibold text-[var(--mj-text)]">
-            Bio
+            {t("kit.profile.bio", "Bio")}
           </label>
           <span id={`${id}-count`} className="text-xs tabular-nums text-[var(--mj-text-dim)]">
             {bio.length} / {BIO_MAX}
@@ -120,16 +126,16 @@ export function ProfileEditor({
           maxLength={BIO_MAX}
           value={bio}
           onChange={(e) => setBio(e.target.value)}
-          placeholder="A few words about you"
+          placeholder={t("kit.profile.bio_hint", "A few words about you")}
           aria-describedby={`${id}-count`}
           className={`${FIELD} resize-y border-[var(--mj-border)]`}
         />
       </div>
 
       <fieldset>
-        <legend className="text-sm font-semibold text-[var(--mj-text)]">Links</legend>
+        <legend className="text-sm font-semibold text-[var(--mj-text)]">{t("kit.profile.links", "Links")}</legend>
         <p className="mb-3 mt-0.5 text-xs text-[var(--mj-text-dim)]">
-          Type your name on each, or paste the address of your profile. Everyone can see these.
+          {t("kit.profile.instructions", "Type your name on each, or paste the address of your profile. Everyone can see these.")}
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {PLATFORM_IDS.map((p) => (
@@ -151,7 +157,7 @@ export function ProfileEditor({
                 }}
                 onBlur={() => settle(p)}
                 maxLength={LINK_INPUT_MAX}
-                placeholder={PLATFORMS[p].placeholder}
+                placeholder={placeholder(p)}
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -161,7 +167,9 @@ export function ProfileEditor({
               />
               {errors[p] && (
                 <p id={`${id}-${p}-error`} role="alert" className="mt-1 text-xs text-[var(--mj-red)]">
-                  {errors[p]}
+                  {errors[p] === "address"
+                    ? t("kit.profile.bad_link", "That is not the address of a {platform} profile. Try {example}.", { platform: PLATFORMS[p].label, example: placeholder(p) })
+                    : t("kit.profile.bad_name", "That does not look like a {platform} name.", { platform: PLATFORMS[p].label })}
                 </p>
               )}
             </div>
@@ -169,17 +177,23 @@ export function ProfileEditor({
         </div>
       </fieldset>
 
-      {failure && <ErrorNote>{failure.message}</ErrorNote>}
+      {failure && (
+        <ErrorNote>
+          {failure.needsAuth
+            ? t("kit.profile.sign_in", "Your sign-in cannot edit your profile. Sign in again, then save.")
+            : failure.message}
+        </ErrorNote>
+      )}
       <div className="flex flex-wrap gap-2">
         <ActionButton type="submit" disabled={busy}>
-          {busy ? "Saving…" : "Save"}
+          {busy ? t("kit.saving", "Saving…") : t("kit.save", "Save")}
         </ActionButton>
         <ActionButton tone="neutral" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t("kit.cancel", "Cancel")}
         </ActionButton>
         {failure?.needsAuth && (
           <ActionButton tone="neutral" onClick={signInAgain}>
-            Sign in again
+            {t("kit.sign_in_again", "Sign in again")}
           </ActionButton>
         )}
       </div>
