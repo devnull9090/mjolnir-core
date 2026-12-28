@@ -413,7 +413,7 @@ end
 --------------------------------------------------------------------------------
 
 local function jstr(v)
-    return '"' .. tostring(v):gsub('[%c"\\]', function(c)
+    return '"' .. tostring(v):gsub('[%z\1-\31\127"\\]', function(c)
         if c == '"' then return '\\"' end
         if c == "\\" then return "\\\\" end
         return string.format("\\u%04x", c:byte())

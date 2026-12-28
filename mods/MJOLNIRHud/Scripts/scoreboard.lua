@@ -62,7 +62,7 @@ function Board.registerModes(descriptors)
         if descriptor.toWin and descriptor.stat and descriptor.family then
             local mode = {}
             for k, v in pairs(descriptor) do mode[k] = v end
-            mode.title = string.upper(descriptor.title or descriptor.name or id)
+            mode.title = L.upper(descriptor.title or descriptor.name or id)
             Board.modes[id] = mode
         end
     end
@@ -248,7 +248,7 @@ function Board.outcome(match)
     local name = first.display or first.name or ("Player " .. tostring(first.index + 1))
     -- The guest's local seat label can differ from the name in the report.
     return { kind = "player", value = name, localName = Board.playerName(first), guestNumber = first.guestNumber,
-        legacy = string.upper(name) .. " WINS", userId = first.userId }, first
+        legacy = L.upper(name) .. " WINS", userId = first.userId }, first
 end
 
 --- Legacy headline and winning player for callers that still use this API.

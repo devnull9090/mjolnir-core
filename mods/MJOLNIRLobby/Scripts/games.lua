@@ -212,7 +212,7 @@ local function encode(t)
     for k, v in pairs(t) do
         local value
         if type(v) == "string" then
-            value = '"' .. (v:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end)) .. '"'
+            value = '"' .. (v:gsub('[%z\1-\31\127"\\]', function(c) return string.format("\\u%04x", c:byte()) end)) .. '"'
         else
             value = tostring(v)
         end

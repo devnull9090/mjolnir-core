@@ -90,7 +90,7 @@ end
 
 --- A tiny writer for the levels file: { map, levels = { key = dB } }.
 local function quote(s)
-    return '"' .. tostring(s):gsub('[%c"\\]', function(c)
+    return '"' .. tostring(s):gsub('[%z\1-\31\127"\\]', function(c)
         if c == '"' then return '\\"' elseif c == "\\" then return "\\\\" end
         return string.format("\\u%04x", c:byte())
     end) .. '"'
