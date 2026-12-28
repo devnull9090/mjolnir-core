@@ -489,7 +489,7 @@ local function clearActors()
     Current.fluxPending = nil
     if Current.niagaraHandles then
         if Effects and Effects.NiagaraFx and Effects.NiagaraFx.cleanup then
-            pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+            pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles, getWorld())
         end
         Current.niagaraHandles = nil
     end
@@ -3615,7 +3615,7 @@ Effects.NiagaraFx = dofile(MOD_DIR .. "\\Scripts\\niagara_fx.lua")
 
 function Effects.niagara(world)
     if Current.niagaraHandles then
-        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles, world)
         Current.niagaraHandles = nil
     end
     local nf = Current.level and Current.level.niagara_fx
@@ -3648,7 +3648,7 @@ function Effects.niagara(world)
             return nil
         end,
     }
-    local res = Effects.NiagaraFx.spawnEmitters(world, translated, api)
+    local res = Effects.NiagaraFx.spawnEmitters(world, translated, api, Current.level.game, nf.schema)
     Current.niagaraHandles = res
     Log(string.format("niagara fx: %d spawned, %d skipped", #res.spawned, #res.skipped))
 end
@@ -6775,6 +6775,10 @@ local function tick()
     end
     hookBreakables()
     Current.tryFade()
+    local handles = Current.niagaraHandles
+    if handles and handles.steam and Effects.on and Current.furnished and not Current.dressing then
+        Effects.NiagaraFx.tickSteam(handles, world)
+    end
 end
 
 -- The Lua collector in generational mode. Incremental, it let ~40 MB of

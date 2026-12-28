@@ -202,4 +202,161 @@ local texRes = NiagaraFx.spawnEmitters({ name = "MockWorld" }, {
 assert(#texRes.spawned == 1)
 assert(type(texBound) == "table" and texBound.asset == "/Game/MJOLNIR/VFX/T_Mancannon.T_Mancannon", "User.SpriteTexture bound from loaded sprite_texture asset")
 
+-- Simulate the end of the native steam burst. Each poll runs on the
+-- existing 1.5 s world tick. No new spawn or load is needed for a restart.
+local world = { GetAddress = function() return 123 end }
+local schema = "mjolnir-niagara-vfx-v1"
+local function steamSpec(x)
+    return {
+        template = "NS_CE_Steam", system_asset = NiagaraFx.TEMPLATES.NS_CE_Steam,
+        tag_class = "effe", position_cm = { x, 0, 0 },
+    }
+end
+
+local function spawn(game, revision, emitters, owner)
+    local backend, observed = makeMockApi()
+    local handles = NiagaraFx.spawnEmitters(owner or world, emitters, backend, game, revision)
+    for _, c in ipairs(observed.spawned) do
+        c.active, c.checks, c.activations = true, 0, 0
+        function c:IsValid() return not self.destroyed end
+        function c:IsActive()
+            self.checks = self.checks + 1
+            return self.active
+        end
+        function c:Activate(reset)
+            self.activations = self.activations + 1
+            self.reset = reset
+            self.active = true
+        end
+    end
+    return handles, observed.spawned[1], observed
+end
+
+local steam, vent, observed = spawn("halo2", schema, { steamSpec(1), steamSpec(1), steamSpec(2) })
+assert(#steam.steam == 2 and #steam.skipped == 1)
+local other = observed.spawned[2]
+for tick = 1, 18 do
+    if tick % 3 == 0 then vent.active = false end
+    NiagaraFx.tickSteam(steam, world)
+    assert(vent.activations == math.floor(tick / 3) and vent.active)
+    assert(other.activations == 0, "an active vent must keep playing")
+end
+assert(vent.reset and vent.checks == 18 and #observed.spawned == 2 and #observed.loaded == 2)
+assert(NiagaraFx.cleanup(steam, world) == 2 and other.destroyed and vent.destroyed)
+NiagaraFx.tickSteam(steam, world)
+assert(vent.checks == 18 and NiagaraFx.cleanup(steam, world) == 0)
+
+-- Ordinary one-shots, custom assets and other games stay out of the poll.
+local function untracked(game, revision, spec, owner)
+    local handles, c = spawn(game, revision, { spec }, owner)
+    c.active = false
+    NiagaraFx.tickSteam(handles, world)
+    assert(not handles.steam and c.checks == 0 and c.activations == 0)
+end
+for _, game in ipairs({ "halo1", "halo3", "haloreach", "halo4", "halo2a" }) do
+    untracked(game, schema, steamSpec(1))
+end
+untracked("halo2", schema, steamSpec(1), {}) -- No world identity
+untracked("halo2", nil, steamSpec(1))
+untracked("halo2", "next", steamSpec(1))
+local custom = steamSpec(1)
+custom.system_asset = "/Game/Other/Vent.Vent"
+untracked("halo2", schema, custom)
+for _, template in ipairs({ "NS_CE_Sparks", "NS_CE_Waterfall" }) do
+    local native = steamSpec(1)
+    native.template, native.system_asset = template, NiagaraFx.TEMPLATES[template]
+    untracked("halo2", schema, native)
+end
+local particle = steamSpec(1)
+particle.tag_class = "prt3"
+untracked("halo2", schema, particle)
+local explicit = steamSpec(1)
+explicit.looping = false
+untracked("halo2", schema, explicit)
+explicit.looping = true
+local opted, optedVent = spawn("halo2", "next", { explicit })
+optedVent.active = false
+NiagaraFx.tickSteam(opted, world)
+assert(optedVent.activations == 1)
+
+-- One failed activation ends polling for that handle. A dying component
+-- must not prevent sibling cleanup.
+local failing, _, f = spawn("halo2", schema, {
+    steamSpec(1), steamSpec(2), steamSpec(3), steamSpec(4), steamSpec(5), steamSpec(6),
+})
+local stuck, throws, stale, refused, unreadable, healthy = table.unpack(f.spawned)
+for _, c in ipairs(f.spawned) do c.active = false end
+function stuck:Activate() self.activations = self.activations + 1 end
+function throws:Activate() self.activations = self.activations + 1; error("stopped") end
+function stale:IsValid() self.checks = self.checks + 1; error("gone") end
+function refused:Activate() self.activations = self.activations + 1; return false end
+function unreadable:IsActive() self.checks = self.checks + 1; return nil end
+for _ = 1, 50 do NiagaraFx.tickSteam(failing, world) end
+assert(stuck.activations == 1 and stuck.checks == 2)
+assert(throws.activations == 1 and throws.checks == 1)
+assert(stale.checks == 1 and stale.activations == 0)
+assert(refused.activations == 1 and refused.checks == 1)
+assert(unreadable.activations == 0 and unreadable.checks == 1)
+assert(#failing.steam == 1 and healthy.activations == 1 and healthy.checks == 50)
+assert(NiagaraFx.cleanup(failing, world) == 5 and healthy.destroyed and stuck.destroyed)
+local invalid, expired = spawn("halo2", schema, { steamSpec(1) })
+expired.destroyed = true
+NiagaraFx.tickSteam(invalid, world)
+assert(not invalid.steam and expired.checks == 0 and expired.activations == 0)
+
+-- Even IsValid must not be called on the old world's handles after travel.
+local replacement = { GetAddress = function() return 456 end }
+for _, tickFirst in ipairs({ true, false }) do
+    local old, saved = spawn("halo2", schema, { steamSpec(1) })
+    function saved:IsValid() self.touched = true; return true end
+    if tickFirst then NiagaraFx.tickSteam(old, replacement) end
+    assert(NiagaraFx.cleanup(old, replacement) == 0)
+    NiagaraFx.tickSteam(old, world)
+    assert(not saved.touched and not old.steam and #old.spawned == 0)
+end
+
+-- Run the loader's real spawn and tick functions against a fake viewport.
+-- Check the toggle and furnishing gates, including a missing world.
+do
+    local effects = { on = true, NiagaraFx = NiagaraFx }
+    local current = {
+        worldName = "map", furnished = true, tryFade = function() end,
+        level = { game = "halo2", niagara_fx = { schema = schema, emitters = { steamSpec(1) } } },
+    }
+    local live, starts = world, 0
+    function world:GetFullName() return "map" end
+    local component = { active = false }
+    function component:IsValid() return true end
+    function component:IsActive() return self.active end
+    function component:Activate(reset) self.active = reset end
+    function component:K2_DestroyComponent() self.destroyed = true end
+    local library = {}
+    function library:SpawnSystemAtLocation()
+        starts = starts + 1
+        return component
+    end
+    local env = setmetatable({
+        Current = current, Effects = effects, getWorld = function() return live end,
+        findObject = function() return library end, resolveMesh = function(asset) return asset end,
+        hookBreakables = function() end, Log = function() end,
+    }, { __index = _G })
+    local place = assert(mainSrc:match("\n(function Effects%.niagara%(world%).-\nend)\n"))
+    local poll = assert(mainSrc:match("\n(local function tick%(%).-\nend)\n"))
+    local tick = assert(load(place .. "\n" .. poll .. "\nreturn tick", "steam", "t", env))()
+    effects.niagara(world)
+    effects.on = false
+    tick()
+    effects.on, current.dressing = true, true
+    tick()
+    current.dressing, live = false, nil
+    tick()
+    assert(not component.active)
+    live = world
+    tick()
+    assert(component.active and starts == 1)
+    effects.on = false
+    effects.niagara(world)
+    assert(component.destroyed and not current.niagaraHandles and starts == 1)
+end
+
 print("test_niagara_fx: ok")
