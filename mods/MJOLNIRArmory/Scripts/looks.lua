@@ -1,6 +1,8 @@
 -- The look document, version 1 (docs/armory.md), and the looks saved on this
 -- PC. A document holds tag names only and is untrusted wherever it is from:
 -- validate() returns a clean copy or nothing.
+local L = rawget(_G, "MJOLNIRLocale")
+    or dofile((debug.getinfo(1, "S").source:match("^@(.*[\\/])") or "") .. "Locale.lua").english()
 local Looks = {}
 
 Looks.VERSION = 1
@@ -39,41 +41,41 @@ end
 
 --- A clean copy of a decoded document, or nil and why not.
 function Looks.validate(doc)
-    if type(doc) ~= "table" then return nil, "not a look" end
-    if doc.schema_version ~= Looks.VERSION then return nil, "not a version 1 look" end
+    if type(doc) ~= "table" then return nil, L("armory.validation.invalid", "not a look") end
+    if doc.schema_version ~= Looks.VERSION then return nil, L("armory.validation.version", "not a version 1 look") end
     local extra = onlyKeys(doc, ROOT_KEYS)
-    if extra then return nil, "unknown field " .. extra:sub(1, 40) end
+    if extra then return nil, L("armory.validation.field", "unknown field {field}", { field = L.clip(extra, 40) }) end
     local out, count = { schema_version = Looks.VERSION }, 0
     if doc.armor ~= nil then
-        if type(doc.armor) ~= "table" then return nil, "armor is not an object" end
+        if type(doc.armor) ~= "table" then return nil, L("armory.validation.armor", "armor is not an object") end
         extra = onlyKeys(doc.armor, ARMOR_KEYS)
-        if extra then return nil, "unknown armor field " .. extra:sub(1, 40) end
+        if extra then return nil, L("armory.validation.armor_field", "unknown armor field {field}", { field = L.clip(extra, 40) }) end
         local set, helmet = doc.armor.set, doc.armor.helmet
-        if not Looks.isTag(set) then return nil, "armor.set is not a customization name" end
-        if helmet ~= nil and not Looks.isTag(helmet) then return nil, "armor.helmet is not a customization name" end
+        if not Looks.isTag(set) then return nil, L("armory.validation.set", "armor.set is not a customization name") end
+        if helmet ~= nil and not Looks.isTag(helmet) then return nil, L("armory.validation.helmet", "armor.helmet is not a customization name") end
         -- Tag names are not case sensitive. The set's own helmet goes unsaid.
         if helmet and helmet:lower() == set:lower() then helmet = nil end
         local color = doc.armor.color
-        if color ~= nil and Looks.color(color) ~= color then return nil, "armor.color is not a color" end
+        if color ~= nil and Looks.color(color) ~= color then return nil, L("armory.validation.color", "armor.color is not a color") end
         out.armor = { set = set, helmet = helmet, color = color }
         count = 1
     end
     if doc.weapons ~= nil then
-        if type(doc.weapons) ~= "table" then return nil, "weapons is not an object" end
+        if type(doc.weapons) ~= "table" then return nil, L("armory.validation.weapons", "weapons is not an object") end
         local seen, n = {}, 0
         for object, skin in pairs(doc.weapons) do
-            if not Looks.isTag(object) or not Looks.isTag(skin) then return nil, "a weapon is not a customization name" end
-            if skin:sub(1, #object + 1) ~= object .. "." then return nil, "a skin belongs to another weapon" end
-            if seen[object:lower()] then return nil, "a weapon is named twice" end
+            if not Looks.isTag(object) or not Looks.isTag(skin) then return nil, L("armory.validation.weapon", "a weapon is not a customization name") end
+            if skin:sub(1, #object + 1) ~= object .. "." then return nil, L("armory.validation.skin", "a skin belongs to another weapon") end
+            if seen[object:lower()] then return nil, L("armory.validation.duplicate", "a weapon is named twice") end
             seen[object:lower()], n = true, n + 1
-            if n > Looks.MAX_WEAPONS then return nil, "too many weapons" end
+            if n > Looks.MAX_WEAPONS then return nil, L("armory.validation.many", "too many weapons") end
             out.weapons = out.weapons or {}
             out.weapons[object] = skin
         end
         count = count + n
     end
-    if count == 0 then return nil, "the look is empty" end
-    if #Looks.encode(out) > Looks.MAX_BYTES then return nil, "the look is too large" end
+    if count == 0 then return nil, L("armory.validation.empty", "the look is empty") end
+    if #Looks.encode(out) > Looks.MAX_BYTES then return nil, L("armory.validation.large", "the look is too large") end
     return out
 end
 
@@ -109,9 +111,9 @@ function Looks.text(doc) return Looks.encode(doc) end
 
 --- A document from JSON text, or nil and why not.
 function Looks.parse(text, json)
-    if type(text) ~= "string" or #text > Looks.MAX_BYTES then return nil, "the look is too large" end
+    if type(text) ~= "string" or #text > Looks.MAX_BYTES then return nil, L("armory.validation.large", "the look is too large") end
     local ok, doc = pcall(json.decode, text)
-    if not ok then return nil, "not JSON" end
+    if not ok then return nil, L("armory.validation.json", "not JSON") end
     return Looks.validate(doc)
 end
 
@@ -203,7 +205,7 @@ function Looks.store(deps)
     end
 
     local function save()
-        if store.readOnly then return false, "Your looks were saved by a newer Armory. Update the mod." end
+        if store.readOnly then return false, L("armory.save.newer", "Your looks were saved by a newer Armory. Update the mod.") end
         local out = { n = #store.list }
         for i, r in ipairs(store.list) do
             out[i] = { name = r.name, look = r.look, at = r.at, code = r.code }
@@ -213,12 +215,12 @@ function Looks.store(deps)
         local tmp = path .. ".tmp"
         local f = io.open(tmp, "wb")
         if not f and deps.mkdir and pcall(deps.mkdir) then f = io.open(tmp, "wb") end
-        if not f then return false, "The settings folder cannot be written." end
+        if not f then return false, L("armory.save.settings", "The settings folder cannot be written.") end
         local wrote = f:write(text)
         local closed = f:close()
         if not (wrote and closed and readAll(io, tmp) == text) then
             os.remove(tmp)
-            return false, "The look could not be written to disk."
+            return false, L("armory.save.disk", "The look could not be written to disk.")
         end
         -- Windows does not rename over a file. At every step one of the
         -- file and its .bak is whole.
@@ -230,7 +232,7 @@ function Looks.store(deps)
         if not os.rename(tmp, path) then
             if had then os.rename(path .. ".bak", path) end
             os.remove(tmp)
-            return false, "The look could not be written to disk."
+            return false, L("armory.save.disk", "The look could not be written to disk.")
         end
         return true
     end
@@ -246,9 +248,9 @@ function Looks.store(deps)
     function store.add(name, doc, keep)
         if not store.loaded then store.load() end
         name = Looks.cleanName(name)
-        if not name then return nil, "Give the look a name." end
+        if not name then return nil, L("armory.save.need_name", "Give the look a name.") end
         local look, why = Looks.validate(doc)
-        if not look then return nil, "This look cannot be saved: " .. why .. "." end
+        if not look then return nil, L("armory.save.invalid", "This look cannot be saved: {reason}.", { reason = why }) end
         local text = Looks.text(look)
         for _, r in ipairs(store.list) do
             if Looks.text(r.look) == text then
@@ -261,7 +263,7 @@ function Looks.store(deps)
                 return nil, err
             end
         end
-        if #store.list >= Looks.MAX_SAVED then return nil, "You have 100 looks. Delete one first." end
+        if #store.list >= Looks.MAX_SAVED then return nil, L("armory.save.full", "You have {limit} looks. Delete one first.", { limit = Looks.MAX_SAVED }) end
         local record = { id = nextId, name = name, look = look, at = os.time() }
         table.insert(store.list, 1, record)
         local ok, err = save()
@@ -275,7 +277,7 @@ function Looks.store(deps)
 
     function store.remove(id)
         local r, i = store.find(id)
-        if not r then return false, "That look is gone." end
+        if not r then return false, L("armory.save.gone", "That look is gone.") end
         table.remove(store.list, i)
         local ok, err = save()
         if not ok then table.insert(store.list, i, r) end
