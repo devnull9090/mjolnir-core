@@ -173,22 +173,32 @@ function Board.rows(players, mode, totals)
     return rows
 end
 
---- Who won: "RED TEAM WINS", "<name> WINS", "DRAW" when the lead is shared
---- (or nobody scored), or the match's own `winnerTitle` when it has one.
---- When it is a player, their record comes second.
-function Board.winner(match)
+--- A frozen outcome travels from the scores to the podium and post-game.
+--- Keep the original English headline for older readers of the results
+--- header. Nobody has to infer a team, tie or player from those words.
+function Board.outcome(match)
     -- A result the scores cannot show (Pelican Warfare's Covenant win).
-    if match.winnerTitle then return match.winnerTitle end
+    if match.winnerTitle then return { kind = "special", value = match.winnerId, legacy = match.winnerTitle } end
     if match.mode.teams then
         local totals = Board.totals(match)
-        if totals.Red == totals.Blue then return "DRAW" end
-        return (totals.Red > totals.Blue and "RED" or "BLUE") .. " TEAM WINS"
+        if totals.Red == totals.Blue then return { kind = "draw", legacy = "DRAW" } end
+        local team = totals.Red > totals.Blue and "Red" or "Blue"
+        return { kind = "team", value = team, legacy = string.upper(team) .. " TEAM WINS" }
     end
     local rows = Board.rows(match.players, match.mode)
     local first, second = rows[1] and rows[1].player, rows[2] and rows[2].player
-    if not first or Board.score(first, match.mode) == 0 then return "DRAW" end
-    if second and Board.score(second, match.mode) == Board.score(first, match.mode) then return "DRAW" end
-    return string.upper(first.display or first.name or ("Player " .. tostring(first.index + 1))) .. " WINS", first
+    if not first or Board.score(first, match.mode) == 0
+        or (second and Board.score(second, match.mode) == Board.score(first, match.mode)) then
+        return { kind = "draw", legacy = "DRAW" }
+    end
+    local name = first.display or first.name or ("Player " .. tostring(first.index + 1))
+    return { kind = "player", value = name, legacy = string.upper(name) .. " WINS", userId = first.userId }, first
+end
+
+--- Legacy headline and winning player for callers that still use this API.
+function Board.winner(match)
+    local outcome, champion = Board.outcome(match)
+    return outcome.legacy, champion
 end
 
 local function field(value)
@@ -198,6 +208,7 @@ end
 --- The finished match as tab-separated lines, for the post-game screen on
 --- the menu (MJOLNIRLobby reads them back):
 ---   match  <code> <variant> <title> <mode title> <winner> <ended at> <match id or ->
+---   outcome <team|player|draw|special> [<Red|Blue|player name|special id>]
 ---   team   <Red|Blue> <total>
 ---   player <name> <score> <kills> <deaths> <team or -> <1 if local>
 ---          <hub account id or -> <hub name or -> <reports>
@@ -270,8 +281,10 @@ function Board.series(match, index, what, points)
 end
 
 function Board.results(match, localPlayer, endedAt, matchId)
+    local outcome = match.over and match.over.outcome or Board.outcome(match)
     local lines = { table.concat({ "match", field(match.code), field(match.variant), field(match.title),
-        field(match.mode.title), field(Board.winner(match)), field(endedAt), field(matchId or "-") }, "\t") }
+        field(match.mode.title), field(outcome.legacy), field(endedAt), field(matchId or "-") }, "\t") }
+    lines[#lines + 1] = table.concat({ "outcome", outcome.kind, outcome.value and field(outcome.value) }, "\t")
     if match.mode.teams then
         local totals = Board.totals(match)
         for _, team in ipairs({ "Red", "Blue" }) do

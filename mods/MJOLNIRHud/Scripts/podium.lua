@@ -90,18 +90,16 @@ function Podium.tally(p, mode, score)
     return counted(score, mode.unit) .. "   " .. counted(p.kills, "kills")
 end
 
---- The team that won, from Scoreboard.winner's words: "Red", "Blue" or nil.
-function Podium.side(mode, winner)
-    local side = mode.teams and winner:match("^(%u+) TEAM WINS$")
-    return side and side:sub(1, 1) .. side:sub(2):lower() or nil
+--- The team id drives the stage colour and score order independently of the headline.
+function Podium.side(mode, outcome)
+    return mode.teams and outcome.kind == "team" and outcome.value or nil
 end
 
---- What stands over the picture. `winner` is Scoreboard.winner's words,
---- `totals` the teams' scores, `best` the first player's.
-function Podium.words(mode, map, winner, totals, best)
-    local side = Podium.side(mode, winner)
+--- What stands over the picture. The mode and totals are the scoreboard's.
+function Podium.words(mode, map, outcome, totals, best)
+    local side = Podium.side(mode, outcome)
     local chip = ""
-    if mode.teams and (side or winner == "DRAW") then
+    if mode.teams and (side or outcome.kind == "draw") then
         local other = side == "Red" and "Blue" or "Red"
         chip = string.format("%d - %d", totals[side or "Blue"] or 0, totals[other] or 0)
     elseif not mode.teams and best then
@@ -109,7 +107,7 @@ function Podium.words(mode, map, winner, totals, best)
     end
     return {
         over = "RETURNING TO THE LOBBY",
-        title = side and string.upper(side) .. " TEAM VICTORY" or string.upper(winner),
+        title = side and string.upper(side) .. " TEAM VICTORY" or string.upper(outcome.legacy),
         sub = mode.title .. "  •  MATCH COMPLETE",
         chip = chip,
         kind = string.upper(map or ""),
@@ -205,7 +203,7 @@ local function dimmed(fade) return 1 - (1 - fade) ^ 2.2 end
 ---     avatar(p)         a player's hub picture, or nil
 ---     look(p)           their armor (spartan_looks.lua), or nil
 ---     color(team)       a team's color
----     score(p), winner(match), totals(match)   the scoreboard's
+---     score(p), outcome(match), totals(match)   the scoreboard's
 ---     controller()      the local player's controller
 ---     guest()           the second local player's, or nil
 ---     hudShown()        whether the game's HUD is on
@@ -307,12 +305,12 @@ function Podium.new(deps)
     local function fill()
         local match, mode = run.match, run.match.mode
         local best = run.places[1]
-        local words = Podium.words(mode, match.title or match.code, deps.display(run.winner), deps.totals(match),
+        local words = Podium.words(mode, match.title or match.code, run.outcome, deps.totals(match),
             best and deps.score(best))
         fonts()
         text("BrandKind", words.kind)
         text("Over", words.over)
-        text("Title", words.title)
+        text("Title", deps.display(words.title))
         text("Sub", words.sub)
         text("ChipText", words.chip)
         shown("Chip", words.chip ~= "")
@@ -437,7 +435,7 @@ function Podium.new(deps)
         if not here and (demo or not timekeeper(match)) then return false end
         local at = deps.now()
         run = { match = match, demo = demo, at = at, phase = here and "building" or "timing", places = places, votes = {},
-            winner = match.over and match.over.winner or deps.winner(match), widget = self.widget }
+            outcome = match.over and match.over.outcome or deps.outcome(match), widget = self.widget }
         run.ends = at + Podium.LENGTH
         if match.travelAt and not demo then
             run.standings = match.travelAt
@@ -450,7 +448,7 @@ function Podium.new(deps)
         if not here then return false end
         local looks = {}
         for i, p in ipairs(places) do looks[i] = deps.look(p) or false end
-        local side = Podium.side(match.mode, run.winner)
+        local side = Podium.side(match.mode, run.outcome)
         local ok, err = pcall(deps.stage.build, pc, looks, side and deep(deps.color(side), 1.4) or nil)
         if not ok then giveUp(tostring(err)) end
         return ok

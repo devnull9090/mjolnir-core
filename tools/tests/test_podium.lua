@@ -66,22 +66,54 @@ end
 --------------------------------------------------------------------------------
 
 local slayer, team = Scoreboard.modes.slayer, Scoreboard.modes.team_slayer
-local w = Podium.words(team, "Blood Gulch", "BLUE TEAM WINS", { Red = 42, Blue = 50 }, 12)
+-- An opaque legacy headline cannot drive score order or stage colour.
+local red = { kind = "team", value = "Red", legacy = "GANA EL EQUIPO ROJO" }
+local blue = { kind = "team", value = "Blue", legacy = "another language" }
+local draw = { kind = "draw", legacy = "DRAW" }
+local covenant = { kind = "special", value = "covenant", legacy = "THE COVENANT WIN" }
+local function won(name)
+    return { kind = "player", value = name, legacy = name .. " WINS" }
+end
+local w = Podium.words(team, "Blood Gulch", blue, { Red = 42, Blue = 50 }, 12)
 eq(w.title, "BLUE TEAM VICTORY"); eq(w.side, "Blue"); eq(w.chip, "50 - 42", "the winners' score first")
 eq(w.sub, "TEAM SLAYER  •  MATCH COMPLETE"); eq(w.kind, "BLOOD GULCH")
-w = Podium.words(team, "Blood Gulch", "RED TEAM WINS", { Red = 50, Blue = 7 }, 12)
+w = Podium.words(team, "Blood Gulch", red, { Red = 50, Blue = 7 }, 12)
 eq(w.title, "RED TEAM VICTORY"); eq(w.side, "Red"); eq(w.chip, "50 - 7")
-w = Podium.words(team, nil, "DRAW", { Red = 3, Blue = 3 }, 2)
+w = Podium.words(team, nil, draw, { Red = 3, Blue = 3 }, 2)
 eq(w.title, "DRAW"); eq(w.side, nil); eq(w.chip, "3 - 3"); eq(w.kind, "")
-w = Podium.words(slayer, "Hang 'Em High", "rosa WINS", {}, 25)
+w = Podium.words(slayer, "Hang 'Em High", won("rosa"), {}, 25)
 eq(w.title, "ROSA WINS"); eq(w.side, nil); eq(w.chip, "25 KILLS")
-eq(Podium.words(slayer, "x", "BLUE TEAM WINS", {}, 1).title, "BLUE TEAM WINS", "a player's name is not a team")
-eq(Podium.side(slayer, "BLUE TEAM WINS"), nil); eq(Podium.side(team, "RED TEAM WINS"), "Red"); eq(Podium.side(team, "DRAW"), nil)
-eq(Podium.words(slayer, "x", "rosa WINS", {}, 1).chip, "1 KILL")
-eq(Podium.words(team, "x", "THE COVENANT WIN", { Red = 3, Blue = 9 }, 1).chip, "", "neither team's victory")
+eq(Podium.words(slayer, "x", won("BLUE TEAM"), {}, 1).title, "BLUE TEAM WINS", "a player's name is not a team")
+eq(Podium.side(slayer, won("BLUE TEAM")), nil); eq(Podium.side(team, red), "Red"); eq(Podium.side(team, draw), nil)
+eq(Podium.words(slayer, "x", won("rosa"), {}, 1).chip, "1 KILL")
+eq(Podium.words(team, "x", covenant, { Red = 3, Blue = 9 }, 1).chip, "", "neither team's victory")
 eq(Podium.tally(player(0, "a", 25, 1), slayer, 25), "25 KILLS   1 DEATH")
 eq(Podium.tally(player(0, "a", 7, 1), Scoreboard.modes.ctf, 1), "1 CAPTURE   7 KILLS")
 eq(Podium.tally(player(0, "a", 7, 2), { teamOnlyScore = true, stat = "objectiveScore", unit = "points" }, 0), "7 KILLS   2 DEATHS")
+
+-- Keep the shared marker in the legacy format. Even a player name that
+-- looks like a team result is still a player, preserved in its own field.
+do
+    local m = { mode = Scoreboard.modes.ctf, variant = "ctf", title = "Blood Gulch", code = "BGL",
+        teams = { [0] = 3, [1] = 1 }, players = {} }
+    local function result()
+        return Scoreboard.results(m, 0, 123, "a1")
+    end
+    eq(result():match("^[^\n]+"), "match\tBGL\tctf\tBlood Gulch\tCAPTURE THE FLAG\tRED TEAM WINS\t123\ta1")
+    eq(result():match("\noutcome\t([^\n]+)"), "team\tRed")
+    m.teams[1] = 3
+    eq(result():match("\noutcome\t([^\n]+)"), "draw")
+    m.winnerId, m.winnerTitle = "covenant", "THE COVENANT WIN"
+    eq(result():match("\noutcome\t([^\n]+)"), "special\tcovenant")
+    m.winnerId, m.winnerTitle = nil, nil
+    m.mode, m.variant = slayer, "slayer"
+    m.players[0] = player(0, "BLUE TEAM", 5, 0, { userId = "b" })
+    eq(result():match("\noutcome\t([^\n]+)"), "player\tBLUE TEAM")
+    m.players[0].display = "Íñigo\t✪\n"
+    local winner = Scoreboard.outcome(m)
+    eq(winner.value, "Íñigo\t✪\n"); eq(winner.userId, "b")
+    eq(result():match("\noutcome\t([^\n]+)"), "player\tÍñigo ✪ ")
+end
 
 -- Between machines.
 eq(Podium.encode(4.256, 1, 3), "MJOLNIR|podium|4.26|1|3"); eq(Podium.encode(-1, 0, 1), "MJOLNIR|podium|0.00|0|1")
@@ -172,7 +204,7 @@ local function machine(options)
         host = options.host ~= false, startedAt = 0, teamKills = {}, teams = { [0] = 42, [1] = 50 },
         players = options.players or { [0] = player(0, "rosa", 20, 4, { team = "Blue", display = "Rosa of the Hub", userId = 7 }),
             [1] = player(1, "kai", 12, 9, { team = "Red" }), [2] = player(2, "Bot", 3, 9, { team = "Blue", bot = true }) } }
-    m.match.over = { at = m.t, winner = options.winner or "BLUE TEAM WINS",
+    m.match.over = { at = m.t, outcome = options.outcome or blue,
         native = options.native and m.t - (options.heardLate or 0) or nil }
     m.hud = true
     m.podium = Podium.new({
@@ -183,7 +215,7 @@ local function machine(options)
         look = function(p) if m.unreadable then error("no armor") end return p.index == 0 and { key = "own" } or nil end,
         color = function(t) return HUE[t] end,
         score = function(p) return Scoreboard.score(p, m.match.mode) end,
-        winner = function() return "DRAW" end, totals = function() return { Red = 42, Blue = 50 } end,
+        outcome = function() return draw end, totals = function() return { Red = 42, Blue = 50 } end,
         controller = function() return m.pc end, guest = function() return m.guest end, hudShown = function() return m.hud end,
         blocked = function() return m.typing == true or m.menu == true end, menu = function() return m.menu == true end, pad = function() return m.pad == true end,
         others = function() return m.others end,
@@ -294,7 +326,7 @@ m.podium.forget()
 eq(m.podium.busy(), false); eq(m.did(), "build cut hud forget")
 eq(#m.told > 0, true)
 -- The next map has a widget of its own.
-m.match.over = { winner = "BLUE TEAM WINS" } m.begin(1.5)
+m.match.over = { outcome = blue } m.begin(1.5)
 eq(m.created, 2, "not the widget of the last map"); eq(m.podium.up(), true)
 eq(m.podium.begin(m.match, true), false, "one at a time")
 
@@ -596,7 +628,7 @@ eq(m.did(), "build cut restore"); eq(m.podium.busy(), false)
 -- The match ends in the middle of a demo: now it is the real one.
 m = machine() m.match.over = nil m.podium.begin(m.match, true) m.run(3)
 eq(m.text("Title"), "DRAW")
-m.match.over = { at = m.t, winner = "RED TEAM WINS" }
+m.match.over = { at = m.t, outcome = red }
 eq(m.begin(), true); m.run(2)
 eq(m.text("Title"), "RED TEAM VICTORY"); eq(m.did(), "build cut restore build cut"); eq(m.created, 1)
 m.run(10)
@@ -615,7 +647,7 @@ eq(m.podium.begin(m.match, true), true); m.run(2.3)
 eq(m.text("Title"), "DRAW", "as it stands")
 m.down.Enter = true m.run(0.3) m.down.Enter = nil
 eq(m.did(), "build cut restore"); eq(#m.said, 0); eq(m.widget.blocks.Avatar1.picture.name, "picture 7")
-m.match.players[0].userId = nil m.match.over = { winner = "RED TEAM WINS" }
+m.match.players[0].userId = nil m.match.over = { outcome = red }
 eq(m.podium.begin(m.match, true), true); m.run(2)
 eq(m.podium.up(), true); eq(m.created, 1); eq(m.widget.visibility, 3)
 eq(m.widget.blocks.Avatar1.picture.name, "nobody", "not the picture that was there"); eq(mostly(m.widget.blocks.TitleFrame.color), "red")
@@ -624,16 +656,16 @@ eq(m.podium.begin(m.match, true), true); m.run(1)
 eq(mostly(m.widget.blocks.TitleFrame.color), "blue", "nobody's, not the last winners'")
 
 -- One player, one plate.
-m = machine({ players = { [0] = player(0, "solo", 1, 0) }, mode = slayer, winner = "SOLO WINS" }) m.begin(1.5)
+m = machine({ players = { [0] = player(0, "solo", 1, 0) }, mode = slayer, outcome = won("SOLO") }) m.begin(1.5)
 eq(m.widget.blocks.Plate1.visibility, 3); eq(m.widget.blocks.Plate2.visibility, 1); eq(m.widget.blocks.Plate3.visibility, 1)
 eq(m.stage.tint, nil); eq(#m.stage.looks, 1); eq(mostly(m.widget.blocks.TitleFrame.color), "gold", "the first place's")
 
 -- Without teams: gold, silver and bronze, and the first one's score.
-m = machine({ mode = slayer, winner = "ROSA WINS" }) m.begin(1.5)
+m = machine({ mode = slayer, outcome = won("ROSA") }) m.begin(1.5)
 eq(m.text("ChipText"), "20 KILLS")
 local gold, silver, bronze = m.widget.blocks.Line1.color, m.widget.blocks.Line2.color, m.widget.blocks.Line3.color
 eq(mostly(gold), "gold"); assert(silver.B > silver.R, "silver"); assert(bronze.R > 2 * bronze.B and bronze.G < gold.G, "bronze")
-m = machine({ winner = "THE COVENANT WIN" }) m.begin(1.5)
+m = machine({ outcome = covenant }) m.begin(1.5)
 eq(m.widget.blocks.Chip.visibility, 1, "no score that says something else")
 
 print("podium: " .. checks .. " checks passed")

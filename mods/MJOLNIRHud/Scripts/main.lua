@@ -1112,13 +1112,13 @@ local function finishMatch(how, at)
     if Match.mode.family == "warfare" and snapshot and snapshot.phase == 3 and snapshot.globals
         and snapshot.globals[5] == 0 and snapshot.sites and #snapshot.sites == 3
         and snapshot.sites[1].owner == 3 and snapshot.sites[2].owner == 3 and snapshot.sites[3].owner == 3 then
-        Match.winnerTitle = "THE COVENANT WIN"
+        Match.winnerId, Match.winnerTitle = "covenant", "THE COVENANT WIN"
     end
     -- `userId`: whose picture goes beside the title, kept now, as the seat can
     -- go to someone else while the standings are up. `native`: when the game
     -- itself ended the match, and so when it will leave.
-    local winner, champion = Scoreboard.winner(Match)
-    Match.over = { at = now(), winner = winner, userId = champion and champion.userId,
+    local outcome = Scoreboard.outcome(Match)
+    Match.over = { at = now(), outcome = outcome, userId = outcome.userId,
         native = how == "game over" and (Match.warfareEnd and Match.warfareEnd.since or at) or nil }
     -- The match's id, which the post-game screen's reports cite: the host's
     -- own record's, or the one the host told this client.
@@ -1944,7 +1944,7 @@ local function drawBoard()
     if Match.over then
         -- The final standings: who won, over the game type and map.
         setText(Board.BoardLabel, "MULTIPLAYER  /  FINAL STANDINGS")
-        setText(Board.Title, string.upper(PlayerText.display(Match.over.winner)))
+        setText(Board.Title, string.upper(PlayerText.display(Match.over.outcome.legacy)))
         setText(Board.Subtitle, mode.title .. "   /   " .. string.upper(Match.title or Match.code))
         setText(Board.BoardHint, "RETURNING TO THE LOBBY")
         pcall(BoardPin.face, Match.over.userId)
@@ -3504,7 +3504,7 @@ Podium = (function()
             return own or uniform(Match.mode.teams and Scoreboard.team(p.team) or nil)
         end,
         color = function(team) return TEAM_COLORS[Scoreboard.team(team) or ""] end,
-        score = score, winner = Scoreboard.winner, totals = Scoreboard.totals,
+        score = score, outcome = Scoreboard.outcome, totals = Scoreboard.totals,
         controller = playerController,
         guest = function() return Match and Match.second and Split.controller(Engine) end,
         hudShown = function() return hudShown(playerController()) end,
