@@ -1,3 +1,4 @@
+import { plural, t } from "../i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -18,39 +19,49 @@ interface Config {
   running: boolean;
 }
 
-const source: Record<Edition, string> = {
-  Windows: "Steam · Windows",
-  WinGDK: "Game Pass · WinGDK",
-  XboxPackage: "Game Pass · Xbox package",
-};
-
-const pages = [
-  { id: "display", label: "Display", icon: Monitor },
-  { id: "graphics", label: "Graphics", icon: SlidersHorizontal },
-  { id: "audio", label: "Audio", icon: Volume2 },
-] as const;
-const groups = {
-  "sg.TextureQuality": "Textures",
-  "sg.ShadowQuality": "Shadows",
-  "sg.ViewDistanceQuality": "View distance",
-  "sg.AntiAliasingQuality": "Anti-aliasing",
-  "sg.GlobalIlluminationQuality": "Global illumination",
-  "sg.ReflectionQuality": "Reflections",
-  "sg.PostProcessQuality": "Post-processing",
-  "sg.EffectsQuality": "Effects",
-  "sg.FoliageQuality": "Foliage",
-  "sg.ShadingQuality": "Shading",
-  "sg.LandscapeQuality": "Landscape",
-};
-const levels = ["Low", "Medium", "High", "Epic", "Cinematic"];
-const volumes = {
-  VolumeMaster: "Master volume",
-  VolumeMusicMenu: "Menu music",
-  VolumeSFXMenu: "Menu sound effects",
-  ScreenReaderVolume: "Screen reader volume",
-};
+// The settings command returns plain strings. Match the launcher's own
+// validation messages exactly and preserve paths and system diagnostics.
+function settingsError(message: string): string {
+  switch (message) {
+    case "Close Halo before saving or restoring settings.":
+      return t("mods.game.close", "Close Halo before saving or restoring settings.");
+    case "Halo’s settings changed on disk. Reload the file before editing again.":
+      return t("mods.game.stale", "Halo’s settings changed on disk. Reload the file before editing again.");
+    case "Settings changed while saving. Reload the file.":
+      return t("mods.game.changed", "Settings changed while saving. Reload the file.");
+    case "No launcher backup available.":
+      return t("mods.game.no_backup", "No launcher backup available.");
+    case "GameUserSettings.ini is read-only.":
+      return t("mods.game.read_only", "GameUserSettings.ini is read-only.");
+    case "Unsupported settings file encoding.":
+      return t("mods.game.encoding", "Unsupported settings file encoding.");
+    case "Expected a regular game settings file under 1 MiB.":
+      return t("mods.game.too_large", "Expected a regular game settings file under 1 MiB.");
+    case "No supported values found in GameUserSettings.ini. Save your settings in Halo first.":
+      return t("mods.game.unsupported", "No supported values found in GameUserSettings.ini. Save your settings in Halo first.");
+    case "Settings editor unavailable":
+      return t("mods.game.unavailable", "Settings editor unavailable");
+    case "Cannot locate local game data.":
+      return t("mods.game.local_data", "Cannot locate local game data.");
+    case "Missing config folder":
+      return t("mods.game.folder", "Missing config folder");
+    default:
+      return message;
+  }
+}
 
 export default function GameSettings({ visible }: { visible: boolean }) {
+  const source: Record<Edition, string> = {
+    Windows: "Steam · Windows",
+    WinGDK: "Game Pass · WinGDK",
+    XboxPackage: t("mods.game.xbox", "Game Pass · Xbox package"),
+  };
+
+  const pages = [
+    { id: "display", label: t("mods.game.display", "Display"), icon: Monitor },
+    { id: "graphics", label: t("mods.game.graphics", "Graphics"), icon: SlidersHorizontal },
+    { id: "audio", label: t("mods.game.audio", "Audio"), icon: Volume2 },
+  ] as const;
   const [config, setConfig] = useState<Config | null>(null);
   const [draft, setDraft] = useState<Fields>({});
   const [customSize, setCustomSize] = useState(false);
@@ -63,7 +74,7 @@ export default function GameSettings({ visible }: { visible: boolean }) {
   const [page, setPage] = useState<typeof pages[number]["id"]>("display");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState("");
+  const [saved, setSaved] = useState<"" | "restored" | "saved">("");
   const [confirm, setConfirm] = useState<"restore" | "reload" | null>(null);
   const [running, setRunning] = useState(false);
   const edited = Object.entries(draft).filter(([key, value]) => value !== config?.fields[key]);
@@ -122,7 +133,7 @@ export default function GameSettings({ visible }: { visible: boolean }) {
       setConfig(result);
       resetDraft(result.fields);
       setRunning(result.running);
-      setSaved(restore ? "Previous file restored" : "Saved for next launch");
+      setSaved(restore ? "restored" : "saved");
     } catch (e) {
       setError(String(e));
       void invoke<boolean>("game_is_running").then(setRunning).catch(() => {});
@@ -150,12 +161,12 @@ export default function GameSettings({ visible }: { visible: boolean }) {
   return (
     <div className="launcher-view settings-page">
       <div className="view-top">
-        <h1 className="page-title">Game settings</h1>
+        <h1 className="page-title">{t("mods.game.title", "Game settings")}</h1>
         <div className="flex items-center gap-2">
           {config && (
             config.editions.length > 1 ? (
-              <select aria-label="Game edition" className="field" value={config.edition}
-                title={dirty ? "Save or discard edits before switching editions" : "Choose which settings file to edit"}
+              <select aria-label={t("mods.game.edition", "Game edition")} className="field" value={config.edition}
+                title={dirty ? t("mods.game.need_save", "Save or discard edits before switching editions") : t("mods.game.choose_file", "Choose which settings file to edit")}
                 disabled={busy || dirty}
                 onChange={(event) => void load(event.target.value as Edition)}>
                 {config.editions.map((ed) => <option key={ed} value={ed}>{source[ed]}</option>)}
@@ -163,31 +174,31 @@ export default function GameSettings({ visible }: { visible: boolean }) {
             ) : <span className="text-[13px] text-text-secondary">{source[config.edition]}</span>
           )}
           {config?.path && (
-            <button type="button" title={config.path} aria-label="Show settings file in Explorer" className="icon-button"
+            <button type="button" title={config.path} aria-label={t("mods.game.explorer", "Show settings file in Explorer")} className="icon-button"
               onClick={() => void revealItemInDir(config.path!).catch((e) => setError(String(e)))}>
               <FolderOpen size={17} />
             </button>
           )}
-          <button className="icon-button" disabled={busy} title="Reload settings" aria-label="Reload settings"
+          <button className="icon-button" disabled={busy} title={t("mods.game.reload", "Reload settings")} aria-label={t("mods.game.reload", "Reload settings")}
             onClick={() => dirty ? setConfirm("reload") : void load(selected.current)}>
             <RefreshCw size={16} className={busy ? "animate-spin" : ""} />
           </button>
         </div>
       </div>
 
-      {!config && busy && <p className="empty"><Spinner /> Reading game settings…</p>}
-      {!config?.path && error && <ErrorNote>{error}</ErrorNote>}
+      {!config && busy && <p className="empty"><Spinner /> {t("mods.game.reading", "Reading game settings…")}</p>}
+      {!config?.path && error && <ErrorNote>{settingsError(error)}</ErrorNote>}
       {config && !config.path && !error && (
         <div className="empty">
           <Monitor size={26} />
-          <h2>No settings file yet</h2>
-          <p>Start Halo once with this edition, save your settings in the game, then close it and reload here.</p>
-          <button className="subtle-button" disabled={busy} onClick={() => void load(selected.current)}>Reload settings</button>
+          <h2>{t("mods.game.no_file", "No settings file yet")}</h2>
+          <p>{t("mods.game.start", "Start Halo once with this edition, save your settings in the game, then close it and reload here.")}</p>
+          <button className="subtle-button" disabled={busy} onClick={() => void load(selected.current)}>{t("mods.game.reload", "Reload settings")}</button>
         </div>
       )}
       {config?.path && (
         <>
-          <Sections label="Game settings category" options={[...pages]} value={page} onSelect={setPage} />
+          <Sections label={t("mods.game.category", "Game settings category")} options={[...pages]} value={page} onSelect={setPage} />
           <fieldset disabled={busy} className="min-w-0">
             {page === "display" && (
               <Display fields={draft} change={change}
@@ -199,45 +210,47 @@ export default function GameSettings({ visible }: { visible: boolean }) {
             {page === "audio" && <Audio fields={draft} change={change} />}
           </fieldset>
           <div className="save-area">
-            {error && <ErrorNote>{error}</ErrorNote>}
-            {running && <p className="text-mjolnir-gold text-[13px]" role="status">Close Halo before saving or restoring settings.</p>}
-            {invalid && <p className="text-accent-red text-[13px]" role="alert">Use 640–16384 px for width, 360–16384 px for height and 1–1000 FPS for a custom limit.</p>}
-            <div className="save-actions">
+            {error && <ErrorNote>{settingsError(error)}</ErrorNote>}
+            {running && <p className="text-mjolnir-gold text-[13px]" role="status">{t("mods.game.close", "Close Halo before saving or restoring settings.")}</p>}
+            {invalid && <p className="text-accent-red text-[13px]" role="alert">{t("mods.game.invalid", "Use 640–16384 px for width, 360–16384 px for height and 1–1000 FPS for a custom limit.")}</p>}
+            <div className="save-actions flex-wrap">
               <span role="status">
-                {saved ? <><Check size={15} className="text-accent-green" />{saved}</>
-                  : dirty ? `${edited.length} unsaved change${edited.length === 1 ? "" : "s"}` : "Changes apply next launch"}
+                {saved ? <><Check size={15} className="text-accent-green" />
+                  {saved === "restored" ? t("mods.game.restored", "Previous file restored")
+                    : t("mods.game.saved", "Saved for next launch")}</>
+                  : dirty ? plural("mods.game.unsaved", edited.length, "{count} unsaved change", "{count} unsaved changes") : t("mods.game.apply", "Changes apply next launch")}
               </span>
               {dirty ? (
                 <button type="button" className="subtle-button" disabled={busy}
-                  onClick={() => { resetDraft(config.fields); setError(""); }}>Discard</button>
+                  onClick={() => { resetDraft(config.fields); setError(""); }}>{t("mods.game.discard", "Discard")}</button>
               ) : config.has_backup && (
                 <button className="subtle-button" onClick={() => setConfirm("restore")} disabled={running || busy}>
-                  <RotateCcw size={14} /> Restore previous
+                  <RotateCcw size={14} /> {t("mods.game.restore", "Restore previous")}
                 </button>
               )}
               <button className="gold-button" disabled={!dirty || busy || running || invalid} onClick={() => void commit(false)}>
-                Save changes
+                {t("mods.game.save", "Save changes")}
               </button>
             </div>
           </div>
           <p className="text-xs text-text-secondary">
-            Each save backs up the previous GameUserSettings.ini in the same folder.
+            {t("mods.game.backup", "Each save backs up the previous GameUserSettings.ini in the same folder.")}
           </p>
         </>
       )}
       {confirm && (
-        <Dialog title={confirm === "restore" ? "Restore previous settings?" : "Discard unsaved changes?"}
+        <Dialog title={confirm === "restore" ? t("mods.game.restore_title", "Restore previous settings?") : t("mods.game.discard_title", "Discard unsaved changes?")}
           onClose={() => setConfirm(null)}>
           <p className="text-sm leading-relaxed text-text-secondary">{confirm === "restore"
-            ? "This replaces the entire settings file, including changes made in Halo since your last save. Your current file will become the backup."
-            : "Reloading the file replaces this draft with the settings saved on disk."}</p>
-          <div className="mt-5 flex justify-end gap-2">
-            <button className="subtle-button" onClick={() => setConfirm(null)}>Cancel</button>
+            ? t("mods.game.restore_detail", "This replaces the entire settings file, including changes made in Halo since your last save. Your current file will become the backup.")
+            : t("mods.game.reload_detail", "Reloading the file replaces this draft with the settings saved on disk.")}</p>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <button className="subtle-button" onClick={() => setConfirm(null)}>{t("mods.cancel", "Cancel")}</button>
             <button className="gold-button" onClick={() => {
               if (confirm === "restore") void commit(true);
               else void load(selected.current);
               setConfirm(null);
-            }}>{confirm === "restore" ? "Restore settings" : "Discard and reload"}</button>
+            }}>{confirm === "restore" ? t("mods.game.restore_confirm", "Restore settings") : t("mods.game.discard_confirm", "Discard and reload")}</button>
           </div>
         </Dialog>
       )}
@@ -268,21 +281,21 @@ function Display({ fields, change, customSize, setCustomSize, customLimit, setCu
     <div className="setting-list">
       {"FullscreenMode" in fields && (
         <label className="setting-row">
-          <span>Window mode</span>
+          <span>{t("mods.game.window_mode", "Window mode")}</span>
           <select className="field" value={fields.FullscreenMode} onChange={(e) => change({ FullscreenMode: e.target.value })}>
-            <option value="0">Fullscreen</option>
-            <option value="1">Borderless fullscreen</option>
-            <option value="2">Windowed</option>
+            <option value="0">{t("mods.game.fullscreen", "Fullscreen")}</option>
+            <option value="1">{t("mods.game.borderless", "Borderless fullscreen")}</option>
+            <option value="2">{t("mods.game.windowed", "Windowed")}</option>
           </select>
         </label>
       )}
       {"ResolutionSizeX" in fields && "ResolutionSizeY" in fields && (
         <div className="setting-row">
-          <div>Resolution
-            {fields.FullscreenMode === "1" && <small>Borderless mode may use your desktop resolution.</small>}
+          <div>{t("mods.game.resolution", "Resolution")}
+            {fields.FullscreenMode === "1" && <small>{t("mods.game.desktop", "Borderless mode may use your desktop resolution.")}</small>}
           </div>
           <div className="grid gap-2">
-            <select aria-label="Resolution" className="field" value={sizeInput ? "custom" : resolution}
+            <select aria-label={t("mods.game.resolution", "Resolution")} className="field" value={sizeInput ? "custom" : resolution}
               onChange={(e) => {
                 const next = e.target.value;
                 setCustomSize(next === "custom");
@@ -291,14 +304,14 @@ function Display({ fields, change, customSize, setCustomSize, customLimit, setCu
                 change({ ResolutionSizeX: x, ResolutionSizeY: y });
               }}>
               {sizes.map((size) => <option key={size} value={size}>{size.replace("x", " × ")}</option>)}
-              <option value="custom">Custom size</option>
+              <option value="custom">{t("mods.game.custom_size", "Custom size")}</option>
             </select>
             {sizeInput && (
               <div className="dimensions">
-                <input className="field" type="number" aria-label="Width in pixels" min={640} max={16384}
+                <input className="field" type="number" aria-label={t("mods.game.width", "Width in pixels")} min={640} max={16384}
                   value={fields.ResolutionSizeX} onChange={(e) => change({ ResolutionSizeX: e.target.value })} />
                 ×
-                <input className="field" type="number" aria-label="Height in pixels" min={360} max={16384}
+                <input className="field" type="number" aria-label={t("mods.game.height", "Height in pixels")} min={360} max={16384}
                   value={fields.ResolutionSizeY} onChange={(e) => change({ ResolutionSizeY: e.target.value })} />
               </div>
             )}
@@ -307,28 +320,28 @@ function Display({ fields, change, customSize, setCustomSize, customLimit, setCu
       )}
       {limit !== undefined && (
         <div className="setting-row">
-          <span>Frame rate limit</span>
+          <span>{t("mods.game.frame_rate", "Frame rate limit")}</span>
           <div className="grid gap-2">
-            <select aria-label="Frame rate limit" className="field" value={limitInput ? "custom" : limit}
+            <select aria-label={t("mods.game.frame_rate", "Frame rate limit")} className="field" value={limitInput ? "custom" : limit}
               onChange={(e) => {
                 const next = e.target.value;
                 setCustomLimit(next === "custom");
                 if (next !== "custom") change({ FrameRateLimit: next });
                 else if (Number(limit) <= 0) change({ FrameRateLimit: "" });
               }}>
-              <option value={unlimited}>Unlimited</option>
-              {limits.map((fps) => <option key={fps} value={fps}>{fps} FPS</option>)}
-              <option value="custom">Custom limit</option>
+              <option value={unlimited}>{t("mods.game.unlimited", "Unlimited")}</option>
+              {limits.map((fps) => <option key={fps} value={fps}>{t("mods.game.rate", "{fps} FPS", { fps })}</option>)}
+              <option value="custom">{t("mods.game.custom_limit", "Custom limit")}</option>
             </select>
             {limitInput && (
-              <input className="field" type="number" min={1} max={1000} step="any" placeholder="FPS" aria-label="Custom FPS"
+              <input className="field" type="number" min={1} max={1000} step="any" placeholder={t("mods.game.fps_unit", "FPS")} aria-label={t("mods.game.fps", "Custom FPS")}
                 value={limit} onChange={(e) => change({ FrameRateLimit: e.target.value })} />
             )}
           </div>
         </div>
       )}
-      <Toggle fields={fields} name="bUseVSync" label="VSync" change={change} />
-      <Toggle fields={fields} name="bUseDynamicResolution" label="Dynamic resolution" change={change} />
+      <Toggle fields={fields} name="bUseVSync" label={t("mods.game.vsync", "VSync")} change={change} />
+      <Toggle fields={fields} name="bUseDynamicResolution" label={t("mods.game.dynamic", "Dynamic resolution")} change={change} />
     </div>
   );
 }
@@ -346,6 +359,26 @@ function Toggle({ fields, change, name, label }: PanelProps & { name: string; la
 }
 
 function Graphics({ fields, change }: PanelProps) {
+  const groups = {
+    "sg.TextureQuality": t("mods.game.textures", "Textures"),
+    "sg.ShadowQuality": t("mods.game.shadows", "Shadows"),
+    "sg.ViewDistanceQuality": t("mods.game.view_distance", "View distance"),
+    "sg.AntiAliasingQuality": t("mods.game.antialiasing", "Anti-aliasing"),
+    "sg.GlobalIlluminationQuality": t("mods.game.illumination", "Global illumination"),
+    "sg.ReflectionQuality": t("mods.game.reflections", "Reflections"),
+    "sg.PostProcessQuality": t("mods.game.post", "Post-processing"),
+    "sg.EffectsQuality": t("mods.game.effects", "Effects"),
+    "sg.FoliageQuality": t("mods.game.foliage", "Foliage"),
+    "sg.ShadingQuality": t("mods.game.shading", "Shading"),
+    "sg.LandscapeQuality": t("mods.game.landscape", "Landscape"),
+  };
+  const levels = [
+    t("mods.game.low", "Low"),
+    t("mods.game.medium", "Medium"),
+    t("mods.game.high", "High"),
+    t("mods.game.epic", "Epic"),
+    t("mods.game.cinematic", "Cinematic"),
+  ];
   const active = Object.entries(groups).filter(([key]) => key in fields);
   if (!active.length) return <div className="setting-list" />;
   const first = fields[active[0][0]];
@@ -356,10 +389,10 @@ function Graphics({ fields, change }: PanelProps) {
       {active.length > 0 && (
         <>
           <label className="setting-row">
-            <span>Quality preset<small>Sets all quality options below.</small></span>
-            <select className="field" value={preset} aria-label="Quality preset"
+            <span>{t("mods.game.quality", "Quality preset")}<small>{t("mods.game.quality_note", "Sets all quality options below.")}</small></span>
+            <select className="field" value={preset} aria-label={t("mods.game.quality", "Quality preset")}
               onChange={(e) => change(Object.fromEntries(active.map(([key]) => [key, e.target.value])))}>
-              <option value="custom" disabled>Custom</option>
+              <option value="custom" disabled>{t("mods.game.custom", "Custom")}</option>
               {options}
             </select>
           </label>
@@ -380,6 +413,12 @@ function Graphics({ fields, change }: PanelProps) {
 }
 
 function Audio({ fields, change }: PanelProps) {
+  const volumes = {
+    VolumeMaster: t("mods.game.volume", "Master volume"),
+    VolumeMusicMenu: t("mods.game.music", "Menu music"),
+    VolumeSFXMenu: t("mods.game.sounds", "Menu sound effects"),
+    ScreenReaderVolume: t("mods.game.reader_volume", "Screen reader volume"),
+  };
   return (
     <div className="setting-list">
       {Object.entries(volumes).filter(([key]) => key in fields).map(([key, label]) => {
@@ -395,7 +434,7 @@ function Audio({ fields, change }: PanelProps) {
           </label>
         );
       })}
-      <Toggle fields={fields} change={change} name="ScreenReaderEnabled" label="Screen reader" />
+      <Toggle fields={fields} change={change} name="ScreenReaderEnabled" label={t("mods.game.reader", "Screen reader")} />
     </div>
   );
 }
