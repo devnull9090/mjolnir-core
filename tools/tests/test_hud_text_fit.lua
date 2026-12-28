@@ -8,8 +8,9 @@ local function eq(got, want)
 end
 
 FName = function(value) return value end
+local function valid() return true end
 local function block(size, value)
-    local b = { Font = { Size = size }, value = value, calls = 0, Slot = {} }
+    local b = { IsValid = valid, Font = { Size = size }, value = value, calls = 0, Slot = { IsValid = valid } }
     function b:SetFont(spec) self.Font = spec end
     function b:SetClipping(mode) self.clipping = mode end
     function b:SetTextOverflowPolicy(mode) self.overflow = mode end
@@ -39,7 +40,7 @@ local function roles(...)
 end
 
 local w = {
-    Size = { WidthOverride = 1540 }, MarkerSizeH = { WidthOverride = 66 }, AvatarSizeH = { WidthOverride = 36 },
+    Size = { IsValid = valid, WidthOverride = 1540 }, MarkerSizeH = { IsValid = valid, WidthOverride = 66 }, AvatarSizeH = { IsValid = valid, WidthOverride = 36 },
     BoardHint = block(17, string.rep("SELECCIONAR ", 7)), PlayerCount = block(17, "16 JUGADORES"),
     AssistsH = block(18, "ASISTENCIAS"), KillsH = block(18, "BAJAS"), ScoreH = block(18, "SCORE"),
     Title = block(44, string.rep("Á", 38)), Marker0 = block(16, "DEAD"), Name0 = block(26, string.rep("猫", 26)),
@@ -80,7 +81,7 @@ eq(w.Marker0.Font.Size, 12)
 eq(w.Marker0.overflow, 1)
 
 local strip = {
-    ScoreLeftSize = { WidthOverride = 224 }, ScoreMidSize = { WidthOverride = 128 },
+    ScoreLeftSize = { IsValid = valid, WidthOverride = 224 }, ScoreMidSize = { IsValid = valid, WidthOverride = 128 },
     ScoreLeftValue = block(31, "20"), ScoreRightValue = block(31, "19"),
     ScoreLeftLabel = block(17, "TÚ"), ScoreRightLabel = block(17, "LÍDER AZUL"),
     ScoreTargetLine = block(16, "PUNTOS PARA GANAR 25"),
@@ -119,4 +120,32 @@ eq(old.ScoreH.clipping, 1)
 eq(old.ScoreH.overflow, 1)
 eq(Fit.width({}), nil)
 eq(Fit.width(nil), nil)
+-- Invalid UE4SS handles can be truthy. A Lua error handler cannot
+-- protect a native call on one, so record even attempted access.
+local touched = 0
+local missing = setmetatable({ IsValid = function() return false end }, { __index = function()
+    touched = touched + 1
+    error("native placeholder")
+end })
+eq(Fit.group(missing, 120, 0, 1), nil)
+eq(Fit.slot(missing), nil)
+eq(Fit.viewport(missing), nil)
+local legacy = { Size = missing, ScoreH = missing, BoardHint = missing }
+Fit.board(legacy, icons, roles("ScoreH", "BoardHint"), 19):standings(legacy, 3, false)
+w.Name0 = missing
+board:standings(w, 1, true)
+eq(touched, 0)
+
+-- Runtime-built labels use DPI-corrected viewport dimensions, excluding
+-- the adjacent seat. A window resize changes the available space.
+local pixels = 1600
+local layout = { IsValid = valid, GetViewportSize = function() return { X = pixels } end,
+    GetViewportScale = function() return 0.5 end }
+StaticFindObject = function() return layout end
+local pc = { IsValid = valid }
+eq(Fit.viewport(pc), 2880)
+eq(Fit.viewport(pc, { width = 0.5 }), 1440)
+pixels = 1280
+eq(Fit.viewport(pc, { width = 0.5 }), 1152)
+
 print(("HUD text budgets, shrink, clipping and restoration: %d checks passed"):format(checks))

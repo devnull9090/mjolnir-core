@@ -5,7 +5,12 @@
 local Fit = {}
 Fit.__index = Fit
 
+-- UE4SS returns a truthy placeholder for some missing UMG fields.
+-- Check the handle before looking up properties or calling native methods.
+local function valid(widget) return widget and widget:IsValid() end
+
 local function measure(widget)
+    if not valid(widget) then return end
     widget:ForceLayoutPrepass()
     local size = widget:GetDesiredSize()
     return size.X, size.Y
@@ -43,14 +48,49 @@ function Fit.group(widget, budget, x, y, normal, heightBudget)
     return scale
 end
 
+-- Tactical-map captions are left-aligned, each in a fixed CanvasPanelSlot.
+-- Read the slot from the mounted pack so its map and legend always agree.
+function Fit.slot(widget)
+    local ok, width = pcall(function()
+        if valid(widget) and valid(widget.Slot) then return widget.Slot:GetSize().X end
+    end)
+    if ok and type(width) == "number" and width > 4 then
+        return Fit.group(widget, width - 4, 0, 0.5)
+    end
+end
+
+-- Runtime-built objective lines and countdowns sit directly in the
+-- viewport, outside the cooked HUD's 2560 x 1440 ScaleBox.
+local layout
+local function screen(pc)
+    if not valid(pc) then return end
+    if not valid(layout) then
+        layout = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+        if not valid(layout) then return end
+    end
+    local pixels = layout:GetViewportSize(pc).X
+    local scale = layout:GetViewportScale(pc)
+    if pixels > 0 and scale > 0 then return pixels / scale end
+end
+
+function Fit.viewport(pc, bounds)
+    local ok, width = pcall(screen, pc)
+    if ok and width then return width * 0.9 * (bounds and bounds.width or 1) end
+end
+
 local function widthOf(w, name, fallback)
-    local ok, size = pcall(function() return w[name].WidthOverride end)
+    local ok, size = pcall(function()
+        local box = w[name]
+        if valid(box) then return box.WidthOverride end
+    end)
     return ok and type(size) == "number" and size > 0 and size or fallback
 end
 
 -- Fixed columns need a change of font size, not a render transform:
 -- Slate ellipsizes a TextBlock against its layout *before* painting it.
-local function style(self, block, key, role, font)
+local function style(self, w, key, role, font)
+    local block = w[key]
+    if not valid(block) then return end
     local size = block.Font.Size
     if type(size) ~= "number" or size <= 0 then return end
     local outline = { OutlineSize = 0 }
@@ -73,7 +113,7 @@ local function setup(w, icons, roles, count, limits, strip)
         if fonts[family] then
             for i = 0, (rows and count or 1) - 1 do
                 local key = rows and name .. i or name
-                pcall(style, self, w[key], key, role, fonts[family])
+                pcall(style, self, w, key, role, fonts[family])
             end
         end
     end
@@ -82,6 +122,7 @@ local function setup(w, icons, roles, count, limits, strip)
     for key in pairs(limits) do
         pcall(function()
             local block = w[key]
+            if not valid(block) then return end
             block:SetClipping(1) -- ClipToBounds
             block:SetTextOverflowPolicy(key == "Title" and 3 or 1) -- middle / end
         end)
@@ -89,7 +130,9 @@ local function setup(w, icons, roles, count, limits, strip)
     return self
 end
 
-local function resize(field, block, budget)
+local function resize(field, w, key, budget)
+    local block = w[key]
+    if not valid(block) then return end
     local value = block:GetText():ToString()
     if value == field.value and budget == field.budget then return end
     local spec = field.spec
@@ -113,7 +156,7 @@ end
 
 function Fit:label(w, key, budget)
     local field = self.fields[key]
-    if field then pcall(resize, field, w[key], budget or self.limits[key]) end
+    if field then pcall(resize, field, w, key, budget or self.limits[key]) end
 end
 
 function Fit.board(w, icons, roles, rows)
@@ -136,6 +179,7 @@ function Fit.board(w, icons, roles, rows)
     -- The count's existing Fill slot and this one share the footer.
     -- An auto-width controller hint could otherwise push the count out.
     pcall(function()
+        if not (valid(w.BoardHint) and valid(w.BoardHint.Slot)) then return end
         w.BoardHint:SetJustification(2) -- right
         w.BoardHint.Slot:SetSize({ Value = 3, SizeRule = 1 }) -- Fill
     end)
