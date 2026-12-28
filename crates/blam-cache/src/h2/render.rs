@@ -330,7 +330,7 @@ pub fn template(name: &str) -> Template {
 /// Placeholder bitmaps a template binds when a slot is unused. The default
 /// cloud noises are content: the teleporters' plasma bands its offset map
 /// against `clouds_256`.
-fn is_placeholder(path: &str) -> bool {
+pub(super) fn is_placeholder(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
     if p.contains(r"default_bitmaps\bitmaps\clouds_") {
         return false;

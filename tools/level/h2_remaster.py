@@ -6,6 +6,7 @@ from the conversion for the first upgrade of an old loose-prop recipe.
 The marker is private build metadata. It never goes in a map pack.
 """
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -116,6 +117,37 @@ def container_stems(code, level, conv):
     return stems
 
 
+def coast_water_cm(recipe, manifest, level, transform):
+    """Use the BSP height only for a remaster that already owns a coast.
+
+    Ground capture reads the original scene coordinates. Leave translated
+    builds, multiple possible surfaces and bitmap-clipped harbours to their
+    existing recipes until their capture and clipping are supported.
+    """
+    coast = (recipe.get("flux") or {}).get("coast") or {}
+    if recipe.get("sea") is False or coast.get("water") is None:
+        return None
+    bsps = manifest.get("bsps") or []
+    if manifest.get("source") != "halo2_mcc" or len(bsps) != 1:
+        return None
+    seas = bsps[0].get("open_seas") or []
+    if len(seas) != 1:
+        return None
+    sea = seas[0]
+    mask = sea.get("shoreline") or {}
+    if mask.get("kind") != "water_edge_blend" or not mask.get("shaders"):
+        return None
+    height, fov = sea.get("height"), sea.get("fov_radians")
+    if (not sea.get("shader") or sea.get("units") != "halo_wu"
+            or type(height) not in (int, float) or not math.isfinite(height)
+            or type(fov) not in (int, float) or not 0 < fov < math.pi):
+        return None
+    origin = (level.get("canvas") or {}).get("origin", [0, 0, 0])
+    if origin != [0, 0, 0] or read(transform).get("delta") != [0, 0, 0]:
+        return None
+    return round(height * 304.8, 1)
+
+
 def bind(code, recipe, work, conversion=None, *, packing=False):
     """Select a conversion once, then reuse it across --stages and packing."""
     if "baked_device_groups" in recipe:
@@ -186,9 +218,15 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
     if m.get("h2_map") and not Path(m["h2_map"]).is_file():
         raise SystemExit(f"{code}: scenario lights need the MCC map at {m['h2_map']}")
 
+    transform = conv / (recipe["sbsp"] + ".transform.json")
     files = [conv / recipe["level"], stage / "placement.json", conv / "props/plan.json",
              conv / "machines/machines.json", conv / "terrain.json", conv / "materials.spec.json",
-             conv / (recipe["sbsp"] + ".transform.json")]
+             transform]
+    water = coast_water_cm(m, manifest, level, transform)
+    if water is not None:
+        flux = m["flux"]
+        m["flux"] = {**flux, "coast": {**flux["coast"], "water": water}}
+        files.append(stage / "manifest.json")
     for stem in container_stems(code, level, conv):
         files.extend(stem.with_suffix(ext) for ext in (".utoc", ".ucas"))
     for path in files:
@@ -203,6 +241,9 @@ def bind(code, recipe, work, conversion=None, *, packing=False):
     elif current != saved:
         raise SystemExit(f"{code}: changed remaster inputs. Use a fresh --work directory")
     if packing:
-        check_assembly(code, m, level, read(folder / "level.json"))
+        assembled = read(folder / "level.json")
+        check_assembly(code, m, level, assembled)
+        if water is not None and ((assembled.get("flux") or {}).get("coast") or {}).get("water") != water:
+            raise SystemExit(f"{code}: assembled coast differs from the staged sea height")
     print(f"  {code}: remaster from {conv} with generated meshes in the map's own cook")
     return m

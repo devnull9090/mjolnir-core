@@ -42,6 +42,71 @@ class FreshRemasterTests(unittest.TestCase):
     def bind(self):
         return h2_remaster.bind("TST", self.conf, self.work, self.conv)
 
+    def sea(self):
+        return {"index": 0, "height": -3.0, "units": "halo_wu", "fov_radians": 1.1,
+                "shader": "sea", "template": "water_static",
+                "shoreline": {"kind": "water_edge_blend", "shaders": ["edge"]}}
+
+    def test_configured_coast_uses_the_staged_height_before_ground_capture_and_pack(self):
+        from upgrade_ce_map import flux_coast, sea_height
+
+        sea = self.sea()
+        manifest = {"source": "halo2_mcc", "map_name": "test", "bsps": [{"open_seas": [sea]}]}
+        self.write("staging/manifest.json", manifest)
+        self.conf["flux"] = {"coast": {"water": -903, "swell": 80, "max_ray": 1, "ground_mesh": True}}
+        self.assertIs(h2_remaster.bind("TST", self.conf, self.work), self.conf)
+        m = self.bind()
+        self.assertEqual(m["flux"]["coast"], dict(self.conf["flux"]["coast"], water=-914.4))
+        self.assertEqual(self.conf["flux"]["coast"]["water"], -903)
+        self.assertEqual(m, h2_remaster.bind("TST", self.conf, self.work))
+        self.assertEqual(sea_height(self.level, m), -914.4)
+        land = {"rect": [0, 0, 1000, 1000]}
+        coast = flux_coast(m["flux"]["coast"], land, "TST", self.level)
+        old = flux_coast(self.conf["flux"]["coast"], land, "TST", self.level)
+        self.assertEqual(coast, dict(old, water=-914.4))
+
+        self.level["blam"]["vehicles"][0]["pos"] = [3, 4, 5]
+        output = self.work / "TST/level.json"
+        output.write_text(json.dumps(dict(self.level, flux=self.conf["flux"])), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "assembled coast"):
+            h2_remaster.bind("TST", self.conf, self.work, packing=True)
+        output.write_text(json.dumps(dict(self.level, flux={"coast": coast})), encoding="utf-8")
+        self.assertEqual(m, h2_remaster.bind("TST", self.conf, self.work, packing=True))
+        sea["shader"] = "other"
+        self.write("staging/manifest.json", manifest)
+        with self.assertRaisesRegex(SystemExit, "changed remaster inputs"):
+            h2_remaster.bind("TST", self.conf, self.work)
+
+    def test_sea_metadata_never_adds_a_coast(self):
+        self.write("staging/manifest.json", {"source": "halo2_mcc", "map_name": "test",
+                                              "bsps": [{"open_seas": [self.sea()]}]})
+        self.assertNotIn("flux", self.bind())
+
+    def test_leave_incompatible_and_ambiguous_coast_recipes_alone(self):
+        sea = self.sea()
+        bsp = {"open_seas": [sea]}
+        manifest = {"source": "halo2_mcc", "bsps": [bsp]}
+        recipe = {"flux": {"coast": {"water": -903}}}
+        transform = self.conv / "test.sbsp.transform.json"
+
+        def height(doc=manifest, m=recipe, level=self.level):
+            return h2_remaster.coast_water_cm(m, doc, level, transform)
+
+        self.assertIsNone(height(m=dict(recipe, sea=False)))
+        self.assertIsNone(height(m={"flux": {"domain": {}}}))
+        self.assertIsNone(height(dict(manifest, source="halo1_mcc")))
+        self.assertIsNone(height(dict(manifest, bsps=[bsp, bsp])))
+        self.assertIsNone(height(dict(manifest, bsps=[{}])))
+        self.assertIsNone(height(dict(manifest, bsps=[{"open_seas": [sea, sea]}])))
+        for change in ({"units": "meters"}, {"height": float("nan")}, {"height": False},
+                       {"shader": ""}, {"fov_radians": 0}, {"shoreline": None},
+                       {"shoreline": {"kind": "projected_bitmap", "bitmap": "harbour"}}):
+            with self.subTest(change=change):
+                self.assertIsNone(height(dict(manifest, bsps=[{"open_seas": [dict(sea, **change)]}])))
+        self.assertIsNone(height(level={"canvas": {"origin": [0, 0, 30]}}))
+        self.write("test.sbsp.transform.json", {"delta": [0, 0, 3]})
+        self.assertIsNone(height())
+
     def test_legacy_recipe_unchanged_until_explicit_selection(self):
         self.assertIs(h2_remaster.bind("TST", self.conf, self.work), self.conf)
         self.assertFalse(self.work.exists())
