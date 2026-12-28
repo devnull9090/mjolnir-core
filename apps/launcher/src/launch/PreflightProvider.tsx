@@ -168,7 +168,7 @@ export function PreflightProvider({
           const left = await invoke<Problem[]>("preflight_verify");
           if (left.length > 0) return setPhase({ kind: "recheck-failed", problems: left });
         } catch (e) {
-          return setPhase({ kind: "error", message: () => t("launch.repair_failed", "Could not verify the repair. {reason}", { reason: String(e) }) });
+          return setPhase({ kind: "error", message: () => t("launch.repair_failed", "Could not verify the repair. {reason}", { reason: verificationError(String(e)) }) });
         }
       }
       return launch(move);
@@ -226,7 +226,7 @@ export function PreflightProvider({
           (e): UpdateCheck => ({ checked_at: 0, items: [], unreachable: [String(e)], unsupported: [], multiplayer_error: "Could not check the game folder." }),
         ),
         invoke<Problem[]>("preflight_verify").catch((e) => {
-          if (live()) setPhase({ kind: "error", message: () => t("launch.check_failed", "Could not check the game files. {reason}", { reason: String(e) }) });
+          if (live()) setPhase({ kind: "error", message: () => t("launch.check_failed", "Could not check the game files. {reason}", { reason: verificationError(String(e)) }) });
           return null;
         }),
       ]);
@@ -315,7 +315,7 @@ export function PreflightProvider({
       await launch();
     } catch (e) {
       setPhase((prev) =>
-        prev?.kind === "eac-blocked" ? { ...prev, busy: false, error: () => String(e) } : prev,
+        prev?.kind === "eac-blocked" ? { ...prev, busy: false, error: () => verificationError(String(e)) } : prev,
       );
     }
   };
@@ -349,7 +349,7 @@ export function PreflightProvider({
           aria-modal="true"
           aria-label={t("launch.before", "Before you play")}
         >
-          <div className="w-full max-w-lg max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface-secondary p-6 space-y-4">
+          <div className="w-full max-w-lg max-h-full overflow-y-auto break-words rounded-xl border border-border-subtle bg-surface-secondary p-6 space-y-4">
             <Body
               phase={phase}
               checks={checks}
@@ -490,7 +490,7 @@ function Body({
           <p className="text-sm text-text-secondary">
             {phase.problems.map((p) => `${itemName(p)}: ${problemDetail(p)}`).join("; ")}
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <ActionButton onClick={onRetry}>{t("launch.retry", "Try again")}</ActionButton>
             <ActionButton tone="neutral" onClick={onCancel}>
               {t("launch.close", "Close")}
@@ -562,7 +562,7 @@ function Body({
             })}
           </ul>
           {done && failed.length > 0 && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <ActionButton onClick={onRetry}>{t("launch.retry", "Try again")}</ActionButton>
               <ActionButton tone="neutral" onClick={onCancel}>
                 {t("launch.close", "Close")}

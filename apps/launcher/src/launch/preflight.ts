@@ -7,9 +7,12 @@
  * (`mjolnir://update`). docs/update_check.md describes the whole flow.
  */
 import { getLocale, knownText, plural, t } from "../i18n";
-import { multiplayerMessage, multiplayerNeeds } from "../components/MultiplayerNotice";
+import { multiplayerNeeds } from "../components/MultiplayerNotice";
+import { verificationError } from "./errors";
 import { createContext, useContext } from "react";
 import { invoke } from "@tauri-apps/api/core";
+
+export { verificationError };
 
 export interface Outdated {
   kind: "launcher" | "core" | "code" | "content";
@@ -173,24 +176,12 @@ export function checkDetail(step: CheckStep): string | null {
   return detail;
 }
 
-export function verificationError(message: string): string {
-  if (message === "Could not check the game folder.") return t("launch.folder_failed", "Could not check the game folder.");
-  if (message === "Cannot verify linked UE4SS mods.") return t("launch.linked", "Cannot verify linked UE4SS mods.");
-  if (message.startsWith("Cannot check UE4SS mods: ")) {
-    return t("launch.mods_failed", "Cannot check UE4SS mods: {reason}", { reason: message.slice("Cannot check UE4SS mods: ".length) });
-  }
-  if (message.startsWith("Cannot check game containers: ")) {
-    return t("launch.containers_failed", "Cannot check game containers: {reason}", { reason: message.slice("Cannot check game containers: ".length) });
-  }
-  return multiplayerMessage(message);
-}
-
 export function unreachableLabel(service: string): string {
   const hub = service.match(/^the hub, for (\d+) mods?$/);
   if (hub) return plural("launch.hub_unreachable", Number(hub[1]), "the hub, for {count} mod", "the hub, for {count} mods");
   const split = service.indexOf(": ");
-  if (split === -1) return service;
-  const reason = service.slice(split + 2);
+  if (split === -1) return verificationError(service);
+  const reason = verificationError(service.slice(split + 2));
   switch (service.slice(0, split)) {
     case "launcher releases": return t("launch.launcher_unreachable", "launcher releases: {reason}", { reason });
     case "the release server": return t("launch.release_unreachable", "the release server: {reason}", { reason });
