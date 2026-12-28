@@ -6862,6 +6862,7 @@ end
 local function watch()
     -- The player's own level for each of the level's sounds (mixer.lua):
     -- spawnSounds, syncVolumes and the one-shot modules multiply by it.
+    dofile(MOD_DIR .. "\\Scripts\\Locale.lua").install(MOD_DIR)
     Current.mix = dofile(MOD_DIR .. "\\Scripts\\mixer.lua").new({
         Log = Log, Current = Current, Json = Json, getWorld = getWorld, getPlayerController = getPlayerController,
         mods = MOD_DIR .. "\\..",

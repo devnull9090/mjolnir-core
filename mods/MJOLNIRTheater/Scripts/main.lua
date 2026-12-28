@@ -21,6 +21,7 @@ local NATIVE_DIR = MOD_DIR .. "\\native"
 
 local ModSettings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
 local ClassLifetime = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua")
+local L = dofile(MOD_DIR .. "\\Scripts\\Locale.lua").install(MOD_DIR)
 local Hud = dofile(MOD_DIR .. "\\Scripts\\hud.lua")
 local hasControls, Controls = pcall(dofile, MODS_ROOT .. "\\MJOLNIRCore\\Scripts\\Controls.lua")
 if not hasControls then Controls = nil end
