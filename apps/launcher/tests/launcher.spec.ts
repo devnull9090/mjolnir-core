@@ -150,6 +150,23 @@ test("Spanish layouts fit the minimum, standard and wide launcher windows", asyn
   }
 });
 
+test("Spanish map and mode stay readable across the two-column lobby breakpoint", async ({page}) => {
+  await open(page, "uiLanguage=es-419&publicLobby");
+  for (const view of ["Inicio", "Multijugador"]) {
+    await nav(page, view).click();
+    const mode = page.getByText("Blood Gulch · Capturar la bandera", {exact: true});
+    await expect(mode).toBeVisible();
+    for (const width of [1023, 1024, 1152, 1366]) {
+      await page.setViewportSize({ width, height: 720 });
+      await mode.scrollIntoViewIfNeeded();
+      const clipped = await mode.evaluate(el => [el, el.closest("article")!].some(
+        node => node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1));
+      expect(clipped, view + " at " + width).toBe(false);
+      await expect(button(page, "Unirse")).toBeVisible();
+    }
+  }
+});
+
 test("long community translations grow their own sidebar targets and stay reachable", async ({page}) => {
   await open(page, "uiLanguage=es-419&updates");
   const settings = nav(page, "Ajustes del iniciador");

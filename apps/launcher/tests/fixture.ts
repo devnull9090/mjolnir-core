@@ -234,7 +234,11 @@ mockIPC(async (cmd, raw) => {
           id: "private-lobby", name: "Private test", host: "Test host", map_code: "BGL",
           map_title: "Blood Gulch", game_type: "slayer", players: 1, max_players: 16,
         } },
-        ["/users/" + account.id]: { user: { ...account, trust_level: 0, ...about }, stats, mods: [] }, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
+        ["/users/" + account.id]: { user: { ...account, trust_level: 0, ...about }, stats, mods: [] }, "/mods": { mods }, "/maps": { maps },
+        "/lobbies": { lobbies: params.has("publicLobby") ? [{
+          id: "public-test", name: "¡Únete a la partida!", host: "Equipo de prueba", map_code: "BGL",
+          map_title: "Blood Gulch", game_type: "ctf", state: "in_game", players: 12, max_players: 16, ping_ms: 124,
+        }] : [] },
         "/matches": { matches: [] }, "/matches/replays": { replays: [publicFilm], next: null },
       };
       return path in api ? { status: 200, body: api[path] } : { status: 404, body: { error: "Unknown test path" } };

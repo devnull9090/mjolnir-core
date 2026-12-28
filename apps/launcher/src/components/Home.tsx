@@ -310,8 +310,8 @@ export function LiveLobbyCard({
       <div className="flex flex-1 min-w-0 flex-col gap-2 p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h4 className="truncate text-sm font-bold text-text-primary">{lobby.name}</h4>
-            <p className="truncate text-xs text-text-secondary">
+            <h4 className="truncate text-sm font-bold text-text-primary" title={lobby.name}>{lobby.name}</h4>
+            <p className="text-xs text-text-secondary [overflow-wrap:anywhere]">
               {lobby.map_title ?? lobby.map_code} ·{" "}
               {modeName(lobby.game_type, GAME_TYPE_NAMES[lobby.game_type] ?? lobby.game_type)}
             </p>
@@ -327,12 +327,12 @@ export function LiveLobbyCard({
 
         <div className="mt-auto flex items-end justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2.5 text-[11px] text-text-secondary tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-text-secondary tabular-nums">
               <span className="font-semibold text-text-primary">
                 {t("play.lobby.players", "{current}/{max} players", { current: lobby.players, max: lobby.max_players })}
               </span>
               {lobby.ping_ms !== null && <span>~{lobby.ping_ms} ms</span>}
-              <span className="truncate">{t("play.lobby.by", "by {host}", { host: lobby.host })}</span>
+              <span className="truncate" title={lobby.host}>{t("play.lobby.by", "by {host}", { host: lobby.host })}</span>
             </div>
             <div className="mt-1.5 h-1 w-full max-w-36 overflow-hidden rounded-full bg-surface-hover">
               <div
