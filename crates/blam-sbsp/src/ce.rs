@@ -73,6 +73,12 @@ pub struct ScenerySurfaces {
     pub objects: usize,
     /// How many of the last surfaces are scenery.
     pub surfaces: usize,
+    /// Optional runs at the very end of the scenery tail, in order.
+    /// Physics-only surfaces stop bodies. Ray-only surfaces stop shots.
+    #[serde(default)]
+    pub physics_only: usize,
+    #[serde(default)]
+    pub ray_only: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

@@ -505,6 +505,44 @@ pub fn fits(c: &Collision) -> bool {
     check.fits_16bit().is_ok()
 }
 
+/// The final two runs of a staged scenery tail have different consumers.
+/// Give each its own instances so the query tree and Havok can disagree
+/// without changing the surface keys of the rest of the map.
+pub fn take_separate(
+    c: &mut Collision,
+    tail: crate::ce::ScenerySurfaces,
+    max: usize,
+) -> Result<(Vec<Collision>, Vec<Collision>), Error> {
+    if tail.surfaces > c.surfaces.len() || tail.ray_only > tail.surfaces
+        || tail.physics_only > tail.surfaces - tail.ray_only
+    {
+        return Err(Error::Staging("invalid scenery collision counts".into()));
+    }
+    let mut take = |count| {
+        let first = c.surfaces.len() - count;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        if c.surfaces[first..].iter().any(|s| s.flags & 1 == 0 || crate::glass::breaks(s)) {
+            return Err(Error::Staging("separate collision requires two-sided, unbreakable surfaces".into()));
+        }
+        split::split_standalone(c, first, max)
+    };
+    let rays = take(tail.ray_only)?;
+    let mut physics = take(tail.physics_only)?;
+    // The closed polygons must remain for Havok. The two-sided references
+    // are how a ray reaches them, independently of the invisible flag.
+    for piece in &mut physics {
+        piece.bsp2d_references.clear();
+        for leaf in &mut piece.leaves {
+            leaf.reference_count = 0;
+            leaf.first_reference = -1;
+            leaf.flags &= !TWO_SIDED_LEAF;
+        }
+    }
+    Ok((physics, rays))
+}
+
 /// Make the scenery tail `first..` of `c` reachable by a tree: linked into
 /// the BSP's own when the result (fan split as the transplant will) still
 /// fits the 16-bit tables, otherwise moved out into pieces of at most `max`
@@ -682,6 +720,40 @@ pub(crate) mod tests {
 
     pub(crate) fn ray(c: &Collision, o: [f32; 3], e: [f32; 3]) -> Option<raytest::Hit> {
         raytest::tree(c, o, [e[0] - o[0], e[1] - o[1], e[2] - o[2]])
+    }
+
+    #[test]
+    fn physics_blockers_keep_their_faces_but_only_ray_targets_get_references() {
+        let (mut c, first) = floor_and_wall();
+        c.surfaces[first].flags |= 2; // The merge marks the body invisible.
+        let original = c.clone();
+        let tail = crate::ce::ScenerySurfaces { objects: 2, surfaces: 2, physics_only: 1, ray_only: 1 };
+        let (physics, rays) = take_separate(&mut c, tail, 8192).unwrap();
+        assert_eq!(c.surfaces.len(), 1);
+        let down = ray(&c, [1.0, 1.0, 1.0], [1.0, 1.0, -1.0]).unwrap();
+        assert_eq!(down.surface, 0);
+        for (i, piece) in [&physics[0], &rays[0]].into_iter().enumerate() {
+            assert_eq!(piece.surfaces.len(), 1);
+            let points = unpack16::polygon(piece, 0);
+            assert_eq!(points, unpack16::polygon(&original, i + 1));
+            let y = points.iter().map(|p| p[1]).sum::<f32>() / 3.0;
+            let z = points.iter().map(|p| p[2]).sum::<f32>() / 3.0;
+            let shot = raytest::tree_game(piece, [1.0, y, z], [-2.0, 0.0, 0.0]);
+            assert_eq!(shot.map(|h| h.t), (i == 1).then_some(0.5));
+            for side in [-1.0, 1.0] {
+                let hit = ray(piece, [side, y, z], [-side, y, z]);
+                assert_eq!(hit.map(|h| h.t), (i == 1).then_some(0.5));
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_separate_runs_cannot_remove_map_geometry_or_breakable_panes() {
+        let (mut c, first) = floor_and_wall();
+        let tail = crate::ce::ScenerySurfaces { objects: 1, surfaces: 2, physics_only: 1, ray_only: 2 };
+        assert!(take_separate(&mut c, tail, 8192).is_err());
+        c.surfaces[first].flags |= 8;
+        assert!(take_separate(&mut c, crate::ce::ScenerySurfaces { physics_only: 0, ..tail }, 8192).is_err());
     }
 
     #[test]

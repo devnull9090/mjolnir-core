@@ -1685,6 +1685,37 @@ pub fn convert_own_with(
     keep_materials: bool,
     breakable: bool,
 ) -> Result<(Vec<u8>, Report), Error> {
+    convert_own_filtered(donor, collision, scenery, 0, delta, bsp_index, keep_materials, breakable)
+}
+
+/// The instance lookup includes all pieces. The static body omits the
+/// ray-only run at the end of the scenery, keeping any glass after it.
+fn structure_hosts(
+    host: usize, instances: &[usize], ray_only: std::ops::Range<usize>,
+) -> (Vec<usize>, &[usize]) {
+    let mut hosts = vec![host];
+    hosts.extend(&instances[..ray_only.start]);
+    hosts.extend(&instances[ray_only.end..]);
+    (hosts, &instances[ray_only])
+}
+
+/// Like [`convert_own_with`], except the last `ray_only` scenery pieces
+/// are present only for line tests. Keep them in the instance lookup and
+/// out of the static Havok body. Any glass instances follow these pieces.
+#[allow(clippy::too_many_arguments)]
+pub fn convert_own_filtered(
+    donor: &[u8],
+    collision: Collision,
+    scenery: Vec<Collision>,
+    ray_only: usize,
+    delta: [f32; 3],
+    bsp_index: u8,
+    keep_materials: bool,
+    breakable: bool,
+) -> Result<(Vec<u8>, Report), Error> {
+    let before = scenery.len();
+    let first_ray = before.checked_sub(ray_only)
+        .ok_or_else(|| Error::Staging("more ray-only pieces than scenery".into()))?;
     const HOST: Host = Host {
         definition: 0,
         instance: 0,
@@ -1715,7 +1746,6 @@ pub fn convert_own_with(
         check_walks(&seeded)?;
         &seeded[..]
     };
-    let before = scenery.len();
     let Layout { ground, shell, pieces: scenery } = lay_out(collision, scenery, breakable)?;
     let glass: Vec<usize> = scenery[before..].iter().map(|p| p.surfaces.len()).collect();
     let opts = Options {
@@ -1749,15 +1779,14 @@ pub fn convert_own_with(
     let (center, radius) = bounding_sphere(report.bounds);
     let file = set_group_sphere(&file, HOST.group, center, radius)?;
     let (file, group) = compile_group_mopps(&file, &[HOST.group], true)?;
-    let mut hosts = vec![HOST.instance];
-    hosts.extend(&added.instances);
+    let (hosts, rays) = structure_hosts(HOST.instance, &added.instances, first_ray..before);
     // Each piece as one instance key, which Havok descends through the
     // piece's own MOPP, fitted to the piece. As surface keys they share the
     // structure tree's quantisation, about 10 wu a step on Death Island, so
     // a pawn's query there came back with 10,000-20,000 candidates, and
     // players fell through the terrain (2026-10-12). Pass `shell_replaced = true`
     // because the donor shell keys were deferred above and must be dropped here.
-    let (file, structure) = rebuild_structure_mopp_impl(&file, &hosts, &[], &added.instances, true)?;
+    let (file, structure) = rebuild_structure_mopp_impl(&file, &hosts, rays, &added.instances, true)?;
     let (file, panes, sheets) = if breakable { rebuild_breakable(&file)? } else { (file, 0, Vec::new()) };
     report.breakable_panes = panes;
     report.breakable_sheets = sheets;
@@ -2069,6 +2098,19 @@ pub fn shell_structure_mopp(file: &[u8]) -> Result<(Vec<u8>, StructureMopp), Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ray_only_instances_lose_their_physics_keys_but_glass_stays_solid() {
+        let pieces = [3, 4, 5, 6, 7];
+        let (hosts, rays) = structure_hosts(0, &pieces, 1..3);
+        assert_eq!(hosts, [0, 3, 6, 7]);
+        assert_eq!(rays, [4, 5]);
+        for &i in rays {
+            assert!(!keep_existing_structure_key(instance_key(i as u32), &hosts, rays, true));
+            assert!(!keep_existing_structure_key(surface_key(3, i as u32), &hosts, rays, true));
+        }
+        assert_eq!(structure_hosts(0, &pieces, 3..3).0, [0, 3, 4, 5, 6, 7]);
+    }
 
     #[test]
     fn replacing_shell_discards_donor_keys_without_discarding_unrelated_instances() {

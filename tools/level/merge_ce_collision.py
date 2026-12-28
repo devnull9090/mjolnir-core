@@ -37,6 +37,7 @@ FORMATS = {
     "bsp2d_nodes": "<fffii", "surfaces": "<iiBbh", "edges": "<iiiiii", "vertices": "<fffi",
 }
 TWO_SIDED = 1
+INVISIBLE = 2
 
 
 def ce_rotation(yaw, pitch, roll):
@@ -313,7 +314,38 @@ def main():
     planes, surfaces, edges, vertices = arrays["planes"], arrays["surfaces"], arrays["edges"], arrays["vertices"]
     materials = meta.setdefault("materials", [])
     split = split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx=base_idx)
+
+    def triangle_plane(tri):
+        a, b, c = tri
+        u = [b[k] - a[k] for k in range(3)]
+        v = [c[k] - a[k] for k in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        length = math.sqrt(sum(x * x for x in n))
+        if length < 1e-9:
+            return None
+        n = [x / length for x in n]
+        return n[0], n[1], n[2], sum(n[k] * a[k] for k in range(3))
+
+    def add_triangle_raw(tri, mat_idx, flags=TWO_SIDED, plane=None):
+        if plane is None:
+            plane = triangle_plane(tri)
+            if plane is None:
+                return False
+        planes.append(plane)
+        surface = len(surfaces)
+        v0, e0 = len(vertices), len(edges)
+        for j in range(3):
+            vertices.append((tri[j][0], tri[j][1], tri[j][2], e0 + j))
+        for j in range(3):
+            # A ring walked from the surface's left, with nothing on the right.
+            edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
+        surfaces.append((len(planes) - 1, e0, flags, -1, mat_idx))
+        return True
+
     cache, added, objects = {}, 0, 0
+    # The BSP builder gives each run its own instances. Ordinary surfaces
+    # and remaster replacements precede both at the end of the merged BSP.
+    separate = {"physics_only": [], "ray_only": []}
     for n, e in enumerate(placement["entries"]):
         if (e.get("kind") not in ("scenery", "crate", "control", "machine")
                 or e.get("h2_door") is not None or not e.get("collision") or n in skip):
@@ -322,8 +354,11 @@ def main():
         if path not in cache:
             with open(path, encoding="utf-8") as _fh:
                 cdoc = json.load(_fh)
-            cache[path] = (cdoc["triangles"], cdoc.get("surface_flags") or [], cdoc.get("surface_materials") or [])
-        flat, surf_flags, surf_materials = cache[path]
+            mode = cdoc.get("collision_mode") if meta.get("source_layout") == "h2_mcc" else None
+            if mode is not None and mode not in separate:
+                raise ValueError(f"unknown collision_mode {mode!r} in {path}")
+            cache[path] = (cdoc["triangles"], cdoc.get("surface_flags") or [], cdoc.get("surface_materials") or [], mode)
+        flat, surf_flags, surf_materials, mode = cache[path]
         r = ce_rotation(*e.get("rot", [0, 0, 0]))
         t = e["pos"]
         sc = float(e.get("scale") or 1.0)
@@ -334,51 +369,21 @@ def main():
             for j in range(3):
                 x, y, z = (c * sc for c in flat[i + 3 * j: i + 3 * j + 3])
                 tri.append([r[k][0] * x + r[k][1] * y + r[k][2] * z + t[k] for k in range(3)])
-            a, b, c = tri
-            u = [b[k] - a[k] for k in range(3)]
-            v = [c[k] - a[k] for k in range(3)]
-            n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-            length = math.sqrt(sum(x * x for x in n))
-            if length < 1e-9:
+            plane = triangle_plane(tri)
+            if plane is None:
                 continue
-            n = [x / length for x in n]
-            plane = len(planes)
-            planes.append((n[0], n[1], n[2], sum(n[k] * a[k] for k in range(3))))
-            surface = len(surfaces)
-            v0, e0 = len(vertices), len(edges)
-            for j in range(3):
-                vertices.append((tri[j][0], tri[j][1], tri[j][2], e0 + j))
-            for j in range(3):
-                # A ring walked from the surface's left: start vertex j, the
-                # forward edge the next one; nothing on the right.
-                edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
-            s_flag = (int(surf_flags[tri_idx]) & 0x0F) | TWO_SIDED if tri_idx < len(surf_flags) else TWO_SIDED
             # Use the source index even if a preceding triangle was degenerate.
+            s_flag = (int(surf_flags[tri_idx]) & 0x0F) | TWO_SIDED if tri_idx < len(surf_flags) else TWO_SIDED
             game = surf_materials[tri_idx] if tri_idx < len(surf_materials) else None
+            if mode == "physics_only":
+                s_flag |= INVISIBLE
+                game = "default_material"
             mat = add_material(materials, game, "scenery " + game) if game else scenery_material(materials, e.get("asset", ""))
-            surfaces.append((plane, e0, s_flag, -1, mat))
-            added += 1
+            if mode:
+                separate[mode].append((tri, mat, s_flag, plane))
+            else:
+                added += add_triangle_raw(tri, mat, s_flag, plane)
         objects += 1
-
-    def add_triangle_raw(tri, mat_idx, flags=TWO_SIDED):
-        a, b, c = tri
-        u = [b[k] - a[k] for k in range(3)]
-        v = [c[k] - a[k] for k in range(3)]
-        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-        length = math.sqrt(sum(x * x for x in n))
-        if length < 1e-9:
-            return False
-        n = [x / length for x in n]
-        plane = len(planes)
-        planes.append((n[0], n[1], n[2], sum(n[k] * a[k] for k in range(3))))
-        surface = len(surfaces)
-        v0, e0 = len(vertices), len(edges)
-        for j in range(3):
-            vertices.append((tri[j][0], tri[j][1], tri[j][2], e0 + j))
-        for j in range(3):
-            edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
-        surfaces.append((plane, e0, flags, -1, mat_idx))
-        return True
 
     def add_triangle(tri, material):
         return add_triangle_raw(tri, add_material(materials, material, "scenery " + material), TWO_SIDED)
@@ -426,6 +431,10 @@ def main():
         added += extra_added
         objects += int(extra.get("objects", 0))
 
+    for triangles in separate.values():
+        for row in triangles:
+            added += add_triangle_raw(*row)
+
     blob = bytearray()
     for name in order:
         fmt = FORMATS[name]
@@ -445,6 +454,9 @@ def main():
     prior = meta.get("scenery_surfaces") or {}
     meta["scenery_surfaces"] = {"objects": objects + prior.get("objects", 0), "surfaces": added + prior.get("surfaces", 0),
                                 "note": "standalone surfaces after the BSP's own; mjolnir level collision links them into the tree"}
+    for mode, triangles in separate.items():
+        if triangles:
+            meta["scenery_surfaces"][mode] = len(triangles)
     with open(out, "w", encoding="utf-8") as _fh:
         json.dump(meta, _fh, indent=1)
     print(f"{objects} scenery placement(s), {len(skip)} replaced, {extra_bsp_count} extra BSP(s) ({extra_bsp_added} tris): "
