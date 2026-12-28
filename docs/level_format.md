@@ -576,6 +576,14 @@ Choose each independently on every play. For a positioned sound,
 `stereo` keeps the recorded channel mix. An entry without `distance`
 plays in 2D. A placed emitter instead has `pos` and its own range.
 
+For a Halo 2 spatial sound with positive `inner` and at least 1 cm of
+`falloff`, the outer radius is `inner + falloff`. Inside the inner radius the distance
+multiplier is 1. From there to the outer radius it is
+`(outer - distance) / falloff * inner / distance`. It is zero beyond
+that radius. A positioned background detail supplies `outer` directly.
+Unreal applies both parts of the fade, so the launch gain excludes
+this multiplier. A reversed ramp keeps its launch-time adjustment.
+
 ### `decor`
 
 `mesh` is a full UE object path: `/Engine/BasicShapes/*`, any shipped `SM_` package

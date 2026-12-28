@@ -414,6 +414,7 @@ local function resetState()
     Current.doors = nil
     Current.gears = nil
     Current.details = nil
+    Current.soundDistance = nil
     Current.dressGen = Current.dressGen + 1
     Current.dressing = false
     Current.dressQueue = nil
@@ -2352,10 +2353,12 @@ end
 --- background sound and sound scenery: tools/level/ce_sounds.py), played
 --- through Unreal's own audio engine, which the game runs beside its own.
 --- Background loops are 2D and map-wide (a Halo 2 map's follow the BSP
---- cluster the camera is in, `zones`); emitters are 3D loops that fall off
---- linearly from `inner` to `inner + falloff` centimetres, as CE's distance
---- bounds do, at most `max` of one sound at a time.
+--- cluster the camera is in, `zones`). Emitters fade from `inner` to
+--- `inner + falloff` centimetres, at most `max` of one sound at a time.
+--- Halo 2 also scales the ramp by inner / distance.
 local function spawnSounds(world)
+    Current.soundDistance = Current.level and Current.level.game == "halo2"
+        and dofile(MOD_DIR .. "\\Scripts\\sound_distance.lua").new(findObject, Log) or nil
     local env = Current.level and Current.level.environment
     local sounds = type(env) == "table" and env.sounds
     if type(sounds) ~= "table" then return end
@@ -2435,6 +2438,7 @@ local function spawnSounds(world)
         end
     end
 
+    local curves = {}
     for i, s in ipairs(type(sounds.emitters) == "table" and sounds.emitters or {}) do
         local wave = type(s.wave) == "string" and resolveMesh(s.wave)
         if wave and type(s.pos) == "table" then
@@ -2449,6 +2453,7 @@ local function spawnSounds(world)
                     a.AttenuationShape = 0           -- sphere
                     a.AttenuationShapeExtents = { X = s.inner or 150.0, Y = 0, Z = 0 }
                     a.FalloffDistance = s.falloff or 600.0
+                    if Current.soundDistance then Current.soundDistance(world, a, s.inner, s.falloff, curves) end
                 end)
             end
             local origin = Current.level.canvas.origin
@@ -7232,6 +7237,7 @@ local function watch()
                             a.AttenuationShape = 0
                             a.AttenuationShapeExtents = { X = e.inner, Y = 0, Z = 0 }
                             a.FalloffDistance = e.falloff
+                            if Current.soundDistance then Current.soundDistance(world, a, e.inner, e.falloff) end
                             gs:SpawnSoundAtLocation(world, wave, m.at, m.rot, e.gain * gameVolume("ambient"),
                                 1.0, 0.0, att, nil, true)
                         end)

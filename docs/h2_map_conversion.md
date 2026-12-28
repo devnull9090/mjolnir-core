@@ -1174,14 +1174,25 @@ units and axes, so every later step reads them unchanged:
   gain scale and get a 7 dB ambient lift. Older stages keep their 10 dB
   lift. The final balance still needs a listening comparison with MCC.
 
+  Level Loader 0.32.17 uses Halo 2's distance fade for spatial sounds,
+  including existing packs with both distances. Beyond the inner radius,
+  multiply the linear ramp by the inner radius divided by the distance
+  to the listener. A sound with bounds of 2 and 10 world units plays
+  at one sixth of its full gain at 6 units and falls silent at 10.
+  Unreal evaluates a custom curve as the closest local listener moves.
+  Loops with the same ratio share a curve at load. One-shots bind a
+  fresh curve when they play. A placed detail also checks the other
+  local cameras before skipping an out-of-range play in split screen.
+  These changes require no new cook and leave the gain lift alone.
+
   Prop deaths, doors and their switches use the selected sound's
   distance bounds, pitch and gain, with the same lift as ambient sounds.
   A fusion coil stays at full level for 8 world units and fades to zero
   at 120. A pallet uses 2 and 10. The gate and switch on Zanzibar use
   10 and 50. When a door has an end-of-close sound, the loader plays it
   once as the moving part reaches its closed position. These are spatial
-  sounds at each object. The fade between the two distances is still
-  linear. Rebuild the event groups and update the loader together.
+  sounds at each object. For packs without per-wave settings, rebuild
+  the event groups and update the loader together.
   Remasters must regenerate their physics props and door list too.
 
   A background loop belongs to BSP clusters. The loader takes the
@@ -1537,9 +1548,10 @@ hard, then breaks and lets players through, as in Halo 2.
   loader finds no parent for the plasma's slots ("parent material not
   found").
 - Older levels without `listener` on their background details keep
-  centred playback and a random first wait. A positioned detail samples
-  the inverse-distance gain at launch. As the player moves, Unreal
-  updates only the linear part of the fade.
+  centred playback and a random first wait. Reversed ramps still use
+  the launch gain. If Unreal cannot bind a custom curve, the loader
+  logs the failure and keeps linear playback for subsequent sounds.
+  Sound scenery still uses spherical distance for cylinders and cones.
 - On maps other than Lockout, CTF sides and vehicle teams come from the
   nearer CTF flag and vehicle game types from Halo 2's; Lockout and
   Ascension have been started, Ascension only by a test camera.

@@ -93,13 +93,11 @@ function Details.new(d)
         local volume = e.gain * (d.gameVolume and d.gameVolume("ambient") or 1.0)
             * (d.Current.mix and d.Current.mix.factor(e.key) or 1.0)
         if volume <= 0 then return end
-        local listener, pitch = e.listener, 1.0
+        local listener, pitch, launchGain = e.listener, 1.0, 1.0
         if listener then
             if listener.distance then
-                local gain
-                at, gain = offset(listener, cam)
+                at, launchGain = offset(listener, cam)
                 if not at then return end
-                volume = volume * gain
             end
             if listener.pitch_cents then pitch = 2 ^ (sample(listener.pitch_cents) / 1200) end
             if listener.gain_range_db then volume = volume * 10 ^ (math.random() * listener.gain_range_db / 20) end
@@ -117,13 +115,17 @@ function Details.new(d)
                 self.plays = (self.plays or 0) + 1
                 local att = StaticConstructObject(self.attClass, world, FName("MJOLNIR_DetailAtt_" .. self.plays))
                 local a = att.Attenuation
-                -- Unreal handles the linear part of the fade as the player moves.
                 a.bAttenuate = not listener or e.falloff > 0
                 a.bSpatialize = not (listener and listener.stereo)
                 a.DistanceAlgorithm = 0
                 a.AttenuationShape = 0
                 a.AttenuationShapeExtents = { X = e.inner, Y = 0, Z = 0 }
                 a.FalloffDistance = listener and math.max(0, e.falloff) or e.falloff
+                -- The custom curve already includes the inverse term. Keep
+                -- the launch gain only for a reversed ramp or a fallback.
+                if not (d.Current.soundDistance and d.Current.soundDistance(world, a, e.inner, e.falloff)) then
+                    volume = volume * launchGain
+                end
                 local comp = self.statics:SpawnSoundAtLocation(world, wave, at, { Pitch = 0, Yaw = 0, Roll = 0 },
                     volume, pitch, 0.0, att, nil, true)
                 if e.machine and comp then d.Current.doors.attachSound(e.machine, comp) end
@@ -131,6 +133,25 @@ function Details.new(d)
                 self.statics:SpawnSound2D(world, wave, volume, pitch, 0.0, nil, false, true)
             end
         end)
+    end
+
+    local function inRange(cam, at, reach)
+        return cam and ((cam.X - at.X) ^ 2 + (cam.Y - at.Y) ^ 2 + (cam.Z - at.Z) ^ 2) < reach * reach
+    end
+
+    -- The inexpensive range check saves a costly wave lookup, but in
+    -- split screen another local listener may be close to this marker.
+    -- Look only when a placed cue is due and the first camera misses it.
+    local function otherCameras(world)
+        local cameras = {}
+        pcall(function()
+            self.statics = self.statics or d.findObject("/Script/Engine.Default__GameplayStatics")
+            for i = 1, self.statics:GetNumLocalPlayerControllers(world) - 1 do
+                local cm = self.statics:GetPlayerCameraManager(world, i)
+                if cm and cm:IsValid() then cameras[#cameras + 1] = cm:GetCameraLocation() end
+            end
+        end)
+        return cameras
     end
 
     local function wait(now)
@@ -151,7 +172,7 @@ function Details.new(d)
         self.active = d.Current.soundSet
         local world = d.getWorld()
         local cam = world and d.getCamera()
-        local nextDue = math.huge
+        local nextDue, others = math.huge, nil
         for _, e in ipairs(self.list) do
             if e.listener and e.set ~= nil and e.set ~= self.active then
                 e.due = nil
@@ -169,7 +190,13 @@ function Details.new(d)
                 end
                 local heard
                 if e.at then
-                    heard = cam and at and ((cam.X - at.X) ^ 2 + (cam.Y - at.Y) ^ 2 + (cam.Z - at.Z) ^ 2) < e.reach * e.reach
+                    heard = at and inRange(cam, at, e.reach)
+                    if not heard and at and world and self.level.game == "halo2" then
+                        others = others or otherCameras(world)
+                        for _, other in ipairs(others) do
+                            if inRange(other, at, e.reach) then heard = true break end
+                        end
+                    end
                 else
                     heard = e.set == nil or e.set == d.Current.soundSet
                 end
