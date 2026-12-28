@@ -20,6 +20,15 @@ local L = Locale.english()
 eq(L.language, "en")
 eq(L.upper("¡sí! Pingüino, cañón, Íñigo, François Π"), "¡SÍ! PINGÜINO, CAÑÓN, ÍÑIGO, FRANÇOIS Π")
 eq(L.lower("ÁÉÍÓÚÜÑ-123.🤖"), "áéíóúüñ-123.🤖")
+-- Reproduce the host process' Windows C library locale where supported.
+-- On other platforms exercise the same round trip under the current one.
+local previous = os.setlocale(nil, "ctype")
+if previous then os.setlocale("English_United States.1252", "ctype") end
+local folded = L.lower("PEÑA SÁBADO ÍÑIGO 日本語")
+local title = L.upper("peña sábado íñigo 日本語")
+if previous then os.setlocale(previous, "ctype") end
+eq(folded, "peña sábado íñigo 日本語")
+eq(title, "PEÑA SÁBADO ÍÑIGO 日本語")
 eq(L.clip("año", 2), "a")
 eq(L.clip("año", 3), "añ")
 eq(L.clip("😄", 0), "")

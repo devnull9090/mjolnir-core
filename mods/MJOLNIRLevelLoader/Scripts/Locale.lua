@@ -1,11 +1,16 @@
 -- English defaults live at the call sites. Each UE4SS mod has a separate Lua
 -- state, and Lobby and HUD can update before Core. Keep this small fallback
--- identical in all three packages (tools/tests/test_locale.lua).
+-- identical in all consumer packages (tools/tests/test_locale.lua).
 local Locale = {}
 
--- Lua's string.upper/lower only understand single bytes. Handle the accented
--- Latin characters used by the UI, leaving the other UTF-8 sequences intact.
+-- Lua's bytewise upper/lower depend on the process locale. A Windows
+-- code page can change UTF-8 lead bytes (or even ASCII i). Map ASCII and
+-- supported Latin pairs explicitly, leaving other sequences untouched.
 local upper, lower = {}, {}
+for i = string.byte("A"), string.byte("Z") do
+    local a, b = string.char(i + 32), string.char(i)
+    upper[a], lower[b] = b, a
+end
 for a, b in ("áÁéÉíÍóÓúÚüÜñÑàÀèÈìÌòÒùÙâÂêÊîÎôÔûÛäÄëËïÏöÖãÃõÕçÇ"):gmatch("(..)(..)") do
     upper[a], lower[b] = b, a
 end
@@ -27,8 +32,8 @@ function Locale.english()
         return render(type(value) == "string" and value or fallback, args)
     end })
     L.english = Locale.english
-    function L.upper(text) return (text:upper():gsub("\195[\128-\191]", upper)) end
-    function L.lower(text) return (text:lower():gsub("\195[\128-\191]", lower)) end
+    function L.upper(text) return (text:gsub("[a-z]", upper):gsub("\195[\128-\191]", upper)) end
+    function L.lower(text) return (text:gsub("[A-Z]", lower):gsub("\195[\128-\191]", lower)) end
     function L.clip(text, limit)
         if #text <= limit then return text end
         local n = math.max(0, limit)
