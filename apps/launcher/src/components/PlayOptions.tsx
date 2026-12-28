@@ -6,6 +6,7 @@ import { ErrorNote } from "@mjolnir/hub-kit";
 import type { EacStatus, EacRestoreResult, EacSetAsideResult } from "../launch/preflight";
 import AffectedFiles from "./AffectedFiles";
 import Dialog from "./Dialog";
+import { multiplayerMessage } from "./MultiplayerNotice";
 
 // Keep file counts and paths in state so the result can be read in the
 // selected language even after a settings change.
@@ -14,15 +15,21 @@ function fileChange(result: EacRestoreResult | EacSetAsideResult | null) {
   const { failed } = result;
   if ("restored" in result) {
     const restored = plural("play.options.restored", result.restored, "Restored {count} item.", "Restored {count} items.");
-    const kept = plural("play.options.kept", result.kept.length, "Kept {count} backup because the file already exists.", "Kept {count} backups because the files already exist.");
+    const kept = plural("play.options.kept", result.kept.length,
+      "Kept {count} backup because the file already exists.",
+      "Kept {count} backups because the files already exist.");
     return {
       notice: result.kept.length ? [restored, kept].join(" ") : restored,
-      failure: failed.length ? plural("play.options.restore_failed", failed.length, "{count} failed to restore. {reason}", "{count} failed to restore. {reason}", { reason: failed[0] }) : "",
+      failure: failed.length ? plural("play.options.restore_failed", failed.length,
+        "{count} failed to restore. {reason}",
+        "{count} failed to restore. {reason}", { reason: failed[0] }) : "",
     };
   }
   return {
     notice: plural("play.options.moved", result.moved, "Moved {count} item outside the game folder.", "Moved {count} items outside the game folder."),
-    failure: failed.length ? plural("play.options.move_failed", failed.length, "{count} failed to move. {reason}", "{count} failed to move. {reason}", { reason: failed[0] }) : "",
+    failure: failed.length ? plural("play.options.move_failed", failed.length,
+      "{count} failed to move. {reason}",
+      "{count} failed to move. {reason}", { reason: failed[0] }) : "",
   };
 }
 
@@ -40,7 +47,8 @@ export default function PlayOptions({
   const [result, setResult] = useState<EacRestoreResult | EacSetAsideResult | null>(null);
   const [error, setError] = useState<string | { running: true }>("");
   const { notice, failure } = fileChange(result);
-  const problem = typeof error === "string" ? error || failure : t("play.options.close", "Error: Close the game before moving mods.");
+  const problem = typeof error === "string" ? multiplayerMessage(error) || failure
+    : t("play.options.close", "Error: Close the game before moving mods.");
   const protectedRoute = !status.direct_launch;
   const blocked = protectedRoute && !status.safe_for_online;
   const restore = status.safe_for_online && status.set_aside_active;
@@ -91,13 +99,17 @@ export default function PlayOptions({
               ) : status.ue4ss_paused ? (
                 <p>{t("play.options.scripts", "UE4SS is paused. Turn it on in My Mods to use Multiplayer and script mods. Set aside all mods before protected play.")}</p>
               ) : (
-                <p>{rich("play.options.direct", "Launch Game starts with Easy Anti-Cheat off ({flag}) for MJOLNIR lobbies. For Firefight and other protected modes, set aside your mods.", { flag: <code>-noeac</code> })}</p>
+                <p>{rich("play.options.direct", "Launch Game starts with Easy Anti-Cheat off ({flag}) for MJOLNIR lobbies. For Firefight and other protected modes, set aside your mods.", {
+                  flag: <code>-noeac</code>,
+                })}</p>
               )}
             </div>
             {!status.safe_for_online && <AffectedFiles status={status} />}
             {status.set_aside_active && (
               <div>
-                <p>{plural("play.options.set_aside", status.set_aside_count, "{total} item set aside. Restore it for MJOLNIR lobbies.", "{total} items set aside. Restore them for MJOLNIR lobbies.", { total: status.set_aside_count.toLocaleString(getLocale()) })}</p>
+                <p>{plural("play.options.set_aside", status.set_aside_count,
+                  "{total} item set aside. Restore it for MJOLNIR lobbies.",
+                  "{total} items set aside. Restore them for MJOLNIR lobbies.", { total: status.set_aside_count.toLocaleString(getLocale()) })}</p>
                 <p className="select-text break-all font-mono text-xs">{status.set_aside_dir}</p>
               </div>
             )}

@@ -10,9 +10,17 @@ export type MultiplayerStatus =
   | { kind: "repair"; detail: string; loader_missing: boolean };
 
 // Commands currently return English diagnostics. Match only the messages
-// produced by hub::multiplayer, keeping IDs and unknown details untouched.
+// from multiplayer setup and restoring mods. Preserve IDs and unknown details.
 export function multiplayerMessage(message: string): string {
   switch (message) {
+    case "Close Halo before restoring mods.":
+      return t("play.requirements.restore_running", "Close Halo before restoring mods.");
+    case "Close Halo before changing the UE4SS setting.":
+      return t("play.requirements.enable_running", "Close Halo before changing the UE4SS setting.");
+    case "Game not found":
+      return t("play.requirements.not_found", "Game not found");
+    case "dwmapi.dll not found. Try reinstalling the modpack.":
+      return t("play.requirements.dll", "dwmapi.dll not found. Try reinstalling the modpack.");
     case "The game was not found.":
       return t("play.requirements.missing", "The game was not found.");
     case "Choose the game folder in Launcher settings first.":
@@ -39,6 +47,9 @@ export function multiplayerMessage(message: string): string {
       return t("play.requirements.signature", "The multiplayer mod manifest signature did not verify.");
     case "Halo could not load the CE runtime. Check your free space and try again.":
       return t("play.requirements.runtime", "Halo could not load the CE runtime. Check your free space and try again.");
+  }
+  if (message.startsWith("Failed to enable modpack: ")) {
+    return t("play.requirements.failed", "Failed to enable modpack: {reason}", { reason: message.slice("Failed to enable modpack: ".length) });
   }
   const signed = /^(MJOLNIR\w+) is not in the signed set yet$/.exec(message);
   if (signed) return t("play.requirements.unsigned", "{mod} is not in the signed set yet", { mod: signed[1] });
@@ -67,8 +78,10 @@ export default function MultiplayerNotice({ status, onChanged }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | string[]>("");
-  const problem = typeof error === "string" ? error
-    : plural("play.notice.failed", error.length, "Error: Could not restore {count} item. {reason}", "Error: Could not restore {count} items. {reason}", { reason: error[0] });
+  const problem = typeof error === "string" ? multiplayerMessage(error)
+    : plural("play.notice.failed", error.length,
+      "Error: Could not restore {count} item. {reason}",
+      "Error: Could not restore {count} items. {reason}", { reason: error[0] });
   const restore = status.kind === "setAside";
   const resume = async () => {
     setBusy(true);

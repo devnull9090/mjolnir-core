@@ -52,7 +52,9 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatMib(bytes: number): string {
-  const value = (bytes / (1024 * 1024)).toLocaleString(getLocale(), {
+  const mib = bytes / (1024 * 1024);
+  const locale = getLocale();
+  const value = locale === "en" ? mib.toFixed(2) : mib.toLocaleString(locale, {
     useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
   });
   return value + " MiB";
