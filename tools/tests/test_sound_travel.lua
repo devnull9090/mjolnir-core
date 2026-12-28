@@ -12,6 +12,7 @@ local script = table.concat({
     section("local function syncVolumes%(%)\n.-\nend"),
     section('every%(100, "moving sounds", function%(%)\n.-\n    end%)'),
     section('local function details%(%)\n.-every%(500, "detail sounds", function%(%)\n.-\n    end, true%)'),
+    section("function Teams%.pollSpatial%(%)\n.-\n    end"),
     "return spawnDecor, syncVolumes",
 }, "\n")
 
@@ -45,6 +46,16 @@ local function check(game)
     local function play(_, w, wave) record(w == live and wave or "wrong world") end
     local api = { SpawnSoundAtLocation = play, SpawnSound2D = play }
     local env = setmetatable({
+        Teams = { Spatial = {
+            sync = function(address, data)
+                if not address then record("clear"); return false end
+                assert(address == 71 and data == level)
+                record("sync")
+                return true
+            end,
+            poll = function() record("poll") end,
+        } },
+        isHostWorld = function() return true end,
         Current = current, Effects = {}, MOD_DIR = dir, Log = function() end,
         Dress = { queue = function() end, run = function() end },
         every = function(_, name, fn) polls[name] = fn end, os = { clock = function() return now end },
@@ -66,6 +77,7 @@ local function check(game)
     current.world = setmetatable({}, { __index = function() error("read old world") end })
     local function poll(w)
         live = w
+        env.Teams.pollSpatial()
         volume()
         polls["moving sounds"]()
         polls["detail sounds"]()
@@ -74,11 +86,13 @@ local function check(game)
     poll(world(72, "other"))
     poll(world(72, "map"))   -- a fresh copy of the same map
     poll(world(71, "other")) -- recycled address
-    assert(#calls == 0, tostring(game) .. " stale audio: " .. table.concat(calls, ","))
+    assert(table.concat(calls, ",") == "clear,clear,clear,clear",
+        tostring(game) .. " stale level: " .. table.concat(calls, ","))
+    calls = {}
     -- A temporary gap must not consume the shot, volume change or move.
     poll(world(71, "map"))
     assert(table.concat(calls, ",") ==
-        "valid,volume,clock,valid,move,position,position,wave,placed,wave,background")
+        "sync,poll,valid,volume,clock,valid,move,position,position,wave,placed,wave,background")
 end
 
 check(nil) -- older levels

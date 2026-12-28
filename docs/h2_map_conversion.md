@@ -1247,15 +1247,16 @@ units and axes, so every later step reads them unchanged:
   gain scale and get a 7 dB ambient lift. Older stages keep their 10 dB
   lift. The final balance still needs a listening comparison with MCC.
 
-  Level Loader 0.32.17 uses Halo 2's distance fade for spatial sounds,
+  Level Loader 0.34.0 uses Halo 2's distance fade for spatial sounds,
   including existing packs with both distances. Beyond the inner radius,
   multiply the linear ramp by the inner radius divided by the distance
   to the listener. A sound with bounds of 2 and 10 world units plays
   at one sixth of its full gain at 6 units and falls silent at 10.
   Unreal evaluates a custom curve as the closest local listener moves.
-  Loops with the same distance ratio and cone share a curve at load.
-  One-shots bind a fresh curve when they play. A placed detail also checks the other
-  local cameras before skipping an out-of-range play in split screen.
+  The loader reuses key values for matching profiles. Each sound holds
+  a copy of its curve so the audio engine can finish using it during
+  map changes. A placed detail checks the other local cameras before
+  skipping an out-of-range play in split screen.
   These changes require no new cook and leave the gain lift alone.
 
   Rebuild the sound manifest and level to carry directional cones on

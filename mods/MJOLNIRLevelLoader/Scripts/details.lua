@@ -126,7 +126,7 @@ function Details.new(d)
                 -- the launch gain only for a reversed ramp or a fallback.
                 local native, rotation
                 if d.Current.soundDistance then
-                    native, rotation = d.Current.soundDistance(world, a, e.inner, e.falloff, nil, e.cone)
+                    native, rotation = d.Current.soundDistance(a, e.inner, e.falloff, e.cone)
                 end
                 if not native then volume = volume * launchGain end
                 local comp = self.statics:SpawnSoundAtLocation(world, wave, at, rotation or { Pitch = 0, Yaw = 0, Roll = 0 },

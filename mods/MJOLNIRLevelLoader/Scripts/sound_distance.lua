@@ -48,40 +48,33 @@ local function keys(ratio, cone)
     return out
 end
 
-function Distance.new(findObject, log)
-    local class, disabled, noCones
+function Distance.new(log)
+    local disabled, noCones
     local shapes = {}
 
-    local function bind(world, a, ratio, batch, cone)
-        if not class then
-            local path = "/Script/Engine.CurveFloat"
-            local found = assert(findObject(path), "missing CurveFloat")
-            assert(found:GetFullName():sub(-#path) == path, "unexpected curve class")
-            class = found
-        end
-        -- The batch lives just for spawnSounds. Across calls only the
-        -- native class and Lua key tables are safe to hold. Every later
-        -- one-shot gets a fresh curve owned by its attenuation settings.
+    local function close(x, y)
+        return math.abs(x - y) <= 0.000001 * math.max(1, math.abs(y))
+    end
+
+    local function bind(a, ratio, cone)
+        -- The audio worker can still be evaluating a copied attenuation
+        -- setting while the old world is being collected. Keep the rich
+        -- curve in that setting. A world-owned ExternalCurve can be gone
+        -- by the time the worker follows the pointer.
         local id = cone and table.concat({ ratio, cone.inner, cone.outer, cone.gain }, "/") or ratio
-        local curve = batch and batch[id]
-        if not curve then
-            curve = StaticConstructObject(class, world)
-            assert(curve and curve:IsValid(), "could not create CurveFloat")
-            local shape = shapes[id] or keys(ratio, cone)
-            shapes[id] = shape
-            curve.FloatCurve.Keys = shape
-            assert(#curve.FloatCurve.Keys == #shape and curve:GetFloatValue(0) == 1
-                and math.abs(curve:GetFloatValue(0.5) - 1 / (2 + ratio)) < 0.0001
-                and curve:GetFloatValue(1.25) == 0, "curve readback failed")
-            if cone then
-                assert(curve:GetFloatValue(-ANGLE_ORIGIN) == 1
-                    and math.abs(curve:GetFloatValue(-1) - cone.gain) < 0.00001, "cone readback failed")
-            end
-            if batch then batch[id] = curve end
+        local shape = shapes[id] or keys(ratio, cone)
+        shapes[id] = shape
+        local curve = a.CustomAttenuationCurve.EditorCurveData
+        curve.Keys = shape
+        local held = curve.Keys
+        assert(#held == #shape, "curve key count changed")
+        for i, expected in ipairs(shape) do
+            local k = held[i]
+            assert(close(k.Time, expected.Time) and close(k.Value, expected.Value)
+                and close(k.ArriveTangent, expected.ArriveTangent)
+                and close(k.LeaveTangent, expected.LeaveTangent)
+                and k.InterpMode == expected.InterpMode, "curve readback failed")
         end
-        a.CustomAttenuationCurve.ExternalCurve = curve
-        local held = a.CustomAttenuationCurve.ExternalCurve
-        assert(held and held:IsValid() and held:GetAddress() == curve:GetAddress(), "curve not bound")
         a.DistanceAlgorithm = 5  -- Custom, only after a successful readback.
         assert(a.DistanceAlgorithm == 5, "custom attenuation unavailable")
         if cone then
@@ -92,21 +85,21 @@ function Distance.new(findObject, log)
         end
     end
 
-    return function(world, a, inner, falloff, batch, cone)
+    return function(a, inner, falloff, cone)
         -- Unreal clamps the length of a ramp to at least a centimetre.
         if disabled or not (type(inner) == "number" and inner > 0
             and type(falloff) == "number" and falloff >= 1) then return false end
         local ratio = falloff / inner
         if not (ratio > 0 and ratio < math.huge) then return false end
         if not noCones and validCone(cone) then
-            local ok, rotation = pcall(bind, world, a, ratio, batch, cone)
+            local ok, rotation = pcall(bind, a, ratio, cone)
             if ok then return true, rotation end
             noCones = true
             log("Halo 2 sound: keeping spherical attenuation for this level: " .. tostring(rotation))
             a.AttenuationShape, a.DistanceAlgorithm = 0, 0
             a.AttenuationShapeExtents = { X = inner, Y = 0, Z = 0 }
         end
-        local ok, reason = pcall(bind, world, a, ratio, batch)
+        local ok, reason = pcall(bind, a, ratio)
         if not ok then
             disabled = true
             log("Halo 2 sound: keeping linear attenuation for this level: " .. tostring(reason))

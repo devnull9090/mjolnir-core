@@ -86,7 +86,7 @@ squared and a speed limit of 5. It pushes the rider away from the vertical
 axis. Its forward pair is (3, 0), so it supplies no upward push. The separate
 gravity cancellation still applies. The level file already stores both pairs.
 
-Level Loader 0.32.15 checks for Lobby 0.56.2's `mjolnir_sim_lifts_v2` export
+Level Loader 0.34.0 checks for Lobby 0.58.0's `mjolnir_sim_lifts_v2` export
 before sending signed `h2lift` records. An older DLL gets the original format.
 Forge lifts and the other games keep their existing rules. Only a local
 player on foot receives the push. Test both sides of the axis and a full

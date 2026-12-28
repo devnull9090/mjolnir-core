@@ -169,17 +169,17 @@ sounds.zones = { { min = { 0, 0, 0 }, max = { 10, 5, 5 }, set = 0 } }
 update()
 assert(current.soundSet == 0)
 
--- Only Halo 2 creates a distance binder. One batch covers this load's
--- emitters, and a subsequent map cannot inherit that batch or binder.
-local batch, bound = nil, 0
+-- Only Halo 2 creates a distance binder. All emitters on this level
+-- use the same binder and a subsequent map cannot inherit it.
+local binders, bound = 0, 0
 env.MOD_DIR = "loader"
 env.dofile = function(path)
     assert(path == "loader\\Scripts\\sound_distance.lua")
     return { new = function()
-        return function(_, a, inner, falloff, curves, cone)
+        binders = binders + 1
+        return function(a, inner, falloff, cone)
             assert(a.DistanceAlgorithm == 0 and inner == 100 and falloff == 200)
-            assert(curves and (not batch or batch == curves))
-            batch, bound = curves, bound + 1
+            bound = bound + 1
             a.DistanceAlgorithm = 5
             return true, { Yaw = cone.yaw, Pitch = 0, Roll = 0 }
         end
@@ -199,6 +199,6 @@ current.level.game = "halo2"
 spawn({})
 current.level.game = "halo3"
 spawn({})
-assert(bound == 2 and not current.soundDistance)
+assert(binders == 1 and bound == 2 and not current.soundDistance)
 assert(table.concat(algorithms) == "5500")
 print("OK Halo 2 sound zones")

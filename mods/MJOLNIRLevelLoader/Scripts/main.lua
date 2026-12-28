@@ -2349,7 +2349,7 @@ end
 --- Halo 2 also scales the ramp by inner / distance.
 local function spawnSounds(world)
     Current.soundDistance = Current.level and Current.level.game == "halo2"
-        and dofile(MOD_DIR .. "\\Scripts\\sound_distance.lua").new(findObject, Log) or nil
+        and dofile(MOD_DIR .. "\\Scripts\\sound_distance.lua").new(Log) or nil
     local env = Current.level and Current.level.environment
     local sounds = type(env) == "table" and env.sounds
     if type(sounds) ~= "table" then return end
@@ -2430,7 +2430,6 @@ local function spawnSounds(world)
         end
     end
 
-    local curves = {}
     for i, s in ipairs(type(sounds.emitters) == "table" and sounds.emitters or {}) do
         local wave = type(s.wave) == "string" and resolveMesh(s.wave)
         if wave and type(s.pos) == "table" then
@@ -2446,7 +2445,7 @@ local function spawnSounds(world)
                     a.AttenuationShapeExtents = { X = s.inner or 150.0, Y = 0, Z = 0 }
                     a.FalloffDistance = s.falloff or 600.0
                     if Current.soundDistance then
-                        local _, facing = Current.soundDistance(world, a, s.inner, s.falloff, curves, s.cone)
+                        local _, facing = Current.soundDistance(a, s.inner, s.falloff, s.cone)
                         rotation = facing
                     end
                 end)
@@ -7115,8 +7114,8 @@ local function watch()
     every(33, "turning machines", function()
         -- Once the world is dressed: its machines are spawned over frames.
         if #Current.turning == 0 or not Current.furnished then return end
-        local world = Current.world
-        if not (world and world:IsValid()) then return end
+        local world = Current.liveWorld()
+        if not world then return end
         KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         local now = KismetSystem:GetGameTimeInSeconds(world)
         local gs, scans = nil, nil
@@ -7249,7 +7248,7 @@ local function watch()
                             a.AttenuationShape = 0
                             a.AttenuationShapeExtents = { X = e.inner, Y = 0, Z = 0 }
                             a.FalloffDistance = e.falloff
-                            if Current.soundDistance then Current.soundDistance(world, a, e.inner, e.falloff) end
+                            if Current.soundDistance then Current.soundDistance(a, e.inner, e.falloff) end
                             gs:SpawnSoundAtLocation(world, wave, m.at, m.rot, e.gain * gameVolume("ambient"),
                                 1.0, 0.0, att, nil, true)
                         end)
@@ -7335,15 +7334,15 @@ local function watch()
             Current.props = dofile(MOD_DIR .. "\\Scripts\\props.lua").new({
                 eventSound = dofile(MOD_DIR .. "\\Scripts\\event_sound.lua"),
                 Log = Log, resolveMesh = resolveMesh, findObject = findObject, applyMaterials = applyMaterials,
-                hideAllBut = hideAllBut, getWorld = getWorld, Current = Current, gameVolume = gameVolume,
+                hideAllBut = hideAllBut, getWorld = Current.liveWorld, Current = Current, gameVolume = gameVolume,
                 getBlamObjects = Teams.getBlamObjects, MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
             })
         end
-        Current.props.tick()
+        if Current.liveWorld() then Current.props.tick() end
     end)
     -- A destroyed prop turns charred as it dies, not up to 1.5 s later.
     every(250, "prop deaths", function()
-        if Current.props then Current.props.deaths() end
+        if Current.props and Current.liveWorld() then Current.props.deaths() end
     end)
     -- Halo 2 machines that move in parts (doors.lua): moved by the
     -- simulation, drawn by each machine's own actor; the loader only dresses
@@ -7355,7 +7354,7 @@ local function watch()
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
                 eventSound = dofile(MOD_DIR .. "\\Scripts\\event_sound.lua"),
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
-                getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getWorld = Current.liveWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
                 getBlamObjects = Teams.getBlamObjects, spawnDecorItem = spawnDecorItem,
             })
         end
@@ -7363,7 +7362,7 @@ local function watch()
     end
     every(250, "doors", function()
         local dd = doors()
-        if dd then return dd.tick(os.clock()) end
+        if dd and Current.liveWorld() then return dd.tick(os.clock()) end
         return 1500
     end, true)
     -- Halo 2's turning parts worn by their machines' actors (gears.lua):
@@ -7375,7 +7374,7 @@ local function watch()
         if not Current.gears then
             Current.gears = dofile(MOD_DIR .. "\\Scripts\\gears.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
-                getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getWorld = Current.liveWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
                 getBlamObjects = Teams.getBlamObjects,
             })
         end
@@ -7383,7 +7382,7 @@ local function watch()
     end
     every(250, "gears", function()
         local gg = gears()
-        if gg then return gg.tick(os.clock()) end
+        if gg and Current.liveWorld() then return gg.tick(os.clock()) end
         return 1500
     end, true)
     -- Halo 2's detail sounds (details.lua): one-shots at random times, the
@@ -8308,9 +8307,14 @@ local function initialize()
     )
     function Teams.pollSpatial()
         if not (Teams.Spatial and Current.level) then return end
-        local w = getWorld()
-        local okA, addr = pcall(function() return w and w:GetAddress() end)
-        local worldAddr = okA and addr or nil
+        -- Travel can beat the level poll. Never upload the previous
+        -- level's spatial records against a menu or transition world.
+        local w = Current.liveWorld()
+        if not w then
+            Teams.Spatial.sync(nil)
+            return
+        end
+        local worldAddr = Current.worldAddress
         local floorFn = Teams.KillFloor and Teams.KillFloor.floorFor
         local az = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state().activeZone or nil
         if Teams.Spatial.sync(worldAddr, Current.level, Current.scenario, isHostWorld(), floorFn, az) then
