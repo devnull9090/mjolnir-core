@@ -57,6 +57,22 @@ assert(english.decodeLine(Chat.encodeLine({ channel = "team", name = "Red", team
     index = 2, text = "¡Hola! {name}" })).text == "¡Hola! {name}")
 local prefix = ("ñ"):rep(79)
 assert(Chat.clean(prefix .. "Añ") == prefix .. "A" and Chat.clean(prefix .. "ñ") == prefix .. "ñ")
+do
+    -- In CP1252, %c can match the second byte of Á or Í. Check both the
+    -- wire and the record without changing the locale for later tests.
+    local previous = os.setlocale(nil, "ctype")
+    os.setlocale("English_United States.1252", "ctype")
+    local sender, words = "Álex 𝘼ツ", "¡Ídolo! ¿Cómo estás?…"
+    local _, clean = english.decodeSay(Chat.encodeSay("all", "\t" .. words .. "\0\r\n"))
+    assert(clean == words)
+    local line = { channel = "all", index = 1, name = sender, text = clean }
+    local received = Chat.decodeLine(english.encodeLine(line))
+    assert(received.name == sender and received.text == words)
+    local json = Chat.encodeRecord("1", "ASC", 0, { line })
+    assert(json:find(sender, 1, true) and json:find(words, 1, true))
+    assert(Chat.clean("one\0 \t two|\127three") == "one two/ three")
+    assert(os.setlocale(previous, "ctype"))
+end
 
 local w = setmetatable({ IsValid = yes, SetVisibility = noop }, { __index = function(self, name)
     local block = { SetText = function(b, s) b.value = s end, SetVisibility = noop,

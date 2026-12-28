@@ -86,7 +86,9 @@ local ACCENT = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
 --- MAX_BYTES on a character boundary. "" when nothing is left.
 function Chat.clean(text)
     if type(text) ~= "string" then return "" end
-    text = text:gsub("[%c]", " "):gsub("|", "/"):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s%s+", " ")
+    -- Lua character classes use the current code page on Windows. Match
+    -- ASCII controls and spaces explicitly so UTF-8 bytes stay together.
+    text = text:gsub("[%z\1-\32\127]+", " "):gsub("|", "/"):gsub("^ ", ""):gsub(" $", "")
     return L.clip(text, Chat.MAX_BYTES)
 end
 
@@ -105,7 +107,7 @@ function Chat.decodeSay(msg)
 end
 
 function Chat.encodeLine(l)
-    local name = tostring(l.name or "?"):gsub("[|%c]", "/")
+    local name = tostring(l.name or "?"):gsub("[|%z\1-\31\127]", "/")
     local team = (l.team == "Red" or l.team == "Blue") and l.team or "-"
     return string.format("%s%s|%s|%d|%s|%s", Chat.LINE, l.channel == "team" and "t" or "a",
         team, tonumber(l.index) or -1, name, Chat.clean(l.text))
@@ -147,7 +149,7 @@ function Chat.allow(seen, who, t)
 end
 
 local function jstr(s)
-    return '"' .. tostring(s):gsub('[%c"\\]', function(c)
+    return '"' .. tostring(s):gsub('[%z\1-\31\127"\\]', function(c)
         if c == '"' then return '\\"' end
         if c == "\\" then return "\\\\" end
         return string.format("\\u%04x", c:byte())
