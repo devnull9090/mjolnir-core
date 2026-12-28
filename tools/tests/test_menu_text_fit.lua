@@ -75,12 +75,12 @@ eq(width(s.Row0Value), 39)
 -- A wrapped server name and two compatibility warnings, measured live.
 s = { Details = widget(704, 1115.6), Filters = widget(1844), QuickJoinLabel = widget(199.4) }
 Fit.apply(s, "findgames")
-eq(s.Details.RenderTransform.Scale.Y * s.Details.height, 948)
+eq(s.Details.RenderTransform.Scale.Y * s.Details.height, 875)
 eq(s.Details.pivot.X, 1)
 eq(s.Details.pivot.Y, 0)
 eq(width(s.Filters), 1512)
 eq(width(s.QuickJoinLabel), 166)
-s.Details.height = 876
+s.Details.height = 810
 Fit.apply(s, "findgames")
 eq(s.Details.RenderTransform.Scale.X, 1)
 
@@ -90,7 +90,8 @@ local callbacks = {}
 local reflow = Fit.new(function(screen) return screen and not screen.retired end,
     function(_, callback) callbacks[#callbacks + 1] = callback end)
 local first = { Vote = widget(964, 1250) }
-local nextScreen = { Vote = widget(964, 1250), Results = widget(1224, 1300), Tabs = widget(1300) }
+local nextScreen = { Vote = widget(964, 1250), Results = widget(1224, 1300), Tabs = widget(1300),
+    DeathsH = widget(111), MedalsH = widget(127) }
 reflow(first, "postgame")
 reflow(nextScreen, "postgame")
 reflow(nextScreen, "postgame")
@@ -100,7 +101,15 @@ callbacks[1]()
 eq(first.Vote.writes, 0)
 eq(nextScreen.Vote.pivot.X, 1)
 eq(nextScreen.Results.pivot.X, 0)
-eq(nextScreen.Vote.RenderTransform.Scale.Y * 1250, 1050)
+eq(nextScreen.Vote.RenderTransform.Scale.Y * 1250, 968)
+eq(width(nextScreen.DeathsH), 104)
+eq(width(nextScreen.MedalsH), 104)
+eq(nextScreen.MedalsH.pivot.X, 0.5)
+local download = { InfoModesValue = widget(812), InfoModesLabel = widget(238), Card = widget(2264, 925) }
+Fit.apply(download, "download")
+eq(width(download.InfoModesValue), 768)
+eq(width(download.InfoModesLabel), 208)
+eq(download.Card.RenderTransform.Scale.Y * 925, 896)
 eq(width(nextScreen.Tabs), 1156)
 reflow(first, "postgame")
 first.retired = true

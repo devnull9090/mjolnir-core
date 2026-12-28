@@ -4744,6 +4744,7 @@ local function hookPostGame()
                     elseif event:match("^tab:%d+$") then
                         if Post and alive(Post.screen) then
                             Report.view.choose(Post.screen, tonumber(event:match("%d+")))
+                            UI.polish.reflow(Post.screen, "postgame")
                         end
                     elseif event:match("^row:%d+$") then
                         Report.open(Post and Post.rowPlayers and Post.rowPlayers[tonumber(event:match("%d+"))])

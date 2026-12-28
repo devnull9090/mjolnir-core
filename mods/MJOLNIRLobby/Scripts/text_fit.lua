@@ -120,16 +120,23 @@ function M.apply(s, kind, valid)
         fields("GameKicker GameHost", 422)
         fields("JoinLabel", 552, 0.5)
         fields("QuickJoinLabel RefreshLabel BackLabel", 166, 0.5)
-        -- The title and compatibility warnings wrap. Keep all actions above
-        -- the footer even when both a version and map warning are present.
-        fields("Details", 948, 1, true)
+        -- The title and compatibility warnings wrap. Reserve the footer,
+        -- which begins at .884 of the 1440 design, and a 16-unit gutter.
+        fields("Details", 875, 1, true)
     elseif kind == "postgame" then
         fields("ResultsKicker Summary Tabs", 1156)
+        -- After the marker and portrait, 1.5/12.5 of the table width is
+        -- about 122 per stat. Leave each heading some room on both sides.
+        fields("NameH", 384)
+        fields("ScoreH KillsH AssistsH DeathsH MedalsH", 104, 0.5)
         fields("VoteKicker VoteTimer VoteTally", 776)
-        fields("Results", 1050, 0, true)
-        fields("Vote", 1050, 1, true)
+        fields("Results", 968, 0, true)
+        fields("Vote", 968, 1, true)
     elseif kind == "download" then
+        fields("InfoAuthorLabel InfoRatingLabel InfoDownloadsLabel InfoSizeLabel InfoVersionLabel InfoModesLabel", 208)
+        fields("InfoAuthorValue InfoRatingValue InfoDownloadsValue InfoSizeValue InfoVersionValue InfoModesValue", 768)
         fields("Actions", 992)
+        fields("Card", 896, 0, true)
     elseif kind == "theater" then
         fields("PlayFilmLabel", 756, 0.5)
         fields("DetailActions", 838)
