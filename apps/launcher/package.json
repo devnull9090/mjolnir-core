@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "locales": "node scripts/locales.mjs",
+    "build": "node scripts/locales.mjs check && tsc && vite build",
     "preview": "vite preview",
-    "test:ui": "tsc -p tsconfig.tests.json && playwright test",
+    "test:ui": "node scripts/locales.mjs check && tsc -p tsconfig.tests.json && playwright test",
     "tauri": "tauri"
   },
   "dependencies": {
