@@ -304,4 +304,40 @@ eq(TB.runtimeNote(dated[2]), nil, "no stamp, no note")
 dated[1].installed_runtime = "1.36.1"
 eq(TB.runtimeNote(dated[1]), nil, "same runtime, no note")
 
+local code = "es-MX"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return code end)
+local env = setmetatable({ MJOLNIRLocale = locale, FText = function(text) return text end }, { __index = _G })
+env._G = env
+local browser = assert(loadfile("mods/MJOLNIRLobby/Scripts/theater_browser.lua", "t", env))()
+assert(locale.refresh())
+eq(browser.formatRecorded(" on bgl, Saturday December 12, 2026 03:15:00"),
+    "SÁBADO 12 DE DICIEMBRE DE 2026 03:15:00")
+eq(browser.formatRecorded("Grabación del sábado"), "GRABACIÓN DEL SÁBADO")
+eq(browser.rowModel(cu5[4]).title, "CESSPOOL  /  TIROTEO")
+eq(browser.filterFilms(films, "mp", "asesino", maps)[1], films[1])
+eq(browser.filterFilms(films, "mp", "slayer", maps)[1], films[1])
+eq(films[1].game_type, "Slayer", "native film metadata is untouched")
+local recording = browser.parseFilmsJson(sampleJson)[1]
+recording.film_name = "Peña %1 {name}.filmhce"
+recording.recorded = "Saturday December 12, 2026 03:15:00"
+local visible = browser.create({ ui = { valid = function(w) return w ~= nil end }, mapTitle = maps, loaderDir = "loader" })
+visible.screen = {}
+for _, key in ipairs({ "CountLabel", "Status", "DetailMode", "StatFileValue", "ShareNoticeText" }) do
+    visible.screen[key] = { SetText = function(w, text) w.value = text end }
+end
+visible.films, visible.query = { recording }, "PEÑA sábado"
+visible.localize()
+eq(visible.screen.CountLabel.value, "1 GRABACIÓN")
+eq(visible.screen.StatFileValue.value, recording.film_name)
+assert(visible.screen.DetailMode.value:find("ASESINO"))
+visible.handleEvent("share")
+assert(visible.screen.ShareNoticeText.value:find("NOMBRES E ID"))
+assert(visible.shareConfirm)
+code = "en"
+assert(locale.refresh())
+visible.localize()
+eq(visible.shareConfirm, nil, "sharing requires confirmation in the new language")
+eq(visible.query, "PEÑA sábado", "the live search query survives a language change")
+eq(visible.screen.CountLabel.value, "0 SAVED FILMS")
+
 print("test_theater_browser: all assertions passed")
