@@ -586,7 +586,7 @@ function Pick.score(map, words)
         local at = title:find(word, 1, true)
         if at == 1 then
             score = score + 4
-        elseif at and title:sub(at - 1, at - 1):match("[%s%-]") then
+        elseif at and title:sub(at - 1, at - 1):match("[ \t-\r%-]") then
             score = score + 3
         elseif at then
             score = score + 2
@@ -668,7 +668,7 @@ function Pick.list()
     -- The search: the matching maps, best first, in list order otherwise.
     Pick.total = #out
     local words = {}
-    for word in Pick.query:gmatch("%S+") do words[#words + 1] = word end
+    for word in Pick.query:gmatch("[^ \t-\r]+") do words[#words + 1] = word end
     if #words > 0 then
         local scored = {}
         for i, map in ipairs(out) do
@@ -812,7 +812,7 @@ local function modeTitle(id)
     for _, m in ipairs(MODES) do
         if m.id == id then return m.name end
     end
-    return string.upper(tostring(id))
+    return L.upper(tostring(id))
 end
 
 local function shown(code)
@@ -2157,7 +2157,7 @@ function modeName(id)
     for _, mode in ipairs(MODES) do
         if mode.id == id then return mode.name end
     end
-    return (string.upper(tostring(id or "")):gsub("_", " "))
+    return (L.upper(tostring(id or "")):gsub("_", " "))
 end
 
 local function teamsMode(id)
@@ -3148,7 +3148,7 @@ local SELECT_EVENTS = {
 -- so SELECT (and ENTER) takes the map the details show.
 SELECT_EVENTS.search = function()
     local ok, text = pcall(function() return Select.SearchBox:GetText():ToString() end)
-    local query = ok and L.lower(tostring(text or "")):gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local query = ok and L.lower(tostring(text or "")):gsub("^[ \t-\r]+", ""):gsub("[ \t-\r]+$", "") or ""
     if query == Pick.query then return end
     Pick.query = query
     local best = query ~= "" and Pick.list()[1]

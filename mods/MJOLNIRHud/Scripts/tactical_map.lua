@@ -100,7 +100,7 @@ local function text(w, value) w:SetText(FText(value)) end
 local function teammateLabel(match, id, displayName)
     local p=match.players[id % 65536]
     local label=p and (p.display or p.name) or L("warfare.map.teammate", "TEAMMATE")
-    label=displayName(tostring(label)):gsub("[%c]","")
+    label=displayName(tostring(label)):gsub("[%z\1-\31\127]","")
     if #label<=20 then return label end
     local count=0
     for at in label:gmatch("()[^\128-\191]") do

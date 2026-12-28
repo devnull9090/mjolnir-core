@@ -138,7 +138,7 @@ end
 
 local function trimLine(raw)
     if not raw then return nil end
-    local s = raw:match("^%s*(.-)%s*$")
+    local s = raw:match("^[ \t-\r]*(.-)[ \t-\r]*$")
     if not s or s == "" then return nil end
     return s:match("^[^\r\n]+")
 end

@@ -3282,7 +3282,7 @@ do
         local side = TEAM_NAMES[team]
         if not side then return end
         local name = nameOf(index, true)
-        local msg = JUMP_LINE .. side .. "|" .. (tostring(name):gsub("[|%c]", ""))
+        local msg = JUMP_LINE .. side .. "|" .. (tostring(name):gsub("[|%z\1-\31\127]", ""))
         local kind = FName("MJOLNIR")
         local sent = 0
         for _, pc in ipairs(Relay.controllers()) do

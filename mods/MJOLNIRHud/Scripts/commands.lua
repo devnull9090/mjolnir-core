@@ -77,9 +77,9 @@ L.onChange(loadCommands)
 --- command.
 function Commands.parse(text)
     if type(text) ~= "string" then return nil end
-    local name, rest = text:match("^%s*/(%S*)%s*(.-)%s*$")
+    local name, rest = text:match("^[ \t-\r]*/([^ \t-\r]*)[ \t-\r]*(.-)[ \t-\r]*$")
     if not name then return nil end
-    return string.lower(name), rest
+    return L.lower(name), rest
 end
 
 function Commands.find(name)
@@ -107,7 +107,7 @@ function Commands.suggest(text, isHost, names)
     local name, rest = Commands.parse(text)
     if not name then return {} end
     local out = {}
-    local spaced = text:match("^%s*/%S+%s") ~= nil
+    local spaced = text:match("^[ \t-\r]*/[^ \t-\r]+[ \t-\r]") ~= nil
     if not spaced then
         for _, c in ipairs(Commands.visible(isHost)) do
             if c.name:sub(1, #name) == name then

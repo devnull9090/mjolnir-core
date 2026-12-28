@@ -24,6 +24,9 @@ check(Card.statsPath({ userId = "abc-123", name = "chief" }) == "/users/abc-123/
     "hub user queries /users/<id>/match-stats")
 check(Card.statsPath({ name = "John 117" }) == "/players/John%20117/stats",
     "unlinked player queries /players/<name>/stats")
+check(Card.statsPath({ name = "Álex Martín" }) == "/players/%C3%81lex%20Mart%C3%ADn/stats",
+    "profile links percent-encode each UTF-8 byte")
+check(Card.humanWeapon("CañónAzul") == "CAÑÓN AZUL", "custom weapon names keep their accents")
 check(Card.formatStats({ matches = 0 }) == nil, "zero matches returns nil")
 
 local formatted = Card.formatStats({

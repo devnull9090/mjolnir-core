@@ -5,6 +5,11 @@
 local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local M = {}
 
+-- Windows %s includes 0xA0, which can end a player name or search term.
+local function trim(text)
+    return (text:gsub("^[ \t-\r]+", ""):gsub("[ \t-\r]+$", ""))
+end
+
 M.CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRTheaterBrowser.WBP_MJOLNIRTheaterBrowser_C"
 M.ROWS = 48
 
@@ -179,12 +184,12 @@ function M.parseFilmsJson(raw)
             local plist = {}
             if type(f.players) == "table" then
                 for _, p in ipairs(f.players) do
-                    local s = tostring(p or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    local s = trim(tostring(p or ""))
                     if s ~= "" then plist[#plist + 1] = s end
                 end
             elseif type(f.players) == "string" and f.players ~= "" then
                 for part in f.players:gmatch("[^,]+") do
-                    local s = part:gsub("^%s+", ""):gsub("%s+$", "")
+                    local s = trim(part)
                     if s ~= "" then plist[#plist + 1] = s end
                 end
             end
@@ -265,7 +270,7 @@ L.onChange(function() calendar = dateNames() end)
 
 function M.formatRecorded(raw)
     if type(raw) ~= "string" then return L("theater.date_unknown", "DATE UNKNOWN") end
-    local trimmed = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    local trimmed = trim(raw)
     -- Header description often begins with " on <map>, Saturday December 12, 2026 ..."
     trimmed = trimmed:gsub("^on [^,]+,%s*", "")
     if trimmed == "" then return L("theater.date_unknown", "DATE UNKNOWN") end
@@ -338,10 +343,10 @@ end
 
 function M.filterFilms(films, filterKey, query, maps)
     local fk = string.lower(tostring(filterKey or "all"))
-    local q = L.lower(tostring(query or "")):gsub("^%s+", ""):gsub("%s+$", "")
+    local q = trim(L.lower(tostring(query or "")))
     local tokens = {}
     if q ~= "" then
-        for tok in q:gmatch("%S+") do
+        for tok in q:gmatch("[^ \t-\r]+") do
             tokens[#tokens + 1] = tok
         end
     end
@@ -839,7 +844,7 @@ function M.create(deps)
             return
         elseif event == "search" then
             local ok, txt = pcall(function() return s.SearchBox:GetText():ToString() end)
-            local q = ok and tostring(txt or ""):gsub("^%s+", ""):gsub("%s+$", "") or ""
+            local q = ok and trim(tostring(txt or "")) or ""
             if q ~= ctrl.query then
                 ctrl.query = q
                 ctrl.clickAt = nil

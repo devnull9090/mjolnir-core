@@ -34,6 +34,8 @@ assert(kick.label == "/kick <jugador>" and kick.complete == "/kick " and kick.he
 assert(#Commands.suggest("/k", false) == 0)
 local player = { name = "ID123", index = 2, display = "Ñandú %1 {name}" }
 assert(Commands.suggest("/kick ñan", true, { player.display })[1].complete == "/kick " .. player.display)
+local command, target = Commands.parse(" /KICK  Àlex déjà\t")
+assert(command == "kick" and target == "Àlex déjà")
 local kicked
 local cx = { players = function() return { player } end, kick = function(name) kicked = name end }
 local answer = Commands.run(cx, { here = true, index = 0 }, "/kick ñandú")

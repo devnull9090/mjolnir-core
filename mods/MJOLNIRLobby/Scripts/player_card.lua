@@ -54,15 +54,15 @@ local WHITE = { R = 0.88, G = 0.95, B = 1, A = 1 }
 local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
 
 local function urlEncode(s)
-    return (tostring(s or ""):gsub("([^%w%-_%.~])", function(c)
+    return (tostring(s or ""):gsub("([^A-Za-z0-9%-_%.~])", function(c)
         return string.format("%%%02X", c:byte())
     end))
 end
 
 local function humanWeapon(raw)
     if type(raw) ~= "string" or raw == "" then return "—" end
-    local snake = raw:gsub("(%l)(%u)", "%1_%2"):gsub("[%s%-]+", "_")
-    local key = string.lower(snake)
+    local snake = raw:gsub("([a-z])([A-Z])", "%1_%2"):gsub("[ \t-\r%-]+", "_")
+    local key = L.lower(snake)
     if weaponNames[key] then return weaponNames[key] end
     return L.upper((snake:gsub("_", " ")))
 end
