@@ -21,6 +21,12 @@ for (const [file, messages] of Object.entries(import.meta.glob<Messages>("./*/*.
   packs.set(tag, pack);
 }
 
+// A player may be trying to leave a language they can't read. Include the
+// setting label from every pack and the names people use for their language.
+export const languageSearchTerms = [
+  "language", ...Object.values(languages), ...Array.from(packs.values(), pack => pack["shell.language"]),
+].join(" ");
+
 function readChoice() {
   try {
     const value = localStorage.getItem(key);

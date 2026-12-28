@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { languageSearchTerms, t } from "../i18n";
 import { useEffect, useState } from "react";
 import { Box, CornerDownLeft, Map, Search, type LucideIcon } from "lucide-react";
 import { type MapListing, type Mod } from "@mjolnir/hub-kit";
@@ -43,7 +43,7 @@ export default function QuickSearch({
   };
   const keywords: Partial<Record<View, string>> = {
     game: t("shell.search.game_tags", "video resolution graphics display window size audio fps vsync volume"),
-    settings: t("shell.search.settings_tags", "install location launch crash verify console language"),
+    settings: t("shell.search.settings_tags", "install location launch crash verify console language") + " " + languageSearchTerms,
     theater: t("shell.search.theater_tags", "recordings films replays upload"),
     mods: t("shell.search.mods_tags", "library profiles load order scripts"),
   };

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Folder, Info, LifeBuoy, Play } from "lucide-react";
+import { Folder, Info, Languages, LifeBuoy, Play } from "lucide-react";
 import { ErrorNote } from "@mjolnir/hub-kit";
 import Sections from "./Sections";
 import inter from "@fontsource-variable/inter/LICENSE?raw";
@@ -44,7 +44,7 @@ interface VerifyResult {
   missing: string[];
 }
 
-type Tab = "launch" | "install" | "support" | "about";
+export type SettingsTab = "launch" | "install" | "support" | "about";
 
 function LanguageSetting() {
   const value = useLanguageChoice();
@@ -53,7 +53,10 @@ function LanguageSetting() {
     <div className="setting-list mb-4">
       <div className="setting-row flex-wrap">
         <div className="flex-1 min-w-48">
-          <label htmlFor="launcher-language">{t("shell.language", "Launcher language")}</label>
+          <label htmlFor="launcher-language" className="inline-flex items-center gap-2">
+            <Languages size={16} aria-hidden />
+            {t("shell.language", "Launcher language")}
+          </label>
           <small>{t("shell.language_help", "Changes the launcher immediately. In-game text follows Halo by default.")}</small>
           {unsaved && <small role="status">{t("shell.language_unsaved", "Could not save this choice. It applies until you close the launcher.")}</small>}
         </div>
@@ -67,8 +70,11 @@ function LanguageSetting() {
   );
 }
 
-export default function Settings({ onModsChanged }: { onModsChanged: () => Promise<void> }) {
-  const [tab, setTab] = useState<Tab>("launch");
+export default function Settings({ tab, onTab, onModsChanged }: {
+  tab: SettingsTab;
+  onTab: (next: SettingsTab) => void;
+  onModsChanged: () => Promise<void>;
+}) {
   const [settings, setSettings] = useState<LauncherSettings>({
     show_ue4ss_console: false,
     skip_intro: true,
@@ -89,6 +95,9 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
   // Uninstall state
   const [confirmUninstall, setConfirmUninstall] = useState(false);
   const [uninstalling, setUninstalling] = useState(false);
+  useEffect(() => {
+    if (tab !== "install") setConfirmUninstall(false);
+  }, [tab]);
 
   const loadData = useCallback(async () => {
     try {
@@ -187,9 +196,9 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
         <h1 className="page-title">{t("shell.settings.title", "Launcher settings")}</h1>
         {buildInfo && <span className="text-xs text-text-secondary">MJOLNIR v{buildInfo.launcher_version}</span>}
       </div>
-      <Sections<Tab>
+      <Sections<SettingsTab>
         label={t("shell.settings.title", "Launcher settings")} value={tab}
-        onSelect={(next) => { setTab(next); setConfirmUninstall(false); }}
+        onSelect={(next) => { onTab(next); setConfirmUninstall(false); }}
         options={[
           { id: "launch", label: t("shell.settings.launch", "Launch"), icon: Play },
           { id: "install", label: t("shell.settings.install", "Installation"), icon: Folder },
@@ -202,7 +211,7 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
 
       <section hidden={tab !== "launch"}>
         <LanguageSetting />
-        <LaunchMethod shown={tab === "launch"} onInstallation={() => setTab("install")} onChanged={() => { void loadData(); void onModsChanged(); }} />
+        <LaunchMethod shown={tab === "launch"} onInstallation={() => onTab("install")} onChanged={() => { void loadData(); void onModsChanged(); }} />
         <div className="setting-list">
           <div className="setting-row">
             <div>{t("shell.settings.skip", "Skip intro videos")}<small>{t("shell.settings.skip_info", "Open the main menu directly. This setting saves immediately.")}</small></div>

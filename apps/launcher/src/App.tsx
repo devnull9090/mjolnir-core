@@ -11,6 +11,7 @@ import Header from "./components/Header";
 import { useUpdater } from "./components/UpdaterBanner";
 import QuickSearch from "./components/QuickSearch";
 import GameSettings from "./components/GameSettings";
+import type { SettingsTab } from "./components/Settings";
 import ReplayModal from "./components/ReplayModal";
 import Tools from "./components/Tools";
 import Multiplayer from "./components/Multiplayer";
@@ -112,6 +113,7 @@ function AppBody({
   const [filmsRevision, setFilmsRevision] = useState(0);
   const [openMod, setOpenMod] = useState<string | null>(null);
   const [browseTab, setBrowseTab] = useState<BrowseTab>("content");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("launch");
   const [joinLobby, setJoinLobby] = useState<string | null>(null);
   const [look, setLook] = useState<LookRequest | null>(null);
   const [replayId, setReplayId] = useState<string | null>(null);
@@ -186,6 +188,8 @@ function AppBody({
   const goTo = (view: View) => {
     setOpenProfile(null);
     setOpenMod(null);
+    // Search for the language selector can start on another settings tab.
+    if (view === "settings") setSettingsTab("launch");
     setActiveView(view);
   };
 
@@ -376,7 +380,9 @@ function AppBody({
                         />
                       )}
                       {activeView === "updates" && <Updates updates={updates} onChanged={announceInstalled} />}
-                      {activeView === "settings" && <Settings onModsChanged={announceInstalled} />}
+                      {activeView === "settings" && (
+                        <Settings tab={settingsTab} onTab={setSettingsTab} onModsChanged={announceInstalled} />
+                      )}
                     </>
                   )}
                 </Suspense>

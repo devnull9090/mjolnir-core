@@ -12,7 +12,7 @@ pnpm tauri dev
 **Launcher settings → Launch → Launcher language** changes the interface immediately.
 Choose **Use system language** to follow the Windows display language again. The web
 preview falls back to the browser's language. Press **Ctrl+K** and search for
-**language** in English or **idioma** in Spanish to find the setting.
+**language**, **idioma**, **English** or **español** in either interface.
 
 Halo's text language controls the in-game menus, HUD and results by default. Once
 MJOLNIRCore is installed, change this separately in **My Mods → Mod settings →

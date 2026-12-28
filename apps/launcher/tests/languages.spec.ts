@@ -46,6 +46,33 @@ test("launcher language follows Windows, can be pinned and returns to automatic"
   expect(await calls(page, "save_mod_settings")).toEqual([]);
 });
 
+test("language search works across languages and from other settings tabs", async ({page}) => {
+  await open(page, "uiLanguage=es-MX");
+  await nav(page, "Ajustes del iniciador").click();
+  await button(page, "Instalación").click();
+  await button(page, "🗑 Desinstalar mods").click();
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", {name: "Buscar"});
+  for (const term of ["language", "english"]) {
+    await search.fill(term);
+    await expect(page.getByRole("option", {name: /Ajustes del iniciador/})).toBeVisible();
+  }
+  await search.press("Enter");
+  await page.getByLabel("Idioma del iniciador").selectOption("en");
+  await button(page, "Installation").click();
+  await expect(button(page, "🗑 Uninstall Mods")).toBeVisible();
+  await nav(page, "Home").click();
+  await page.keyboard.press("Control+k");
+  const english = page.getByRole("combobox", {name: "Search"});
+  for (const term of ["idioma", "espanol"]) {
+    await english.fill(term);
+    await expect(page.getByRole("option", {name: /Launcher settings/})).toBeVisible();
+  }
+  await english.press("Enter");
+  await expect(page.getByLabel("Launcher language")).toBeVisible();
+  expect(await calls(page, "uninstall_modpack")).toEqual([]);
+});
+
 test.describe("WebView fallback", () => {
   test.use({ locale: "es-AR" });
   test("Spanish browser fallback yields to a different Windows display language", async ({page}) => {
