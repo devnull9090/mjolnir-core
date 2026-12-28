@@ -33,6 +33,7 @@ local function modDirectory()
 end
 
 local MOD_DIR = modDirectory()
+local L = dofile(MOD_DIR .. "\\Scripts\\Locale.lua").install(MOD_DIR)
 local Scoreboard = dofile(MOD_DIR .. "\\Scripts\\scoreboard.lua")
 local publishPresence = dofile(MOD_DIR .. "\\Scripts\\presence_snapshot.lua").new(MOD_DIR)
 local Variant = dofile(MOD_DIR .. "\\Scripts\\variant.lua")
@@ -624,7 +625,7 @@ local function arrive(p, moved)
     if p.left or moved then
         p.leftName = p.leftName or p.name
         p.arriving, p.stateAddress = true, nil
-        p.name, p.display, p.userId, p.reports = nil, nil, nil, nil
+        p.name, p.display, p.userId, p.reports, p.guestNumber = nil, nil, nil, nil, nil
         boardDirty = true
     end
     p.left = false
@@ -702,7 +703,8 @@ local function refreshNames()
                 local localGuest = guest and guest == addresses[index]
                 local hub = not localGuest and HubNames.of(p.name) or nil
                 p.display, p.userId, p.reports = hub and hub.name, hub and hub.id, hub and hub.reports
-                if localGuest and (not p.name or p.name:match("^%d+$")) then p.display = "Player 2" end
+                p.guestNumber = localGuest and (not p.name or p.name:match("^%d+$")) and 2 or nil
+                if p.guestNumber then p.display = "Player 2" end -- canonical for results and relays
                 -- A spawn can precede our incident hook. Use the replicated
                 -- pawn when it exposes a team, and retry the incident's biped
                 -- while a new spawn is still acquiring its simulation team.
@@ -730,12 +732,13 @@ local function askBotNames()
     if pc then pcall(function() pc:ServerExecRPC(Relay.BOTS_ASK) end) end
 end
 
-local function nameOf(index)
+local function nameOf(index, canonical)
     if type(index) ~= "number" or index < 0 then return nil end
     local p = stats(index)
     if not p.name and Bots.isBot(index) then askBotNames() end
     if not p.name then refreshNames() end
-    return p.display or p.name or ("Player " .. tostring(index + 1))
+    if canonical then return p.display or p.name or ("Player " .. tostring(index + 1)) end
+    return Scoreboard.playerName(p)
 end
 
 --- A name as the feed shows it: at most 22 characters.
@@ -1617,16 +1620,17 @@ function ScoreStrip.respawn(view, widget)
     if view.dead then
         local ticks = view.respawnTicks or 0
         if ticks > 0 then
-            count, label = tostring(math.max(1, 4 - ticks)), "RESPAWN IN"
+            count, label = tostring(math.max(1, 4 - ticks)), L("hud.respawn", "RESPAWN IN")
         else
-            label = "RESPAWNING"
+            label = L("hud.respawning", "RESPAWNING")
         end
     end
     if count == view.respawnShown and label == view.respawnLabel then return end
     view.respawnShown, view.respawnLabel = count, label
     if Match.legacyFeed then
         -- An older UI container: one line of text, as before.
-        setText(widget.Respawn, label == "" and "" or (count == "" and "Respawning" or "Respawn in " .. count))
+        setText(widget.Respawn, label == "" and "" or (count == "" and L("hud.respawning_legacy", "Respawning")
+            or L("hud.respawn_legacy", "Respawn in {count}", { count = count })))
         return
     end
     setVisible(widget.RespawnBox, label ~= "")
@@ -1872,7 +1876,7 @@ function ScoreStrip.draw(view, widget, player, opponent)
     local p = Match.players[leader]
     -- A bot has no portrait. Its short roster name still identifies it.
     local bot = view.compactScore and p and p.bot and p.name
-    setText(widget.ScoreRightLabel, bot and string.upper(bot) or summary.rightLabel)
+    setText(widget.ScoreRightLabel, bot and L.upper(bot) or summary.rightLabel)
     ScoreStrip.avatar(view, widget, leader, t)
     if not demo then
         setText(widget.ScoreLeftValue, tostring(summary.left))
@@ -1941,30 +1945,31 @@ end
 local function drawBoard()
     if not (Board and Board:IsValid()) then return end
     local mode = Match.mode
+    local title, map = L.mode(Match.variant, mode.title), L.upper(Match.title or Match.code)
     if Match.over then
         -- The final standings: who won, over the game type and map.
-        setText(Board.BoardLabel, "MULTIPLAYER  /  FINAL STANDINGS")
-        setText(Board.Title, string.upper(PlayerText.display(Match.over.outcome.legacy)))
-        setText(Board.Subtitle, mode.title .. "   /   " .. string.upper(Match.title or Match.code))
-        setText(Board.BoardHint, "RETURNING TO THE LOBBY")
+        local outcome = Match.over.outcome
+        setText(Board.BoardLabel, L("hud.final_standings", "MULTIPLAYER  /  FINAL STANDINGS"))
+        setText(Board.Title, L.winner(outcome.kind, PlayerText.display(outcome.value), outcome.legacy))
+        setText(Board.Subtitle, title .. "   /   " .. map)
+        setText(Board.BoardHint, L("hud.returning", "RETURNING TO THE LOBBY"))
         pcall(BoardPin.face, Match.over.userId)
     else
-        setText(Board.Title, mode.title)
+        setText(Board.Title, title)
         if Chat.controls then setText(Board.BoardHint, Chat.controls.hint(Match, BoardPin.guest)) end
-        setText(Board.Subtitle, string.upper(Match.title or Match.code) .. "   /   " ..
-            string.format("FIRST TO %d %s", mode.toWin, string.upper(mode.unit)))
+        setText(Board.Subtitle, map .. "   /   " .. Scoreboard.goal(mode))
     end
-    setText(Board.ScoreH, mode.scoreHeading or (mode.stat == "captures" and "CAPTURES" or mode.family == "race" and string.upper(mode.unit) or "SCORE"))
+    setText(Board.ScoreH, Scoreboard.heading(mode))
     refreshNames()
     local totals = Scoreboard.totals(Match)
     local rows = Scoreboard.rows(Match.players, mode, totals)
     -- Older UI packs have only two combat columns.
     local readHeader, hasAssists = pcall(function() return Board.AssistsH:IsValid() end)
     local separate = readHeader and hasAssists
-    if not separate then setText(Board.KillsH, "K / A") end
+    if not separate then setText(Board.KillsH, L("hud.kills_assists", "K / A")) end
     local count = 0
     for _, r in ipairs(rows) do if r.player then count = count + 1 end end
-    setText(Board.PlayerCount, tostring(count) .. (count == 1 and " PLAYER" or " PLAYERS"))
+    setText(Board.PlayerCount, Scoreboard.players(count))
     for i = 0, SCORE_ROWS - 1 do
         local entry = rows[i + 1]
         local p = entry and entry.player
@@ -1976,9 +1981,8 @@ local function drawBoard()
             local you = p and Split.view(Match, LOCAL_PLAYER, p.index)
             -- A team row says how many players it has in words: a bare
             -- number beside the scores read as one (#495).
-            local name = p and (p.display or p.name or ("Player " .. tostring(p.index + 1))) or
-                ((team == "Unassigned" and "AWAITING ASSIGNMENT" or string.upper(team) .. " TEAM") ..
-                    "  /  " .. tostring(entry.count) .. (entry.count == 1 and " PLAYER" or " PLAYERS"))
+            local name = p and Scoreboard.playerName(p) or
+                (Scoreboard.teamHeading(team) .. "  /  " .. Scoreboard.players(entry.count))
             setText(Board["Name" .. i], PlayerText.display(name))
             -- The hub avatar; a board from an older UI container has none.
             local okA, image = pcall(function() return Board["Avatar" .. i] end)
@@ -1992,8 +1996,8 @@ local function drawBoard()
             -- Dead until the next spawn (#249); a player nothing was heard of
             -- yet (joined mid-match) counts as alive.
             local dead = p and p.dead
-            local marker = you and (Match.second and (you == Match and "P1" or "P2") or "YOU") or ""
-            setText(Board["Marker" .. i], dead and "DEAD" or marker)
+            local marker = you and (Match.second and (you == Match and "P1" or "P2") or L("hud.you", "YOU")) or ""
+            setText(Board["Marker" .. i], dead and L("hud.dead", "DEAD") or marker)
             setText(Board["Score" .. i], p and (mode.teamOnlyScore and "-" or tostring(score(p))) or (entry.total and tostring(entry.total) or ""))
             -- A team row: its players' totals, those who left included (#495).
             local tallies = p or entry
@@ -2366,7 +2370,7 @@ local function applyTag(entry)
             show = guest and guest.team == mine
         end
         if show then
-            local label = PlayerText.display(player.display or player.name)
+            local label = PlayerText.display(Scoreboard.playerName(player))
             if current ~= label and pcall(function() tag.PlayerNameValue:SetText(FText(label)) end) then
                 entry.label = label
             end
@@ -2424,6 +2428,7 @@ local function modeFor(variant)
 end
 
 local function startMatch(running, world)
+    L.refresh()
     local mod = rawget(_G, "ModRef")
     if mod then pcall(mod.SetSharedVariable, mod, "MJOLNIR.postgame", "") end
     -- Nothing the DLL held from the last match (it outlives a Lua reload).
@@ -2586,6 +2591,7 @@ local function ensureWidgets()
     if not (Feed and Feed:IsValid()) then
         Feed = createWidget(FEED_CLASS, 40)
         if Feed then
+            L.bind(Feed, "feed")
             setText(Feed.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
             Steps.mark("feed build line")
             applyFonts(Feed)
@@ -2614,6 +2620,7 @@ local function ensureWidgets()
         Board = createWidget(BOARD_CLASS, 45)
         -- A new board is filled from the model, as the feed is.
         if Board then
+            L.bind(Board, "scoreboard")
             applyBoardFonts(Board)
             Steps.mark("board fonts")
             setVisible(Board, false)
@@ -2627,6 +2634,7 @@ local function ensureWidgets()
         local widget = pc and createWidget(FEED_CLASS, 40, pc)
         if widget then
             second.widget = widget
+            L.bind(widget, "feed")
             applyFonts(widget)
             setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
             if HudHidden then setVisible(widget, false) end
@@ -3286,7 +3294,7 @@ do
         if not (Match and Match.host) then return end
         local side = TEAM_NAMES[team]
         if not side then return end
-        local name = nameOf(index)
+        local name = nameOf(index, true)
         local msg = JUMP_LINE .. side .. "|" .. (tostring(name):gsub("[|%c]", ""))
         local kind = FName("MJOLNIR")
         local sent = 0
@@ -3498,6 +3506,7 @@ Podium = (function()
         create = function() return createWidget(UI_ROOT .. "WBP_MJOLNIRPodium.WBP_MJOLNIRPodium_C", 41) end,
         font = Icons.font,
         display = PlayerText.display,
+        playerName = Scoreboard.playerName,
         avatar = function(p) return avatarOf(p.index) end,
         look = function(p)
             local own = not p.bot and played(p) and looks.of(p.index)

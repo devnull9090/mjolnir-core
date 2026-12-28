@@ -243,7 +243,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 end
             end
             if path:match("bots%.lua$") then bots = module end
-            if path:match("ModSettings%.lua$") and ui.pve then
+            if path:match("MJOLNIRCore/Scripts/ModSettings%.lua$") then
+                module.load = function(_, defaults) return defaults end
+            elseif path:match("ModSettings%.lua$") and ui.pve then
                 module.load = function(id, defaults)
                     eq(id, "MJOLNIRHud")
                     eq(defaults.pve_feed, "off")
@@ -338,6 +340,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            if path:find("Default__KismetInternationalizationLibrary", 1, true) then
+                return { IsValid = function() return true end, GetCurrentLanguage = function() return ui.language or "en" end }
+            end
             local native = game and game.object(path)
             if native then return native end
             if ui.podium and path:find("ReceiveTick", 1, true) then return { IsValid = function() return true end } end
@@ -804,6 +809,42 @@ for _ = 1, 7 do ffa.poll() end
 eq(#ffa.commands, 1); eq(ffa.commands[1], "servertravel /Game/Levels/UI/Frontend/Frontend")
 for _ = 1, 3 do ffa.poll() end
 eq(#ffa.commands, 1) -- once
+
+-- Two PCs can draw the same game differently. The match id and the
+-- legacy first line must keep working on older lobbies on either PC.
+do
+    local spanish = runHUD("slayer", false, nil, nil, nil, { language = "es-MX" })
+    eq(spanish.board.Title.text, "ASESINO")
+    eq(spanish.board.Subtitle.text, "DANGER CANYON   /   25 BAJAS PARA GANAR")
+    eq(spanish.board.PlayerCount.text, "3 JUGADORES")
+    eq(spanish.feed.ScoreLeftLabel.text, "TÚ")
+    eq(spanish.feed.ScoreRightLabel.text, "LÍDER")
+    spanish.incident("death", -1, 1, 0)
+    eq(spanish.feed.RespawnLabel.text, "REAPARECIENDO")
+    spanish.incident("respawn_tick", 1, -1, 0)
+    eq(spanish.feed.RespawnLabel.text, "REAPARICIÓN EN")
+    spanish.incident("player_spawn", 1, -1, 0)
+    spanish.incident("Kill", 1, 2, 0)
+    spanish.incident("round_over", -1, -1, 0)
+    eq(spanish.board.Title.text, "GANA BRAVO")
+    eq(spanish.board.Subtitle.text, "ASESINO   /   DANGER CANYON")
+    eq(spanish.board.BoardHint.text, "VOLVIENDO A LA SALA")
+    local result = spanish.written()
+    assert(result:find("^match\tDCN\tslayer\tDanger Canyon\tSLAYER\tBRAVO WINS\t1000\t%x+\noutcome\tplayer\tBravo\n"), result)
+    eq(spanish.shared["MJOLNIR.postgame"], result:match("^[^\n]+"))
+
+    local flags = runHUD("ctf", false, nil, nil, nil, { language = "es-419" })
+    eq(flags.board.Title.text, "CAPTURAR LA BANDERA")
+    eq(flags.board.ScoreH.text, "CAPTURAS")
+    flags.teams[1] = "Blue"
+    flags.incident("player_spawn", 1, -1, 0)
+    eq(flags.board.Name1.text, "EQUIPO AZUL  /  1 JUGADOR")
+    eq(flags.feed.ScoreRightLabel.text, "AZUL / TÚ")
+    flags.incident("flag_scored", 1, -1, 0)
+    flags.incident("round_over", -1, -1, 0)
+    eq(flags.board.Title.text, "GANA EL EQUIPO AZUL")
+    assert(flags.written():find("\noutcome\tteam\tBlue\n", 1, true))
+end
 
 -- Hub accounts (docs/player_identity.md): MJOLNIRLobby's roster puts the
 -- hub name in place of the in-game one on the board and in the winner, and

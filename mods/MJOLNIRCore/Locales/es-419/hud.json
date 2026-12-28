@@ -1,0 +1,91 @@
+{
+  "hud.control": "CONTROL",
+  "hud.captures": "CAPTURAS",
+  "hud.flags": "BANDERAS",
+  "hud.laps": "VUELTAS",
+  "hud.score": "PUNTOS",
+  "hud.goal.kills": {
+    "one": "{count} BAJA PARA GANAR",
+    "other": "{count} BAJAS PARA GANAR"
+  },
+  "hud.goal.points": {
+    "one": "{count} PUNTO PARA GANAR",
+    "other": "{count} PUNTOS PARA GANAR"
+  },
+  "hud.goal.captures": {
+    "one": "{count} CAPTURA PARA GANAR",
+    "other": "{count} CAPTURAS PARA GANAR"
+  },
+  "hud.goal.seconds": {
+    "one": "{count} SEGUNDO PARA GANAR",
+    "other": "{count} SEGUNDOS PARA GANAR"
+  },
+  "hud.goal.laps": {
+    "one": "{count} VUELTA PARA GANAR",
+    "other": "{count} VUELTAS PARA GANAR"
+  },
+  "hud.goal.flags": {
+    "one": "{count} BANDERA PARA GANAR",
+    "other": "{count} BANDERAS PARA GANAR"
+  },
+  "hud.goal.control": {
+    "one": "{count} PUNTO DE CONTROL PARA GANAR",
+    "other": "{count} PUNTOS DE CONTROL PARA GANAR"
+  },
+  "hud.goal.custom": "{count} {unit} PARA GANAR",
+  "hud.players": {
+    "one": "{count} JUGADOR",
+    "other": "{count} JUGADORES"
+  },
+  "hud.red_team": "EQUIPO ROJO",
+  "hud.blue_team": "EQUIPO AZUL",
+  "hud.unassigned": "SIN EQUIPO",
+  "hud.player": "Jugador {number}",
+  "hud.red_you": "ROJO / TÚ",
+  "hud.red": "ROJO",
+  "hud.blue_you": "AZUL / TÚ",
+  "hud.blue": "AZUL",
+  "hud.you": "TÚ",
+  "hud.leader": "LÍDER",
+  "hud.respawn": "REAPARICIÓN EN",
+  "hud.respawning": "REAPARECIENDO",
+  "hud.respawning_legacy": "Reapareciendo",
+  "hud.respawn_legacy": "Reaparición en {count}",
+  "hud.final_standings": "MULTIJUGADOR  /  RESULTADOS",
+  "hud.returning": "VOLVIENDO A LA SALA",
+  "hud.kills_assists": "B / A",
+  "hud.dead": "BAJA",
+  "hud.tally.kills": {
+    "one": "{count} BAJA",
+    "other": "{count} BAJAS"
+  },
+  "hud.tally.deaths": {
+    "one": "{count} MUERTE",
+    "other": "{count} MUERTES"
+  },
+  "hud.tally.points": {
+    "one": "{count} PUNTO",
+    "other": "{count} PUNTOS"
+  },
+  "hud.tally.captures": {
+    "one": "{count} CAPTURA",
+    "other": "{count} CAPTURAS"
+  },
+  "hud.tally.seconds": {
+    "one": "{count} SEGUNDO",
+    "other": "{count} SEGUNDOS"
+  },
+  "hud.tally.laps": {
+    "one": "{count} VUELTA",
+    "other": "{count} VUELTAS"
+  },
+  "hud.tally.flags": {
+    "one": "{count} BANDERA",
+    "other": "{count} BANDERAS"
+  },
+  "hud.victory.red": "VICTORIA DEL EQUIPO ROJO",
+  "hud.victory.blue": "VICTORIA DEL EQUIPO AZUL",
+  "hud.complete": "{mode}  •  FIN DE LA PARTIDA",
+  "hud.waiting": "ESPERANDO AL RESTO",
+  "hud.continue": "CONTINUAR"
+}

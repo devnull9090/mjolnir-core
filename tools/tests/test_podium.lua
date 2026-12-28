@@ -91,6 +91,23 @@ eq(Podium.tally(player(0, "a", 25, 1), slayer, 25), "25 KILLS   1 DEATH")
 eq(Podium.tally(player(0, "a", 7, 1), Scoreboard.modes.ctf, 1), "1 CAPTURE   7 KILLS")
 eq(Podium.tally(player(0, "a", 7, 2), { teamOnlyScore = true, stat = "objectiveScore", unit = "points" }, 0), "7 KILLS   2 DEATHS")
 
+-- Each machine renders the same outcome in its own language.
+do
+    local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "es-419")
+    local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+    env._G = env
+    local es = assert(loadfile("mods/MJOLNIRHud/Scripts/podium.lua", "t", env))()
+    local words = es.words(team, "Cañón", blue, { Blue = 7, Red = 3 }, 7, "team_slayer")
+    eq(words.title, "VICTORIA DEL EQUIPO AZUL")
+    eq(words.side, "Blue"); eq(words.chip, "7 - 3")
+    eq(words.kind, "CAÑÓN"); eq(words.sub, "ASESINO POR EQUIPOS  •  FIN DE LA PARTIDA")
+    eq(es.words(slayer, "x", won("íñigo"), {}, 1, "slayer").title, "GANA ÍÑIGO")
+    eq(es.words(team, "x", draw, {}, 0, "team_slayer").title, "EMPATE")
+    eq(es.words(team, "x", covenant, {}, 0, "warfare").title, "GANA EL COVENANT")
+    eq(es.tally(player(0, "a", 1, 2), slayer, 1), "1 BAJA   2 MUERTES")
+    eq(es.tally(player(0, "a", 3, 0), Scoreboard.modes.race, 1), "1 VUELTA   3 BAJAS")
+end
+
 -- Keep the shared marker in the legacy format. Even a player name that
 -- looks like a team result is still a player, preserved in its own field.
 do
@@ -211,6 +228,7 @@ local function machine(options)
         stage = stage, available = function() return m.lacking ~= true end,
         create = function() m.created = (m.created or 0) + 1 if m.created > (options.late or 0) then m.widget = widget(options.lacks, options.unknown) return m.widget end end,
         font = function(family) return family end, display = function(s) return s end,
+        playerName = Scoreboard.playerName,
         avatar = function(p) return p.userId and object({ name = "picture " .. p.userId }) or nil end,
         look = function(p) if m.unreadable then error("no armor") end return p.index == 0 and { key = "own" } or nil end,
         color = function(t) return HUE[t] end,

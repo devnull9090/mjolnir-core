@@ -1,5 +1,6 @@
 -- Presentation model, independent of Unreal. Teams are reported by the
 -- simulation, never guessed from player order or alternating player indices.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Board = {}
 
 -- One row per variant id. `family` is what the variants of an engine share
@@ -96,13 +97,52 @@ function Board.totals(match)
     return totals
 end
 
+-- Mode descriptors and player records also go into results and relays.
+-- Translate the labels only when drawing the HUD on this machine.
+function Board.heading(mode)
+    if mode.scoreHeading == "CONTROL" then return L("hud.control", "CONTROL") end
+    if mode.scoreHeading then return mode.scoreHeading end
+    if mode.stat == "captures" then return L("hud.captures", "CAPTURES") end
+    if mode.family == "race" then
+        return mode.rally and L("hud.flags", "FLAGS") or L("hud.laps", "LAPS")
+    end
+    return L("hud.score", "SCORE")
+end
+
+function Board.goal(mode)
+    local n, unit = mode.toWin, mode.unit
+    if unit == "kills" then return L.plural("hud.goal.kills", n, "FIRST TO {count} KILL", "FIRST TO {count} KILLS") end
+    if unit == "points" then return L.plural("hud.goal.points", n, "FIRST TO {count} POINT", "FIRST TO {count} POINTS") end
+    if unit == "captures" then return L.plural("hud.goal.captures", n, "FIRST TO {count} CAPTURE", "FIRST TO {count} CAPTURES") end
+    if unit == "seconds" then return L.plural("hud.goal.seconds", n, "FIRST TO {count} SECOND", "FIRST TO {count} SECONDS") end
+    if unit == "laps" then return L.plural("hud.goal.laps", n, "FIRST TO {count} LAP", "FIRST TO {count} LAPS") end
+    if unit == "flags" then return L.plural("hud.goal.flags", n, "FIRST TO {count} FLAG", "FIRST TO {count} FLAGS") end
+    if unit == "control" then return L.plural("hud.goal.control", n, "FIRST TO {count} CONTROL", "FIRST TO {count} CONTROL") end
+    return L("hud.goal.custom", "FIRST TO {count} {unit}", { count = n, unit = L.upper(unit) })
+end
+
+function Board.players(count)
+    return L.plural("hud.players", count, "{count} PLAYER", "{count} PLAYERS")
+end
+
+function Board.teamHeading(team)
+    if team == "Red" then return L("hud.red_team", "RED TEAM") end
+    if team == "Blue" then return L("hud.blue_team", "BLUE TEAM") end
+    return L("hud.unassigned", "AWAITING ASSIGNMENT")
+end
+
+function Board.playerName(p)
+    if not p.guestNumber and (p.display or p.name) then return p.display or p.name end
+    return L("hud.player", "Player {number}", { number = p.guestNumber or p.index + 1 })
+end
+
 function Board.summary(match, localPlayer, opponent)
     local mine = match.players[localPlayer]
     if match.mode.teams then
         local totals = Board.totals(match)
         return { left = totals.Red, right = totals.Blue,
-            leftLabel = mine and mine.team == "Red" and "RED / YOU" or "RED",
-            rightLabel = mine and mine.team == "Blue" and "BLUE / YOU" or "BLUE",
+            leftLabel = mine and mine.team == "Red" and L("hud.red_you", "RED / YOU") or L("hud.red", "RED"),
+            rightLabel = mine and mine.team == "Blue" and L("hud.blue_you", "BLUE / YOU") or L("hud.blue", "BLUE"),
             leftTeam = "Red", rightTeam = "Blue" }
     end
     -- The board sorts ties for display, but a shared lead belongs to no
@@ -129,7 +169,7 @@ function Board.summary(match, localPlayer, opponent)
     end
     return { left = mine and Board.score(mine, match.mode) or 0, right = best or 0,
         leaderIndex = best ~= 0 and leader or nil,
-        leftLabel = "YOU", rightLabel = "LEADER" }
+        leftLabel = L("hud.you", "YOU"), rightLabel = L("hud.leader", "LEADER") }
 end
 
 function Board.rows(players, mode, totals)
