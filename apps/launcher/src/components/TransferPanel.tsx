@@ -71,7 +71,7 @@ export default function TransferPanel({
       </div>
 
       <div className="border-t border-border-subtle px-4 py-3">
-        <div className="flex items-baseline justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs">
           <span className="font-semibold uppercase tracking-wide text-mjolnir-gold tabular-nums">
             {applying
               ? t("updates.updating_progress", "Updating {current} of {total} · {percent}%", {

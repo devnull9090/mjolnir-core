@@ -63,7 +63,7 @@ export default function Checklist({ steps }: { steps: CheckStep[] }) {
     <div className="space-y-3">
       <div className="space-y-1">
         <ProgressBar fraction={steps.length ? done / steps.length : 0} />
-        <p className="text-xs text-text-secondary">
+        <p className="text-xs text-text-secondary break-words">
           {steps.length === 0
             ? t("launch.starting", "Starting…")
             : t("launch.checked", "{done} of {total} checked", { done, total: steps.length })}
@@ -92,12 +92,12 @@ export default function Checklist({ steps }: { steps: CheckStep[] }) {
                     <span className="w-4 shrink-0 pt-0.5 text-center">
                       <StateIcon state={s.state} />
                     </span>
-                    <span className={`flex-1 min-w-0 truncate ${s.parent ? "pl-3" : ""}`} title={s.label}>
+                    <span className={`flex-1 min-w-0 break-words line-clamp-2 ${s.parent ? "pl-3" : ""}`} title={s.label}>
                       {s.label}
                     </span>
                     {s.detail && (
                       <span
-                        className={`shrink-0 max-w-[50%] truncate text-xs ${
+                        className={`shrink-0 max-w-[50%] break-words line-clamp-3 text-right text-xs ${
                           s.state === "warn" ? "text-amber-400" : s.state === "fail" ? "text-red-400" : "text-text-secondary"
                         }`}
                         title={s.detail}

@@ -191,8 +191,8 @@ export default function UpdaterBanner({ updater, onOpenUpdates }: UpdaterBannerP
   return (
     <div className="notice">
       <div className="flex items-center gap-3">
-        <span className="w-2 h-2 rounded-full bg-mjolnir-gold animate-pulse" />
-        <span className="text-xs text-text-primary font-medium">
+        <span className="w-2 h-2 shrink-0 rounded-full bg-mjolnir-gold animate-pulse" />
+        <span className="text-xs text-text-primary font-medium min-w-0 break-words">
           {rich("updates.launcher_update", "Launcher update {version}", {
             version: <strong className="text-mjolnir-gold">v{update.version}</strong>,
           })}
@@ -204,7 +204,7 @@ export default function UpdaterBanner({ updater, onOpenUpdates }: UpdaterBannerP
         )}
       </div>
 
-      <div className="flex items-center gap-2 pl-5">
+      <div className="flex flex-wrap items-center gap-2 pl-5">
         {status === "available" && (
           <>
             <button

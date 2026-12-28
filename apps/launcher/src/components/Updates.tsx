@@ -63,7 +63,7 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
     });
 
   return (
-    <div className="collection-page">
+    <div className="collection-page break-words">
       <div className="view-top">
         {/* tools/remote/launcher.ps1 reads these attributes in every language. */}
         <h2 className="page-title" data-updates-state={loading ? "checking" : "ready"}>
@@ -161,7 +161,7 @@ export default function Updates({ updates, onChanged }: { updates: UpdatesState;
                     aria-label={t("updates.update_item", "Update {name}", { name })}
                     className="w-4 h-4 accent-mjolnir-gold cursor-pointer"
                   />
-                  <div className="flex-1 min-w-0 basis-52 break-words">
+                  <div className="flex-1 min-w-0 basis-52">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold truncate">{name}</span>
                       <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>

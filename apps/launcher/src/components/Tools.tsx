@@ -171,7 +171,7 @@ export default function Tools() {
   }
 
   return (
-    <div className="collection-page">
+    <div className="collection-page break-words">
       <div className="view-top">
         <h1 className="page-title">{t("updates.tools", "Tools")}</h1>
         <ActionButton
@@ -204,7 +204,7 @@ export default function Tools() {
             className="launcher-card bg-surface-secondary border border-border-subtle rounded-xl p-5 hover:border-mjolnir-gold/40"
           >
             <div className="flex flex-wrap items-start gap-4">
-              <div className="flex-1 min-w-0 basis-64 break-words">
+              <div className="flex-1 min-w-0 basis-64">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="font-semibold">{tool.name}</h3>
                   {installed && (
