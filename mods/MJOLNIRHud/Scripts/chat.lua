@@ -472,12 +472,33 @@ local function hookRules()
     end)
 end
 
-local function showRules(w, channel)
-    hookRules()
-    rules.open, rules.channel = true, channel
+local function rulesText(w)
     setText(w.ChatRulesBody, L("chat.rules.body", "Everything said in match chat is recorded and logged to your player account. Public matches post their chat logs to the MJOLNIR hub with the match, and moderators read the chat when a player is reported."))
     setText(w.ChatRulesList, rulesList())
     setText(w.ChatRulesNote, L("chat.rules.note", "Breaking the rules can get you reported, kicked by the host, and banned from public matches. You can leave chat closed. Nothing you don't send is recorded."))
+end
+
+local function channelText(w, channel)
+    setText(w.ChatChannel, channel == "team" and L("chat.channel.team", "TEAM") or L("chat.channel.all", "ALL"))
+end
+
+-- Changing languages must not reopen a modal, alter the draft, accept
+-- rules, or replay the chat log. The next frame refreshes suggestions.
+function Chat.refreshLanguage()
+    if not valid(W) then return end
+    L.bind(W, "chat")
+    if rules.open then rulesText(W) end
+    if open then
+        channelText(W, open)
+        suggest.text, suggest.tab = nil, nil
+    end
+    updateHint(W, true)
+end
+
+local function showRules(w, channel)
+    hookRules()
+    rules.open, rules.channel = true, channel
+    rulesText(w)
     setVisibility(w.ChatRules, VISIBLE)
     -- The panel takes the keyboard (Enter selects, Esc declines) and shows
     -- the mouse for its buttons; the viewport ignores both meanwhile.
@@ -498,7 +519,7 @@ openBox = function(channel, key)
     if channel == "team" and not ctx.teams() then channel = "all" end
     open, openedAt, openKey = channel, ctx.now(), key
     pcall(function() w.ChatInput:SetText(FText("")) end)
-    setText(w.ChatChannel, channel == "team" and L("chat.channel.team", "TEAM") or L("chat.channel.all", "ALL"))
+    channelText(w, channel)
     pcall(function() w.ChatChannel:SetColorAndOpacity({ SpecifiedColor = channel == "team" and ctx.teamColor() or ACCENT, ColorUseRule = 0 }) end)
     setVisibility(w.ChatInputBar, PASS)
     setVisibility(w.ChatHint, SHOWN)

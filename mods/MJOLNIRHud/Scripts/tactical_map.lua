@@ -188,13 +188,20 @@ function Map.new(deps)
         self.open, self.next = true, 0
     end
 
+    function self.refreshLanguage()
+        local w = self.widget
+        if not valid(w) then return end
+        L.bind(w, "tactical")
+        if w.North then text(w.North, L("warfare.compass.n", "N")) end
+        self.drawn, self.next = false, 0
+    end
+
     local function ensure()
         if valid(self.widget) then return self.widget end
         self.widget = deps.createWidget(CLASS, 44)
         if not valid(self.widget) then return nil end
         local w = self.widget
-        L.bind(w, "tactical")
-        if w.North then text(w.North, L("warfare.compass.n", "N")) end
+        self.refreshLanguage()
         for i=0,63 do self.items[i+1] = {icon=w["Mark"..i],label=w["Label"..i]} end
         local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         for kind in pairs(KINDS) do

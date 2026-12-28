@@ -341,7 +341,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
             if path:find("Default__KismetInternationalizationLibrary", 1, true) then
-                return { IsValid = function() return true end, GetCurrentLanguage = function() return ui.language or "en" end }
+                return { IsValid = function() return true end, GetCurrentLanguage = function()
+                    ui.languageReads = (ui.languageReads or 0) + 1
+                    return ui.language or "en"
+                end }
             end
             local native = game and game.object(path)
             if native then return native end
@@ -556,6 +559,14 @@ do
     eq(es.feed.RespawnLabel.text, "REAPARECIENDO")
     es.incident("round_over", -1, -1, 0)
     eq(es.board.Title.text, "GANA JUGADOR 2")
+    es.feed.ScoreTargetLabel.text, es.guest.ScoreTargetLabel.text = "A", "A"
+    local written = es.written()
+    ui.language = "en"
+    es.poll(2.1)
+    eq(es.board.Title.text, "PLAYER 2 WINS")
+    eq(es.feed.ScoreTargetLabel.text, "TO")
+    eq(es.guest.ScoreTargetLabel.text, "TO")
+    eq(es.written(), written, "switching language never rewrites results")
     assert(es.written():find("\noutcome\tplayer\tPlayer 2\t2\n", 1, true), "the seat label stays local")
     assert(es.written():find("\tP2\nguest\t2\n", 1, true), "the lobby knows this name was generated")
 end
@@ -860,6 +871,35 @@ do
     flags.incident("round_over", -1, -1, 0)
     eq(flags.board.Title.text, "GANA EL EQUIPO AZUL")
     assert(flags.written():find("\noutcome\tteam\tBlue\n", 1, true))
+end
+
+-- A native settings change while the scoreboard is held. Populate the
+-- cooked labels that the mock widget normally leaves empty.
+do
+    local ui = { language = "en" }
+    local h = runHUD("slayer", false, nil, nil, nil, ui)
+    h.board.AssistsH.text, h.feed.ScoreTargetLabel.text = "ASSISTS", "TO"
+    local reads = ui.languageReads
+    ui.language = "es-CO"
+    for _ = 1, 16 do h.poll(0.05) end
+    eq(ui.languageReads, reads, "no language lookup per frame or per tick")
+    eq(h.board.Title.text, "SLAYER")
+    h.poll(1.3)
+    eq(ui.languageReads, reads + 1)
+    eq(h.board.Title.text, "ASESINO")
+    eq(h.board.AssistsH.text, "ASIST.")
+    eq(h.board.PlayerCount.text, "3 JUGADORES")
+    eq(h.feed.ScoreTargetLabel.text, "A")
+    eq(h.feed.ScoreLeftLabel.text, "TÚ")
+    h.incident("death", -1, 1, 0)
+    eq(h.feed.RespawnLabel.text, "REAPARECIENDO")
+    ui.language = "en-US"
+    h.poll(1.1)
+    eq(h.feed.RespawnLabel.text, "RESPAWNING")
+    eq(h.board.Title.text, "SLAYER")
+    eq(h.board.AssistsH.text, "ASSISTS")
+    eq(h.feed.ScoreTargetLabel.text, "TO")
+    eq(h.feed.ScoreLeftLabel.text, "YOU")
 end
 
 -- Hub accounts (docs/player_identity.md): MJOLNIRLobby's roster puts the
@@ -3228,6 +3268,29 @@ local function chatWidget(h)
     return h.widgets[3]
 end
 do
+    local ui = { language = "en" }
+    local h = runHUD("slayer", false, nil, nil, nil, ui)
+    for _ = 1, 4 do h.poll() end -- allow chat to mount after the scoreboard
+    h.binds.T()
+    local w = chatWidget(h)
+    eq(w.ChatRules.visibility, 0)
+    ui.language = "es-419"
+    h.poll(2.1)
+    eq(w.ChatRules.visibility, 0)
+    assert(w.ChatRulesBody.text:find("se registra", 1, true))
+    assert(not h.file("^chat_rules%.txt$"))
+    h.binds.RETURN()
+    eq(w.ChatChannel.text, "TODOS")
+    w.ChatInput.text = "Ánimo {name}"
+    ui.language = "en"
+    h.poll(2.1)
+    eq(w.ChatChannel.text, "ALL")
+    assert(w.ChatHint.text:find("SEND", 1, true))
+    eq(w.ChatInput.text, "Ánimo {name}", "do not touch the player's draft")
+    eq(w.ChatInputBar.visibility, 4)
+end
+
+do
     local raw = "𝘼" .. string.rep("猫", 21) .. " ツ"
     local h = runHUD("slayer", false, nil, "lobby-1", "Charlie\t0000-c\t" .. raw .. "\t0\n")
     for _ = 1, 4 do h.poll() end
@@ -4007,9 +4070,11 @@ do
         h.hooks["/Script/Engine.PlayerController:ServerExecRPC"]({ get = function() return h.remote end },
             { get = function() return { ToString = function() return text end } end })
     end
-    local function ended(client)
+    local function ended(client, ui)
         local set = stage()
-        local h = runHUD("team_slayer", client, nil, nil, "Bravo\t0000-b\t𝐁ravo Hub\t0\n", { podium = set })
+        ui = ui or {}
+        ui.podium = set
+        local h = runHUD("team_slayer", client, nil, nil, "Bravo\t0000-b\t𝐁ravo Hub\t0\n", ui)
         h.hold(false)
         h.teams[0], h.teams[1], h.teams[2] = "Red", "Blue", "Blue"
         for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
@@ -4034,6 +4099,17 @@ do
         h.hold(true) h.poll(0.1)
         eq(h.board.visibility, 3, "the scoreboard is on Tab, HUD or not")
         return h, set.did, podium
+    end
+    do
+        local ui = {}
+        local h, did, podium = ended(false, ui)
+        ui.language = "es-419"
+        h.poll(2.1)
+        eq(podium.Title.text, "VICTORIA DEL EQUIPO AZUL")
+        eq(podium.Name1.text, "Bravo Hub")
+        eq(podium.Tag1.text, "1 BAJA   0 MUERTES")
+        eq(podium.Votes.text, "1 / 2")
+        eq(table.concat(did, " "), "build cut", "keep the running camera and votes")
     end
     local host, did, podium = ended(false)
     local function sent() return host.remote.clock[#host.remote.clock] end

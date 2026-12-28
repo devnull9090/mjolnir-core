@@ -105,6 +105,8 @@ end
 --- What stands over the picture. The mode and totals are the scoreboard's.
 function Podium.words(mode, map, outcome, totals, best, variant)
     local side = Podium.side(mode, outcome)
+    local name = outcome.guestNumber and L("hud.player", "Player {number}", { number = outcome.guestNumber })
+        or outcome.localName or outcome.value
     local chip = ""
     if mode.teams and (side or outcome.kind == "draw") then
         local other = side == "Red" and "Blue" or "Red"
@@ -116,7 +118,7 @@ function Podium.words(mode, map, outcome, totals, best, variant)
         over = L("hud.returning", "RETURNING TO THE LOBBY"),
         title = side == "Red" and L("hud.victory.red", "RED TEAM VICTORY")
             or side == "Blue" and L("hud.victory.blue", "BLUE TEAM VICTORY")
-            or L.winner(outcome.kind, outcome.localName or outcome.value, outcome.legacy),
+            or L.winner(outcome.kind, name, outcome.legacy),
         sub = L("hud.complete", "{mode}  •  MATCH COMPLETE", { mode = L.mode(variant, mode.title) }),
         chip = chip,
         kind = L.upper(map or ""),
@@ -311,20 +313,39 @@ function Podium.new(deps)
         end
     end
 
-    --- Everything that is written. The scores are final by now.
-    local function fill()
+    local function captions()
         local match, mode = run.match, run.match.mode
         local best = run.places[1]
         local words = Podium.words(mode, match.title or match.code, run.outcome, deps.totals(match),
             best and deps.score(best), match.variant)
-        fonts()
         text("BrandKind", words.kind)
         text("Over", words.over)
         text("Title", deps.display(words.title))
         text("Sub", words.sub)
         text("ChipText", words.chip)
         shown("Chip", words.chip ~= "")
-        local ours = words.side and deps.color(words.side) or mode.teams and NOBODY or METAL[1]
+        for i, p in ipairs(run.places) do
+            text("Name" .. i, deps.display(deps.playerName(p)))
+            text("Tag" .. i, Podium.tally(p, mode, deps.score(p)))
+        end
+        return words.side
+    end
+
+    function self.refreshLanguage()
+        if valid(self.widget) then L.bind(self.widget, "podium") end
+        if not (run and run.filled and valid(run.widget)) then return end
+        captions()
+        run.pad = nil
+        hints()
+        votes()
+    end
+
+    --- The scores are final by now. Set up the pictures and animations once.
+    local function fill()
+        local mode = run.match.mode
+        fonts()
+        local side = captions()
+        local ours = side and deps.color(side) or mode.teams and NOBODY or METAL[1]
         tint("TitleFrame", deep(ours, 1.8))
         tint("ChipBack", deep(ours, 1.8))
         ink("ChipText", deep(ours, 0.75))
@@ -333,8 +354,6 @@ function Podium.new(deps)
             shown("Plate" .. i, p ~= nil)
             if p then
                 local color = mode.teams and deps.color(p.team) or METAL[i]
-                text("Name" .. i, deps.display(deps.playerName(p)))
-                text("Tag" .. i, Podium.tally(p, mode, deps.score(p)))
                 tint("PlateArt" .. i, deep(color, 2.6, 0.9))
                 tint("Line" .. i, deep(color, 1.8))
                 local picture = deps.avatar(p) or self.blank

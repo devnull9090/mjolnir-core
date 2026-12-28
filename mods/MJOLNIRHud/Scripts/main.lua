@@ -1955,7 +1955,8 @@ local function drawBoard()
         -- The final standings: who won, over the game type and map.
         local outcome = Match.over.outcome
         setText(Board.BoardLabel, L("hud.final_standings", "MULTIPLAYER  /  FINAL STANDINGS"))
-        setText(Board.Title, L.winner(outcome.kind, PlayerText.display(outcome.localName or outcome.value), outcome.legacy))
+        local name = outcome.guestNumber and Scoreboard.playerName(outcome) or outcome.localName or outcome.value
+        setText(Board.Title, L.winner(outcome.kind, PlayerText.display(name), outcome.legacy))
         setText(Board.Subtitle, title .. "   /   " .. map)
         setText(Board.BoardHint, L("hud.returning", "RETURNING TO THE LOBBY"))
         pcall(BoardPin.face, Match.over.userId)
@@ -2460,6 +2461,7 @@ local function startMatch(running, world)
         teamKills = {},
         world = world,
         startedAt = now(),
+        nextLanguage = now() + 2,
         presenceStarted = os.time(),
         -- The match log: the host records; a client asks the host for the
         -- match's id to claim its seat.
@@ -2593,6 +2595,29 @@ local function ensureWidgets()
     elseif widgetTries == 30 then
         Log("WIDGETS MISSING after 30 s (is pakchunk984-MJOLNIRUI installed?)")
     end
+end
+
+-- The game may switch language without changing worlds. Refresh on the
+-- game-thread poll, never in the animation hook. Leave delivered events,
+-- player names and the match's canonical result alone.
+function ScoreStrip.refreshLanguage(t)
+    if t < Match.nextLanguage then return end
+    Match.nextLanguage = t + 2
+    if not L.refresh() then return end
+    boardDirty = true
+    local function feed(view, widget)
+        if not (widget and widget:IsValid()) then return end
+        L.bind(widget, "feed")
+        setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+        if view.stripFit then view.stripFit.goal = nil end
+        view.respawnLabel = nil
+    end
+    feed(Match, Feed)
+    if Match.second then feed(Match.second, Match.second.widget) end
+    if Board and Board:IsValid() then L.bind(Board, "scoreboard") end
+    if Chat.refreshLanguage then pcall(Chat.refreshLanguage) end
+    if Tactical then pcall(Tactical.refreshLanguage) end
+    pcall(Podium.refreshLanguage)
 end
 
 --- Every frame, the feed and the bars move (animate). The poll runs ten
@@ -2911,6 +2936,7 @@ local function tick()
     armTagWatch()
     Steps.mark("name tag watch")
     ensureWidgets()
+    ScoreStrip.refreshLanguage(now())
     pcall(Split.hush)
     Steps.mark("widgets")
     ensureFrameHook()
