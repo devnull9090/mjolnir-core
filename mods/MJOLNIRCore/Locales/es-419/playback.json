@@ -36,6 +36,7 @@
   "playback.local_only": "SOLO LOCAL (> 24 MIB)",
   "playback.local_path": "GUARDADA EN {folder}",
   "playback.mark.end": "FIN DE PARTIDA",
+  "playback.mark.highlight": "MOMENTO DESTACADO",
   "playback.mark.kill": "BAJA",
   "playback.mark.round": "FIN DE RONDA",
   "playback.mix.all": "TODOS LOS SONIDOS",

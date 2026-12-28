@@ -167,6 +167,14 @@ eq(panel.FilmSubtitle.text, "REPRODUCIENDO  •  1.50x  •  CÁMARA: SEGUIMIENT
 eq(panel.Control3Act.text, "PAUSAR")
 eq(panel.Control3Key.text, "P / ESPACIO")
 eq(panel.BookmarkNow.text, caption)
+local noLabel = es.parseStatusJson([[{"recent_bookmarks":[{"kind":"medal","tick":60}]}]])
+playing.recent_bookmarks, playing.play_state = noLabel.recent_bookmarks, "idle"
+assert(es.render(playing, 600, true, false))
+eq(panel.BookmarkNow.text, "MOMENTO DESTACADO")
+eq(panel.PlayState.text, "REPRODUCIENDO")
+playing.recent_bookmarks[1].label, playing.play_state = "Highlight", "playing"
+assert(es.render(playing, 600, true, false))
+eq(panel.BookmarkNow.text, "Highlight", "an actual caption must never be translated as the fallback")
 playing.bookmarks, playing.paused = 2, true
 playing.recent_bookmarks[2] = { kind = "medal", label = "double_kill", tick = 60 }
 assert(es.render(playing, 600, true, true))

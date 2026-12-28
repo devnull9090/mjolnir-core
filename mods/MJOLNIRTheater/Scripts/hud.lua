@@ -125,7 +125,7 @@ function Hud.bookmarkSlotPositions(bookmarks, totalTicks, trackWidth)
         local color = (kind == "medal" or kind == "objective") and GOLD or ACCENT
         slots[#slots + 1] = {
             x = math.floor(ratio * w + 0.5),
-            label = bm.label or kind,
+            label = bm.label,
             kind = kind,
             tick = tonumber(bm.tick) or 0,
             color = color,
@@ -202,7 +202,7 @@ function Hud.parseStatusJson(raw)
             t_ms = tonumber(obj:match('"t_ms"%s*:%s*(%d+)') or "0") or 0,
             tick = tonumber(obj:match('"tick"%s*:%s*(%d+)') or "0") or 0,
             kind = kVal or "kill",
-            label = lVal or "Highlight",
+            label = lVal,
             player_index = tonumber(obj:match('"player_index"%s*:%s*(-?%d+)') or "-1") or -1,
         }
     end
@@ -415,7 +415,7 @@ local function playbackLabel(status)
     if status.seeking then return L("playback.seeking", "SEEKING") end
     if status.play_state == "armed" then return L("playback.armed", "ARMED") end
     if status.play_state == "error" then return L("playback.error", "ERROR") end
-    if status.play_state == "idle" then return L("playback.idle", "IDLE") end
+    if status.play_state == "idle" and not status.playback_active then return L("playback.idle", "IDLE") end
     return L("playback.playing", "PLAYING")
 end
 
@@ -423,6 +423,7 @@ end
 -- A caption, including its original case and punctuation, belongs to the film.
 local function bookmarkText(slot)
     local id = slot.label
+    if not id or id == "" then return L("playback.mark.highlight", "HIGHLIGHT") end
     if slot.kind == "medal" then
         if id == "double_kill" then return L.upper(L.medal("multikill_x2", "Double Kill")) end
         if id == "triple_kill" then return L.upper(L.medal("multikill_x3", "Triple Kill")) end
