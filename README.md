@@ -306,6 +306,18 @@ To play, install the [launcher](https://mjolnircore.com/download). It installs U
 signatures and settings this game needs, the signed MJOLNIR mods and the maps, and checks them for
 updates. The steps below are the manual route, for working on the mods themselves.
 
+### Language
+
+The launcher follows the Windows display language. Change it immediately in
+**Launcher settings → Launch → Launcher language**. In Spanish, use
+**Ajustes del iniciador → Inicio → Idioma del iniciador**.
+
+MJOLNIR's lobby, match HUD and results follow Halo's text language independently.
+To override it after installing the mods, choose **My Mods → Mod settings → MJOLNIRCore →
+In-game language**, save and restart Halo. English and **Español (Latinoamérica)** are
+included. See [Translating MJOLNIR](tools/localization/README.md) to add a language or
+improve an existing translation.
+
 ### Prerequisites
 - [Halo Campaign Evolved](https://store.steampowered.com/app/2806050/Halo_Campaign_Evolved/) (Steam, or the Xbox app / Game Pass)
 - RE-UE4SS 3.0.1 experimental, build `d0107f63` (`dwmapi.dll` proxy), the one pinned in

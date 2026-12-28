@@ -7,6 +7,19 @@ pnpm install
 pnpm tauri dev
 ```
 
+## Language
+
+**Launcher settings → Launch → Launcher language** changes the interface immediately.
+Choose **Use system language** to follow the Windows display language again. The web
+preview falls back to the browser's language. Press **Ctrl+K** and search for
+**language** in English or **idioma** in Spanish to find the setting.
+
+Halo's text language controls the in-game menus, HUD and results by default. Once
+MJOLNIRCore is installed, change this separately in **My Mods → Mod settings →
+MJOLNIRCore → In-game language**, save and restart Halo. Neither switch changes Halo's
+own language. The [translation guide](../../tools/localization/README.md) covers both
+catalogs, adding a language and checking longer text.
+
 ## Finding things
 
 The launcher has one Launch Game button. It lives on the Home artwork and
@@ -240,6 +253,7 @@ Xbox app (`Meteorite/Binaries/WinGDK`, started through `shell:AppsFolder`).
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm test:locales
 pnpm build
 pnpm test:ui
 cargo test --locked --manifest-path src-tauri/Cargo.toml
