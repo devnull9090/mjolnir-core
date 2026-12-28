@@ -10,6 +10,7 @@ import lucide from "../../node_modules/lucide-react/LICENSE?raw";
 import GameLocation from "./GameLocation";
 import CrashReports from "./CrashReports";
 import LaunchMethod from "./LaunchMethod";
+import { languages, setLanguage, t, useLanguageChoice } from "../i18n";
 
 interface LauncherSettings {
   show_ue4ss_console: boolean;
@@ -43,6 +44,27 @@ interface VerifyResult {
 }
 
 type Tab = "launch" | "install" | "support" | "about";
+
+function LanguageSetting() {
+  const value = useLanguageChoice();
+  const [unsaved, setUnsaved] = useState(false);
+  return (
+    <div className="setting-list mb-4">
+      <div className="setting-row flex-wrap">
+        <div className="flex-1 min-w-48">
+          <label htmlFor="launcher-language">{t("shell.language", "Launcher language")}</label>
+          <small>{t("shell.language_help", "Changes the launcher immediately. In-game text follows Halo by default.")}</small>
+          {unsaved && <small role="status">{t("shell.language_unsaved", "Could not save this choice. It applies until you close the launcher.")}</small>}
+        </div>
+        <select id="launcher-language" className="field" value={value}
+          onChange={event => setUnsaved(!setLanguage(event.currentTarget.value))}>
+          <option value="auto">{t("shell.automatic", "Use system language")}</option>
+          {Object.entries(languages).map(([id, name]) => <option value={id} key={id} lang={id}>{name}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
 
 export default function Settings({ onModsChanged }: { onModsChanged: () => Promise<void> }) {
   const [tab, setTab] = useState<Tab>("launch");
@@ -178,6 +200,7 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
       {consoleError && <ErrorNote>{consoleError}</ErrorNote>}
 
       <section hidden={tab !== "launch"}>
+        <LanguageSetting />
         <LaunchMethod shown={tab === "launch"} onInstallation={() => setTab("install")} onChanged={() => { void loadData(); void onModsChanged(); }} />
         <div className="setting-list">
           <div className="setting-row">

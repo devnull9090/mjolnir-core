@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { WhatsNew } from "@mjolnir/hub-kit";
+import { t, useLocale } from "./i18n";
 import Sidebar, { type View } from "./components/Sidebar";
 import Home from "./components/Home";
 import Library from "./components/Library";
@@ -79,6 +80,9 @@ function DiscordLinkRunner({ request }: { request: number }) {
 }
 
 function App() {
+  // Re-render the existing tree so changing language preserves dialogs,
+  // unsaved edits, pairing, transfers, and the current view.
+  useLocale();
   const updater = useUpdater();
   // Lifted out of AppBody because the provider needs it too: author names
   // anywhere in the kit — a comment, a review, a mod byline — open a profile
@@ -309,7 +313,7 @@ function AppBody({
             <main ref={main} className="launcher-main">
               <GameSettings visible={viewKey === "game"} />
               <div key={viewKey} className="launcher-view">
-                <Suspense fallback={<div className="launcher-skeleton h-40 rounded-xl" role="status" aria-label="Loading" />}>
+                <Suspense fallback={<div className="launcher-skeleton h-40 rounded-xl" role="status" aria-label={t("shell.loading", "Loading")} />}>
                   {openProfile ? (
                     <UserProfile
                       userId={openProfile}
