@@ -102,6 +102,13 @@ eq(wire:find("|", 1, true), nil, "no outer message delimiters")
 local copy = P.decode(wire, Names, now)
 eq(copy[peer].pct, 64, "escaped player name")
 eq(copy[peer].eta, 38)
+-- A Spanish peer reads the same compact wire report from an English host.
+local spanish = { MJOLNIRLocale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "es-419") }
+spanish._G = spanish
+local Es = assert(loadfile(root .. "map_progress.lua", "t", setmetatable(spanish, { __index = _G })))()
+eq(Es.label(Es.decode(wire, Names, now)[peer]), "BGL  /  DESCARGANDO  64%   /   RESTA 0:38")
+eq(Es.label(rows(now + 5)[peer]), "BGL  /  EN ESPERA  64%")
+eq(Es.encode(r, Names), wire)
 eq(copy.Third.pct, 0)
 eq(rows(now + 5)[peer].eta, nil)
 eq(P.label(rows(now + 5)[peer]), "BGL  /  WAITING  64%")

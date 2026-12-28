@@ -20,6 +20,7 @@
 -- screenshot) for the menus, and each map's screenshot on disk in
 -- MJOLNIRMaps\_covers, read into a texture when a screen shows it.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local MapLive = {}
 
 local Json, Games, log, nativeDir, loaderNative, mapsDir, worldContext
@@ -67,7 +68,7 @@ end
 
 local function call(dll, name)
     local fn = package and package.loadlib and package.loadlib(dll, name)
-    if not fn then return false, "the native half is not installed" end
+    if not fn then return false, L("lobby.download.native", "the native half is not installed") end
     local ok, err = pcall(fn)
     if not ok then return false, tostring(err) end
     return true
@@ -88,11 +89,11 @@ local function exchange(export, request_file, reply_file, request)
         local ok, reply = pcall(mapCall, export, request)
         if ok and type(reply) == "string" then return reply end
     end
-    if not writeFile(loaderNative .. request_file, request) then return nil, "cannot write the request" end
+    if not writeFile(loaderNative .. request_file, request) then return nil, L("lobby.download.request", "cannot write the request") end
     os.remove(loaderNative .. reply_file)
     local ok, err = call(dll, export)
     if not ok then return nil, err end
-    return readFile(loaderNative .. reply_file) or "error no reply"
+    return readFile(loaderNative .. reply_file) or ("error " .. L("lobby.download.no_reply", "no reply"))
 end
 
 local function valid(o)
@@ -162,7 +163,7 @@ function MapLive.info(code, done)
         elseif m then
             done(m)
         elseif status == 404 then
-            done(nil, "The hub has no map " .. code .. ", so it cannot be downloaded.")
+            done(nil, L("lobby.download.not_found", "The hub has no map {code}, so it cannot be downloaded.", { code = code }))
         else
             done(nil, Games.explain(status, data))
         end
@@ -261,11 +262,11 @@ end
 function MapLive.register(code)
     if registered[code] then return true, "present" end
     local dt, da = StaticFindObject(SCENARIOS), StaticFindObject(CAMPAIGN)
-    if not (valid(dt) and valid(da)) then return false, "the campaign tables are not loaded" end
+    if not (valid(dt) and valid(da)) then return false, L("lobby.download.tables", "the campaign tables are not loaded") end
     local okA, request = pcall(function()
         return string.format("%x %x %s %s\n", dt:GetAddress(), da:GetAddress(), code, TEMPLATE)
     end)
-    if not okA then return false, "cannot write the scenario request" end
+    if not okA then return false, L("lobby.download.scenario", "cannot write the scenario request") end
     local answer, err = exchange("mjolnir_scenario_add", "scenario_request.txt", "scenario_reply.txt", request)
     if not answer then return false, err end
     local reply = answer:gsub("%s+$", "")
@@ -303,11 +304,11 @@ end
 --- start (mjolnir_scenario_place). The index, or nil and why.
 function MapLive.place(code, index)
     local da = StaticFindObject(CAMPAIGN)
-    if not valid(da) then return nil, "the campaign is not loaded" end
+    if not valid(da) then return nil, L("lobby.download.campaign", "the campaign is not loaded") end
     local okA, request = pcall(function()
         return string.format("%x %s%s\n", da:GetAddress(), code, index and (" " .. tostring(math.floor(index))) or "")
     end)
-    if not okA then return nil, "cannot write the place request" end
+    if not okA then return nil, L("lobby.download.place", "cannot write the place request") end
     local answer, err = exchange("mjolnir_scenario_place", "place_request.txt", "place_reply.txt", request)
     if not answer then return nil, err end
     local reply = answer:gsub("%s+$", "")
@@ -510,7 +511,7 @@ local function poll()
     end
     if ok and type(p) == "table" then
         if p.stage == "done" then
-            emit({ stage = "installing", message = "Loading the map" })
+            emit({ stage = "installing", message = L("lobby.download.loading", "Loading the map") })
             local function list(t)
                 local out = {}
                 for _, path in ipairs(type(t) == "table" and t or {}) do
@@ -525,8 +526,9 @@ local function poll()
             if #old > 0 then
                 local out, whyOut = MapLive.unmount(old)
                 if not out then
-                    return finish({ stage = "error", message = "The update installed, but the old release could not be " ..
-                        "unloaded now (" .. tostring(whyOut) .. "). It will be there after a restart." })
+                    return finish({ stage = "error", message = L("lobby.download.unload",
+                        "The update installed, but the old release could not be unloaded now ({error}). It will be there after a restart.",
+                        { error = tostring(whyOut) }) })
                 end
                 pcall(function()
                     StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):CollectGarbage()
@@ -536,17 +538,19 @@ local function poll()
             local paks = list(p.mount)
             local mounted, why = MapLive.mount(paks)
             if not mounted then
-                return finish({ stage = "error", message = "The map installed, but could not be loaded now (" ..
-                    tostring(why) .. "). It will be there after a restart." })
+                return finish({ stage = "error", message = L("lobby.download.load",
+                    "The map installed, but could not be loaded now ({error}). It will be there after a restart.",
+                    { error = tostring(why) }) })
             end
             local reg, whyReg = MapLive.register(job.code)
             if not reg then
-                return finish({ stage = "error", message = "The map installed, but could not be registered now (" ..
-                    tostring(whyReg) .. "). It will be there after a restart." })
+                return finish({ stage = "error", message = L("lobby.download.register",
+                    "The map installed, but could not be registered now ({error}). It will be there after a restart.",
+                    { error = tostring(whyReg) }) })
             end
             return finish({ stage = "ready", version = p.version, release = p.release_id, updated = #old > 0 })
         elseif p.stage == "error" then
-            return finish({ stage = "error", message = tostring(p.message or "the install failed") })
+            return finish({ stage = "error", message = tostring(p.message or L("lobby.download.failed", "the install failed")) })
         elseif p.stage == "download" then
             -- The hub streams the archive without a length; its listing has one.
             local listing = catalog.byCode[job.code]
@@ -571,12 +575,12 @@ local function poll()
             -- an outcome there is the next poll's to act on.
             local last = readFile(nativeDir .. "map_install_progress.json") or ""
             if not (last:find('"stage":"done"', 1, true) or last:find('"stage":"error"', 1, true)) then
-                return finish({ stage = "error", message = "The MJOLNIR launcher stopped (exit " .. code .. ")." })
+                return finish({ stage = "error", message = L("lobby.download.exit", "The MJOLNIR launcher stopped (exit {code}).", { code = code }) })
             end
         end
     end
     if os.time() - (job.heard or job.started) > STALL_SECONDS then
-        return finish({ stage = "error", message = "No word from the MJOLNIR launcher for two minutes." })
+        return finish({ stage = "error", message = L("lobby.download.timeout", "No word from the MJOLNIR launcher for two minutes.") })
     end
     ExecuteInGameThreadWithDelay(POLL_MS, poll)
 end
@@ -588,23 +592,23 @@ end
 --- installing joins it. Returns false and why when it cannot start.
 function MapLive.install(code, onEvent, release)
     if job then
-        if job.code ~= code then return false, "Another map (" .. job.code .. ") is downloading." end
+        if job.code ~= code then return false, L("lobby.download.other", "Another map ({code}) is downloading.", { code = job.code }) end
         if release and job.release ~= release then
-            return false, "Another release of " .. code .. " is downloading."
+            return false, L("lobby.download.release", "Another release of {code} is downloading.", { code = code })
         end
         job.listeners[#job.listeners + 1] = onEvent
         if job.event then pcall(onEvent, job.event) end
         return true
     end
-    if release and not release:match("^[%x%-]+$") then return false, "not a release id" end
+    if release and not release:match("^[%x%-]+$") then return false, L("lobby.download.bad_release", "not a release id") end
     local request = code .. (release and (" " .. release) or "")
     os.remove(nativeDir .. "map_install_reply.txt")
     local route = Games.put("map_install_request.txt", request, "map_install_reply.txt")
-    if not route then return false, "cannot write the request" end
+    if not route then return false, L("lobby.download.request", "cannot write the request") end
     os.remove(nativeDir .. "map_install_progress.json")
     local ok, err = call(nativeDir .. "mjolnir_lobby.dll", "mjolnir_map_install")
     if not ok then return false, err end
-    local reply = (Games.reply("map_install_reply.txt", route) or "error no reply"):gsub("%s+$", "")
+    local reply = (Games.reply("map_install_reply.txt", route) or ("error " .. L("lobby.download.no_reply", "no reply"))):gsub("%s+$", "")
     if not reply:match("^ok") then return false, (reply:gsub("^error ", "")) end
     job = { code = code, release = release, listeners = { onEvent }, started = os.time(), heard = os.time(),
         event = { stage = "start" } }
