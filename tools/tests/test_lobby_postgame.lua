@@ -541,7 +541,18 @@ do
         screen = screen, results = match,
         vote = { id = "1", options = { { code = "BGL", mode = "slayer", again = true } }, counts = { 0 }, left = 5 },
     })
+    local reflow, layouts = UI.polish.reflow, 0
+    UI.polish.reflow = function(_, kind) if kind == "postgame" then layouts = layouts + 1 end end
     drawPostGame()
+    assert(layouts > 0)
+    layouts = 0
+    post().vote.left = 4
+    drawPostGame()
+    eq(layouts, 0, "clock updates reuse the current text layout")
+    eq(labels.VoteTimer, "LA VOTACIÓN TERMINA EN 4")
+    post().vote.left = 5
+    drawPostGame()
+    UI.polish.reflow = reflow
     eq(labels.Winner, "GANA EL EQUIPO ROJO")
     has(labels.Summary, "ASESINO   /   BLOOD GULCH")
     has(labels.Summary, "TUS MEDALLAS   DISPARO A LA CABEZA x4")

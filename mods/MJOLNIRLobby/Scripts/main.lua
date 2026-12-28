@@ -4241,6 +4241,7 @@ local function drawResults()
     -- still on its way.
     if Post.resultsDrawn == r and Post.resultsOn == s and os.clock() < (Post.resultsRetry or math.huge) then return end
     Post.resultsDrawn, Post.resultsOn, Post.resultsRetry = r, s, nil
+    UI.polish.reflow(s, "postgame")
     if not r then
         setText(s.Winner, L("post.over", "MATCH OVER"))
         setText(s.Summary, "")
@@ -4402,6 +4403,9 @@ local function drawVote()
         return
     end
     Post.voteDrawn, Post.voteOn, Post.voteCountdown, Post.voteBar = key, s, nil, nil
+    -- A changing vote count alters the width available to the map and mode.
+    -- Leave the repeated clock-only ticks above free of layout work.
+    UI.polish.reflow(s, "postgame")
     setShown(s.Start, host)
     setShown(s.Lobby, host)
     if not v then
@@ -4662,6 +4666,10 @@ function Report.drawReplayBar()
     local st = Report.readTheaterStatus()
     if not st or ((tonumber(st.compressed_bytes) or 0) == 0 and (st.upload_state or "idle") == "idle") then
         setShown(s.ReplayBar, false)
+        if Post.replayCaption then
+            Post.replayCaption = nil
+            UI.polish.reflow(s, "postgame")
+        end
         return
     end
     local comp = tonumber(st.compressed_bytes) or 0
@@ -4692,6 +4700,10 @@ function Report.drawReplayBar()
     setText(s.ReplaySummary, msg)
     setShown(s.ShareReplay, canShare)
     UI.setEnabled(s.ShareReplay, canShare)
+    if Post.replayCaption ~= msg or Post.replayAction ~= canShare then
+        Post.replayCaption, Post.replayAction = msg, canShare
+        UI.polish.reflow(s, "postgame")
+    end
 end
 
 function Report.triggerReplayShare()
@@ -4709,7 +4721,6 @@ end
 
 local function drawPostGame()
     if not (Post and alive(Post.screen)) then return end
-    UI.polish.reflow(Post.screen, "postgame")
     drawResults()
     drawVote()
     Report.drawReplayBar()

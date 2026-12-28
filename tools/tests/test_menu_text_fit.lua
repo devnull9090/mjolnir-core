@@ -105,6 +105,29 @@ eq(nextScreen.Vote.RenderTransform.Scale.Y * 1250, 968)
 eq(width(nextScreen.DeathsH), 104)
 eq(width(nextScreen.MedalsH), 104)
 eq(nextScreen.MedalsH.pivot.X, 0.5)
+local cards = {
+    PodLine0 = widget(459), PodPlace1 = widget(340), PodScore2 = widget(208),
+    Best2Label = widget(322), Vote0Label = widget(400), VoteMode0 = widget(350),
+    VoteEmblemSize0 = widget(54), VoteCount0 = widget(52),
+    VoteTag0 = widget(258), VoteMine0 = widget(194),
+}
+Fit.apply(cards, "postgame")
+eq(width(cards.PodLine0), 336)
+eq(width(cards.PodPlace1), 262)
+eq(width(cards.PodScore2), 208)
+eq(width(cards.Best2Label), 272)
+eq(width(cards.Vote0Label), 266)
+eq(width(cards.VoteMode0), 266)
+eq(width(cards.VoteTag0) + width(cards.VoteMine0), 398)
+eq(cards.VoteMine0.pivot.X, 1)
+cards.VoteCount0.width, cards.VoteMine0.visibility = 0, 1
+Fit.apply(cards, "postgame")
+eq(width(cards.VoteMode0), 318)
+eq(width(cards.VoteTag0), 258)
+cards.VoteEmblemSize0.visibility = 1
+Fit.apply(cards, "postgame")
+eq(width(cards.VoteMode0), 350)
+eq(width(cards.Vote0Label), 386)
 local download = { InfoModesValue = widget(812), InfoModesLabel = widget(238), Card = widget(2264, 925) }
 Fit.apply(download, "download")
 eq(width(download.InfoModesValue), 768)

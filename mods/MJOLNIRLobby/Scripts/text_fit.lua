@@ -65,6 +65,33 @@ local function setting(s, i, valid)
     fit(value, b * scale, 1)
 end
 
+-- A vote count can appear after the tile is first drawn. The emblem is
+-- optional. Keep their actual space clear, then fit the map and mode to
+-- the rest of the 432-unit cover. Older list-style votes have no mode.
+local function voteTile(s, i, valid)
+    local mode = s["VoteMode" .. i]
+    if not valid(mode) then return end
+    local function width(w)
+        if not valid(w) or w:GetVisibility() == 1 then return 0 end
+        return measure(w, "X")
+    end
+    local space = 432 - 30 - 10 - 6 - width(s["VoteCount" .. i]) -- band, count gap, gutter
+    local emblem = width(s["VoteEmblemSize" .. i])
+    if emblem > 0 then space = space - emblem - 14 end
+    local label = s["Vote" .. i .. "Label"]
+    if valid(label) then fit(label, space, 0) end
+    fit(mode, space, 0)
+
+    -- PLAY AGAIN and YOUR VOTE are overlaid at opposite corners.
+    local tag, mine = s["VoteTag" .. i], s["VoteMine" .. i]
+    local a, b = width(tag), width(mine)
+    if a + b > 0 then
+        local scale = math.min(1, (432 - 24 - 10) / (a + b))
+        if a > 0 then fit(tag, a * scale, 0) end
+        if b > 0 then fit(mine, b * scale, 1) end
+    end
+end
+
 -- Older UI packages lack individual controls. A missing optional field
 -- should never prevent the rest of a screen from adapting.
 function M.apply(s, kind, valid)
@@ -124,7 +151,15 @@ function M.apply(s, kind, valid)
         -- which begins at .884 of the 1440 design, and a 16-unit gutter.
         fields("Details", 875, 1, true)
     elseif kind == "postgame" then
-        fields("ResultsKicker Summary Tabs", 1156)
+        fields("ResultsKicker Summary Tabs MineKicker MineNote", 1156)
+        -- The three podium cards have 18 units of padding on each side,
+        -- with a separate portrait and gap in the first row.
+        fields("PodPlace0 PodPlace1 PodPlace2", 262)
+        fields("PodLine0 PodLine1 PodLine2 PodScore0 PodScore1 PodScore2", 336)
+        for i = 0, 3 do
+            fields("Best" .. i .. "Label Best" .. i .. "Value", 272)
+            pcall(voteTile, s, i, valid)
+        end
         -- After the marker and portrait, 1.5/12.5 of the table width is
         -- about 122 per stat. Leave each heading some room on both sides.
         fields("NameH", 384)
