@@ -6,6 +6,7 @@ import { ActionButton, Badge, ErrorNote, ShieldIcon, Spinner } from "@mjolnir/hu
 
 import { Box, CodeXml, Compass, Search, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import type { EacStatus } from "../launch/preflight";
+import { verificationError } from "../launch/errors";
 import PlayOptions from "./PlayOptions";
 import Sections from "./Sections";
 import SetupPanel from "./SetupPanel";
@@ -276,9 +277,13 @@ export default function Library({
         ]}
       />
       {installError && (
-        <ErrorNote>
-          {typeof installError === "string" ? installError : t("mods.install_error", "Could not install {id}: {error}", installError)}
-        </ErrorNote>
+        <div role="alert" className="break-words">
+          <ErrorNote>
+            {typeof installError === "string" ? verificationError(installError) : t("mods.install_error", "Could not install {id}: {error}", {
+              id: installError.id, error: verificationError(installError.error),
+            })}
+          </ErrorNote>
+        </div>
       )}
 
       {status && !status.modpack_enabled && (

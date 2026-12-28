@@ -10,7 +10,7 @@ import lucide from "../../node_modules/lucide-react/LICENSE?raw";
 import GameLocation from "./GameLocation";
 import CrashReports from "./CrashReports";
 import LaunchMethod from "./LaunchMethod";
-import { verificationError } from "../launch/preflight";
+import { verificationError, verificationFiles } from "../launch/errors";
 import { languages, plural, rich, setLanguage, t, useLanguageChoice } from "../i18n";
 
 interface LauncherSettings {
@@ -323,7 +323,7 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
               {verifyResult.missing.length > 0 && (
                 <div className="mt-2">
                   <p className="text-xs font-medium text-accent-red mb-1">{t("shell.settings.missing_files", "Missing files:")}</p>
-                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
+                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono break-all">
                     {verifyResult.missing.map((f) => (
                       <li key={f}>• {f}</li>
                     ))}
@@ -334,9 +334,9 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
               {verifyResult.failed.length > 0 && (
                 <div className="mt-2">
                   <p className="text-xs font-medium text-accent-red mb-1">{t("shell.settings.checksum", "Checksum mismatch:")}</p>
-                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
+                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono break-all">
                     {verifyResult.failed.map((f) => (
-                      <li key={f}>• {f}</li>
+                      <li key={f}>• {verificationFiles(f)}</li>
                     ))}
                   </ul>
                 </div>
@@ -346,7 +346,7 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
 
           {verifyError && (
             <div className="rounded-xl border border-accent-red/30 bg-accent-red/8 p-3 text-sm">
-              <p className="text-accent-red font-medium text-xs">{verificationError(verifyError)}</p>
+              <p role="alert" className="text-accent-red font-medium text-xs break-words">{verificationError(verifyError)}</p>
             </div>
           )}
         </section>

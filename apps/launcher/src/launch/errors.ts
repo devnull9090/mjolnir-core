@@ -1,6 +1,12 @@
 import { multiplayerMessage } from "../components/MultiplayerNotice";
 import { knownText, t } from "../i18n";
 
+// verify_runtime and install_modpack append these suffixes to disk paths.
+export function verificationFiles(files: string): string {
+  return files.replace(/(?<= )\((read error|missing)\)(?=, |$)/g, (_, issue) =>
+    issue === "missing" ? t("launch.file_missing", "(missing)") : t("launch.file_read", "(read error)"));
+}
+
 // Tauri returns English strings. Match only launch and installer diagnostics
 // produced by lib.rs, preflight.rs, unsupported.rs and eac.rs. Keep paths,
 // mod identifiers, OS errors and other unrecognized output untouched.
@@ -48,12 +54,21 @@ export function verificationError(message: string): string {
       return t("launch.no_install", "Game not found. Install Halo Campaign Evolved (Steam or the Xbox app) first, or set its folder in Settings.");
     case "UE4SS folder missing.":
       return t("launch.ue_folder_missing", "UE4SS folder missing.");
+    case "No manifest found. Install the modpack first, or reinstall to generate a manifest.":
+      return t("launch.no_manifest", "No manifest found. Install the modpack first, or reinstall to generate a manifest.");
   }
 
   const split = message.indexOf(": ");
   if (split !== -1) {
     const reason = message.slice(split + 2);
     switch (message.slice(0, split)) {
+      case "Failed to disable modpack":
+        return t("launch.disable_modpack", "Failed to disable modpack: {reason}", { reason });
+      case "Failed to remove dwmapi.dll":
+      case "Failed to remove dwmapi.dll.disabled":
+        return t("launch.remove_dll", "Failed to remove {file}: {reason}", { file: message.slice("Failed to remove ".length, split), reason });
+      case "Failed to remove ue4ss directory":
+        return t("launch.remove_ue4ss", "Failed to remove ue4ss directory: {reason}", { reason });
       case "Cannot check UE4SS mods":
         return t("launch.mods_failed", "Cannot check UE4SS mods: {reason}", {
           reason: knownText(reason, "launch.linked_folder", "Cannot verify a linked game folder or file"),
@@ -133,7 +148,7 @@ export function verificationError(message: string): string {
     return t("launch.signature_missing", "The runtime manifest has no signature ({status}). Refusing to install: this bundle injects a DLL into the game process.", { status: signature[1] });
   }
   const failed = message.match(/^Runtime verification failed for (.+)\. Try installing again\.$/);
-  if (failed) return t("launch.runtime_failed", "Runtime verification failed for {files}. Try installing again.", { files: failed[1] });
+  if (failed) return t("launch.runtime_failed", "Runtime verification failed for {files}. Try installing again.", { files: verificationFiles(failed[1]) });
   const file = message.match(/^Failed to (create directory|create|write) (.+: .+)$/);
   if (file) {
     const detail = file[2];
@@ -148,5 +163,7 @@ export function verificationError(message: string): string {
   if (profile) return t("launch.profile_failed", "Cannot read the active profile. {reason}", { reason: profile[1] });
   const mod = message.match(/^Cannot install (MJOLNIR\w+)\. (.+)$/);
   if (mod) return t("launch.mod_failed", "Cannot install {mod}. {reason}", { mod: mod[1], reason: mod[2] });
+  const unsigned = message.match(/^(MJOLNIR\w+) is not in the signed set$/);
+  if (unsigned) return t("launch.mod_unsigned", "{mod} is not in the signed set", { mod: unsigned[1] });
   return multiplayerMessage(message);
 }
