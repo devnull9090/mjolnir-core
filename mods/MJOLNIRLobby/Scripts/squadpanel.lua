@@ -66,22 +66,36 @@ end
 --- (#232). Without a world to compare (the tests) nothing is kept.
 local kept = nil
 
+-- Leaving a fireteam can replace the client lobby with the main layout
+-- in the same world. The old squad widget stays valid until collection.
+-- Check its owning screen, since the panel itself can be hidden for setup.
+local function activePanel(widget)
+    if not valid(widget) then return false end
+    local ok, active = pcall(function()
+        local tree = widget:GetOuter()
+        local screen = valid(tree) and tree:GetOuter()
+        return valid(screen) and screen:IsActivated()
+    end)
+    return ok and active
+end
+
 local function liveWidget()
     for _, w in ipairs(FindAllOf("WBP_SquadWidget_C") or {}) do
-        if valid(w) and w:GetFullName():find("/Engine/Transient", 1, true) then return w end
+        if valid(w) and w:GetFullName():find("/Engine/Transient", 1, true) and activePanel(w) then return w end
     end
     return nil
 end
 
 local function widgetAndModel()
     local world = SquadPanel.worldAddress and SquadPanel.worldAddress()
-    if kept and world and kept.world == world and valid(kept.widget) and valid(kept.vm) then
+    if kept and world and kept.world == world and activePanel(kept.widget) and valid(kept.vm) then
         return kept.widget, kept.vm
     end
     kept = nil
     local widget = liveWidget()
+    if not widget then return nil end
     local vm = FindFirstOf("MeteoriteSquadLobbyViewModel")
-    if widget and valid(vm) and world then kept = { widget = widget, vm = vm, world = world } end
+    if valid(vm) and world then kept = { widget = widget, vm = vm, world = world } end
     return widget, vm
 end
 
