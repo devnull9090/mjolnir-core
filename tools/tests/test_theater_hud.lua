@@ -137,6 +137,10 @@ local panel = setmetatable({ IsValid = yes, AddToViewport = noop, SetVisibility 
     __index = function(self, name)
         local block = {
             IsValid = yes, SetText = function(field, value) field.text = value end, SetVisibility = noop,
+            ForceLayoutPrepass = function(field) field.passes = (field.passes or 0) + 1 end,
+            GetDesiredSize = function(field) return { X = field.width or 120, Y = field.height or 50 } end,
+            SetRenderTransformPivot = function(field, pivot) field.pivot = pivot end,
+            SetRenderScale = function(field, scale) field.scale = scale end,
             SetBrushColor = noop, SetColorAndOpacity = noop, SetWidthOverride = noop, Slot = { SetPosition = noop },
         }
         self[name] = block
@@ -152,6 +156,9 @@ env.StaticFindObject = function()
     }
 end
 es.init({ pc = function() return { IsValid = yes } end })
+panel.ControlBar.width, panel.Toast.width = 3000, 4800
+panel.ScrubPanel.height = 300
+panel.TheaterBadgeCard.width, panel.ReplayStatusCard.width = 2360, 2360
 local film = "Ñandú %1 {count}.film"
 local path = "D:\\Films\\" .. film
 local caption = "Mi jugada %1 {film}"
@@ -167,6 +174,23 @@ eq(panel.FilmSubtitle.text, "REPRODUCIENDO  •  1.50x  •  CÁMARA: SEGUIMIENT
 eq(panel.Control3Act.text, "PAUSAR")
 eq(panel.Control3Key.text, "P / ESPACIO")
 eq(panel.BookmarkNow.text, caption)
+eq(panel.TheaterBadgeCard.scale.X, 0.5)
+eq(panel.TheaterBadgeCard.pivot.X, 0)
+eq(panel.ReplayStatusCard.scale.X, 0.5)
+eq(panel.ReplayStatusCard.pivot.X, 1)
+eq(panel.ControlBar.scale.X, 0.8)
+eq(panel.ControlBar.scale.Y, 0.8)
+eq(panel.ScrubPanel.scale.Y, 0.5)
+eq(panel.ScrubPanel.pivot.Y, 1)
+assert(es.render(playing, 600, true, false))
+eq(panel.ControlBar.passes, 1, "unchanged controls are measured only once")
+eq(panel.ScrubPanel.passes, 1)
+playing.tick = 70
+assert(es.render(playing, 600, true, false))
+eq(panel.ControlBar.passes, 1)
+eq(panel.TheaterBadgeCard.passes, 1)
+eq(panel.ScrubPanel.passes, 2, "only the timeline changed")
+panel.ControlBar.width, panel.ScrubPanel.height = 1800, 110
 local noLabel = es.parseStatusJson([[{"recent_bookmarks":[{"kind":"medal","tick":60}]}]])
 playing.recent_bookmarks, playing.play_state = noLabel.recent_bookmarks, "idle"
 assert(es.render(playing, 600, true, false))
@@ -182,6 +206,8 @@ eq(panel.PlayState.text, "EN PAUSA")
 eq(panel.Control3Act.text, "REANUDAR")
 eq(panel.Control5Key.text, "VISTA + X")
 eq(panel.Control5Act.text, "COMPARTIR")
+eq(panel.ControlBar.scale.X, 1, "shorter gamepad hints restore the normal size")
+eq(panel.ScrubPanel.scale.Y, 1)
 eq(panel.BookmarkNow.text, "DOBLE BAJA")
 eq(playing.recent_bookmarks[2].label, "double_kill")
 eq(panel.FilmMeta.text, film .. "  |  2 MOMENTOS DESTACADOS")
@@ -195,7 +221,10 @@ playback.press("share", true, 10)
 eq(#sent, 0)
 assert(panel.ToastText.text:find("VISTA + X", 1, true))
 assert(panel.ToastText.text:find("PÚBLICA") and panel.ToastText.text:find("NOMBRES E ID"))
+eq(panel.Toast.scale.X, 0.5, "the entire public-sharing warning fits on screen")
+panel.Toast.width = 420
 playback.press("share", true, 11)
+eq(panel.Toast.scale.X, 1)
 eq(sent[1], 'share_playing "' .. path .. '"')
 assert(panel.ToastText.text:find("COMPARTIENDO"))
 playback.press("camera", true, 12)

@@ -278,6 +278,7 @@ end
 
 local W = nil
 local widgetLanguage
+local written, dirty = {}, {}
 local retainedCls = nil
 local ctx = nil
 local toastUntil = 0
@@ -290,9 +291,32 @@ local function valid(obj)
     return ok and res
 end
 
-local function setText(block, value)
-    if not valid(block) then return end
-    pcall(function() block:SetText(FText(tostring(value or ""))) end)
+-- Every card in build_theater_hud() is auto-sized on a 2560 x 1440
+-- canvas. Measure each changed card once after all its captions are in.
+-- The playback poll often advances just the timeline.
+local function setText(card, key, value)
+    value = tostring(value or "")
+    if written[key] == value then return end
+    local block = W[key]
+    if valid(block) and pcall(function() block:SetText(FText(value)) end) then
+        written[key], dirty[card] = value, true
+    end
+end
+
+local function fit(card, width, x, y, height)
+    if not dirty[card] then return end
+    dirty[card] = nil
+    local panel = W[card]
+    if not valid(panel) then return end -- a previous pack can lack a group
+    pcall(function()
+        panel:ForceLayoutPrepass()
+        local size = panel:GetDesiredSize()
+        if size.X <= 0 then return end
+        local scale = math.min(1, width / size.X)
+        if height and (size.Y or 0) > 0 then scale = math.min(scale, height / size.Y) end
+        panel:SetRenderTransformPivot({ X = x, Y = y })
+        panel:SetRenderScale({ X = scale, Y = scale })
+    end)
 end
 
 local function setColor(block, c)
@@ -311,9 +335,10 @@ end
 
 function Hud.toast(message, seconds)
     toastUntil = os.clock() + (seconds or 2.5)
-    if valid(W and W.ToastText) then
-        setText(W.ToastText, L.upper(tostring(message)))
+    if valid(W) and valid(W.ToastText) then
+        setText("Toast", "ToastText", L.upper(tostring(message)))
         setShown(W.Toast, true)
+        fit("Toast", 2400, 0.5, 1, 360)
         return true
     elseif ctx and ctx.log then
         ctx.log(tostring(message))
@@ -352,7 +377,7 @@ local function acquireWidget()
         return u
     end)
     if not (okW and valid(created)) then return false end
-    W, widgetLanguage = created, nil
+    W, widgetLanguage, written, dirty = created, nil, {}, {}
     pcall(function()
         local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         if not ksl then return end
@@ -401,13 +426,13 @@ end
 local function bindLabels()
     if widgetLanguage == L.language then return end
     widgetLanguage = L.language
-    setText(W.TheaterTitle, L("playback.title", "THEATER"))
-    setText(W.Control0Act, L("playback.prev", "PREV BOOKMARK"))
-    setText(W.Control1Act, L("playback.next", "NEXT BOOKMARK"))
-    setText(W.Control2Act, L("playback.speed", "SPEED"))
-    setText(W.Control4Act, L("playback.camera", "CAMERA"))
-    setText(W.Control5Act, L("playback.share", "SHARE"))
-    setText(W.Control6Act, L("playback.hide", "HIDE HUD"))
+    setText("TheaterBadgeCard", "TheaterTitle", L("playback.title", "THEATER"))
+    setText("ControlBar", "Control0Act", L("playback.prev", "PREV BOOKMARK"))
+    setText("ControlBar", "Control1Act", L("playback.next", "NEXT BOOKMARK"))
+    setText("ControlBar", "Control2Act", L("playback.speed", "SPEED"))
+    setText("ControlBar", "Control4Act", L("playback.camera", "CAMERA"))
+    setText("ControlBar", "Control5Act", L("playback.share", "SHARE"))
+    setText("ControlBar", "Control6Act", L("playback.hide", "HIDE HUD"))
 end
 
 local function playbackLabel(status)
@@ -456,39 +481,39 @@ function Hud.render(status, totalTicks, visible, pad)
     setShown(W, true)
     setShown(W.Root, true)
     for i, label in ipairs(Hud.controlKeys(pad)) do
-        setText(W["Control" .. (i - 1) .. "Key"], label)
+        setText("ControlBar", "Control" .. (i - 1) .. "Key", label)
     end
-    setText(W.Control3Act, status.paused and L("playback.resume", "RESUME") or L("playback.pause", "PAUSE"))
+    setText("ControlBar", "Control3Act", status.paused and L("playback.resume", "RESUME") or L("playback.pause", "PAUSE"))
 
     local liveCam = tonumber(status.live_camera_mode)
     local camMode = (liveCam and liveCam >= 0) and liveCam or status.camera_mode
     local cam = Hud.cameraLabel(camMode)
-    setText(W.CameraMode, cam)
+    setText("TheaterBadgeCard", "CameraMode", cam)
     local filmLabel = (status.film_name and status.film_name ~= "") and status.film_name
         or L("playback.live", "LIVE / SAVED FILM")
-    setText(W.FilmMeta, L.plural("playback.highlights", status.bookmarks or 0,
+    setText("TheaterBadgeCard", "FilmMeta", L.plural("playback.highlights", status.bookmarks or 0,
         "{film}  |  {count} HIGHLIGHT", "{film}  |  {count} HIGHLIGHTS", { film = filmLabel }))
     local playState = playbackLabel(status)
     local speed = string.format("%.2fx", tonumber(status.speed) or 1.0)
-    setText(W.FilmSubtitle, L("playback.subtitle", "{state}  •  {speed}  •  {camera} CAMERA",
+    setText("TheaterBadgeCard", "FilmSubtitle", L("playback.subtitle", "{state}  •  {speed}  •  {camera} CAMERA",
         { state = playState, speed = speed, camera = cam }))
 
     local tierTitle, sizeText, subText, tierCol = Hud.tierSummary(status)
-    setText(W.ReplayTier, tierTitle)
+    setText("ReplayStatusCard", "ReplayTier", tierTitle)
     setColor(W.ReplayTier, tierCol)
-    setText(W.ReplaySize, sizeText)
-    setText(W.ReplayState, subText)
+    setText("ReplayStatusCard", "ReplaySize", sizeText)
+    setText("ReplayStatusCard", "ReplayState", subText)
 
-    setText(W.PlayState, playState)
+    setText("ScrubPanel", "PlayState", playState)
     setColor(W.PlayState, status.paused and GOLD or ACCENT)
-    setText(W.SpeedValue, speed)
+    setText("ScrubPanel", "SpeedValue", speed)
 
     local stTotal = tonumber(status.total_ticks) or 0
     local effTotal = math.max(stTotal > 0 and stTotal or (tonumber(totalTicks) or 0), tonumber(status.tick) or 0, 1)
-    setText(W.TimeValue, string.format("%s / %s",
+    setText("ScrubPanel", "TimeValue", string.format("%s / %s",
         Hud.formatTime(math.floor(((status.tick or 0) * 1000) / 60)),
         Hud.formatTime(math.floor((effTotal * 1000) / 60))))
-    setText(W.TickValue, L("playback.tick", "TICK {tick} / {total}", { tick = tonumber(status.tick) or 0, total = effTotal }))
+    setText("ScrubPanel", "TickValue", L("playback.tick", "TICK {tick} / {total}", { tick = tonumber(status.tick) or 0, total = effTotal }))
 
     local ratio = Hud.scrubRatio(status.tick, effTotal)
     pcall(function() W.ScrubFill:SetWidthOverride(math.floor(ratio * Hud.SCRUB_WIDTH)) end)
@@ -511,12 +536,15 @@ function Hud.render(status, totalTicks, visible, pad)
     end
 
     local latest = slots[#slots]
-    if latest then
-        setText(W.BookmarkNow, bookmarkText(latest))
-        setShown(W.BookmarkNow, true)
-    else
-        setShown(W.BookmarkNow, false)
-    end
+    setText("ScrubPanel", "BookmarkNow", latest and bookmarkText(latest) or "")
+    setShown(W.BookmarkNow, latest ~= nil)
+
+    -- Opposing cards start 46 units in from their top corners. Keep the
+    -- timeline and the controls below the toast, including tall captions.
+    fit("TheaterBadgeCard", 1180, 0, 0)
+    fit("ReplayStatusCard", 1180, 1, 0)
+    fit("ScrubPanel", 2400, 0.5, 1, 150)
+    fit("ControlBar", 2400, 0.5, 1, 90)
 
     if toastUntil > 0 and os.clock() > toastUntil then
         toastUntil = 0
