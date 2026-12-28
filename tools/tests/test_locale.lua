@@ -12,7 +12,7 @@ local function read(path)
     f:close()
     return bytes
 end
-for _, mod in ipairs({ "MJOLNIRHud", "MJOLNIRLobby" }) do
+for _, mod in ipairs({ "MJOLNIRHud", "MJOLNIRLobby", "MJOLNIRLevelLoader", "MJOLNIRTheater", "MJOLNIRArmory" }) do
     eq(read(core .. "/Scripts/Locale.lua"), read("mods/" .. mod .. "/Scripts/Locale.lua"))
 end
 
