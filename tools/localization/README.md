@@ -105,7 +105,11 @@ Check the result with
 pnpm --dir apps/launcher locales check
 pnpm --dir apps/launcher test:locales
 pnpm --dir apps/launcher build
+pnpm --dir apps/launcher test:ui languages.spec.ts
 ```
+
+The UI tests use Edge on Windows. On other systems, install the browser
+with `pnpm --dir apps/launcher exec playwright install chromium` first.
 
 Use `pnpm --dir apps/launcher locales export PATH_TO_NEW_DIRECTORY` for a
 fresh English reference. Relative paths for this command start in
