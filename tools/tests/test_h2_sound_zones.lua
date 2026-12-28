@@ -4,7 +4,8 @@ local file = assert(io.open("mods/MJOLNIRLevelLoader/Scripts/main.lua"))
 local source = file:read("*a")
 file:close()
 local cam = { X = 101, Y = 1, Z = 1 }
-local current = { level = { canvas = { origin = { 100, 0, 0 } }, environment = {} },
+local current = { liveWorld = function() return true end,
+                  level = { canvas = { origin = { 100, 0, 0 } }, environment = {} },
                   actors = {}, volumed = {}, movingSounds = {} }
 local sounds = {
     zones = {

@@ -172,9 +172,12 @@ function Details.new(d)
         end
         if #self.list == 0 then return Details.IDLE_MS end
         if self.active == d.Current.soundSet and now < self.nextDue then return wait(now) end
-        self.active = d.Current.soundSet
+        -- Travel can precede the loader's next world check. Leave due
+        -- sounds untouched until the viewport matches this level again.
         local world = d.getWorld()
-        local cam = world and d.getCamera()
+        if not world then return Details.IDLE_MS end
+        self.active = d.Current.soundSet
+        local cam = d.getCamera()
         local nextDue, others = math.huge, nil
         for _, e in ipairs(self.list) do
             if e.listener and e.set ~= nil and e.set ~= self.active then
@@ -194,7 +197,7 @@ function Details.new(d)
                 local heard
                 if e.at then
                     heard = at and inRange(cam, at, e.reach)
-                    if not heard and at and world and self.level.game == "halo2" then
+                    if not heard and at and self.level.game == "halo2" then
                         others = others or otherCameras(world)
                         for _, other in ipairs(others) do
                             if inRange(other, at, e.reach) then heard = true break end
@@ -203,7 +206,7 @@ function Details.new(d)
                 else
                     heard = e.set == nil or e.set == d.Current.soundSet
                 end
-                if heard and world then play(e, world, at, cam) end
+                if heard then play(e, world, at, cam) end
             end
             if e.due and e.due < nextDue then nextDue = e.due end
         end

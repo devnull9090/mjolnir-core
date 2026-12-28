@@ -2273,6 +2273,7 @@ end
 --- category a pass, and a sound is only told when its volume changed.
 local function syncVolumes()
     if #Current.volumed == 0 and not (Current.details and Current.details.zoned) then return end
+    if not Current.liveWorld() then return end
     local volumes, changed = {}, {}
     -- Halo 2's background loops belong to BSP clusters (`zones`: bounds and
     -- the set of loops each plays): the set of the zone the camera is in,
@@ -3795,12 +3796,16 @@ Effects.FLUX_SURFACE = "/Game/FluidFlux/Surface/Templates/River/BP_FluxSurface_R
 --- A level change is polled, so a callback can run after travel and before
 --- resetState. Read the current world via the viewport, never via a saved
 --- actor. Even IsValid on a freed UE handle can crash outside Lua's pcall.
-function Effects.fluxWorld()
+function Current.liveWorld()
     if not Current.level or not Current.worldAddress then return nil end
     local world = getWorld()
     if world and world:GetAddress() == Current.worldAddress and world:GetFullName() == Current.worldName then
         return world
     end
+end
+
+function Effects.fluxWorld()
+    if Current.level and Current.level.flux then return Current.liveWorld() end
 end
 
 --- The same world can also be cleared and furnished again. Old water work
@@ -6467,7 +6472,7 @@ end
 local function spawnDecor(world)
     local level = Current.level
     Current.world = world
-    Current.worldAddress = level.flux and world:GetAddress() or nil
+    Current.worldAddress = world:GetAddress()
     Current.dressGen = Current.dressGen + 1
     Current.dressing = true
     Current.dressQueue = Dress.queue(function(err) Log("dressing: " .. tostring(err)) end)
@@ -7063,8 +7068,8 @@ local function watch()
     -- (build_ce_materials.py DEVICE_WPO_CODE).
     every(100, "moving sounds", function()
         if #Current.movingSounds == 0 then return end
-        local world = Current.world
-        if not (world and world:IsValid()) then return end
+        local world = Current.liveWorld()
+        if not world then return end
         -- The world's time (as GameplayStatics' GetTimeSeconds), through
         -- the library pulses keep: a StaticFindObject a run cost ~1 ms.
         KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
@@ -7387,7 +7392,7 @@ local function watch()
         if not Current.details then
             Current.details = dofile(MOD_DIR .. "\\Scripts\\details.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
-                getWorld = getWorld, gameVolume = gameVolume,
+                getWorld = Current.liveWorld, gameVolume = gameVolume,
                 getCamera = function()
                     local ok, cam = pcall(function() return getPlayerController().PlayerCameraManager:GetCameraLocation() end)
                     return ok and cam or nil
