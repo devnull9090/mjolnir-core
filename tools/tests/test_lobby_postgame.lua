@@ -118,7 +118,8 @@ local Games = permissive()
 Games.isPublic = function() return false end
 Games.status = function() return "" end
 local modules = {
-    Locale = { install = function() return locale end },
+    Locale = { english = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english,
+        install = function() return locale end },
     postgame = mod("postgame"),
     ui = UI, net = Net, maplive = MapLive, modes = Modes, games = Games,
     splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
@@ -831,6 +832,64 @@ sent = {}
 kick({ name = "Arctic", pc = {} }, "why", "PTP")
 eq(sent[1][1], "kick", "a kick message")
 eq(sent[1][3], "PTP", "with the map")
+
+-- New hosts keep the first two fields readable for older guests. The HUD
+-- reads the category, the lobby uses the more specific reason and detail.
+do
+    local policy = mod("outdated")
+    local saved = { peerStatus = modules.outdated.peerStatus, rejection = modules.outdated.rejection,
+        verdict = modules.outdated.verdict, key = Net.controllerKey }
+    modules.outdated.peerStatus, modules.outdated.rejection = policy.peerStatus, policy.rejection
+    Net.controllerKey = function() return "guest" end
+    local player = { name = "Luz", pc = {} }
+    local function transmit(why, code, reason, detail)
+        kick(player, why, code, reason, detail)
+        local fields = { table.unpack(sent[#sent], 2) }
+        eq(fields[1], why)
+        eq(fields[2], code or "")
+        return fields
+    end
+    selected = "es-419"
+    locale.refresh()
+    local f = transmit("You were kicked by the host.")
+    eq(f[3], "kicked")
+    eq(Live.kickReason(f), "El anfitrión te expulsó.")
+    f = transmit("You were banned by the host.")
+    eq(f[3], "banned")
+    eq(Live.kickReason(f), "El anfitrión te bloqueó.")
+    f = transmit("Banned from matchmaking: foo", nil, "matchmaking_ban", "Prueba {x} 100%")
+    eq(f[3], "banned")
+    eq(Live.kickReason(f), "No puedes usar el emparejamiento. Motivo: Prueba {x} 100%")
+    f = transmit("Guest lacks map", "PTP", "missing_map", "PROVING GROUND")
+    eq(f[3], "removed")
+    has(Live.kickReason(f, f[2]), "no tienes PROVING GROUND")
+    eq(Live.kickReason({ "A custom reason", "", "removed", "future_extension" }), "A custom reason")
+    eq(Live.kickReason({ "Older host", "" }), "Older host")
+    modules.outdated.verdict = function() return "clean:1" end
+    local now = os.time()
+    Live.memberMods.guest = { verdict = "mods:2", at = now }
+    local waiting, remove = Live.checkMembers({ player }, now)
+    has(waiting, "Esperando a que Luz")
+    has(remove[1].why, "You have 2 single-player mods active")
+    f = transmit(remove[1].why, nil, remove[1].reason, remove[1].detail)
+    has(Live.kickReason(f), "Tienes 2 mods")
+    local _, expired = Live.checkMembers({ player }, now + 91)
+    eq(expired[1].reason, "stopped")
+    Live.memberMods.guest = { verdict = "unchecked", at = now + 241 }
+    local _, late = Live.checkMembers({ player }, now + 241)
+    eq(late[1].reason, "timeout")
+    modules.outdated.verdict = function() return "failed" end
+    _, remove = Live.checkMembers({ player }, now + 241)
+    eq(remove[1].why, "The host could not verify their multiplayer mods.")
+    f = transmit(remove[1].why, nil, remove[1].reason, remove[1].detail)
+    has(Live.kickReason(f), "El anfitrión no pudo verificar")
+    selected = "en"
+    locale.refresh()
+    eq(Live.kickReason(f), f[1], "English and Spanish peers share the same kick fields")
+    Live.checkMembers({}, now)
+    modules.outdated.peerStatus, modules.outdated.rejection = saved.peerStatus, saved.rejection
+    modules.outdated.verdict, Net.controllerKey = saved.verdict, saved.key
+end
 
 -- Between test copies on one PC a joiner whose host left the match by hand
 -- follows it into a frontend nobody serves (2026-11-07): it leaves after

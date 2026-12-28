@@ -32,7 +32,8 @@ local helpers = setmetatable({ IsValid = function() return true end,
 local Modes = dofile("mods/MJOLNIRLobby/Scripts/modes.lua")
 Modes.writeChoice = function(_, code, id) writes.match_variant = code .. " " .. id end
 local modules = {
-    Locale = { install = function() return dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english() end },
+    Locale = { english = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english,
+        install = function() return dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english() end },
     ui = UI,
     splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
     modes = Modes,

@@ -34,7 +34,8 @@ local function modDirectory()
 end
 
 local MOD_DIR = modDirectory()
-local L = dofile(MOD_DIR .. "\\Scripts\\Locale.lua").install(MOD_DIR)
+local Locale = dofile(MOD_DIR .. "\\Scripts\\Locale.lua")
+local L = Locale.install(MOD_DIR)
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
 local UI = dofile(MOD_DIR .. "\\Scripts\\ui.lua")
 UI.playerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
@@ -1095,24 +1096,33 @@ Net.on("modcheck", function(f, _, key)
     Live.memberMods[key] = { verdict = f[1] or "", at = now }
 end)
 
+-- Legacy peers read only the first two fields of a kick. Keep the
+-- compatibility text in English regardless of the host's language.
+local legacyLocale = Locale.english()
+
 --- One pass over the current guests. Do not start a match during the
 --- startup grace period. A blocked host cannot accept Steam invites either.
 function Live.checkMembers(players, now)
     local present, remove, waiting = {}, {}, nil
     local mine = Outdated.verdict()
-    local hostBlock = Outdated.rejection(mine, true)
+    local hostBlock = Outdated.rejection(mine, true, legacyLocale)
     for _, p in ipairs(players) do
         local key = Net.controllerKey(p.pc)
-        local ready, why
+        local ready, why, reason, detail
         if key then
             present[key] = true
             Live.memberSeen[key] = Live.memberSeen[key] or now
-            ready, why = Outdated.peerStatus(Live.memberMods[key], Live.memberSeen[key], now)
+            local report = Live.memberMods[key]
+            ready, why, reason = Outdated.peerStatus(report, Live.memberSeen[key], now, false, legacyLocale)
+            if why and not reason and report then reason, detail = "client_mods", report.verdict end
         else
-            why = "Could not verify your multiplayer connection. Please rejoin."
+            reason, why = "connection", "Could not verify your multiplayer connection. Please rejoin."
         end
-        if not ready then waiting = "Waiting for " .. p.name .. " to verify their multiplayer mods." end
-        if hostBlock or why then remove[#remove + 1] = { player = p, why = hostBlock or why } end
+        if not ready then
+            waiting = L("lobby.mods.wait", "Waiting for {player} to verify their multiplayer mods.", { player = p.name })
+        end
+        if hostBlock then why, reason, detail = hostBlock, "host_mods", mine end
+        if why then remove[#remove + 1] = { player = p, why = why, reason = reason, detail = detail } end
     end
     for key in pairs(Live.memberSeen) do
         if not present[key] then
@@ -2085,6 +2095,16 @@ local function otherRelease(g)
     return ownMap(g) ~= nil and MapLive.differs(g.map_code, g.map_release_id)
 end
 
+-- Public listings have a canonical name for older clients and the Hub.
+-- Translate only the generated default. Keep custom server names verbatim.
+local function gameName(g)
+    if g.host and g.name == g.host .. "'s game" then
+        return L("lobby.find.generated", "{host}'s game", { host = g.host })
+    end
+    if g.name == "MJOLNIR game" then return L("lobby.find.anonymous", "MJOLNIR game") end
+    return g.name
+end
+
 local function mapTitle(g)
     local map = ownMap(g)
     if map then return titleOf(map) end
@@ -2127,7 +2147,7 @@ local function tableLayout()
 end
 
 local function sortValue(g, key)
-    if key == "name" then return L.lower(tostring(g.name or "")) end
+    if key == "name" then return L.lower(tostring(gameName(g) or "")) end
     if key == "map" then return mapTitle(g) end
     if key == "type" then return modeName(g.game_type) end
     if key == "players" then return g.players or 0 end
@@ -2315,7 +2335,7 @@ local function drawRow(i, g)
     local own = ownMap(g) ~= nil
     local chosen = Found.chosen and Found.chosen.id == g.id
     local name = Find["Game" .. i .. "Label"]
-    setText(name, g.name or "?")
+    setText(name, gameName(g) or "?")
     tint(name, chosen and FIND.gold or FIND.white)
     setText(Find["GameNameNote" .. i], tostring(g.host or "?") .. (g.country and ("   /   " .. g.country) or ""))
 
@@ -2376,7 +2396,7 @@ local function showGame(g)
             return
         end
         setText(Find.GameKicker, STATES[stateOf(g)].kicker)
-        setText(Find.GameTitle, g.name or "")
+        setText(Find.GameTitle, gameName(g) or "")
         local lines = {
             L("lobby.find.host_label", "Host:  {host}", { host = g.host or "?" }),
             L("lobby.find.map_label", "Map:  {map}", { map = mapTitle(g) }),
@@ -2420,7 +2440,7 @@ local function showGame(g)
     local look = STATES[state]
     setText(Find.GameKicker, look.kicker)
     tint(Find.GameKicker, look.color)
-    setText(Find.GameTitle, g.name or "")
+    setText(Find.GameTitle, gameName(g) or "")
     setText(Find.GameHost, L("lobby.find.hosted", "Hosted by {host}", { host = g.host or "?" }))
 
     setText(Find.InfoMapValue, mapTitle(g))
@@ -2589,7 +2609,7 @@ local function joinGame(g)
         -- The map first (the host's release of it), then the join (maplive.lua).
         local update = otherRelease(g)
         Live.prompt(g.map_code, {
-            reason = g.name and L("lobby.download.join", "Needed to join {name}.", { name = g.name })
+            reason = g.name and L("lobby.download.join", "Needed to join {name}.", { name = gameName(g) })
                 or L("lobby.download.join_host", "Needed to join {host}'s game.",
                     { host = g.host or L("lobby.host.name", "the host") }),
             action = update and L("lobby.download.update_join", "UPDATE AND JOIN") or
@@ -3650,10 +3670,10 @@ function Live.showNotice()
     end
     local rec
     rec = UI.push({
-        title = "BACK AT THE MAIN MENU",
-        subtitle = "FROM THE HOST",
+        title = L("lobby.notice.menu", "BACK AT THE MAIN MENU"),
+        subtitle = L("lobby.notice.host", "FROM THE HOST"),
         description = n.text,
-        buttons = { { label = "OK", description = n.text, onClick = function() UI.pop(rec) end } },
+        buttons = { { label = L("lobby.notice.ok", "OK"), description = n.text, onClick = function() UI.pop(rec) end } },
     })
 end
 
@@ -3771,7 +3791,7 @@ function Live.watchStranded()
         return
     end
     log("fireteam: no host in this frontend for " .. Live.STRANDED_AFTER .. " s: the host left the match")
-    Live.notice = Live.newNotice({ text = "The host left the match." })
+    Live.notice = Live.newNotice({ text = L("lobby.notice.left", "The host left the match.") })
     -- The game's own way out, two minutes sooner: the connection's timeout
     -- (120 s on the PlayFab net driver) cut to a second. Its CONNECTION LOST
     -- leaves the host's lobby and makes this game a fireteam of its own, as
@@ -5087,7 +5107,7 @@ Net.on("lobby", function(f)
     if Net.isHost() or not inFrontend() then return end
     Live.peers = Live.progress.decode(f[8], Live.names, os.time())
     local map = mapByCode(f[1]) or { code = f[1], title = f[1], missing = true,
-        description = "This map is not installed on this PC." }
+        description = L("lobby.map.absent", "This map is not installed on this PC.") }
     -- Fields 5 and 6: the hub release of the map the host runs, and its
     -- version. Another release here would not start with the host's.
     local release, version = f[5] ~= "" and f[5] or nil, f[6] ~= "" and f[6] or nil
@@ -5491,8 +5511,15 @@ end
 --- Send a player back to their main menu: a kick message over the lobby's
 --- channel (Scripts/net.lua), on which their own game leaves the match and
 --- shows `why`. `code`: a map they lack, which they are offered there.
-local function kick(player, why, code)
-    local ok = Net.toClient(player.pc, "kick", why, code or "")
+local function kick(player, why, code, reason, detail)
+    -- The HUD needs only the category for its transition. The lobby can
+    -- additionally explain the specific reason in the guest's own language.
+    local kind = "removed"
+    if why == "You were kicked by the host." then kind, reason = "kicked", "host_kicked"
+    elseif why == "You were banned by the host." then kind, reason = "banned", "host_banned"
+    elseif why == "You are banned from this host's games." then kind, reason = "banned", "host_ban_list"
+    elseif reason == "matchmaking_ban" then kind = "banned" end
+    local ok = Net.toClient(player.pc, "kick", why, code or "", kind, reason or "", detail or "")
     log(string.format("host: %s %s (%s)", ok and "sent back" or "could not send back", player.name, why))
     return ok
 end
@@ -5631,7 +5658,7 @@ function Live.removeLacking(code)
     for _, p in ipairs(remotePlayers()) do
         if out[p.name] then
             if kick(p, "You don't have " .. title .. ", so the host started the game without you. "
-                .. "Download it here (no restart), then join the host again.", code) then
+                .. "Download it here (no restart), then join the host again.", code, "missing_map", title) then
                 removed = removed + 1
             end
             Live.states[p.name] = nil
@@ -5679,15 +5706,15 @@ local openHostMenu
 local function playerScreen(player)
     UI.push({
         layout = hostLayout,
-        title = string.upper(player.name),
-        subtitle = "PLAYER",
-        description = "Kick sends them back to their main menu. Ban does the same and keeps them out of your games.",
+        title = L.upper(player.name),
+        subtitle = L("lobby.manage.player", "PLAYER"),
+        description = L("lobby.manage.help", "Kick sends them back to their main menu. Ban does the same and keeps them out of your games."),
         buttons = {
-            { label = "KICK", description = "Send " .. player.name .. " back to their main menu.", onClick = function()
+            { label = L("lobby.manage.kick", "KICK"), description = L("lobby.manage.kick_hint", "Send {player} back to their main menu.", { player = player.name }), onClick = function()
                 kick(player, "You were kicked by the host.")
                 closeHostMenu()
             end },
-            { label = "BAN", description = "Kick " .. player.name .. " and keep them out of your games.", onClick = function()
+            { label = L("lobby.manage.ban", "BAN"), description = L("lobby.manage.ban_hint", "Kick {player} and keep them out of your games.", { player = player.name }), onClick = function()
                 loadBans()[string.lower(player.name)] = { name = player.name, at = os.time() }
                 saveBans()
                 kick(player, "You were banned by the host.")
@@ -5701,14 +5728,14 @@ local function playersScreen()
     local players = remotePlayers()
     local buttons = {}
     for _, p in ipairs(players) do
-        buttons[#buttons + 1] = { label = string.upper(p.name), description = "Kick or ban " .. p.name .. ".",
+        buttons[#buttons + 1] = { label = L.upper(p.name), description = L("lobby.manage.player_hint", "Kick or ban {player}.", { player = p.name }),
             onClick = function() playerScreen(p) end }
     end
     UI.push({
         layout = hostLayout,
-        title = "PLAYERS",
-        subtitle = #players == 1 and "1 OTHER PLAYER" or (#players .. " OTHER PLAYERS"),
-        description = #players == 0 and "Nobody else is in the match." or "Pick a player to kick or ban.",
+        title = L("lobby.sort.players", "PLAYERS"),
+        subtitle = L.plural("lobby.manage.others", #players, "{count} OTHER PLAYER", "{count} OTHER PLAYERS"),
+        description = #players == 0 and L("lobby.manage.alone", "Nobody else is in the match.") or L("lobby.manage.pick", "Pick a player to kick or ban."),
         buttons = buttons,
     })
 end
@@ -5716,7 +5743,7 @@ end
 local function bansScreen()
     local buttons = {}
     for key, b in pairs(loadBans()) do
-        buttons[#buttons + 1] = { label = string.upper(b.name), description = "Let " .. b.name .. " join again.",
+        buttons[#buttons + 1] = { label = L.upper(b.name), description = L("lobby.manage.unban_hint", "Let {player} join again.", { player = b.name }),
             onClick = function()
                 loadBans()[key] = nil
                 saveBans()
@@ -5727,9 +5754,9 @@ local function bansScreen()
     table.sort(buttons, function(a, b) return a.label < b.label end)
     UI.push({
         layout = hostLayout,
-        title = "BANNED PLAYERS",
-        subtitle = #buttons .. " BANNED",
-        description = #buttons == 0 and "Nobody is banned." or "Pick a name to unban it.",
+        title = L("lobby.manage.banned", "BANNED PLAYERS"),
+        subtitle = L.plural("lobby.manage.banned_count", #buttons, "{count} BANNED", "{count} BANNED"),
+        description = #buttons == 0 and L("lobby.manage.none", "Nobody is banned.") or L("lobby.manage.unblock", "Pick a name to unban it."),
         buttons = buttons,
     })
 end
@@ -5743,16 +5770,16 @@ openHostMenu = function()
         log("host menu: in the lobby already")
         return
     end
-    local title = Game.map and (titleOf(Game.map) .. "  /  " .. modeName(Game.mode and Game.mode.id)) or "MATCH"
+    local title = Game.map and (titleOf(Game.map) .. "  /  " .. modeName(Game.mode and Game.mode.id)) or L("lobby.manage.match", "MATCH")
     -- PUBLIC / PRIVATE mid-match (not FORGE, which is never public): the
     -- listing follows at once, and so does whether anyone new can join.
     local listing = nil
     if not (Game.mode and Game.mode.forge) and not UI.split.active() then
         local public = Games.isPublic()
-        listing = { label = public and "MAKE PRIVATE" or "MAKE PUBLIC",
-            description = (public and "Take this match out of FIND GAMES. Everyone here stays; nobody new can join."
-                or "List this match in FIND GAMES, so anyone can join it now.")
-                .. ((Games.status() or "") ~= "" and ("\n\nNow: " .. Games.status()) or ""),
+        listing = { label = public and L("lobby.manage.private", "MAKE PRIVATE") or L("lobby.manage.public", "MAKE PUBLIC"),
+            description = (public and L("lobby.manage.withdraw", "Take this match out of FIND GAMES. Everyone here stays; nobody new can join.")
+                or L("lobby.manage.list", "List this match in FIND GAMES, so anyone can join it now."))
+                .. ((Games.status() or "") ~= "" and ("\n\n" .. L("lobby.manage.current", "Now: {status}", { status = Games.status() })) or ""),
             onClick = function()
                 local ok, why = Games.setPublic(not public)
                 if ok == false then
@@ -5765,20 +5792,20 @@ openHostMenu = function()
             end }
     end
     local buttons = {
-        { label = "END GAME", description = "End the match now. Everyone sees the results and votes on the next game.",
+        { label = L("lobby.manage.end", "END GAME"), description = L("lobby.manage.end_hint", "End the match now. Everyone sees the results and votes on the next game."),
             onClick = function()
                 closeHostMenu()
                 -- The podium (MJOLNIRHud) would be behind the pause menu.
-                if UI.pauseTools then UI.pauseTools.resume("END GAME") end
+                if UI.pauseTools then UI.pauseTools.resume(L("lobby.manage.end", "END GAME")) end
                 native_("mjolnir_sim_end_game")
             end },
-        { label = "RETURN TO LOBBY", description = "Take everyone back to the lobby to change the map or game type.",
+        { label = L("lobby.manage.return", "RETURN TO LOBBY"), description = L("lobby.manage.return_hint", "Take everyone back to the lobby to change the map or game type."),
             onClick = function()
                 closeHostMenu()
                 returnToLobby()
             end },
-        { label = "PLAYERS", description = "Kick or ban a player.", onClick = playersScreen },
-        { label = "BANNED PLAYERS", description = "Unban a player.", onClick = bansScreen },
+        { label = L("lobby.sort.players", "PLAYERS"), description = L("lobby.manage.moderate", "Kick or ban a player."), onClick = playersScreen },
+        { label = L("lobby.manage.banned", "BANNED PLAYERS"), description = L("lobby.manage.unban", "Unban a player."), onClick = bansScreen },
     }
     if listing then table.insert(buttons, 3, listing) end
     -- The game's share link (a public game's, or a private one's whose host
@@ -5786,19 +5813,18 @@ openHostMenu = function()
     local copyLabel = Pick.share and Pick.share.copyLabel() or nil
     if type(copyLabel) == "string" then
         table.insert(buttons, listing and 4 or 3, { label = copyLabel,
-            description = "Copy this match's link to the clipboard. Paste it into Discord, and players join through it."
-                .. " A private match's link works only for the players you give it to.",
+            description = L("lobby.manage.copy", "Copy this match's link to the clipboard. Paste it into Discord, and players join through it. A private match's link works only for the players you give it to."),
             onClick = function()
                 closeHostMenu()
                 local done = Pick.share.copyNow()
-                Games.notice(done and "Link copied. Paste it into Discord." or "Could not copy the link.")
+                Games.notice(done and L("lobby.manage.copied", "Link copied. Paste it into Discord.") or L("lobby.manage.copy_failed", "Could not copy the link."))
             end })
     end
     hostMenuOpen = UI.push({
         layout = hostLayout,
-        title = "HOST MENU",
-        subtitle = string.upper(title),
-        description = "Your match: end it, take everyone back to the lobby, list it publicly, or manage players.",
+        title = L("lobby.manage.menu", "HOST MENU"),
+        subtitle = L.upper(title),
+        description = L("lobby.manage.summary", "Your match: end it, take everyone back to the lobby, list it publicly, or manage players."),
         buttons = buttons,
     })
 end
@@ -5819,14 +5845,14 @@ local function fixPauseMenu(menu)
     if not UI.valid(menu) then return end
     if not inFrontend() and readFile(LOADER_DIR .. "\\theater_running.txt") ~= nil then
         local title = (readFile(LOADER_DIR .. "\\theater_running.txt") or ""):match("^[^\t]*\t[^\t]*\t([^\r\n]+)")
-        pcall(function() menu.HeaderText:SetText(FText((title or "SAVED FILM") .. "  —  THEATER")) end)
+        pcall(function() menu.HeaderText:SetText(FText(L("lobby.theater.header", "{title}  —  THEATER", { title = title or L("lobby.theater.film", "SAVED FILM") }))) end)
         pcall(function() menu.RestartMissionButton:SetVisibility(1) end)
         pcall(function() menu.ReloadCheckpointButton:SetVisibility(1) end)
         pcall(function()
-            if UI.valid(menu.SaveQuitButton) then UI.label({ widget = menu.SaveQuitButton }, "LEAVE THEATER") end
+            if UI.valid(menu.SaveQuitButton) then UI.label({ widget = menu.SaveQuitButton }, L("lobby.theater.leave", "LEAVE THEATER")) end
         end)
         pcall(function()
-            if UI.valid(menu.QuitButton) then UI.label({ widget = menu.QuitButton }, "LEAVE THEATER") end
+            if UI.valid(menu.QuitButton) then UI.label({ widget = menu.QuitButton }, L("lobby.theater.leave", "LEAVE THEATER")) end
         end)
         return
     end
@@ -5846,7 +5872,7 @@ local function fixPauseMenu(menu)
         return
     end
     if pauseEntry.menu == UI.addressOf(menu) and pauseEntry.button and UI.valid(pauseEntry.button.widget) then
-        UI.label(pauseEntry.button, "HOST MENU")
+        UI.label(pauseEntry.button, L("lobby.manage.menu", "HOST MENU"))
         return
     end
     local container = menu.PauseButtonContainer
@@ -5858,7 +5884,7 @@ local function fixPauseMenu(menu)
         local ok, child = pcall(function() return container:GetChildAt(i) end)
         if ok and UI.addressOf(child) == reload then index = i end
     end
-    local button, err = UI.button(menu, "HOST MENU", openHostMenu)
+    local button, err = UI.button(menu, L("lobby.manage.menu", "HOST MENU"), openHostMenu)
     if not button then
         log("pause menu: " .. tostring(err))
         return
@@ -5876,7 +5902,7 @@ local function fixPauseMenu(menu)
     end
     pauseEntry.menu, pauseEntry.button = UI.addressOf(menu), button
     ExecuteInGameThreadWithDelay(60, function()
-        UI.label(button, "HOST MENU")
+        UI.label(button, L("lobby.manage.menu", "HOST MENU"))
         pcall(function() button.widget:SetVisibility(0) end)
     end)
     log("pause menu: HOST MENU added")
@@ -5941,7 +5967,7 @@ local function watchHost()
             end
             local players, now = remotePlayers(), os.time()
             local _, remove = Live.checkMembers(players, now)
-            for _, r in ipairs(remove) do kick(r.player, r.why) end
+            for _, r in ipairs(remove) do kick(r.player, r.why, nil, r.reason, r.detail) end
             local mine = Outdated.verdict()
             if Outdated.rejection(mine) then
                 if Games.isPublic() then Games.setPublic(false, true) end
@@ -6066,7 +6092,7 @@ local AUTO = {
     public = function(args)
         local on = args[1] ~= "off"
         if on and Game.mode and Game.mode.forge and not inFrontend() then
-            Games.notice("FORGE games stay private.")
+            Games.notice(L("lobby.forge_private", "FORGE games stay private."))
             return autoState({ result = "error FORGE games stay private" })
         end
         local refused, why = Games.setPublic(on)
@@ -6298,12 +6324,45 @@ local function initialize()
         end
         ExecuteInGameThreadWithDelay(200, leave)
     end
+    function Live.kickReason(fields, code)
+        local reason, detail = fields[4], fields[5]
+        if reason == "host_kicked" then return L("lobby.kick.by_host", "You were kicked by the host.") end
+        if reason == "host_banned" then return L("lobby.kick.banned", "You were banned by the host.") end
+        if reason == "host_ban_list" then
+            return L("lobby.kick.ban_list", "You are banned from this host's games.")
+        end
+        if reason == "missing_map" and code then
+            return L("lobby.kick.map",
+                "You don't have {map}, so the host started the game without you. Download it here (no restart), then join the host again.",
+                { map = detail and detail ~= "" and detail or Live.title(code) })
+        end
+        if reason == "connection" then
+            return L("lobby.kick.connection", "Could not verify your multiplayer connection. Please rejoin.")
+        end
+        if reason == "stopped" then
+            return L("lobby.kick.stopped", "Your multiplayer check stopped responding. Restart Halo from the MJOLNIR launcher.")
+        end
+        if reason == "timeout" then
+            return L("lobby.kick.timeout", "Your multiplayer check timed out. Restart Halo from the MJOLNIR launcher.")
+        end
+        if detail and detail ~= "" then
+            if reason == "matchmaking_ban" then
+                return L("lobby.kick.matchmaking", "Banned from matchmaking: {reason}", { reason = detail })
+            end
+            if reason == "host_mods" or reason == "client_mods" then
+                local message = Outdated.rejection(detail, reason == "host_mods")
+                if message then return message end
+            end
+        end
+        -- Older hosts and unknown extensions still carry a readable reason.
+        return fields[1] or L("lobby.kick.default", "The host sent you back to the main menu.")
+    end
     Net.on("kick", function(fields)
         log("host: sent back by the host (" .. tostring(fields[1]) .. ")")
         -- The host's reason, and the map it names (Live.removeLacking), on
         -- the main menu once this game is back there (Live.showNotice).
         local code = fields[2] and fields[2]:match("^[%w_]+$") or nil
-        leaveHostsGame({ text = fields[1] or "The host sent you back to the main menu.", code = code })
+        leaveHostsGame({ text = Live.kickReason(fields, code), code = code })
     end)
     -- The match this player is in, as the host runs it (Live.tellRules):
     -- mjolnir_theater.dll saves it with the film in place of this machine's
@@ -6445,9 +6504,9 @@ local function initialize()
             Live.sendMaps()
             Live.sendModCheck()
         end,
-        onBanned = function(name, why)
+        onBanned = function(name, why, detail)
             for _, player in ipairs(remotePlayers()) do
-                if player.name == name then kick(player, why) end
+                if player.name == name then kick(player, why, nil, "matchmaking_ban", detail) end
             end
         end,
         worldContext = function()
