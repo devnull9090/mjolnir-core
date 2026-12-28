@@ -6,6 +6,7 @@
  * is about this machine. The catalogue side (browsing, ratings, comments)
  * goes through the shared HubClient instead.
  */
+import { t } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -96,7 +97,7 @@ export function useHubLibrary(): Library {
   const [verified, setVerified] = useState<Record<string, VerifiedMod>>({});
   const [conflicts, setConflicts] = useState<ConflictPair[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { reason: string } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -107,7 +108,7 @@ export function useHubLibrary(): Library {
     } catch (e) {
       // Without this the view would render an empty library next to a
       // banner announcing updates for mods it claims not to have.
-      setError(`Cannot read the installed mods: ${e}`);
+      setError({ reason: String(e) });
       return;
     }
 
@@ -160,7 +161,9 @@ export function useHubLibrary(): Library {
     verified,
     conflicts,
     busy,
-    error,
+    error: error && typeof error === "object"
+      ? t("mods.read_error", "Cannot read the installed mods: {reason}", error)
+      : error,
     clearError: () => setError(null),
     refresh,
     checkUpdates,
@@ -205,7 +208,7 @@ export function conflictsFor(
   return conflicts
     .filter((p) => toSlug.get(p.a) === slug || toSlug.get(p.b) === slug)
     .map((p) => ({
-      other: (toSlug.get(p.a) === slug ? toSlug.get(p.b) : toSlug.get(p.a)) ?? "another mod",
+      other: (toSlug.get(p.a) === slug ? toSlug.get(p.b) : toSlug.get(p.a)) ?? t("mods.another_mod", "another mod"),
       chunks: p.shared_chunks,
     }));
 }

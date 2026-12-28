@@ -15,9 +15,11 @@ import {
   ErrorNote,
   ShieldIcon,
   Spinner,
-  formatBytes,
   shortHash,
 } from "@mjolnir/hub-kit";
+
+import { categoryName, formatBytes, t } from "../../i18n";
+import { codeModSummary } from "../mod-settings/labels";
 
 interface CodeModRow {
   id: string;
@@ -70,21 +72,20 @@ export function CodeModsPanel() {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-xl font-bold flex items-center gap-2">
-          Code mods
+        <h2 className="text-xl font-bold flex flex-wrap items-center gap-2">
+          {t("mods.code", "Code mods")}
           {status &&
             (status.signature_verified ? (
-              <Badge tone="green" title="manifest.json.sig verified against the pinned key">
+              <Badge tone="green" title={t("mods.manifest.verified_title", "manifest.json.sig verified against the pinned key")}>
                 <ShieldIcon className="w-3 h-3" />
-                signature verified · set v{status.set_version}
+                {t("mods.manifest.verified", "signature verified · set v{version}", { version: status.set_version })}
               </Badge>
             ) : (
-              <Badge tone="red">signature failed — installs disabled</Badge>
+              <Badge tone="red">{t("mods.manifest.failed", "signature failed — installs disabled")}</Badge>
             ))}
         </h2>
         <p className="text-sm text-text-secondary mt-0.5">
-          UE4SS script mods, reviewed in mjolnir-core and shipped as an Ed25519-signed set. This
-          launcher verifies the signature before installing anything.
+          {t("mods.manifest.description", "UE4SS script mods, reviewed in mjolnir-core and shipped as an Ed25519-signed set. This launcher verifies the signature before installing anything.")}
         </p>
       </div>
 
@@ -92,15 +93,16 @@ export function CodeModsPanel() {
 
       {loading && !status ? (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner /> Fetching the signed manifest…
+          <Spinner /> {t("mods.manifest.fetch", "Fetching the signed manifest…")}
         </p>
       ) : !status ? (
-        <p className="text-sm text-text-secondary">No signed set published yet.</p>
+        <p className="text-sm text-text-secondary">{t("mods.manifest.none", "No signed set published yet.")}</p>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           {status.mods.map((m) => {
             const installed = m.installed_version !== null;
-            // "Installed" is only a resting state when the bytes still check
+            const summary = codeModSummary(m.id, m.summary);
+            // Installed is only a resting state when the bytes still check
             // out; anything else offers the fix, which is always a reinstall.
             const repairable = installed && m.integrity !== "verified";
             return (
@@ -112,27 +114,27 @@ export function CodeModsPanel() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-semibold">{m.id}</span>
                     <Badge>v{m.version}</Badge>
-                    {m.category && <Badge>{m.category}</Badge>}
-                    {m.update_available && <Badge tone="gold">update</Badge>}
+                    {m.category && <Badge>{categoryName(m.category)}</Badge>}
+                    {m.update_available && <Badge tone="gold">{t("mods.update_badge", "update")}</Badge>}
                     {m.integrity === "verified" && (
-                      <Badge tone="blue" title="The installed files still hash to what the launcher extracted.">
+                      <Badge tone="blue" title={t("mods.manifest.verified_files", "The installed files still hash to what the launcher extracted.")}>
                         <ShieldIcon className="w-3 h-3" />
-                        verified
+                        {t("mods.trust.verified", "verified")}
                       </Badge>
                     )}
                     {m.integrity === "modified" && (
-                      <Badge tone="red" title="The installed files have changed since the launcher extracted them.">
-                        modified
+                      <Badge tone="red" title={t("mods.manifest.modified_files", "The installed files have changed since the launcher extracted them.")}>
+                        {t("mods.trust.modified", "modified")}
                       </Badge>
                     )}
                     {m.integrity === "unverified" && (
-                      <Badge tone="amber" title="Present on disk, but not installed by this launcher — nothing to check it against.">
-                        unverified
+                      <Badge tone="amber" title={t("mods.manifest.unverified_files", "Present on disk, but not installed by this launcher — nothing to check it against.")}>
+                        {t("mods.trust.unverified", "unverified")}
                       </Badge>
                     )}
                   </div>
                   {m.summary && (
-                    <p className="text-xs text-text-secondary mt-0.5 line-clamp-1">{m.summary}</p>
+                    <p className="text-xs text-text-secondary mt-0.5 line-clamp-1" title={summary}>{summary}</p>
                   )}
                   <p className="text-xs text-text-secondary font-mono truncate" title={m.sha256}>
                     {formatBytes(m.size)} · sha256 {shortHash(m.sha256)}
@@ -148,19 +150,19 @@ export function CodeModsPanel() {
                   title={
                     status.signature_verified
                       ? undefined
-                      : "The set's signature does not verify; nothing from it will install."
+                      : t("mods.manifest.invalid", "The set's signature does not verify; nothing from it will install.")
                   }
                   onClick={() => void install(m.id)}
                 >
                   {busy === m.id
-                    ? "Installing…"
+                    ? t("mods.installing", "Installing…")
                     : m.update_available
-                      ? "Update"
+                      ? t("mods.update", "Update")
                       : repairable
-                        ? "Reinstall"
+                        ? t("mods.reinstall", "Reinstall")
                         : installed
-                          ? "Installed"
-                          : "Install"}
+                          ? t("mods.installed", "Installed")
+                          : t("mods.install", "Install")}
                 </ActionButton>
               </div>
             );
