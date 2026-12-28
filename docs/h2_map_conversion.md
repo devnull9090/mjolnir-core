@@ -350,7 +350,8 @@ units and axes, so every later step reads them unchanged:
 
   Each pilot's game applies a restoring force to the occupied Banshee
   outside a height limit or the three-dimensional sphere. The aircraft
-  can cross the boundary briefly. Crossing both applies the height
+  can pass the boundary and stay beyond it under sustained thrust.
+  Crossing both applies the height
   response first. Players on foot and ground vehicles are unaffected.
   The loader log includes `aircraft limits` when the native simulation
   accepts them. Verify both climb and descent, lateral flight at the radius
