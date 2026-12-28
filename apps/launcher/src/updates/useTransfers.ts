@@ -7,6 +7,7 @@
  * clock, and the difference between samples is the rate. That keeps the
  * graph's bars evenly spaced however bursty the events are.
  */
+import { getLocale } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 
@@ -157,11 +158,18 @@ export function useTransfers(active: boolean): TransferStats {
   return stats;
 }
 
+// The graph shows fixed precision and scales up to GB, unlike catalog file sizes.
+function scaled(value: number, digits: number): string {
+  return value.toLocaleString(getLocale(), {
+    minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false,
+  });
+}
+
 export function formatBytes(n: number): string {
-  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
-  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
-  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
-  return `${Math.round(n)} B`;
+  if (n >= 1024 ** 3) return `${scaled(n / 1024 ** 3, 2)} GB`;
+  if (n >= 1024 ** 2) return `${scaled(n / 1024 ** 2, 1)} MB`;
+  if (n >= 1024) return `${scaled(n / 1024, 0)} KB`;
+  return `${scaled(n, 0)} B`;
 }
 
 export function formatRate(bytesPerSecond: number): string {

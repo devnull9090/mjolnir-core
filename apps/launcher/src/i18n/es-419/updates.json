@@ -1,0 +1,27 @@
+{
+  "updates.all_updates": "Todas las actualizaciones",
+  "updates.current": "Actual",
+  "updates.disk": "Disco",
+  "updates.disk_usage": "Uso del disco",
+  "updates.dismiss": "Descartar",
+  "updates.download_active": "Descargando...",
+  "updates.downloading": "Descargando",
+  "updates.elapsed": "Tiempo transcurrido {time}",
+  "updates.finished": "Finalizado",
+  "updates.graph": "Velocidad de descarga del último minuto. Velocidad actual de {rate}",
+  "updates.launcher_update": "Actualización del iniciador {version}",
+  "updates.network": "Red",
+  "updates.now": "Actualizar ahora",
+  "updates.peak": "Máxima",
+  "updates.restarting": "Reiniciando el iniciador...",
+  "updates.retry_update": "Reintentar actualización",
+  "updates.time_total": "{time} en total",
+  "updates.total": "Total",
+  "updates.updated_progress": {
+    "one": "Se actualizó {count} de {total}",
+    "other": "Se actualizaron {count} de {total}"
+  },
+  "updates.updating_progress": "Actualizando {current} de {total} · {percent}%",
+  "updates.waiting": "Esperando los primeros bytes…",
+  "updates.with_errors": "Finalizó con errores"
+}
