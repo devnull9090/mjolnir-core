@@ -1492,7 +1492,8 @@ local function resizeLobby(delay, tries)
         local reply = applyMaxPlayers()
         log("max players: " .. Game.maxPlayers .. " (" .. reply .. ")")
         if reply:match("^error") then
-            setText(Lobby and Lobby.Status, L("lobby.max.failed", "MAX PLAYERS NOT APPLIED: {error}", { error = reply:sub(7) }))
+            setText(Lobby and Lobby.Status, L("lobby.max.failed", "MAX PLAYERS NOT APPLIED: {error}",
+                { error = Games.nativeFailure(reply:sub(7)) }))
             return
         end
         if not reply:match("^ok") then return end   -- kept for the next lobby

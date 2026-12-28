@@ -168,6 +168,11 @@ eq(words.caption, "CÓDIGO")
 eq(words.action, "COPIAR")
 eq(words.code, nil)
 eq(Games.explain(409), "Esa partida está llena.")
+eq(Games.nativeFailure("the Steam join handler faulted (0xC0000005)"),
+    "falló la función de Steam para unirse (0xC0000005)")
+eq(Games.nativeFailure("no lobby owner (0x8ABC0002)"), "La sala no tiene anfitrión (0x8ABC0002).")
+eq(Games.nativeFailure("20 is not between 2 and 16"), "20 está fuera del intervalo de 2 a 16.")
+eq(Games.nativeFailure("no lobby owner (0x8ABC0002): extra"), "no lobby owner (0x8ABC0002): extra")
 eq(Games.explain(403, { error = "matchmaking_banned",
     message = "Banned from matchmaking until 2026-01-02 12:34 UTC: a {reason} 10%" }),
     "No puedes usar el emparejamiento hasta 2026-01-02 12:34 UTC. Motivo: a {reason} 10%")
@@ -384,6 +389,20 @@ do
     eq(#sent, previous, "no registration on the next tick")
     Games.gate, Games.localOnly = nil, nil
     eq(Games.share().kind, "private")
+end
+
+-- The same platform reply is displayed in the selected language without
+-- changing any of the request or response data.
+for _, lang in ipairs({ "es-419", "en" }) do
+    language = lang
+    eq(locale.refresh(), true)
+    local why
+    exports.mjolnir_join = function() mailbox["join_reply.txt"] = "error no Xbox user is signed in\n" end
+    Games.join({ id = "row-xbox" }, function(ok_, reason) eq(ok_, false); why = reason end)
+    respond(latest("GET", "/lobbies/row-xbox/join"), 200, '{"connection_string":"unchanged"}')
+    advance(1)
+    eq(requests["join_request.txt"], "unchanged\n")
+    eq(why, lang == "en" and "no Xbox user is signed in" or "no has iniciado sesión en Xbox")
 end
 
 print("games share: " .. checks .. " checks passed")

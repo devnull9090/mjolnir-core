@@ -358,6 +358,43 @@ local function explain(status, data, unlisted)
         L("lobby.hub.status", "The hub answered {status}.", { status = status })
 end
 
+--- The native join and max-player replies, for display only. Preserve
+--- platform error codes and unknown diagnostics from newer native builds.
+function Games.nativeFailure(reason)
+    if reason == "no Xbox user is signed in" then return L("lobby.join.xbox", "no Xbox user is signed in") end
+    if reason == "the Steam join handler was not found" then
+        return L("lobby.join.steam_missing", "the Steam join handler was not found")
+    end
+    if reason == "the GDK session interface was not found" then
+        return L("lobby.join.gdk_missing", "the GDK session interface was not found")
+    end
+    if reason == "out of memory" then return L("lobby.join.memory", "out of memory") end
+    if reason == "the online tick is not hooked" then
+        return L("lobby.join.online", "the online tick is not hooked")
+    end
+    if reason == "no request" then return L("lobby.join.request", "no request") end
+    if reason == "no connection string in the request" then
+        return L("lobby.join.connection", "no connection string in the request")
+    end
+    local code = reason:match("^the Steam join handler faulted %((0x%x+)%)$")
+    if code then return L("lobby.join.steam_failed", "the Steam join handler faulted ({code})", { code = code }) end
+    code = reason:match("^the GDK invite handler faulted %((0x%x+)%)$")
+    if code then return L("lobby.join.gdk_failed", "the GDK invite handler faulted ({code})", { code = code }) end
+
+    if reason == "PFLobbyPostUpdate or PFLobbyGetOwner not found" then
+        return L("lobby.max.api_missing", "PFLobbyPostUpdate or PFLobbyGetOwner not found")
+    end
+    code = reason:match("^no lobby owner %((0x%x+)%)$")
+    if code then return L("lobby.max.owner", "no lobby owner ({code})", { code = code }) end
+    code = reason:match("^PFLobbyPostUpdate (0x%x+)$")
+    if code then return L("lobby.max.update", "PFLobbyPostUpdate {code}", { code = code }) end
+    local size, low, high = reason:match("^(%d+) is not between (%d+) and (%d+)$")
+    if size then
+        return L("lobby.max.range", "{size} is not between {low} and {high}", { size = size, low = low, high = high })
+    end
+    return reason
+end
+
 --- How the game should be registered with the hub now: "public" (listed in
 --- FIND GAMES), "unlisted" (a private game whose host asked for a join code),
 --- or nil (a private game the hub knows nothing of).
@@ -1256,7 +1293,7 @@ function Games.join(lobby, done)
                     log("games: joining " .. tostring(lobby.host) .. "'s game")
                     done(true)
                 else
-                    done(false, reply:match("^error (.-)%s*$") or reply)
+                    done(false, Games.nativeFailure(reply:match("^error (.-)%s*$") or reply))
                 end
             elseif os.time() > deadline then
                 done(false, L("lobby.hub.join_failed", "the game did not take the join"))
