@@ -7,6 +7,7 @@
  * (`mjolnir://update`). docs/update_check.md describes the whole flow.
  */
 import { getLocale, knownText, plural, t } from "../i18n";
+import { multiplayerMessage, multiplayerNeeds } from "../components/MultiplayerNotice";
 import { createContext, useContext } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -96,6 +97,15 @@ export function itemName(item: Pick<Outdated | Problem, "kind" | "name">): strin
   return item.name;
 }
 
+export function unsupportedName(mod: UnsupportedMod): string {
+  // Only scan_ue4ss reports a file *under* a known mod folder.
+  const folder = mod.kind === "ue4ss" && mod.files[0]?.match(/\/ue4ss\/Mods\/([^/]+)\//)?.[1];
+  if (folder && mod.name === `Extra scripts in ${folder}`) {
+    return t("launch.extra_scripts", "Extra scripts in {folder}", { folder });
+  }
+  return mod.name;
+}
+
 export function checkLabel(step: CheckStep): string {
   return builtInName(step.key, step.label);
 }
@@ -107,16 +117,7 @@ export function multiplayerDetail(detail: string): string {
   if (detail === "Restore the multiplayer map list from your installed maps.") {
     return t("launch.restore_list", "Restore the multiplayer map list from your installed maps.");
   }
-  // Needs::check emits at most one Install and one Enable instruction.
-  const match = detail.match(/^(?:Install ([^.]+)\.)?(?: ?Enable ([^.]+)\.)?$/);
-  if (!match || !detail) return detail;
-  const names = (list: string) => list.split(", ").map((name) =>
-    knownText(name, "launch.runtime", "CE runtime"),
-  ).join(", ");
-  return [
-    match[1] && t("launch.install", "Install {mods}.", { mods: names(match[1]) }),
-    match[2] && t("launch.enable", "Enable {mods}.", { mods: names(match[2]) }),
-  ].filter(Boolean).join(" ");
+  return multiplayerNeeds(detail);
 }
 
 function fileDetail(detail: string): string {
@@ -155,7 +156,8 @@ function fileDetail(detail: string): string {
 
 export function checkDetail(step: CheckStep): string | null {
   const { key, detail } = step;
-  if (!detail || step.state === "fail") return detail;
+  if (!detail) return detail;
+  if (step.state === "fail") return verificationError(detail);
   if (key === "files:multiplayer") return multiplayerDetail(detail);
   if (step.group === "files") return fileDetail(detail);
   if (key === "core" && detail === "not installed") return t("launch.not_installed", "not installed");
@@ -180,7 +182,7 @@ export function verificationError(message: string): string {
   if (message.startsWith("Cannot check game containers: ")) {
     return t("launch.containers_failed", "Cannot check game containers: {reason}", { reason: message.slice("Cannot check game containers: ".length) });
   }
-  return message;
+  return multiplayerMessage(message);
 }
 
 export function unreachableLabel(service: string): string {
