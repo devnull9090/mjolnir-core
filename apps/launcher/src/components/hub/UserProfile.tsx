@@ -12,6 +12,7 @@
  * opens the launcher's own detail pane, with an Install button, rather than
  * a web page.
  */
+import { t } from "../../i18n";
 import { useEffect, useState } from "react";
 import {
   ActionButton,
@@ -53,15 +54,15 @@ export function UserProfile({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <ActionButton tone="neutral" size="sm" onClick={onBack}>
-          ← Back
+          {t("mods.back", "← Back")}
         </ActionButton>
         <button
           onClick={() => openUrl(`${HUB_SITE}/users/${userId}`)}
           className="text-xs text-text-secondary hover:text-text-primary cursor-pointer"
         >
-          Open on mjolnircore.com ↗
+          {t("mods.open_site", "Open on mjolnircore.com ↗")}
         </button>
       </div>
 
@@ -70,7 +71,7 @@ export function UserProfile({
       {!profile ? (
         !error && (
           <p className="flex items-center gap-2 text-sm text-text-secondary">
-            <Spinner /> Loading…
+            <Spinner /> {t("mods.loading", "Loading…")}
           </p>
         )
       ) : (
@@ -79,11 +80,11 @@ export function UserProfile({
 
           <section>
             <h3 className="text-sm font-bold uppercase text-text-secondary mb-3">
-              Mods{profile.mods.length > 0 ? ` · ${profile.mods.length}` : ""}
+              {profile.mods.length > 0 ? t("mods.profile.mods_count", "Mods · {count}", { count: profile.mods.length }) : t("mods.profile.mods", "Mods")}
             </h3>
             {profile.mods.length === 0 ? (
               <p className="text-sm text-text-secondary rounded-lg border border-border-subtle px-4 py-3">
-                Nothing published yet.
+                {t("mods.profile.none", "Nothing published yet.")}
               </p>
             ) : (
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">

@@ -197,6 +197,18 @@ export function isNewerVersion(candidate: string, installed: string): boolean {
   return a.tag > b.tag;
 }
 
+// Localize the launcher's gaps_note from hub.rs. File names, versions,
+// and any unrecognized messages stay exactly as supplied by the backend.
+export function mapRepairNotice(source: string): string {
+  const note = /^This install is missing (.+), so the map plays without its grass or decals\. Downloading v(.+) again puts them back\.$/.exec(source);
+  if (!note) return source;
+  const rest = /^(.+) and (\d+) more$/.exec(note[1]);
+  const files = rest
+    ? t("mods.map.more_files", "{files} and {count} more", { files: rest[1], count: rest[2] })
+    : note[1];
+  return t("mods.map.repair", "This install is missing {files}, so the map plays without its grass or decals. Downloading v{version} again puts them back.", { files, version: note[2] });
+}
+
 /** Conflicts touching one mod, resolved from release ids to slugs. */
 export function conflictsFor(
   slug: string,
