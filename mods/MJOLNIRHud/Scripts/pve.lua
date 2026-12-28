@@ -2,6 +2,7 @@
 -- credit or messages to the host. Only local Kill and death incidents
 -- count. Named awards can be displayed. Enemy hints are diagnostics only.
 -- See docs/firefight_feed.md for the evidence and the limitations.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Pve = {}
 
 -- Exact synchronization classes. The actor tells us a family, never the rank,
@@ -21,6 +22,27 @@ local UNITS = {
     SentinelAggressor = { "Sentinel", "Sentinel" },
 }
 UNITS.H5Elite, UNITS.H5Jackal, UNITS.BruteChieftain = UNITS.Elite, UNITS.Jackal, UNITS.Brute
+
+-- Keep the family names above as the stable keys in pve_check.json.
+-- The aliases (H5Elite, FemaleMarine, etc.) share one label and total.
+local function unitLabel(name)
+    if name == "Grunt" then return L("hud.ai.grunt", "Grunt") end
+    if name == "Elite" then return L("hud.ai.elite", "Elite") end
+    if name == "Jackal" then return L("hud.ai.jackal", "Jackal") end
+    if name == "Brute" then return L("hud.ai.brute", "Brute") end
+    if name == "Hunter" then return L("hud.ai.hunter", "Hunter") end
+    if name == "Marine" then return L("hud.ai.marine", "Marine") end
+    if name == "Flood carrier" then return L("hud.ai.flood_carrier", "Flood carrier") end
+    if name == "Flood Elite" then return L("hud.ai.flood_elite", "Flood Elite") end
+    if name == "Flood human" then return L("hud.ai.flood_human", "Flood human") end
+    if name == "Flood tank" then return L("hud.ai.flood_tank", "Flood tank") end
+    if name == "Sentinel" then return L("hud.ai.sentinel", "Sentinel") end
+    return name
+end
+
+local function counted(label, n)
+    return L("hud.ai.counted", "{label} x{count}", { label = label, count = n })
+end
 
 local UNIT_DIR = "/Game/UI/Hud/DeathRecap/Textures/UnitTypes/T_UnitType_"
 local GROUP_SECONDS, REPEAT_SECONDS, HISTORY = 0.8, 0.5, 64
@@ -42,10 +64,10 @@ end
 -- bots cannot disambiguate those local -1 copies from encounter AI.
 local function paused(match, seat, known)
     if not known or (not match.host and seat == 0) then
-        return "Waiting for your player seat before counting AI."
+        return "seat"
     end
     if not match.host and match.botsHeard then
-        return "Paused. Guests cannot distinguish named bots from encounter AI in this match."
+        return "bots"
     end
 end
 
@@ -213,13 +235,14 @@ end
 local function row(hit, incoming)
     local shown = icons.forKill(hit.damage, hit.modifier)
     local icon = icons.load(UNIT_DIR .. hit.unit[2])
+    local unit, me = unitLabel(hit.unit[1]), L("hud.feed.personal", "You")
     return {
-        lead = incoming and hit.unit[1] or "You", leadColor = incoming and colors.name or you,
+        lead = incoming and unit or me, leadColor = incoming and colors.name or you,
         leadAvatar = incoming and icon or nil, weapon = shown.weapon, weaponGlyph = shown.glyph,
         mod = shown.mod, modColor = shown.mod == "Headshot" and colors.headshot or nil,
-        tail = incoming and "You" or hit.unit[1], tailColor = incoming and you or colors.name,
+        tail = incoming and me or unit, tailColor = incoming and you or colors.name,
         tailAvatar = not incoming and icon or nil, note = shown.note, noteColor = colors.words,
-        label = hit.label, accent = incoming and colors.kicked or you, you = true,
+        label = icons.label(hit.weapon), accent = incoming and colors.kicked or you, you = true,
     }
 end
 
@@ -241,7 +264,7 @@ function Pve.observe(match, hit, inc, seat, grace, batch, index)
     if hit.miss then check[hit.miss] = check[hit.miss] + 1; return end
     if hit.datum then check.handles = check.handles + 1 else check.addresses = check.addresses + 1 end
     hit.damage, hit.modifier = inc.damage, inc.modifier
-    hit.label = icons.label(icons.damageType(inc.damage))
+    hit.weapon = icons.damageType(inc.damage)
     if inc.name == "death" and inc.effect == seat and inc.cause == -1 then
         for i = #match.deaths, 1, -1 do
             local d = match.deaths[i]
@@ -254,7 +277,7 @@ function Pve.observe(match, hit, inc, seat, grace, batch, index)
     end
     if inc.name ~= "kill" or inc.cause ~= seat or inc.effect ~= -1 then return end
     if repeated(state, hit, inc.at) then check.duplicates = check.duplicates + 1; return end
-    local name, weapon = hit.unit[1], hit.label or "Unknown"
+    local name, weapon = hit.unit[1], hit.weapon or "Unknown"
     state.kills = state.kills + 1
     state.units[name] = (state.units[name] or 0) + 1
     if kind then
@@ -274,7 +297,7 @@ function Pve.observe(match, hit, inc, seat, grace, batch, index)
         and group.modifier == hit.modifier and inc.at >= group.at and inc.at - group.at <= GROUP_SECONDS
         and inc.at < newest.leaveAt then
         group.count = group.count + 1
-        newest.tail = name .. " x" .. group.count
+        newest.tail = counted(unitLabel(name), group.count)
         newest.fresh = true
         return nil, true
     end
@@ -288,12 +311,18 @@ end
 
 local function diagnostics(s, host)
     local d = s.check
+    local role = host and L("hud.ai.host", "host") or L("hud.ai.guest", "guest")
     return {
-        string.format("Local AI check (%s)   %d kills counted   %d deaths", host and "host" or "guest", s.kills, s.deaths),
-        string.format("Unseated events   %d kills   %d deaths   /   %d bot events excluded", d.kill, d.death, d.bot),
-        string.format("Skipped   %d missing body   %d unknown type   %d player   %d read errors", d.absent, d.unknown, d.controlled, d.unreadable),
-        string.format("Body reads   %d object IDs   %d address only   /   %d repeat kills", d.handles, d.addresses, d.duplicates),
-        string.format("Hints   %d Grunt   %d Elite   %d specialist   /   %d without a verified body", d.grunt, d.elite, d.specialist, d.withoutBody),
+        L("hud.ai.check", "Local AI check ({role})   {kills} kills counted   {deaths} deaths",
+            { role = role, kills = s.kills, deaths = s.deaths }),
+        L("hud.ai.unseated", "Unseated events   {kills} kills   {deaths} deaths   /   {bots} bot events excluded",
+            { kills = d.kill, deaths = d.death, bots = d.bot }),
+        L("hud.ai.skipped", "Skipped   {absent} missing body   {unknown} unknown type   {players} player   {errors} read errors",
+            { absent = d.absent, unknown = d.unknown, players = d.controlled, errors = d.unreadable }),
+        L("hud.ai.reads", "Body reads   {ids} object IDs   {addresses} address only   /   {duplicates} repeat kills",
+            { ids = d.handles, addresses = d.addresses, duplicates = d.duplicates }),
+        L("hud.ai.hints", "Hints   {grunt} Grunt   {elite} Elite   {specialist} specialist   /   {missing} without a verified body",
+            { grunt = d.grunt, elite = d.elite, specialist = d.specialist, missing = d.withoutBody }),
     }
 end
 
@@ -323,48 +352,68 @@ end
 
 function Pve.death(state, hit)
     state.deaths = state.deaths + 1
-    state.last = hit.unit[1] .. (hit.label and " with " .. hit.label or "")
+    state.last = { unit = hit.unit[1], weapon = hit.weapon }
     return row(hit, true)
 end
 
-local function most(counts)
+local function most(counts, label)
     local best, n = nil, 0
     for key, count in pairs(counts) do
         if count > n or (count == n and key < best) then best, n = key, count end
     end
-    return best and (best .. " x" .. n) or "none"
+    return best and counted(label(best), n) or L("hud.ai.none", "none")
 end
 
 function Pve.command(match, arg, seat, known)
-    if not match then return { "Join a MJOLNIR match to use /pve." } end
+    if not match then return { L("hud.ai.join", "Join a MJOLNIR match to use /pve.") } end
     if arg == "off" then
         match.pve = nil
-        return { "Personal AI feed off. Local totals cleared." }
+        return { L("hud.ai.off", "Personal AI feed off. Local totals cleared.") }
     end
     if arg == "grouped" or arg == "all" then
         match.pve = match.pve or Pve.new(arg)
         match.pve.mode = arg
     elseif arg ~= "" and arg ~= "check" and arg ~= "save" then
-        return { "Use /pve, /pve check, /pve save, /pve grouped, /pve all or /pve off." }
+        return { L("hud.ai.help", "Use /pve, /pve check, /pve save, /pve grouped, /pve all or /pve off.") }
     end
     local s = match.pve
-    if not s then return { "Personal AI feed off. Try /pve grouped or /pve all for this match." } end
+    if not s then return { L("hud.ai.disabled", "Personal AI feed off. Try /pve grouped or /pve all for this match.") } end
     if arg == "save" then
         local ok, written = pcall(save, s, match.host)
-        if not ok or not written then return { "Could not save pve_check.json. Your counts are still available." } end
-        return { "Saved local totals to MJOLNIRHud\\pve_check.json. Open it in Match review." }
+        if not ok or not written then
+            return { L("hud.ai.save_failed", "Could not save pve_check.json. Your counts are still available.") }
+        end
+        return { L("hud.ai.saved", "Saved local totals to MJOLNIRHud\\pve_check.json. Open it in Match review.") }
     end
     local lines
     if arg == "check" then
         lines = diagnostics(s, match.host)
     else
-        lines = { string.format("AI observed (%s)  %d kills  /  %d headshots  /  %d deaths",
-            s.mode, s.kills, s.headshots, s.deaths) }
-        if s.kills > 0 then lines[#lines + 1] = "Most frequent  " .. most(s.units) .. "  /  " .. most(s.weapons) end
-        if s.last then lines[#lines + 1] = "Last death to AI  " .. s.last end
+        local mode = s.mode == "grouped" and L("hud.ai.grouped", "grouped") or L("hud.ai.all", "all")
+        lines = { L("hud.ai.summary", "AI observed ({mode})  {kills} kills  /  {headshots} headshots  /  {deaths} deaths",
+            { mode = mode, kills = s.kills, headshots = s.headshots, deaths = s.deaths }) }
+        if s.kills > 0 then
+            lines[#lines + 1] = L("hud.ai.frequent", "Most frequent  {unit}  /  {weapon}",
+                { unit = most(s.units, unitLabel), weapon = most(s.weapons, icons.label) })
+        end
+        if s.last then
+            local unit = unitLabel(s.last.unit)
+            lines[#lines + 1] = s.last.weapon and L("hud.ai.last_weapon", "Last death to AI  {unit} with {weapon}",
+                { unit = unit, weapon = icons.label(s.last.weapon) }) or L("hud.ai.last", "Last death to AI  {unit}", { unit = unit })
+        end
     end
-    if s.dropped > 0 then lines[#lines + 1] = "HUD queue full. Missed " .. s.dropped .. " incidents of all kinds." end
-    if not match.over and not match.leaving then lines[#lines + 1] = paused(match, seat, known) end
+    if s.dropped > 0 then
+        lines[#lines + 1] = L.plural("hud.ai.dropped", s.dropped, "HUD queue full. Missed {count} incident.",
+            "HUD queue full. Missed {count} incidents of all kinds.")
+    end
+    if not match.over and not match.leaving then
+        local why = paused(match, seat, known)
+        if why == "seat" then
+            lines[#lines + 1] = L("hud.ai.waiting", "Waiting for your player seat before counting AI.")
+        elseif why == "bots" then
+            lines[#lines + 1] = L("hud.ai.paused", "Paused. Guests cannot distinguish named bots from encounter AI in this match.")
+        end
+    end
     return lines
 end
 

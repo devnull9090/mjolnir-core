@@ -2575,6 +2575,19 @@ old.incident("death", -1, 1, 0)
 eq(old.feed.Respawn.text, "Respawning")
 old.incident("respawn_tick", 1, -1, 0)
 eq(old.feed.Respawn.text, "Respawn in 3")
+do
+    local es = runHUD("slayer", false, nil, nil, nil, { language = "es-419", textFeed = true })
+    es.incident("Kill", 2, 0, 0, { damage = DT .. "SniperRifle" })
+    eq(es.feed.Line5.text, "Charlie  [Rifle de francotirador]  Alpha")
+    es.incident("Kill", 1, 2, 0, { damage = DT .. "FlameThrower" })
+    eq(es.feed.Line5.text, "Bravo  [Lanzallamas]  Charlie")
+    es.incident("Kill", 0, 1, 0, { damage = DT .. "CustomLaser" })
+    eq(es.feed.Line5.text, "Alpha  [Custom Laser]  Bravo", "unknown map-specific weapon")
+    es.incident("death", -1, 1, 0)
+    eq(es.feed.Respawn.text, "Reapareciendo")
+    es.incident("respawn_tick", 1, -1, 0)
+    eq(es.feed.Respawn.text, "Reaparición en 3")
+end
 print("Multiplayer UI: an older UI container gets a text feed")
 
 -- The medal callout's queue (Scripts/anim.lua), stepped as the frame does:
@@ -3484,6 +3497,28 @@ do
     end
     local function shot(victim, modifier)
         return { victim = victim, damage = DT .. "SniperRifle", modifier = modifier or 1 }
+    end
+
+    -- Spanish summaries use the same /pve commands, body identities and
+    -- saved family names, even for grouped kills and incoming damage.
+    do
+        local es = runHUD("slayer", false, nil, nil, nil, { pve = "grouped", language = "es-419" })
+        for _ = 1, 4 do es.poll() end
+        es.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 4)))
+        es.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 5)))
+        es.poll(0.1)
+        assert(feedHas(es, "Tú", "Élite Flood x2"))
+        eq(command(es, "", true), "Más frecuentes  Élite Flood x2  /  Rifle de francotirador x2")
+        es.incident("death", -1, 1, 0, { attacker = ai("SentinelAggressor", 11), damage = DT .. "SentinelBeam" })
+        assert(feedHas(es, "Centinela", "Tú"))
+        eq(command(es, ""), "Última muerte por IA  Centinela con Rayo Centinela")
+        assert(command(es, " check"):find("Sin cuerpo confirmado", 1, true))
+        assert(command(es, " save"):find("MJOLNIRHud\\pve_check.json", 1, true))
+        local record = assert(es.file("pve_check%.json"))
+        local saved = assert(dofile("mods/MJOLNIRHud/Scripts/ModSettings.lua").parseJson(record))
+        eq(saved.role, "host"); eq(saved.families[1].unit, "Flood Elite")
+        eq(saved.families[1].kills, 2); eq(saved.deaths, 1)
+        assert(not record:find("Élite", 1, true))
     end
 
     -- Each replay records a separate match. Verify its real ID before
