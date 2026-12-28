@@ -1420,6 +1420,19 @@ Ivory Tower's two fountains also move 0.10 world units along the marker's
 negative Y axis. These corrections change only emitter transforms in
 `level.json`. Lift physics and the Niagara assets stay the same.
 
+The native steam system stops after a few seconds. Starting with
+MJOLNIRLevelLoader 0.33.1, the existing 1.5-second world tick restarts an
+inactive steam component in place. A burst can therefore pause until the
+next tick. The loader stops checking a component after a failed call or
+if it stays inactive through the next check. A reload clears the handles
+and travel drops them with the old world.
+
+This applies to Halo 2's `effe` placements using the standard
+`NS_CE_Steam` asset. The v1 converter exports only looping attachments
+for that combination. Set `looping` to `false` on an individual emitter
+to keep it a one-shot. Later manifest versions must set `looping` to
+`true` to opt in. Sparks and waterfall spray keep their native timing.
+
 The rest get a null and are not drawn, since none of the systems is near
 them: 28 teleporters' motes, 11 drips, Warlock's 2 streams, 11 lifts and
 antigravity effects, Containment's 6 cores, Turf's 4 bins, 2 glow bugs,
