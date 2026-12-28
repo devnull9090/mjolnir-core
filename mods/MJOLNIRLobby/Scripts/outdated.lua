@@ -388,18 +388,19 @@ end
 
 --- The heartbeat is every 20 seconds. Never start a network match on a
 --- missing, stale or pending report, even while allowing time for a reply.
---- Returns ready, and optionally a reason to send the player back now.
+--- Returns ready, the rejection message and (for heartbeat failures)
+--- a stable reason for the other player's client to translate.
 function Outdated.peerStatus(report, firstSeen, now, host, locale)
     local L = locale or defaultLanguage
     if not report or now - report.at > 90 then
         if now - (report and report.at or firstSeen) <= 90 then return false end
         return false, host and L("menu.host_unverified", "The host did not confirm their multiplayer mods.")
-            or L("menu.verification_stopped", "Your multiplayer check stopped responding. Restart Halo from the MJOLNIR launcher.")
+            or L("menu.verification_stopped", "Your multiplayer check stopped responding. Restart Halo from the MJOLNIR launcher."), "stopped"
     end
     if report.verdict == CLEAN then return true end
     if report.verdict == "unchecked" and now - firstSeen > 240 then
         return false, host and L("menu.host_failed", "The host could not verify their multiplayer mods.")
-            or L("menu.verification_timeout", "Your multiplayer check timed out. Restart Halo from the MJOLNIR launcher.")
+            or L("menu.verification_timeout", "Your multiplayer check timed out. Restart Halo from the MJOLNIR launcher."), "timeout"
     end
     return false, Outdated.rejection(report.verdict, host, L)
 end
