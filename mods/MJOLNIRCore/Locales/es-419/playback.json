@@ -1,0 +1,32 @@
+{
+  "playback.mix.all": "TODOS LOS SONIDOS",
+  "playback.mix.background": "DE FONDO",
+  "playback.mix.close": "AL CERRAR",
+  "playback.mix.closed": "CERRADA",
+  "playback.mix.confirm": "PRESIONA {key} DE NUEVO PARA RESTABLECER TODO",
+  "playback.mix.done": "LISTO",
+  "playback.mix.door": "PUERTA",
+  "playback.mix.hint": "●  AUDIBLE     ARRIBA/ABAJO  SONIDO     IZQ./DER.  NIVEL     {actions}",
+  "playback.mix.intermittent": "INTERMITENTE",
+  "playback.mix.keys": "PGUP/PGDN  PÁGINA     F1  RESTABLECER TODO     ESC  LISTO",
+  "playback.mix.kicker": "TU MEZCLA  /  MJOLNIR",
+  "playback.mix.machine": "MÁQUINA",
+  "playback.mix.map": {
+    "one": "{map}  /  {count} SONIDO  /  LOS NIVELES DE ESTE MAPA SE GUARDAN EN ESTA PC",
+    "other": "{map}  /  {count} SONIDOS  /  LOS NIVELES DE ESTE MAPA SE GUARDAN EN ESTA PC"
+  },
+  "playback.mix.master": "AJUSTA TODOS LOS SONIDOS A LA VEZ",
+  "playback.mix.mouse": "● indica lo que puedes oír. Desliza a la izquierda para silenciar. Selecciona LISTO para cerrar el mezclador.",
+  "playback.mix.muted": "SILENCIO",
+  "playback.mix.open": "AL ABRIR",
+  "playback.mix.opened": "ABIERTA",
+  "playback.mix.pad": "LB/RB  PÁGINA     X  RESTABLECER TODO     B  LISTO",
+  "playback.mix.period": "INTERMITENTE, {from}-{to} S",
+  "playback.mix.places": {
+    "one": "{count} LUGAR",
+    "other": "{count} LUGARES"
+  },
+  "playback.mix.press": "BOTÓN",
+  "playback.mix.reset": "RESTABLECER TODO",
+  "playback.mix.title": "SONIDOS"
+}

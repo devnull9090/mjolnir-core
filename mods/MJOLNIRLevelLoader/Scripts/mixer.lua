@@ -17,6 +17,7 @@
 --- binding passes no value), so they are read 10 times a second, and only
 --- while the panel is open. Sample buttons faster to catch a short tap.
 --- The loop stops on close and on travel.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Mixer = {}
 
 Mixer.CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRSoundMixer.WBP_MJOLNIRSoundMixer_C"
@@ -45,7 +46,7 @@ local function fromSlider(v)
 end
 
 local function words(db)
-    if db <= Mixer.MUTE then return "MUTED" end
+    if db <= Mixer.MUTE then return L("playback.mix.muted", "MUTED") end
     if db == 0 then return "0 dB" end
     return string.format("%+d dB", db)
 end
@@ -65,7 +66,7 @@ local function nameOf(key, parent)
         -- A wave's object path (no source): its asset name.
         path = path:match("%.([^%.]+)$") or path
         path = path:gsub("^sound_", "")
-        return (path:gsub("_", " ")):upper()
+        return L.upper((path:gsub("_", " ")))
     end
     for p in path:gmatch("[^\\/]+") do
         if p ~= "details" and p ~= "loop" then parts[#parts + 1] = p end
@@ -73,7 +74,18 @@ local function nameOf(key, parent)
     local leaf = parts[#parts] or path
     local name = leaf
     if parent and #parts >= 2 and parts[#parts - 1] ~= leaf then name = parts[#parts - 1] .. " / " .. leaf end
-    return (name:gsub("_", " ")):upper()
+    return L.upper((name:gsub("_", " ")))
+end
+
+-- Only a fallback label for older maps. The original event and sound tag
+-- still select the audio and key its saved level.
+local function doorAction(event)
+    if event == "press" then return L("playback.mix.press", "PRESS") end
+    if event == "open" then return L("playback.mix.open", "OPEN") end
+    if event == "close" then return L("playback.mix.close", "CLOSE") end
+    if event == "opened" then return L("playback.mix.opened", "OPENED") end
+    if event == "closed" then return L("playback.mix.closed", "CLOSED") end
+    return L.upper(tostring(event))
 end
 
 --- A tiny writer for the levels file: { map, levels = { key = dB } }.
@@ -220,7 +232,7 @@ function Mixer.new(d)
                     -- OPEN"): a level built before door sounds carried their
                     -- tag has only the wave's long asset name.
                     if not group.source and door.asset then
-                        it.given = nameOf(door.asset) .. " " .. tostring(event):upper()
+                        it.given = nameOf(door.asset) .. " " .. doorAction(event)
                     end
                     if type(door.at_cm) == "table" then place(it, door.at_cm, 3000, true) end
                 end
@@ -235,20 +247,23 @@ function Mixer.new(d)
         for _, it in ipairs(items) do
             if seen[it.name] > 1 and not it.given then it.name = nameOf(it.key, true) end
             local kind = {}
-            if it.kinds.bed then kind[#kind + 1] = "BACKGROUND" end
-            if it.placed > 0 then kind[#kind + 1] = it.placed == 1 and "1 PLACE" or (it.placed .. " PLACES") end
+            if it.kinds.bed then kind[#kind + 1] = L("playback.mix.background", "BACKGROUND") end
+            if it.placed > 0 then
+                kind[#kind + 1] = L.plural("playback.mix.places", it.placed, "{count} PLACE", "{count} PLACES")
+            end
             if it.kinds.detail then
                 local p = it.period
-                kind[#kind + 1] = p and string.format("NOW AND THEN, %d-%d S", math.floor(p[1] + 0.5), math.floor(p[2] + 0.5))
-                    or "NOW AND THEN"
+                kind[#kind + 1] = p and L("playback.mix.period", "NOW AND THEN, {from}-{to} S",
+                    { from = math.floor(p[1] + 0.5), to = math.floor(p[2] + 0.5) })
+                    or L("playback.mix.intermittent", "NOW AND THEN")
             end
-            if it.kinds.machine then kind[#kind + 1] = "MACHINE" end
-            if it.kinds.door then kind[#kind + 1] = "DOOR" end
+            if it.kinds.machine then kind[#kind + 1] = L("playback.mix.machine", "MACHINE") end
+            if it.kinds.door then kind[#kind + 1] = L("playback.mix.door", "DOOR") end
             it.kind = table.concat(kind, "  /  ")
         end
         table.sort(items, function(a, b) return a.name < b.name end)
-        table.insert(items, 1, { key = Mixer.MASTER, name = "ALL SOUNDS", kind = "EVERY SOUND BELOW, AS ONE",
-            master = true, places = {}, sets = {} })
+        table.insert(items, 1, { key = Mixer.MASTER, name = L("playback.mix.all", "ALL SOUNDS"),
+            kind = L("playback.mix.master", "EVERY SOUND BELOW, AS ONE"), master = true, places = {}, sets = {} })
         return items
     end
 
@@ -349,9 +364,15 @@ function Mixer.new(d)
     end
 
     local function hint()
-        local action = self.pad and "LB/RB  PAGE     X  RESET ALL     B  DONE" or "PGUP/PGDN  PAGE     F1  RESET ALL     ESC  DONE"
-        if self.confirm then action = self.confirm.pad and "PRESS X AGAIN TO RESET ALL" or "PRESS F1 AGAIN TO RESET ALL" end
-        setText(self.w.Hint, "\u{25CF}  AUDIBLE     UP/DOWN  SOUND     LEFT/RIGHT  LEVEL     " .. action)
+        local action
+        if self.confirm then
+            action = L("playback.mix.confirm", "PRESS {key} AGAIN TO RESET ALL", { key = self.confirm.pad and "X" or "F1" })
+        else
+            action = self.pad and L("playback.mix.pad", "LB/RB  PAGE     X  RESET ALL     B  DONE")
+                or L("playback.mix.keys", "PGUP/PGDN  PAGE     F1  RESET ALL     ESC  DONE")
+        end
+        setText(self.w.Hint, L("playback.mix.hint", "●  AUDIBLE     UP/DOWN  SOUND     LEFT/RIGHT  LEVEL     {actions}",
+            { actions = action }))
     end
 
     local function selectRow(i)
@@ -384,8 +405,9 @@ function Mixer.new(d)
                 pcall(function() row.box:SetVisibility(COLLAPSED) end)
             end
         end
-        setText(w.MapLine, string.format("%s  /  %d SOUND%s  /  YOUR LEVELS ARE KEPT FOR THIS MAP ON THIS PC",
-            tostring(self.map or "?"), #list - 1, #list == 2 and "" or "S"))
+        setText(w.MapLine, L.plural("playback.mix.map", #list - 1,
+            "{map}  /  {count} SOUND  /  YOUR LEVELS ARE KEPT FOR THIS MAP ON THIS PC",
+            "{map}  /  {count} SOUNDS  /  YOUR LEVELS ARE KEPT FOR THIS MAP ON THIS PC", { map = self.map or "?" }))
         setText(w.PageLine, string.format("%d / %d", self.page, pages()))
         pcall(function()
             w.Prev:SetIsEnabled(self.page > 1)
@@ -396,7 +418,7 @@ function Mixer.new(d)
             selectRow(1)
             hint()
         else
-            setText(w.Hint, "\u{25CF} marks what you can hear. Slide left to mute. DONE closes the mixer.")
+            setText(w.Hint, L("playback.mix.mouse", "● marks what you can hear. Slide left to mute. DONE closes the mixer."))
         end
         self.heardAt = -100
     end
@@ -426,8 +448,14 @@ function Mixer.new(d)
             d.Log("sound mix: no level loaded")
             return
         end
+        -- This runs on the game thread, before building cached row labels.
+        if L.refresh() then self.built = false end
         local w = widget()
         if not w then return end
+        setText(w.Kicker, L("playback.mix.kicker", "YOUR MIX  /  MJOLNIR"))
+        setText(w.Title, L("playback.mix.title", "SOUNDS"))
+        setText(w.ResetLabel, L("playback.mix.reset", "RESET ALL"))
+        setText(w.DoneLabel, L("playback.mix.done", "DONE"))
         if buttons then
             self.route = controls.route(d.split())
             self.pad = self.route ~= 2 and buttons:isPad(d.getPlayerController())
