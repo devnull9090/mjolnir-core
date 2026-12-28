@@ -2556,11 +2556,16 @@ pub fn set_enabled(slug: String, enabled: bool) -> Result<HubState, String> {
 
 // ─── Profiles ───────────────────────────────────────────────────────────
 
-pub fn profile_create(name: String, copy_active: bool) -> Result<HubState, String> {
-    let name = name.trim().to_string();
-    if name.is_empty() || name.len() > 40 {
+fn profile_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 40 {
         return Err("Profile names are 1-40 characters".into());
     }
+    Ok(name)
+}
+
+pub fn profile_create(name: String, copy_active: bool) -> Result<HubState, String> {
+    let name = profile_name(&name)?.to_string();
     let mut state = load_state();
     if state.profiles.iter().any(|p| p.name == name) {
         return Err("A profile with that name exists".into());
@@ -3872,6 +3877,16 @@ pub fn write_pending_look(lobby_dir: &Path, code: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_name_limit_counts_unicode_characters() {
+        for character in ["a", "ñ", "🎮"] {
+            let name = character.repeat(40);
+            assert_eq!(profile_name(&format!("  {name}  ")).unwrap(), name);
+            assert!(profile_name(&character.repeat(41)).is_err());
+        }
+        assert!(profile_name("  ").is_err());
+    }
 
     fn mod_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         use std::io::Write;
