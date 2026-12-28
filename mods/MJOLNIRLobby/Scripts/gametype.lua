@@ -29,10 +29,6 @@ local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
 local function text(w, value)
     pcall(function() w:SetText(FText(value or "")) end)
 end
-local function format(mode)
-    if not mode then return "" end
-    return mode.forge and L("lobby.format.sandbox", "SANDBOX") or (mode.teams and L("lobby.format.red_blue", "RED TEAM  /  BLUE TEAM") or L("lobby.format.ffa", "FREE FOR ALL"))
-end
 local function names(tile)
     local list = {}
     for i, mode in ipairs(tile.variants) do list[i] = mode.name end
@@ -82,15 +78,16 @@ function M.new(deps)
 
     local function preview(mode)
         text(screen.ModeTitle, mode and mode.name or L("lobby.picker.none", "NO GAME TYPES AVAILABLE"))
-        text(screen.ModeDescription, mode and mode.description or L("lobby.picker.unsupported", "No installed game type supports this map."))
-        text(screen.MatchFormat, format(mode))
+        text(screen.ModeDescription, mode and mode.description
+            or L("lobby.picker.unsupported", "No installed game type supports this map."))
+        text(screen.MatchFormat, Modes.format(mode))
         icon(screen.ModeIcon, mode)
     end
 
     --- The tile's line under its name: its variants, or on an older container
     --- the one it stands for.
     local function tileLine(tile, mode)
-        if #tile.variants < 2 then return format(mode) end
+        if #tile.variants < 2 then return Modes.format(mode) end
         if split then return names(tile) end
         return L("lobby.picker.variant", "{mode}  /  VARIANT {index} OF {total}",
             { mode = mode.name, index = Modes.position(tile, mode.id), total = #tile.variants })
@@ -124,7 +121,8 @@ function M.new(deps)
                 end)
                 pcall(function() target[key .. "Mark"]:SetVisibility(lit and 3 or 2) end)
                 pcall(function()
-                    target[key .. "Line"]:SetText(FText(current and L("lobby.picker.current_format", "{format}  /  CURRENT", { format = line }) or line))
+                    target[key .. "Line"]:SetText(FText(current and L("lobby.picker.current_format", "{format}  /  CURRENT",
+                        { format = line }) or line))
                     target[key .. "Line"]:SetColorAndOpacity({ SpecifiedColor = current and GOLD or GREY, ColorUseRule = 0 })
                 end)
             end
@@ -143,7 +141,8 @@ function M.new(deps)
                 local chosen = selected and selected.id == mode.id
                 text(screen["Mode" .. i .. "Label"], tile.name)
                 text(screen["Mode" .. i .. "Format"], tileLine(tile, mode))
-                text(screen["Mode" .. i .. "Current"], Modes.position(tile, currentId) and L("lobby.picker.current", "CURRENT") or "")
+                text(screen["Mode" .. i .. "Current"], Modes.position(tile, currentId) and
+                    L("lobby.picker.current", "CURRENT") or "")
                 icon(screen["Mode" .. i .. "Icon"], mode)
                 pcall(function()
                     button:SetBackgroundColor(chosen and CHOSEN or NORMAL)
@@ -157,10 +156,14 @@ function M.new(deps)
             and L.plural("lobby.picker.on_map", count, "{count} GAME TYPE ON THIS MAP", "{count} GAME TYPES ON THIS MAP")
             or L.plural("lobby.picker.available", count, "{count} GAME TYPE AVAILABLE", "{count} GAME TYPES AVAILABLE"))
         pcall(function() screen.Select:SetIsEnabled(selected ~= nil and deps.isHost()) end)
-        text(screen.SelectLabel, selected and L("lobby.picker.select_mode", "SELECT {mode}", { mode = selected.name }) or L("lobby.select", "SELECT"))
+        text(screen.SelectLabel, selected and L("lobby.picker.select_mode", "SELECT {mode}", { mode = selected.name })
+            or L("lobby.select", "SELECT"))
         text(screen.Status, split
-            and L("lobby.picker.choose_variant", "Pick a game type on the left and a variant on the right, then SELECT. BACK keeps your current game type.")
-            or L("lobby.picker.choose_again", "Choose a game type, choose it again for its variants, then SELECT. BACK keeps your current game type."))
+            and L("lobby.picker.choose_variant",
+                "Pick a game type on the left and a variant on the right, then SELECT. BACK keeps your current game type.")
+
+                or L("lobby.picker.choose_again",
+                    "Choose a game type, choose it again for its variants, then SELECT. BACK keeps your current game type."))
         if split then drawVariants(screen, chosenTile(), selected, currentId) end
         preview(hovered or selected)
     end

@@ -34,11 +34,13 @@ function Settings.localize()
     WARFARE = {
         score = {
             label = L("lobby.settings.warfare.control", "CONTROL TO WIN"),
-            help = L("lobby.settings.warfare.control_help", "Each uncontested owned site gives one team control point per second."),
+            help = L("lobby.settings.warfare.control_help",
+                "Each uncontested owned site gives one team control point per second."),
         },
         time_limit = {
             text = L("lobby.settings.warfare.time", "20 MINUTES OF COMBAT"),
-            help = L("lobby.settings.warfare.time_help", "The combat clock begins after insertion. The highest control score wins at the limit."),
+            help = L("lobby.settings.warfare.time_help",
+                "The combat clock begins after insertion. The highest control score wins at the limit."),
         },
         respawn = {
             text = L.plural("lobby.settings.seconds", 5, "{count} SECOND", "{count} SECONDS"),
@@ -51,7 +53,9 @@ function Settings.localize()
     }
 
     Settings.PAGES = {
-        L("lobby.settings.page.game", "GAME"), L("lobby.settings.page.players", "PLAYERS"), L("lobby.settings.page.items", "ITEMS"),
+        L("lobby.settings.page.game", "GAME"),
+        L("lobby.settings.page.players", "PLAYERS"),
+        L("lobby.settings.page.items", "ITEMS"),
         L("lobby.settings.page.red", "RED VEHICLES"), L("lobby.settings.page.blue", "BLUE VEHICLES"),
     }
 
@@ -61,7 +65,8 @@ function Settings.localize()
     local function seconds(n) return n == 0 and L("lobby.settings.instant", "INSTANT") or duration(n) end
     local function penalty(n) return n == 0 and L("lobby.settings.no_penalty", "NONE") or duration(n) end
     local function minutes(n)
-        return n == 0 and L("lobby.settings.none", "NONE") or L.plural("lobby.settings.minutes", n, "{count} MINUTE", "{count} MINUTES")
+        return n == 0 and L("lobby.settings.none", "NONE")
+            or L.plural("lobby.settings.minutes", n, "{count} MINUTE", "{count} MINUTES")
     end
     local function yesNo(v) return v == 1 and L("lobby.settings.yes", "YES") or L("lobby.settings.no", "NO") end
     local function onOff(v) return v == 1 and L("lobby.settings.on", "ON") or L("lobby.settings.off", "OFF") end
@@ -153,7 +158,8 @@ function Settings.localize()
             -- carried overshield or active camouflage.)
             id = "sprint", page = 2, label = L("lobby.settings.sprint", "SPRINT"),
             choices = choices({ 1, 0 }, onOff), default = 1,
-            help = L("lobby.settings.help.sprint", "With sprint off, nobody can sprint: every player has Halo 1's one running speed."),
+            help = L("lobby.settings.help.sprint",
+                "With sprint off, nobody can sprint: every player has Halo 1's one running speed."),
         },
         {
             -- The engine's jump trait, a percent of the jump's speed (2.3 world
@@ -162,7 +168,8 @@ function Settings.localize()
             choices = choices({ JUMP_HALO_3, JUMP_ORIGINAL }, function(v)
                 return v == JUMP_ORIGINAL and L("lobby.settings.jump_original", "ORIGINAL") or "HALO 3"
             end), default = JUMP_HALO_3,
-            help = L("lobby.settings.help.jump_height", "HALO 3: jump as high as in Halo 2 and Halo 3. ORIGINAL: this game's own lower jump."),
+            help = L("lobby.settings.help.jump_height",
+                "HALO 3: jump as high as in Halo 2 and Halo 3. ORIGINAL: this game's own lower jump."),
         },
         {
             id = "invisible", page = 2, label = L("lobby.settings.invisible", "INVISIBLE PLAYERS"),
@@ -173,16 +180,21 @@ function Settings.localize()
             -- AI bots (docs/bots.md), on maps baked with bot squads; MJOLNIRHud
             -- reads `bots` from the settings line on the host.
             id = "bots", page = 2, label = L("lobby.settings.bots", "BOTS"),
-            choices = choices({ 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15 }, function(n) return n == 0 and L("lobby.settings.none", "NONE") or tostring(n) end),
+            choices = choices({ 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15 }, function(n)
+                return n == 0 and L("lobby.settings.none", "NONE") or tostring(n)
+            end),
             default = 0,
-            help = L("lobby.settings.help.bots", "AI players that join the match, on maps built for them. They do not take a player's seat."),
+            help = L("lobby.settings.help.bots",
+                "AI players that join the match, on maps built for them. They do not take a player's seat."),
         },
         {
             -- MJOLNIRHud's Bots.KINDS, in order, then MIXED.
             id = "bot_type", page = 2, label = L("lobby.settings.bot_type", "BOT TYPE"),
             choices = choices({ 0, 1, 2, 3, 4 }, function(n)
                 return ({
-                    L("lobby.settings.bot.spartans", "SPARTANS"), L("lobby.settings.bot.elites", "ELITES"), L("lobby.settings.bot.grunts", "GRUNTS"),
+                    L("lobby.settings.bot.spartans", "SPARTANS"),
+                    L("lobby.settings.bot.elites", "ELITES"),
+                    L("lobby.settings.bot.grunts", "GRUNTS"),
                     L("lobby.settings.bot.jackals", "JACKALS"), L("lobby.settings.bot.mixed", "MIXED"),
                 })[n + 1]
             end),
@@ -193,7 +205,11 @@ function Settings.localize()
             -- MJOLNIRHud's Bots.LEVELS, in order.
             id = "bot_level", page = 2, label = L("lobby.settings.bot_level", "BOT DIFFICULTY"),
             choices = choices({ 0, 1, 2 }, function(n)
-                return ({ L("lobby.settings.bot.normal", "NORMAL"), L("lobby.settings.bot.heroic", "HEROIC"), L("lobby.settings.bot.legendary", "LEGENDARY") })[n + 1]
+                return ({
+                    L("lobby.settings.bot.normal", "NORMAL"),
+                    L("lobby.settings.bot.heroic", "HEROIC"),
+                    L("lobby.settings.bot.legendary", "LEGENDARY")
+                })[n + 1]
             end),
             default = 2,
             help = L("lobby.settings.help.bot_level", "How well the bots aim, as on the campaign's difficulties."),
@@ -204,8 +220,11 @@ function Settings.localize()
             -- the one kit its Pro game types hand out on every map (the level's
             -- `generic_equipment`; MJOLNIRLevelLoader writes it into the variant).
             id = "start_equipment", page = 3, label = L("lobby.settings.start_equipment", "STARTING EQUIPMENT"),
-            choices = choices({ 0, 1 }, function(v) return v == 1 and L("lobby.settings.generic", "GENERIC") or L("lobby.settings.custom", "CUSTOM") end), default = 0,
-            help = L("lobby.settings.help.start_equipment", "CUSTOM: the weapons the map's designers gave each game type. GENERIC: an assault rifle, a pistol and grenades on every Halo 1 map; a Halo 2 map keeps its own."),
+            choices = choices({ 0, 1 }, function(v)
+                return v == 1 and L("lobby.settings.generic", "GENERIC") or L("lobby.settings.custom", "CUSTOM")
+            end), default = 0,
+            help = L("lobby.settings.help.start_equipment",
+                "CUSTOM: the weapons the map's designers gave each game type. GENERIC: an assault rifle, a pistol and grenades on every Halo 1 map; a Halo 2 map keeps its own."),
         },
         {
             -- Halo 2's starting weapons: either one named by the host in place
@@ -214,19 +233,24 @@ function Settings.localize()
             -- wins over CUSTOM and GENERIC alike.
             -- `card`: the lobby card's shorter label, so a weapon's name fits
             -- beside it in the card's narrow column (#494).
-            id = "primary_weapon", page = 3, label = L("lobby.settings.primary_weapon", "PRIMARY WEAPON"), card = L("lobby.settings.primary", "PRIMARY"),
+            id = "primary_weapon", page = 3, label = L("lobby.settings.primary_weapon", "PRIMARY WEAPON"),
+                card = L("lobby.settings.primary", "PRIMARY"),
             choices = weaponChoices(), default = WEAPON_MAP,
-            help = L("lobby.settings.help.primary_weapon", "The weapon every player spawns holding. MAP DEFAULT: the map's own starting weapon."),
+            help = L("lobby.settings.help.primary_weapon",
+                "The weapon every player spawns holding. MAP DEFAULT: the map's own starting weapon."),
         },
         {
-            id = "secondary_weapon", page = 3, label = L("lobby.settings.secondary_weapon", "SECONDARY WEAPON"), card = L("lobby.settings.secondary", "SECONDARY"),
+            id = "secondary_weapon", page = 3, label = L("lobby.settings.secondary_weapon", "SECONDARY WEAPON"),
+                card = L("lobby.settings.secondary", "SECONDARY"),
             choices = weaponChoices(), default = WEAPON_MAP,
-            help = L("lobby.settings.help.secondary_weapon", "The second weapon every player spawns with. MAP DEFAULT: the map's own, which on many maps is none."),
+            help = L("lobby.settings.help.secondary_weapon",
+                "The second weapon every player spawns with. MAP DEFAULT: the map's own, which on many maps is none."),
         },
         {
             id = "grenades", page = 3, label = L("lobby.settings.grenades", "GRENADES ON MAP"),
             choices = choices({ 1, 0 }, yesNo), default = 1,
-            help = L("lobby.settings.help.grenades", "Whether the map's grenade pickups appear. Players still spawn with grenades."),
+            help = L("lobby.settings.help.grenades",
+                "Whether the map's grenade pickups appear. Players still spawn with grenades."),
         },
         {
             id = "powerups", page = 3, label = L("lobby.settings.powerups", "POWERUPS ON MAP"),
@@ -257,7 +281,8 @@ function Settings.localize()
         Settings.OPTIONS[#Settings.OPTIONS + 1] = {
             id = "vehicles." .. team, page = 3 + page, label = L("lobby.settings.vehicle_set", "VEHICLE SET"),
             choices = choices({ 0, 1, 2, 3, 4, 5, 6, 7, 8 }, function(v) return VEHICLE_SETS[v + 1] end), default = 0,
-            help = L("lobby.settings.help.vehicles", "The vehicles on {team}'s side. DEFAULT is the map's own for the game type, as in CE; CUSTOM sets a count of each type.",
+            help = L("lobby.settings.help.vehicles",
+                "The vehicles on {team}'s side. DEFAULT is the map's own for the game type, as in CE; CUSTOM sets a count of each type.",
                 { team = name }),
         }
         for _, t in ipairs(VEHICLE_TYPES) do
@@ -265,7 +290,8 @@ function Settings.localize()
                 id = "vehicles." .. team .. "." .. t[1], page = 3 + page, label = t[2],
                 team = team,   -- shown only while the team's set is CUSTOM
                 choices = choices({ 0, 1, 2, 3, 4 }, tostring), default = 0,   -- CE's 0-4
-                help = L("lobby.settings.help.vehicle_count", "With a CUSTOM set: how many {vehicles} {team} gets, up to as many as the map has for the game type.",
+                help = L("lobby.settings.help.vehicle_count",
+                    "With a CUSTOM set: how many {vehicles} {team} gets, up to as many as the map has for the game type.",
                     { team = name, vehicles = L.lower(t[2]) }),
             }
         end
