@@ -1,0 +1,166 @@
+-- Sizes in the 2560 x 1440 HUD canvas from build_mjolnir_ui.py. The outer
+-- ScaleBox already handles resolution, aspect ratio and each split viewport.
+-- Slate knows the actual glyph advances, including fallback glyphs and
+-- tracking. Cached geometry can be zero in the first frame after a change.
+local Fit = {}
+Fit.__index = Fit
+
+local function measure(widget)
+    widget:ForceLayoutPrepass()
+    return widget:GetDesiredSize().X
+end
+
+function Fit.width(widget)
+    local ok, width = pcall(measure, widget)
+    if ok and type(width) == "number" and width > 0 and width < math.huge then return width end
+end
+
+-- For an auto-sized row, keep all its pieces together and shrink about
+-- its anchor. Always start at the normal scale when a row gets reused.
+function Fit.group(widget, budget, x, y, normal)
+    local width = Fit.width(widget)
+    if not width then return end
+    local scale = math.min(normal or 1, budget / width)
+    pcall(function()
+        widget:SetRenderTransformPivot({ X = x, Y = y })
+        widget:SetRenderScale({ X = scale, Y = scale })
+    end)
+    return scale
+end
+
+local function widthOf(w, name, fallback)
+    local ok, size = pcall(function() return w[name].WidthOverride end)
+    return ok and type(size) == "number" and size > 0 and size or fallback
+end
+
+-- Fixed columns need a change of font size, not a render transform:
+-- Slate ellipsizes a TextBlock against its layout *before* painting it.
+local function style(self, block, key, role, font)
+    local size = block.Font.Size
+    if type(size) ~= "number" or size <= 0 then return end
+    local outline = { OutlineSize = 0 }
+    if self.strip and (key:match("^Score") or key == "MatchClock") then
+        -- SetFont replaces the cooked outline along with the face.
+        outline = { OutlineSize = 1, OutlineColor = { R = 0.003, G = 0.012, B = 0.026, A = 0.80 } }
+    end
+    local spec = { FontObject = font, TypefaceFontName = FName(role[3]), Size = size,
+        LetterSpacing = role[4], SkewAmount = 0, OutlineSettings = outline }
+    block:SetFont(spec)
+    if self.limits[key] then self.fields[key] = { base = size, spec = spec } end
+end
+
+local function setup(w, icons, roles, count, limits, strip)
+    local self = setmetatable({ limits = limits, fields = {}, strip = strip }, Fit)
+    local fonts = {}
+    for _, role in ipairs(roles) do
+        local name, family, rows = role[1], role[2], role[5]
+        if fonts[family] == nil then fonts[family] = icons.font(family) or false end
+        if fonts[family] then
+            for i = 0, (rows and count or 1) - 1 do
+                local key = rows and name .. i or name
+                pcall(style, self, w[key], key, role, fonts[family])
+            end
+        end
+    end
+    -- Older containers may lack a field or use the stock face. Keep the
+    -- clipping boundary local to the column even if resizing is unavailable.
+    for key in pairs(limits) do
+        pcall(function()
+            local block = w[key]
+            block:SetClipping(1) -- ClipToBounds
+            block:SetTextOverflowPolicy(key == "Title" and 3 or 1) -- middle / end
+        end)
+    end
+    return self
+end
+
+local function resize(field, block, budget)
+    local value = block:GetText():ToString()
+    if value == field.value and budget == field.budget then return end
+    local spec = field.spec
+    if spec.Size ~= field.base then
+        spec.Size = field.base
+        block:SetFont(spec)
+    end
+    if value ~= "" then
+        local width = Fit.width(block)
+        if not width then return end
+        if width > budget then
+            -- Leave a little room for pixel rounding. Stop at a readable size
+            -- and let local ellipsis handle exceptionally long names.
+            local minimum = math.max(12, math.ceil(field.base * 0.65))
+            spec.Size = math.min(field.base, math.max(minimum, math.floor(field.base * budget * 0.96 / width)))
+            block:SetFont(spec)
+        end
+    end
+    field.value, field.budget = value, budget
+end
+
+function Fit:label(w, key, budget)
+    local field = self.fields[key]
+    if field then pcall(resize, field, w[key], budget or self.limits[key]) end
+end
+
+function Fit.board(w, icons, roles, rows)
+    local width = widthOf(w, "Size", 1540)
+    local marker = widthOf(w, "MarkerSizeH", 66)
+    local avatar = widthOf(w, "AvatarSizeH", 36)
+    -- Header and rows each have 32 units of inset, plus a 14-unit gap
+    -- after the avatar. Name gets 5 shares and each statistic gets 1.5.
+    local share = (width - 32 - marker - avatar - 14) / (5 + 4 * 1.5)
+    local stat = math.floor(share * 1.5) - 10
+    local limits = {
+        NameH = math.floor(share * 5) - 10, ScoreH = stat, KillsH = stat, AssistsH = stat, DeathsH = stat,
+        BoardLabel = width, Title = width, Subtitle = width,
+        PlayerCount = width / 4 - 8, BoardHint = width * 3 / 4 - 8,
+    }
+    for i = 0, rows - 1 do
+        limits["Marker" .. i] = marker - 4
+        limits["Name" .. i] = limits.NameH
+    end
+    -- The count's existing Fill slot and this one share the footer.
+    -- An auto-width controller hint could otherwise push the count out.
+    pcall(function()
+        w.BoardHint:SetJustification(2) -- right
+        w.BoardHint.Slot:SetSize({ Value = 3, SizeRule = 1 }) -- Fill
+    end)
+    return setup(w, icons, roles, rows, limits)
+end
+
+function Fit:standings(w, count, final)
+    -- BoardPin.face reserves 64 + 18 for the winner's portrait.
+    self:label(w, "Title", self.limits.Title - (final and 82 or 0))
+    for _, key in ipairs({ "BoardLabel", "Subtitle", "NameH", "ScoreH", "KillsH", "AssistsH", "DeathsH", "PlayerCount", "BoardHint" }) do
+        self:label(w, key)
+    end
+    for i = 0, count - 1 do
+        self:label(w, "Marker" .. i)
+        self:label(w, "Name" .. i)
+    end
+end
+
+function Fit.feed(w, icons, roles, rows)
+    local limits = {
+        ScoreLeftLabel = widthOf(w, "ScoreLeftSize", 224),
+        ScoreRightLabel = widthOf(w, "ScoreRightSize", 224),
+    }
+    local self = setup(w, icons, roles, rows, limits, true)
+    self.mid = widthOf(w, "ScoreMidSize", 128)
+    return self
+end
+
+function Fit:score(w, avatar, goal)
+    for _, side in ipairs({ "Left", "Right" }) do
+        local key = "Score" .. side .. "Label"
+        local digits = Fit.width(w["Score" .. side .. "Value"])
+        if digits then
+            -- 6 + 10 padding, 36 + 10 portrait, and half of the 35%
+            -- score pop on each side of the digits.
+            local portrait = side == "Right" and avatar and 46 or 0
+            self:label(w, key, self.limits[key] - 16 - portrait - digits * 1.175)
+        end
+    end
+    if self.goal ~= goal and Fit.group(w.ScoreTargetLine, self.mid - 4, 0.5, 0.5) then self.goal = goal end
+end
+
+return Fit

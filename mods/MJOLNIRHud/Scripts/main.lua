@@ -129,6 +129,7 @@ local LOBBY_TRAVEL = "servertravel /Game/Levels/UI/Frontend/Frontend"
 local RESULTS_FILE = MOD_DIR .. "\\last_match.txt"
 local SCORE_ROWS = 19    -- 16 players plus Red, Blue and unassigned headings
 local ScoreStrip = {
+    fit = dofile(MOD_DIR .. "\\Scripts\\text_fit.lua"),
     track = 218,  -- SCORE_TRACK minus both SCORE_INSETs in build_mjolnir_ui.py
     compactTrack = 221,  -- earlier compact strip, 1.5 unit rim
     oldTrack = 320,
@@ -1765,7 +1766,7 @@ function ScoreStrip.setup(view, widget)
     view.scoreTrack = view.visorMeter and ScoreStrip.track
         or view.compactScore and ScoreStrip.compactTrack or ScoreStrip.oldTrack
     view.markedGoal, view.scoreInk = nil, nil
-    view.leaderId, view.leaderRetry = false, nil
+    view.leaderId, view.leaderRetry, view.leaderShown = false, nil, nil
     pcall(function()
         local slot = widget.MatchScore.Slot
         if not view.compactScore then
@@ -1852,6 +1853,7 @@ function ScoreStrip.avatar(view, widget, index, t)
     local tex = id and avatarOf(index)
     local shown = tex and pcall(function() widget.ScoreLeaderAvatar:SetBrushFromTexture(tex, false) end)
     setVisible(widget.ScoreLeaderAvatarBox, shown)
+    view.leaderShown = shown
     view.leaderId = id
     view.leaderRetry = id and not shown and t + 1 or nil
 end
@@ -1889,6 +1891,7 @@ function ScoreStrip.draw(view, widget, player, opponent)
         Anim.value(view.anim, "Right", summary.right, t)
         view.anim.wasBusy = true
     end
+    if view.compactScore and view.stripFit then view.stripFit:score(widget, view.leaderShown, goal) end
     for _, side in ipairs({ "Left", "Right" }) do
         local team = summary[string.lower(side) .. "Team"]
         local color = TEAM_COLORS[team] or ScoreStrip.ffa[side]
@@ -2021,6 +2024,7 @@ local function drawBoard()
             setVisible(row, false)
         end
     end
+    if Match.boardFit then Match.boardFit:standings(Board, #rows, Match.over ~= nil) end
 end
 
 --------------------------------------------------------------------------------
@@ -2495,36 +2499,6 @@ local FONT_ROLES = {
     { "ScoreTarget", "Oxanium", "Medium", 67 },
 }
 
-local function applyFonts(w)
-    local fonts = {}
-    for _, role in ipairs(FONT_ROLES) do
-        local name, family, face, spacing, perRow = role[1], role[2], role[3], role[4], role[5]
-        if fonts[family] == nil then fonts[family] = Icons.font(family) or false end
-        local font = fonts[family]
-        local blocks = {}
-        if perRow then
-            for i = 0, Rows.ROWS - 1 do blocks[#blocks + 1] = w[name .. i] end
-        else
-            blocks[1] = w[name]
-        end
-        for _, block in ipairs(blocks) do
-            if font then
-                pcall(function()
-                    local size = block.Font.Size
-                    if type(size) ~= "number" then return end
-                    -- SetFont replaces the cooked outline along with the face.
-                    local outline = { OutlineSize = 0 }
-                    if name:match("^Score") or name == "MatchClock" then
-                        outline = { OutlineSize = 1, OutlineColor = { R = 0.003, G = 0.012, B = 0.026, A = 0.80 } }
-                    end
-                    block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
-                        LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = outline })
-                end)
-            end
-        end
-    end
-end
-
 local BOARD_FONT_ROLES = {
     { "BoardLabel", "Oxanium", "Bold", 140 },
     { "Title", "Oxanium", "SemiBold", 60 },
@@ -2536,52 +2510,13 @@ local BOARD_FONT_ROLES = {
     { "DeathsH", "Oxanium", "Bold", 110 },
     { "PlayerCount", "Oxanium", "Medium", 80 },
     { "BoardHint", "Oxanium", "Medium", 80 },
-    { "Marker", "Oxanium", "Bold", 90, 20 },
-    { "Name", "NormativePro", "Medium", 0, 20 },
-    { "Score", "Oxanium", "SemiBold", 25, 20 },
-    { "Kills", "Oxanium", "Regular", 20, 20 },
-    { "Assists", "Oxanium", "Regular", 20, 20 },
-    { "Deaths", "Oxanium", "Regular", 20, 20 },
+    { "Marker", "Oxanium", "Bold", 90, true },
+    { "Name", "NormativePro", "Medium", 0, true },
+    { "Score", "Oxanium", "SemiBold", 25, true },
+    { "Kills", "Oxanium", "Regular", 20, true },
+    { "Assists", "Oxanium", "Regular", 20, true },
+    { "Deaths", "Oxanium", "Regular", 20, true },
 }
-
-local function applyBoardFonts(w)
-    -- Existing UI packs need local clipping for Slate to ellipsize
-    -- against the name column instead of the entire board.
-    pcall(function()
-        w.Title:SetClipping(1)
-        w.Title:SetTextOverflowPolicy(3) -- MiddleEllipsis keeps " WINS".
-    end)
-    for i = 0, SCORE_ROWS - 1 do
-        pcall(function() w["Name" .. i]:SetClipping(1) end)
-    end
-    local fonts = {}
-    for _, role in ipairs(BOARD_FONT_ROLES) do
-        local name, family, face, spacing, count = role[1], role[2], role[3], role[4], role[5]
-        if fonts[family] == nil then fonts[family] = Icons.font(family) or false end
-        local font = fonts[family]
-        if font then
-            if count then
-                for i = 0, count - 1 do
-                    local block = w[name .. i]
-                    pcall(function()
-                        local size = block.Font.Size
-                        if type(size) ~= "number" then return end
-                        block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
-                            LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
-                    end)
-                end
-            else
-                local block = w[name]
-                pcall(function()
-                    local size = block.Font.Size
-                    if type(size) ~= "number" then return end
-                    block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
-                        LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
-                end)
-            end
-        end
-    end
-end
 
 local function ensureWidgets()
     local second = Match.second
@@ -2596,7 +2531,7 @@ local function ensureWidgets()
             L.bind(Feed, "feed")
             setText(Feed.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
             Steps.mark("feed build line")
-            applyFonts(Feed)
+            Match.stripFit = ScoreStrip.fit.feed(Feed, Icons, FONT_ROLES, Rows.ROWS)
             Steps.mark("feed fonts")
             if HudHidden then setVisible(Feed, false) end
             local okE, edge = pcall(function() return Feed.FeedEdge0 end)
@@ -2623,7 +2558,7 @@ local function ensureWidgets()
         -- A new board is filled from the model, as the feed is.
         if Board then
             L.bind(Board, "scoreboard")
-            applyBoardFonts(Board)
+            Match.boardFit = ScoreStrip.fit.board(Board, Icons, BOARD_FONT_ROLES, SCORE_ROWS)
             Steps.mark("board fonts")
             setVisible(Board, false)
             boardDirty = true
@@ -2637,7 +2572,7 @@ local function ensureWidgets()
         if widget then
             second.widget = widget
             L.bind(widget, "feed")
-            applyFonts(widget)
+            second.stripFit = ScoreStrip.fit.feed(widget, Icons, FONT_ROLES, Rows.ROWS)
             setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
             if HudHidden then setVisible(widget, false) end
             second.respawnShown, second.respawnLabel, second.clockText = nil, nil, nil
