@@ -26,9 +26,6 @@ local WHITE = { R = 0.88, G = 0.95, B = 1, A = 1 }
 local CYAN = { R = 0.56, G = 0.88, B = 1.0, A = 1 }
 local GREY = { R = 0.64, G = 0.78, B = 0.87, A = 1 }
 local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
-local function text(w, value)
-    pcall(function() w:SetText(FText(value or "")) end)
-end
 local function names(tile)
     local list = {}
     for i, mode in ipairs(tile.variants) do list[i] = mode.name end
@@ -40,6 +37,16 @@ function M.new(deps)
     local self = { class = CLASS }
     local screen, mapCode, selected, hovered, modes, tiles, currentId, split
     local available, textures = nil, {}
+
+    local function text(w, value)
+        if not deps.valid(w) then return end
+        pcall(function() w:SetText(FText(value or "")) end)
+    end
+
+    local function visibility(w, value)
+        if not deps.valid(w) then return end
+        pcall(function() w:SetVisibility(value) end)
+    end
 
     function self.available()
         if available == nil then available = deps.loadClass(CLASS) ~= nil end
@@ -105,26 +112,28 @@ function M.new(deps)
     --- the other way round.
     local function drawVariants(target, tile, chosen, hostedId)
         local several = tile ~= nil and #tile.variants > 1
-        pcall(function() target.VariantBlock:SetVisibility(several and 0 or 2) end)
+        visibility(target.VariantBlock, several and 0 or 2)
         for i = 0, VARIANT_BUTTONS - 1 do
             local mode = several and tile.variants[i + 1] or nil
             local key = "Variant" .. i
-            pcall(function() target[key]:SetVisibility(mode and 0 or 1) end)
-            if mode then
+            local button = target[key]
+            visibility(button, mode and 0 or 1)
+            if mode and deps.valid(button) then
                 local lit = chosen ~= nil and chosen.id == mode.id
                 local current = hostedId == mode.id
-                local line = mode.teams and L("lobby.format.teams", "TEAMS") or L("lobby.format.ffa", "FREE FOR ALL")
-                pcall(function()
-                    target[key .. "Label"]:SetText(FText(mode.name))
-                    target[key]:SetBackgroundColor(lit and CHOSEN or NORMAL)
-                    target[key .. "Label"]:SetColorAndOpacity({ SpecifiedColor = lit and CYAN or WHITE, ColorUseRule = 0 })
-                end)
-                pcall(function() target[key .. "Mark"]:SetVisibility(lit and 3 or 2) end)
-                pcall(function()
-                    target[key .. "Line"]:SetText(FText(current and L("lobby.picker.current_format", "{format}  /  CURRENT",
-                        { format = line }) or line))
-                    target[key .. "Line"]:SetColorAndOpacity({ SpecifiedColor = current and GOLD or GREY, ColorUseRule = 0 })
-                end)
+                local label, detail = target[key .. "Label"], target[key .. "Line"]
+                pcall(function() button:SetBackgroundColor(lit and CHOSEN or NORMAL) end)
+                if deps.valid(label) then
+                    text(label, mode.name)
+                    pcall(function() label:SetColorAndOpacity({ SpecifiedColor = lit and CYAN or WHITE, ColorUseRule = 0 }) end)
+                end
+                visibility(target[key .. "Mark"], lit and 3 or 2)
+                if deps.valid(detail) then
+                    local line = mode.teams and L("lobby.format.teams", "TEAMS") or L("lobby.format.ffa", "FREE FOR ALL")
+                    text(detail, current and L("lobby.picker.current_format", "{format}  /  CURRENT",
+                        { format = line }) or line)
+                    pcall(function() detail:SetColorAndOpacity({ SpecifiedColor = current and GOLD or GREY, ColorUseRule = 0 }) end)
+                end
             end
         end
     end
@@ -136,8 +145,8 @@ function M.new(deps)
         if deps.reflow then deps.reflow(screen, "gametype") end
         for i = 0, (split and FAMILY_TILES or OLD_TILES) - 1 do
             local tile, button = tiles[i + 1], screen["Mode" .. i]
-            pcall(function() button:SetVisibility(tile and 0 or 1) end)
-            if tile then
+            visibility(button, tile and 0 or 1)
+            if tile and deps.valid(button) then
                 local mode = Modes.shown(tile, selected)
                 local chosen = selected and selected.id == mode.id
                 text(screen["Mode" .. i .. "Label"], tile.name)
@@ -149,7 +158,7 @@ function M.new(deps)
                     button:SetBackgroundColor(chosen and CHOSEN or NORMAL)
                     screen["Mode" .. i .. "Label"]:SetColorAndOpacity({ SpecifiedColor = chosen and CYAN or WHITE, ColorUseRule = 0 })
                 end)
-                pcall(function() screen["Mode" .. i .. "Mark"]:SetVisibility(chosen and 3 or 2) end)
+                visibility(screen["Mode" .. i .. "Mark"], chosen and 3 or 2)
             end
         end
         local count = split and #modes or #tiles

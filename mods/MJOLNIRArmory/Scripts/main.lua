@@ -73,11 +73,12 @@ end
 -- Focus, controller and key hints, and the menus' fonts and sounds, are the
 -- Lobby's. Without them the screen still works with a mouse.
 local function makeControls()
+    local ui = { valid = valid, addressOf = engine.addressOf, playerController = engine.playerController,
+        layout = engine.layout, log = log, split = { managed = function() return false end, options = {} } }
     navigation = try("controls", function()
         local controls = dofile(core .. "Controls.lua")
         local input = assert(controls.menu(paths.mods), "no menu input")
-        local ui = { valid = valid, addressOf = engine.addressOf, playerController = engine.playerController,
-            layout = engine.layout, log = log, split = { managed = function() return false end, options = {} } }
+        ui.readPress = package.loadlib(lobby .. "native\\mjolnir_lobby.dll", "mjolnir_menu_press")
         local made = dofile(lobby .. "Scripts\\navigation.lua").new(ui, dofile(folder .. "pages.lua"), input,
             dofile(core .. "PadKeyboard.lua").new(controls.focusAnchor), controls, "armory")
         assert(made.refresh and made.release, "update MJOLNIR Lobby")
@@ -89,9 +90,11 @@ local function makeControls()
             navigate = function(widget, kind)
                 if navigation and kind then navigation.adopt(widget, kind) end
             end,
-            escape = function() return navigation ~= nil and navigation.escape() end,
+            -- Older Lobby versions still ask whether an inline panel owns Back.
+            escape = function() return navigation and navigation.escape and navigation.escape() end,
         })
     end)
+    ui.polish = polish
 end
 
 local function onEvent(source, event)

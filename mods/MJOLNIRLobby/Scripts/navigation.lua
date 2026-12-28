@@ -17,6 +17,10 @@ local MODALS = {
 }
 local NONE = {}
 
+-- The native reader remembers one press between menu frames. It runs on
+-- the game's window thread and never enters Lua from UE4SS's input thread.
+local presses = { "enter", "escape", "right_click", "corner", "add", "remove" }
+
 -- A screen of another mod (MJOLNIRArmory) brings what differs from the
 -- Lobby's own as fields of its page table, beside the groups:
 --   field      the text box that Y goes to
@@ -201,33 +205,30 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
     owner = owner or "lobby"
     local self, tracked = {}, {}
     local state, pumping, layout, transition, released
-    local enter, escapeAt, lastClick
+    local lastClick
+    local read = ui.readPress
+    -- Also used by the main-menu panel and split setup, which have their
+    -- own focus loops. An older DLL keeps normal clicks and sampled keys.
+    function self.shortcut(key)
+        if not read then return false end
+        if not IsKeyBindRegistered then return true end
+        if not (Key and Key[key] and ModifierKey and ModifierKey.CONTROL) then return false end
+        local ok, taken = pcall(IsKeyBindRegistered, Key[key], { ModifierKey.CONTROL })
+        return ok and not taken
+    end
+
+    function self.press(id, active)
+        if not read or not id then return end
+        if active and controls and controls.console and controls.console() then
+            read(id, false)
+            return
+        end
+        return presses[read(id, active)]
+    end
+
     local function reset()
-        enter, escapeAt = nil, nil
         input:reset()
-    end
-
-    -- A quick Enter can begin and end between foreground samples. Remember
-    -- only the currently focused action. The game-thread tick must still
-    -- confirm the same foreground page, focus, release and availability.
-    if Key and Key.RETURN and type(RegisterKeyBind) == "function" then
-        pcall(RegisterKeyBind, Key.RETURN, {}, function()
-            if not state or not state.focus or state.focus.spec.text or state.edit or input.slot == nil
-                or input:down("a") or input:down("b") then return end
-            local now = os.clock()
-            if not lastClick or now - lastClick > .1 then
-                enter = { target = state.focus, at = now }
-            end
-        end)
-    end
-
-    -- CommonUI owns ordinary Back. Only the inline panel that disabled
-    -- it can claim a short Escape. Never touch a widget in the key callback.
-    -- A page change, popup or loss of foreground clears the pending tap.
-    function self.escape()
-        if not state or not (state.modal or state.edit) then return false end
-        if input.slot ~= nil and not input:down("b") then escapeAt = os.clock() end
-        return true
+        if state then return self.press(state.id, false) end
     end
 
     local function backHandler()
@@ -247,7 +248,7 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
         local was, s = state.focus, state.screen
         if was == entry then return end
         state.pending, state.targets = nil, nil
-        input.accept, enter = nil, nil
+        input.accept = nil
         tint(ui, was, false)
         state.focus = entry
         if was and was.spec.leave and not was.widget:IsHovered() then s:MJ_Event(was.spec.leave) end
@@ -355,7 +356,10 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
     end
 
     local function leave()
-        reset()
+        -- CommonUI can pop the screen before our next sample. The native
+        -- reader only needs its address to consume the final Back cue.
+        local press = reset()
+        if press == "escape" and not state.modal and not state.edit and ui.polish then ui.polish.onEscapeKey() end
         -- IsValid() can outlive the Slate tree. Once CommonUI switches
         -- screens, do not query or repaint anything on the old one.
         if state then
@@ -412,7 +416,7 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
         end
         local main = pages[state.kind]
         if main and main.releases and main.releases[event] then return true end
-        input.accept, enter, escapeAt, lastClick = nil, nil, nil, os.clock()
+        input.accept, lastClick, state.activated = nil, os.clock(), true
         if state.edit then return false end
         if state.over and not takes(state.over, event) then return false end
         state.pending = nil
@@ -476,11 +480,15 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
         end
         local s = top
         local route = ui.split.managed() and (ui.split.options.keyboard and 2 or 1) or 0
-        if not input:poll(now, route) then enter, escapeAt = nil, nil; return 80 end
-        local tap = enter
-        local back = input:pressed("b") or (escapeAt and not input.changed and not input:down("b") and now - escapeAt < .2)
-        enter, escapeAt = nil, nil
-        if input.changed or input:down("a") or input:down("b") or input.move then tap = nil end
+        local held = input:down("a") or input:down("b")
+        if not input:poll(now, route) then reset(); return 80 end
+        local press = read and presses[read(state.id, true)]
+        if input.changed then press = nil end
+        local tap = press == "enter" and not state.activated and not held and not input:down("a") and not input:down("b")
+            and not input.move and (not lastClick or now - lastClick > .1) and state.focus
+        state.activated = nil
+        local back = input:pressed("b") or (press == "escape" and not input:down("b"))
+        if press == "escape" and not state.modal and not state.edit and ui.polish then ui.polish.onEscapeKey() end
         if state.previousBack ~= nil then backHandler() end
         if not state.page or now >= state.readDevice then
             state.readDevice = now + .15
@@ -508,6 +516,14 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
         if state.modal and back then
             s:MJ_Event(over.back)
             return 30
+        end
+        if state.kind == "lobby" and not back then
+            if press == "right_click" and (page == "lobby" or page == "card") and ui.rightClick then
+                if ui.rightClick(s) then input.accept = nil; return 30 end
+            elseif page == "lobby" and (press == "add" or press == "remove") and ui.splitMenu then
+                ui.splitMenu.press(press)
+                return 30
+            end
         end
         local previous, f = state.focus, current(now)
         if not f and (state.modal or state.focus or input.move or input:pressed("a")) then
@@ -538,7 +554,7 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
             s:MJ_Event(f.spec.action)
         else
             local native = f and f.widget:IsPressed()
-            local quick = tap and tap.target == f and not native and now - tap.at < .2
+            local quick = tap and tap == f and not native
             if (input:click(f, native) or quick) and available(ui, f) then
                 s:MJ_Event(f.spec.key == "PlayerCardClose" and "pcard_activate_close" or f.spec.action)
             end

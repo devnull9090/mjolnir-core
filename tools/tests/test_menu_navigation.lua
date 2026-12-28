@@ -57,12 +57,34 @@ local keyboard = dofile("mods/MJOLNIRCore/Scripts/PadKeyboard.lua").new()
 function keyboard:show(_, _, above)
     self.visible, self.above, focused = true, above, nil
 end
-local enterKey
-Key = { RETURN = 13 }
-RegisterKeyBind = function(key, _, fn)
-    if key == Key.RETURN then enterKey = fn end
+local queuedPress, observer, cues, clicks = nil, nil, 0, 0
+ui.readPress = function(id, active)
+    if not active and observer ~= id then return 0 end
+    local key = observer == id and queuedPress or 0
+    observer, queuedPress = active and id or nil, nil
+    return key
 end
+ui.polish = { armBack = function() end, onEscapeKey = function() cues = cues + 1 end }
+ui.rightClick = function(screen)
+    eq(screen, top, "only the active lobby receives a press")
+    clicks = clicks + 1
+    return true
+end
+local function enterKey() queuedPress = 1 end
+local function escapeKey() queuedPress = 2 end
 local nav = Nav.new(ui, pages, input, keyboard)
+do
+    local legacy = Nav.new({}, pages, input, keyboard)
+    eq(legacy.shortcut("M"), false, "no Ctrl shortcut advertised with an older DLL")
+    eq(legacy.press(1, true), nil, "no callback fallback for a missing reader")
+    Key, ModifierKey = { M = 77, Y = 89 }, { CONTROL = 17 }
+    IsKeyBindRegistered = function(key, mods) return key == Key.M and mods[1] == ModifierKey.CONTROL end
+    eq(nav.shortcut("M"), false, "another mod owns Ctrl+M")
+    eq(nav.shortcut("Y"), true, "free shortcut")
+    IsKeyBindRegistered = function() error("unavailable") end
+    eq(nav.shortcut("Y"), false, "a failed shortcut check leaves the menu usable")
+    Key, ModifierKey, IsKeyBindRegistered = nil, nil, nil
+end
 local function tick(p, k)
     now = now + .04
     pad, keys = p or 0, k or 0
@@ -128,6 +150,22 @@ tick(4096)
 tick()
 tick()
 enter(lobby, lobby.Start)
+queuedPress = 3
+eq(clicks, 0, "no Lua callback while a lobby redraw is in progress")
+tick(); tick()
+eq(clicks, 1, "one right-click delivered on the game thread")
+queuedPress = 3
+popup = widget("popup")
+tick()
+popup = nil
+tick(); tick()
+eq(clicks, 1, "popup discards a right-click")
+queuedPress = 3
+slot = nil
+tick()
+slot = 0
+tick(); tick()
+eq(clicks, 1, "foreground loss discards a right-click")
 eq(lobby.Start.tint, .18, "focused button visible")
 eq(lobby.HintKey0.text, "ENTER")
 tick(2)
@@ -245,15 +283,21 @@ tick()
 eq(#events, 2, "late Enter callback cannot double fire")
 tick(); tick(); tick()
 enterKey()
+lobby:MJ_Event("gamesettings")
+now = now + .12
+tick()
+eq(#events, 3, "a slow frame cannot replay a natively handled Enter")
+tick(); tick(); tick()
+enterKey()
 lobby.Invite:SetFocus()
 tick()
-eq(#events, 2, "short Enter belongs to original focus")
+eq(#events, 3, "short Enter belongs to original focus")
 enterKey()
 popup = widget("dialog")
 tick()
 popup = nil
 tick(); tick()
-eq(#events, 2, "no Enter through popup")
+eq(#events, 3, "no Enter through popup")
 lobby.Start:SetFocus()
 tick()
 lobby.MapTile.mode = 3
@@ -304,41 +348,43 @@ tick(8192)
 eq(lobby.bIsBackHandler, false, "keep held B out of the parent screen")
 tick()
 eq(lobby.bIsBackHandler, true)
-eq(nav.escape(), false, "CommonUI owns ordinary Escape")
+escapeKey()
+tick()
+eq(cues, 1, "CommonUI owns ordinary Escape and plays one cue")
 lobby.PlayerCard.visible = true
 tick(); tick()
 events = {}
-eq(nav.escape(), true, "player card claims a short Escape")
+escapeKey()
 popup = widget("dialog")
 tick()
 popup = nil
 tick(); tick()
 eq(#events, 0, "Escape cannot pass through a popup")
-nav.escape()
+escapeKey()
 slot = nil
 tick()
 slot = 0
 tick(); tick()
 eq(#events, 0, "focus loss cancels a pending Escape")
-nav.escape()
-now = now + .3
-tick()
-eq(#events, 0, "stale Escape expires")
-nav.escape()
+escapeKey()
 lobby.Report.visible = true
 tick(); tick()
 eq(#events, 0, "card Escape cannot dismiss a new report")
-nav.escape()
+queuedPress = 3
+tick()
+eq(clicks, 1, "report blocks right-click")
+escapeKey()
 tick(0, 8192)
 tick(0, 8192)
 tick()
-eq(#events, 1, "sampled and bound Escape dismiss one layer")
+eq(#events, 1, "sampled and quick Escape dismiss one layer")
 eq(events[1], "report_cancel")
 eq(lobby.bIsBackHandler, false, "card still owns Back")
-nav.escape()
+escapeKey()
 tick()
 tick()
 eq(events[2], "pcard_dismiss", "short Escape dismisses without activating a team action")
+eq(cues, 1, "inline Escape leaves the parent Back cue armed")
 eq(lobby.bIsBackHandler, true)
 eq(focused, lobby.FFAPlayerBtn1, "short Escape restores profile row focus")
 keyboardOnly = true
@@ -374,7 +420,7 @@ tick(32768)
 tick()
 tick(4096)
 tick()
-eq(nav.escape(), true, "short Escape belongs to the on-screen keyboard")
+escapeKey()
 tick()
 eq(keyboard.visible, false)
 eq(map.SearchBox.text, "", "short Escape restores the previous query")
@@ -629,8 +675,12 @@ tick(8192) eq(events[#events], "ConfirmNo") tick()
 armory.ConfirmPanel.visible, armory.SharePanel.visible = false, false tick() tick()
 eq(armory.bIsBackHandler, true)
 
+local beforeBack = cues
+escapeKey()
 nav.release()
 for _ = 1, 3 do if pending then tick() end end
+eq(cues, beforeBack + 1, "CommonUI popped Armory before the next tick, play its Back sound once")
+eq(observer, nil, "no input reader left on a released screen")
 eq(pending, nil, "released: nothing polls") eq(captured, false)
 nav.adopt(armory, "armory")
 eq(pending ~= nil, true, "and it opens again")

@@ -222,7 +222,7 @@ local function post() return (upvalue(postTick, "Post")) end
 -- stand-in that records what the lobby says on it.
 local lobbyStatus, lobbies, postScreens = nil, 0, 0
 local fakeLobby = { IsValid = function() return true end, IsActivated = function() return true end,
-    Status = { SetText = function(_, t) lobbyStatus = t end } }
+    Status = { IsValid = function() return true end, SetText = function(_, t) lobbyStatus = t end } }
 setUpvalue(hostPostGame, "openLobby", function()
     lobbies = lobbies + 1
     setUpvalue(postTick, "Lobby", fakeLobby)
@@ -357,8 +357,8 @@ do
     eq(postScreens, 1, "the host opens our vote on return")
     local savedStatus, summary, share = Report.readTheaterStatus
     post().screen.ReplayBar = anything("replay")
-    post().screen.ReplaySummary = { SetText = function(_, text) summary = text end }
-    post().screen.ShareReplay = { SetVisibility = function(_, v) share = v end }
+    post().screen.ReplaySummary = { IsValid = function() return true end, SetText = function(_, text) summary = text end }
+    post().screen.ShareReplay = { IsValid = function() return true end, SetVisibility = function(_, v) share = v end }
     local state = { upload_state = "error:open_failed", last_decision = "optional_manual_share", compressed_bytes = 0 }
     Report.readTheaterStatus = function() return state end
     Report.drawReplayBar()
@@ -533,7 +533,7 @@ do
     local screen = { IsValid = function() return true end, IsActivated = function() return true end }
     local labels = {}
     for _, k in ipairs({ "Winner", "Summary", "ScoreH", "Marker0", "Name0", "VoteTimer", "Vote0Label" }) do
-        screen[k] = { SetText = function(_, text) labels[k] = text end }
+        screen[k] = { IsValid = function() return true end, SetText = function(_, text) labels[k] = text end }
     end
     selected = "es-MX"
     eq(locale.refresh(), true)
@@ -1110,7 +1110,7 @@ do
     -- and the same language-independent download progress.
     local captions = {}
     for _, key in ipairs({ "StartLabel", "ListingLabel", "FFAHeading", "PlayersHeading", "MatchFormat" }) do
-        fakeLobby[key] = { SetText = function(_, text) captions[key] = text end }
+        fakeLobby[key] = { IsValid = function() return true end, SetText = function(_, text) captions[key] = text end }
     end
     selected = "es-419"
     locale.refresh()
@@ -1150,7 +1150,18 @@ do
     has(fields[8], "Player%20One:BGL:download:64:38")
     host = false
     Live.peers = {}
+    -- Tile-only UI packs have no description labels. UE4SS can return
+    -- a truthy object for a missing field. Even a caught call is a bug.
+    local invalidCalls, title = 0, nil
+    local absent = setmetatable({ IsValid = function() return false end }, {
+        __index = function() invalidCalls = invalidCalls + 1; error("missing widget") end,
+    })
+    fakeLobby.MapTitle = { IsValid = function() return true end, SetText = function(_, text) title = text end }
+    fakeLobby.MapDescription, fakeLobby.ModeDescription, fakeLobby.MapMeta = absent, absent, absent
+    fakeLobby.MaxPlayersRow, fakeLobby.MaxPlayersUp, fakeLobby.MaxPlayersDown = absent, absent, absent
     handlers.lobby(fields)
+    eq(title, "BLOOD GULCH", "host update still reaches the guest's visible title")
+    eq(invalidCalls, 0, "no missing widget methods during a network lobby refresh")
     eq(slots["FFA:1"].download.eta, 38, "second guest sees the progress")
     fields[8] = nil
     handlers.lobby(fields)
@@ -1179,7 +1190,7 @@ do
     local text = {}
     for _, key in ipairs({ "GameTitle", "GameHost", "GameType0", "GamePlayersNote0", "GameKicker", "GameState0",
         "JoinLabel", "ListCount", "ListOrder", "Status", "InfoMapValue" }) do
-        browser[key] = { SetText = function(_, value) text[key] = value end }
+        browser[key] = { IsValid = function() return true end, SetText = function(_, value) text[key] = value end }
     end
     local listing = { id = "a", name = "Sala 100% {host}", host = "Raúl", players = 3, max_players = 4, ping_ms = 50,
         game_type = "slayer", map_code = "BGL", map_title = "El Cañón", state = "in_game" }
@@ -1194,7 +1205,7 @@ do
     dialog.code, dialog.opts, dialog.event = "EXT", prompts[promptCount].opts, nil
     dialog.screen = { IsValid = function() return true end, IsActivated = function() return true end }
     for _, key in ipairs({ "Kicker", "Reason", "DownloadLabel", "CancelLabel" }) do
-        dialog.screen[key] = { SetText = function(_, value) text[key] = value end }
+        dialog.screen[key] = { IsValid = function() return true end, SetText = function(_, value) text[key] = value end }
     end
     Live.localizeDownload()
     eq(text.Reason, "Needed to join Raúl's game.")

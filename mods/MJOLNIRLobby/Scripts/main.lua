@@ -69,7 +69,6 @@ UI.polish = UI.guarded((function(ok, m)
         navigate = function(screen, kind)
             if UI.navigation then UI.navigation.adopt(screen, kind) end
         end,
-        escape = function() return UI.navigation and UI.navigation.escape() end,
         log = UI.log,
     }) or nil
 end)(pcall(dofile, MOD_DIR .. "\\Scripts\\ui_polish.lua")))
@@ -703,12 +702,22 @@ local screenEvents = { hooked = {}, watching = false, noUI = false }
 -- (the main chunk is at Lua's limit of 200 locals; docs/player_identity.md).
 local Report = {}
 
+-- Older and newer UI packs omit different fields (e.g. MapDescription).
+-- UE4SS returns a truthy placeholder for a missing widget. Don't call
+-- through it and rely on pcall to recover during a lobby refresh.
 local function setText(block, text)
+    if not UI.valid(block) then return end
     pcall(function() block:SetText(FText(text or "")) end)
 end
 
 local function setShown(w, shown)
+    if not UI.valid(w) then return end
     pcall(function() w:SetVisibility(shown and 0 or 1) end)
+end
+
+function UI.setEnabled(w, enabled)
+    if not UI.valid(w) then return end
+    pcall(function() w:SetIsEnabled(enabled) end)
 end
 
 local function loadClass(path)
@@ -755,7 +764,7 @@ local function pushScreen(classPath)
     if not (ok and UI.valid(screen)) then return nil end
     setText(screen.Watermark, BuildLine.text(MODS_DIR))
     -- The emblem opens the site (Pick.openSite); it is cooked unclickable.
-    pcall(function() screen.LogoButton:SetVisibility(0) end)
+    setShown(screen.LogoButton, true)
     UI.polish.adopt(screen, classPath)
     return screen
 end
@@ -1249,7 +1258,7 @@ local function draw()
     local other = MapLive.current()
     local blocked = other and other.code ~= code
     setShown(s.Download, not busy and stage ~= "ready" and (m ~= nil or stage ~= "error"))
-    pcall(function() s.Download:SetIsEnabled(not blocked and m ~= nil) end)
+    UI.setEnabled(s.Download, not blocked and m ~= nil)
     setText(s.DownloadLabel, stage == "error" and L("lobby.retry", "TRY AGAIN") or promptAction(Dl.opts))
     setText(s.CancelLabel, busy and L("lobby.hide", "HIDE") or
         ((stage == "error" or stage == "ready") and L("lobby.close", "CLOSE") or L("lobby.cancel", "CANCEL")))
@@ -1652,9 +1661,11 @@ local function drawLobby()
     -- or in gold why this PC cannot play it yet.
     local behind = map and (map.missing or map.update)
     setText(Lobby.MapMeta, meta or "")
-    pcall(function()
-        Lobby.MapMeta:SetColorAndOpacity({ SpecifiedColor = behind and Pick.GOLD or Pick.GREY, ColorUseRule = 0 })
-    end)
+    if UI.valid(Lobby.MapMeta) then
+        pcall(function()
+            Lobby.MapMeta:SetColorAndOpacity({ SpecifiedColor = behind and Pick.GOLD or Pick.GREY, ColorUseRule = 0 })
+        end)
+    end
     setText(Lobby.ModeTitle, mode and mode.name or "")
     pcall(function()
         local shown = Pick.gameType.showIcon(Lobby.ModeIcon, mode)
@@ -1719,7 +1730,7 @@ local function drawLobby()
     -- on); everyone in the fireteam has it.
     setShown(Lobby.Discord, true)
     setText(Lobby.DiscordLink, (Pick.DISCORD:gsub("^https://", "")))
-    pcall(function() Lobby.Start:SetIsEnabled(host and map ~= nil and mode ~= nil) end)
+    UI.setEnabled(Lobby.Start, host and map ~= nil and mode ~= nil)
     setShown(Lobby.Start, host)
     setShown(Lobby.Listing, host and not split)
     -- A fireteam client without the host's map: START becomes its download.
@@ -1729,7 +1740,7 @@ local function drawLobby()
         or L("lobby.start", "START GAME"))
     if fetch then
         setShown(Lobby.Start, true)
-        pcall(function() Lobby.Start:SetIsEnabled(true) end)
+        UI.setEnabled(Lobby.Start, true)
     end
     setText(Lobby.ListingLabel, Games.isPublic() and L("lobby.public", "PUBLIC GAME") or L("lobby.private", "PRIVATE GAME"))
     -- The share link or join code under it (share.lua; a UI container with
@@ -1739,8 +1750,8 @@ local function drawLobby()
     -- fireteam stays at FIRETEAM_SIZE.
     setShown(Lobby.MaxPlayersRow, host and not split)
     setText(Lobby.MaxPlayersValue, tostring(Game.maxPlayers))
-    pcall(function() Lobby.MaxPlayersDown:SetIsEnabled(Game.maxPlayers > minPlayers(#roster)) end)
-    pcall(function() Lobby.MaxPlayersUp:SetIsEnabled(Game.maxPlayers < FIRETEAM_SIZE) end)
+    UI.setEnabled(Lobby.MaxPlayersDown, Game.maxPlayers > minPlayers(#roster))
+    UI.setEnabled(Lobby.MaxPlayersUp, Game.maxPlayers < FIRETEAM_SIZE)
     -- GAME SETTINGS (host only), and the rules away from the defaults on the
     -- card for everyone: a client's come from the host's lobby message.
     local modeId = mode and mode.id
@@ -1888,7 +1899,7 @@ end
 
 local function drawSelect()
     if not UI.valid(Select) then return end
-    pcall(function() Select.Select:SetIsEnabled(Pick.map ~= nil and Pick.mode ~= nil) end)
+    UI.setEnabled(Select.Select, Pick.map ~= nil and Pick.mode ~= nil)
     local maps = Pick.list()
     local missing = 0
     for _, map in ipairs(maps) do if map.missing then missing = missing + 1 end end
@@ -1996,7 +2007,7 @@ local function openMapSelect()
     MapLive.refresh(function() if UI.valid(Select) then drawSelect() end end)
     -- Typing searches straight away; a UI container from before the search
     -- box focuses SELECT.
-    local searching = pcall(function()
+    local searching = UI.valid(Select.SearchBox) and pcall(function()
         Select.SearchBox:SetText(FText(""))
         Select.SearchBox:SetKeyboardFocus()
     end)
@@ -2507,10 +2518,10 @@ local function showGame(g)
     -- JOIN is for the game the details show: the cursor leaves a row (and
     -- the details go back to the chosen game) on its way to the button.
     local ok, label = joinable(g)
-    pcall(function() Find.Join:SetIsEnabled(ok) end)
+    UI.setEnabled(Find.Join, ok)
     setText(Find.JoinLabel, label)
     tint(Find.JoinLabel, ok and FIND.gold or FIND.grey)
-    pcall(function() Find.QuickJoin:SetIsEnabled(not Found.joining) end)
+    UI.setEnabled(Find.QuickJoin, not Found.joining)
 
     -- With no game to show, only the title: no empty labels.
     for _, key in ipairs({ "Map", "Type", "Players", "Ping", "Region", "Version" }) do
@@ -3152,10 +3163,12 @@ SELECT_EVENTS.searched = function()
     if ok and focused and Pick.map and Pick.mode then SELECT_EVENTS.select() end
 end
 SELECT_EVENTS.search_clear = function()
-    pcall(function()
-        Select.SearchBox:SetText(FText(""))
-        Select.SearchBox:SetKeyboardFocus()
-    end)
+    if UI.valid(Select.SearchBox) then
+        pcall(function()
+            Select.SearchBox:SetText(FText(""))
+            Select.SearchBox:SetKeyboardFocus()
+        end)
+    end
     Pick.query = ""
     drawSelect()
 end
@@ -3464,19 +3477,18 @@ local function adoptLobby(screen)
     Lobby = screen
     hookScreenEvents()
     setText(Lobby.Watermark, BuildLine.text(MODS_DIR))
-    pcall(function() Lobby.LogoButton:SetVisibility(0) end)
+    setShown(Lobby.LogoButton, true)
     UI.polish.adopt(Lobby, LOBBY_CLASS)
-    if Pick.playerCard then
-        if Pick.playerCard.armRightClick then Pick.playerCard.armRightClick() end
-        if Pick.playerCard.close then Pick.playerCard.close() end
-    end
+    Pick.playerCard.close()
     -- A join code shown the last time the lobby was up is hidden again.
     if Pick.share then Pick.share.lobbyOpened() end
     -- The cooked footer warns, in gold, that the mods are not running; the
     -- status lines below replace it, in the footer's usual grey.
-    pcall(function()
-        Lobby.Status:SetColorAndOpacity({ SpecifiedColor = { R = 0.46, G = 0.61, B = 0.70, A = 1 }, ColorUseRule = 0 })
-    end)
+    if UI.valid(Lobby.Status) then
+        pcall(function()
+            Lobby.Status:SetColorAndOpacity({ SpecifiedColor = { R = 0.46, G = 0.61, B = 0.70, A = 1 }, ColorUseRule = 0 })
+        end)
+    end
     local host = Net.isHost()
     listingStatus = nil
     if host then
@@ -3637,9 +3649,9 @@ local function injectMainMenu()
     log("MULTIPLAYER added to the main menu (injected: pakchunk985-MJOLNIRMENU is not installed)")
 end
 
--- The main menu owns the panel. Input must also yield to screens that
--- leave the underlying menu visible, such as a sign-in or exit prompt.
-function UI.cornerReady(menu)
+-- Main menu and split-screen shortcuts yield to screens that leave
+-- the underlying menu visible, such as a sign-in or exit prompt.
+function UI.menuReady(menu)
     if not alive(menu) or not menu:IsVisible() then return false end
     local layout = menu:GetOuter():GetOuter()
     if not UI.valid(layout) then return false end
@@ -4293,7 +4305,7 @@ local function drawResults()
             if not Report.showAvatar(s["Avatar" .. i], p and p.userId) then Post.resultsRetry = os.clock() + 2 end
             local reportable = p and not p.seat and not p.you and p.userId ~= nil
             Post.rowPlayers[i] = reportable and p or nil
-            pcall(function() s["RowButton" .. i]:SetIsEnabled(reportable and true or false) end)
+            UI.setEnabled(s["RowButton" .. i], reportable and true or false)
             setText(s["Marker" .. i], p and (p.seat or (p.you and L("post.you", "YOU"))) or "")
             setText(s["Score" .. i], p and p.score or (item.total and tostring(item.total) or ""))
             setText(s["Kills" .. i], p and (separate and p.kills or (p.kills .. " / " .. p.assists)) or "")
@@ -4549,10 +4561,10 @@ function Report.draw()
             s["Reason" .. (k - 1)]:SetIsEnabled(not rep_.sending and not rep_.done)
         end)
     end
-    pcall(function()
-        s.ReportSend:SetIsEnabled(rep_.reason ~= nil and not rep_.sending and not rep_.done)
-        s.ReportText:SetIsReadOnly(rep_.sending or rep_.done or false)
-    end)
+    UI.setEnabled(s.ReportSend, rep_.reason ~= nil and not rep_.sending and not rep_.done)
+    if UI.valid(s.ReportText) then
+        pcall(function() s.ReportText:SetIsReadOnly(rep_.sending or rep_.done or false) end)
+    end
     local status
     if rep_.sending then status = L("post.report.sending", "SENDING...")
     elseif rep_.status == 201 then
@@ -4583,17 +4595,17 @@ function Report.open(p)
     if Post.reported[p.userId] then
         Post.report.done = true
     end
-    pcall(function() Post.screen.ReportText:SetText(FText("")) end)
+    setText(Post.screen.ReportText, "")
     Net.toHost("reporting", 1)
     Report.draw()
-    pcall(function() Post.screen.ReportText:SetKeyboardFocus() end)
+    if UI.valid(Post.screen.ReportText) then pcall(function() Post.screen.ReportText:SetKeyboardFocus() end) end
 end
 
 function Report.send()
     local rep_ = Post and Post.report
     if not (rep_ and rep_.reason and not rep_.sending and not rep_.done) then return end
     local detail = ""
-    pcall(function() detail = Post.screen.ReportText:GetText():ToString() end)
+    if UI.valid(Post.screen.ReportText) then pcall(function() detail = Post.screen.ReportText:GetText():ToString() end) end
     detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
     detail = L.clip(detail, Report.DETAIL_MAX)
     local p = rep_.player
@@ -4680,7 +4692,7 @@ function Report.drawReplayBar()
     setShown(s.ReplayBar, true)
     setText(s.ReplaySummary, msg)
     setShown(s.ShareReplay, canShare)
-    pcall(function() s.ShareReplay:SetIsEnabled(canShare) end)
+    UI.setEnabled(s.ShareReplay, canShare)
 end
 
 function Report.triggerReplayShare()
@@ -5748,6 +5760,15 @@ Pick.playerCard = UI.guarded((function(ok, m)
     }) or nil
 end)(pcall(dofile, MOD_DIR .. "\\Scripts\\player_card.lua")))
 
+-- Navigation delivers the press on the game thread, after checking the
+-- active screen. A deferred draw may already have replaced the lobby.
+function UI.rightClick(screen)
+    local id = UI.valid(Lobby) and UI.addressOf(Lobby)
+    if id and id == UI.addressOf(screen) then
+        return Pick.playerCard.onRightClick()
+    end
+end
+
 --- The lobby's share row and FIND GAMES' JOIN WITH CODE (share.lua), behind
 --- UI.guarded like the player card: a failure there is logged once and the
 --- screens carry on without it.
@@ -6006,12 +6027,10 @@ local function fixPauseMenu(menu)
     if not UI.valid(menu) then return end
     if not inFrontend() and readFile(LOADER_DIR .. "\\theater_running.txt") ~= nil then
         local title = (readFile(LOADER_DIR .. "\\theater_running.txt") or ""):match("^[^\t]*\t[^\t]*\t([^\r\n]+)")
-        pcall(function()
-            menu.HeaderText:SetText(FText(L("lobby.theater.header", "{title}  —  THEATER", { title = title
-                or L("lobby.theater.film", "SAVED FILM") })))
-        end)
-        pcall(function() menu.RestartMissionButton:SetVisibility(1) end)
-        pcall(function() menu.ReloadCheckpointButton:SetVisibility(1) end)
+        setText(menu.HeaderText, L("lobby.theater.header", "{title}  —  THEATER", { title = title
+            or L("lobby.theater.film", "SAVED FILM") }))
+        setShown(menu.RestartMissionButton, false)
+        setShown(menu.ReloadCheckpointButton, false)
         pcall(function()
             if UI.valid(menu.SaveQuitButton) then
                 UI.label({ widget = menu.SaveQuitButton }, L("lobby.theater.leave", "LEAVE THEATER"))
@@ -6028,15 +6047,15 @@ local function fixPauseMenu(menu)
     -- The header is the mission's title, and every converted map is a
     -- mission clone (B40's "Assault on the Control Room"): name the map.
     local title = (readFile(LOADER_DIR .. "\\running.txt") or ""):match("^[^\t]*\t[^\t]*\t([^\r\n]+)")
-    if title then pcall(function() menu.HeaderText:SetText(FText(title)) end) end
+    if title then setText(menu.HeaderText, title) end
     pcall(function() hostLayout = menu:GetOuter():GetOuter() end)
-    pcall(function() menu.RestartMissionButton:SetVisibility(1) end)
+    setShown(menu.RestartMissionButton, false)
     if UI.pauseTools then
         local added, why = pcall(UI.pauseTools.adopt, menu)
         if not added then log("pause tools: " .. tostring(why)) end
     end
     if not Net.isHost() then
-        pcall(function() menu.ReloadCheckpointButton:SetVisibility(1) end)
+        setShown(menu.ReloadCheckpointButton, false)
         return
     end
     if pauseEntry.menu == UI.addressOf(menu) and pauseEntry.button and UI.valid(pauseEntry.button.widget) then
@@ -6411,6 +6430,7 @@ local function initialize()
         })
         local input = controls.menu(MODS_DIR)
         if input then
+            UI.readPress = package.loadlib(MOD_DIR .. "\\native\\mjolnir_lobby.dll", "mjolnir_menu_press")
             return dofile(MOD_DIR .. "\\Scripts\\navigation.lua").new(UI,
                 dofile(MOD_DIR .. "\\Scripts\\menu_actions.lua"), input, dofile(core .. "PadKeyboard.lua").new(controls.focusAnchor), controls)
         end
@@ -6419,7 +6439,7 @@ local function initialize()
     UI.splitMenu = dofile(MOD_DIR .. "\\Scripts\\split_menu.lua")(UI, UI.split, {
         accept = Games.splitAccept,
         inFrontend = inFrontend, alive = alive, lobby = function() return Lobby end,
-        mainReady = function() return UI.cornerReady(liveMainMenu()) end,
+        mainReady = function() return UI.menuReady(liveMainMenu()) end,
         mainChanged = function(why) UI.corner.changed(why) end,
         openLobby = openLobby, refreshLobby = refreshLobby, invite = openFriends, hideInvites = SquadPanel.hideInvites,
         cardOpen = function() return Pick.playerCard and Pick.playerCard.isOpen() end,
@@ -6427,7 +6447,7 @@ local function initialize()
     })
     UI.corner = dofile(MOD_DIR .. "\\Scripts\\corner_menu.lua").new(UI,
         dofile(MOD_DIR .. "\\Scripts\\corner_view.lua"), dofile(MOD_DIR .. "\\Scripts\\menu_api.lua"), {
-            ready = UI.cornerReady, back = Games.menuBack,
+            ready = UI.menuReady, back = Games.menuBack,
             lastMatch = function() return readResults(true) end,
             theater = Pick.theater.open, theaterAvailable = Pick.theater.availableFn,
             multiplayer = function(menu)

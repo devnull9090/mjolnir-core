@@ -82,7 +82,6 @@ local fakeFonts = {
 local p = Polish.new({
     clock = function() return t end,
     noFrameHook = true,
-    noKeyBind = true,
     loadAsset = function(path) return fakeFonts[path] end,
     playSound = function(cue, path)
         played[#played + 1] = { cue = cue, path = path }
@@ -166,7 +165,6 @@ local fakeCtx = { IsValid = function() return true end }
 local nativePolish = Polish.new({
     clock = function() return t end,
     noFrameHook = true,
-    noKeyBind = true,
     playerController = function() return fakeCtx end,
     loadAsset = function(path)
         return {
@@ -280,7 +278,6 @@ local cues, clock2, jobs = {}, 100.0, {}
 local q = Polish.new({
     valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
     clock = function() return clock2 end,
-    noKeyBind = true,
     loadAsset = function(path) return fakeFonts[path] end,
     playSound = function(cue) cues[#cues + 1] = cue return true end,
     schedule = function(ms, fn) jobs[#jobs + 1] = { ms = ms, fn = fn } end,
@@ -446,7 +443,6 @@ local e = Polish.new({
     valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
     clock = function() return clock2 end,
     noFrameHook = true,
-    noKeyBind = true,
     loadAsset = function() return nil end,
     playSound = function(cue) escCues[#escCues + 1] = cue return true end,
 })
@@ -459,26 +455,20 @@ local before = #escCues
 clock2 = clock2 + 30
 check(e.onEscapeKey() == false and #escCues == before, "Escape after BACK closed the screen plays nothing")
 
--- An inline dialog uses the same binding without consuming the parent cue.
-local boundEscape, nested = nil, true
+-- Dismissing an inline dialog does not consume the parent cue.
 local inline = Polish.new({
     clock = function() return clock2 end,
     noFrameHook = true,
-    registerKeyBind = function(_, _, cb) boundEscape = cb end,
-    escape = function() return nested end,
     loadAsset = function() return nil end,
     playSound = function(cue) escCues[#escCues + 1] = cue return true end,
 })
 left.bIsActive = true
 inline.adopt(left, LOBBY_PATH)
 before = #escCues
-boundEscape()
-check(#escCues == before, "panel waits for validated dismissal before playing a cue")
 inline.onEvent(left, "pcard_dismiss", "lobby")
 check(#escCues == before + 1 and escCues[#escCues] == "Back", "one card dismissal cue")
-nested = false
 clock2 = clock2 + 1
-boundEscape()
+inline.onEscapeKey()
 check(#escCues == before + 2 and escCues[#escCues] == "Back", "parent Escape remains armed")
 
 -- MJOLNIRArmory's screen, whose events are its buttons' names.

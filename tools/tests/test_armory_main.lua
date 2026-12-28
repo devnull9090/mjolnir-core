@@ -65,11 +65,15 @@ local function make(options)
         ["games.lua"] = options.oldLobby and {} or { standalone = function() return { call = function() end } end },
         ["Controls.lua"] = { menu = function() return {} end, focusAnchor = function() end },
         ["PadKeyboard.lua"] = { new = function() return {} end },
-        ["navigation.lua"] = { new = function(_, pages, _, _, _, owner)
+        ["navigation.lua"] = { new = function(ui, pages, _, _, _, owner)
             ok(pages.armory) eq(owner, "armory")
             if options.oldLobby then return { event = function() error("older") end } end
             return { refresh = function() end, event = function(_, e) return e ~= "Blocked" end, escape = function() return false end,
-                adopt = function(_, kind) eq(kind, "armory") t.adopted = t.adopted + 1 end,
+                adopt = function(_, kind)
+                    eq(kind, "armory")
+                    ok(ui.polish and ui.polish.armBack, "navigation can arm the Back sound")
+                    t.adopted = t.adopted + 1
+                end,
                 release = function() t.released = t.released + 1 end }
         end },
         ["ui_polish.lua"] = { new = function(d) return { adopt = function(w) d.navigate(w, "armory") end,

@@ -159,7 +159,6 @@ function M.new(deps)
     local report = nil        -- { player, reason, sending, done, status }
     local reported = {}       -- [userId] = true (session dedupe)
     local statsCache = {}     -- [path] = { at, stats }
-    local rmbBound = false
     local lastRmb = -10
 
     local function setText(w, value)
@@ -176,8 +175,7 @@ function M.new(deps)
         return deps.getLobby and deps.getLobby() or nil
     end
 
-    local function lobbyAlive()
-        local s = lobby()
+    local function lobbyAlive(s)
         return valid(s) and (not deps.alive or deps.alive(s))
     end
 
@@ -229,10 +227,12 @@ function M.new(deps)
                 s["Reason" .. (k - 1)]:SetIsEnabled(not report.sending and not report.done)
             end)
         end
-        pcall(function()
-            s.ReportSend:SetIsEnabled(report.reason ~= nil and not report.sending and not report.done)
-            s.ReportText:SetIsReadOnly(report.sending or report.done or false)
-        end)
+        if valid(s.ReportSend) then
+            pcall(function() s.ReportSend:SetIsEnabled(report.reason ~= nil and not report.sending and not report.done) end)
+        end
+        if valid(s.ReportText) then
+            pcall(function() s.ReportText:SetIsReadOnly(report.sending or report.done or false) end)
+        end
         setText(s.ReportStatus, report.status or (report.reason and "" or L("post.report.reason", "PICK A REASON.")))
     end
 
@@ -300,12 +300,12 @@ function M.new(deps)
         active.teamAction, active.otherTeam = M.teamAction(p, isHost, deps.teamOf and deps.teamOf(p.name))
         if active.teamAction == "join" then
             setShown(s.PlayerCardReport, true)
-            pcall(function() s.PlayerCardReport:SetIsEnabled(true) end)
+            if valid(s.PlayerCardReport) then pcall(function() s.PlayerCardReport:SetIsEnabled(true) end) end
             setText(s.PlayerCardReportLabel, L("profile.join", "JOIN {team} TEAM", { team = teamName(active.otherTeam) }))
         else
             local canReport = (not p.isLocal) and (type(p.userId) == "string" and p.userId ~= "")
             setShown(s.PlayerCardReport, not p.isLocal)
-            pcall(function() s.PlayerCardReport:SetIsEnabled(canReport) end)
+            if valid(s.PlayerCardReport) then pcall(function() s.PlayerCardReport:SetIsEnabled(canReport) end) end
             setText(s.PlayerCardReportLabel, reported[p.userId or ""] and L("profile.reported", "REPORTED") or L("ui.report", "REPORT PLAYER"))
         end
         setText(s.PlayerCardCloseLabel,
@@ -362,8 +362,15 @@ function M.new(deps)
     end
 
     function self.setRoster(entries)
+        -- A host update can repopulate the same row between a mouse
+        -- press and the next menu frame. Never act on its new occupant.
+        if hovered then
+            local old, new = slots[hovered], entries and entries[hovered]
+            if not old or not new or old.name ~= new.name or (old.userId and old.userId ~= new.userId) then
+                hovered = nil
+            end
+        end
         slots = entries or {}
-        if hovered and not slots[hovered] then hovered = nil end
         local s = lobby()
         if not valid(s) then return end
         if deps.progress and barScreen ~= s:GetAddress() then
@@ -395,17 +402,15 @@ function M.new(deps)
     end
 
     function self.open(player)
-        if not (lobbyAlive() and type(player) == "table") then return false end
+        local s = lobby()
+        if not (lobbyAlive(s) and valid(s.PlayerCard) and type(player) == "table") then return false end
         -- A local guest has no hub profile or remote moderation actions.
         if player.guest then return false end
         report = nil
         drawReport()
         active = { player = player, banArmed = false, status = nil, loading = false, stats = nil }
         drawCard()
-        local s = lobby()
-        if deps.onOpenCard and valid(s) and valid(s.PlayerCard) then
-            deps.onOpenCard(s.PlayerCard)
-        end
+        if deps.onOpenCard then deps.onOpenCard(s.PlayerCard) end
         fetchStats(active)
         return true
     end
@@ -418,6 +423,7 @@ function M.new(deps)
 
     function self.close()
         local had = active ~= nil or report ~= nil
+        hovered = nil
         active = nil
         report = nil
         drawCard()
@@ -439,7 +445,7 @@ function M.new(deps)
 
     local function openLobbyReport(p)
         local s = lobby()
-        if not (lobbyAlive() and p and p.userId and valid(s.Report)) then
+        if not (lobbyAlive(s) and p and p.userId and valid(s.Report)) then
             if active then
                 active.status = L("profile.no_id", "THIS PLAYER HAS NO LINKED HUB ACCOUNT TO REPORT.")
                 drawCard()
@@ -453,17 +459,17 @@ function M.new(deps)
             report.done = true
             report.status = L("profile.already", "YOU ALREADY REPORTED THIS PLAYER THIS SESSION.")
         end
-        pcall(function() s.ReportText:SetText(FText("")) end)
+        setText(s.ReportText, "")
         drawReport()
         if deps.onOpenCard and valid(s.Report) then deps.onOpenCard(s.Report) end
-        pcall(function() s.ReportText:SetKeyboardFocus() end)
+        if valid(s.ReportText) then pcall(function() s.ReportText:SetKeyboardFocus() end) end
     end
 
     local function sendLobbyReport()
         if not (report and report.reason and not report.sending and not report.done) then return end
         local s = lobby()
         local detail = ""
-        pcall(function() detail = s.ReportText:GetText():ToString() end)
+        if valid(s) and valid(s.ReportText) then pcall(function() detail = s.ReportText:GetText():ToString() end) end
         detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
         detail = L.clip(detail, DETAIL_MAX)
         local p = report.player
@@ -636,36 +642,19 @@ function M.new(deps)
     --- Handle a right-click press: opens the hovered roster player's card, or
     --- closes an open card when right-clicking elsewhere.
     function self.onRightClick()
+        if report or not lobbyAlive(lobby()) then return false end
         local t = now()
         if t - lastRmb < 0.18 then return false end
         lastRmb = t
-        if not lobbyAlive() then return false end
-        if hovered and slots[hovered] then
-            if deps.onRightClickOpen then deps.onRightClickOpen() end
-            return self.open(slots[hovered])
-        elseif active and not report then
+        if active then
             self.close()
             return true
+        elseif hovered and slots[hovered] then
+            local opened = self.open(slots[hovered])
+            if opened and deps.onRightClickOpen then deps.onRightClickOpen() end
+            return opened
         end
         return false
-    end
-
-    --- Arm UE4SS right-mouse-button keybind so right-clicking any hovered
-    --- roster player opens their card immediately.
-    function self.armRightClick()
-        if rmbBound or deps.noKeyBind then return rmbBound end
-        local reg = deps.registerKeyBind or RegisterKeyBind
-        if type(reg) ~= "function" then return false end
-        local key = (Key and (Key.RIGHT_MOUSE_BUTTON or Key.RBUTTON)) or 0x02
-        local ok = pcall(reg, key, {}, function()
-            if type(ExecuteInGameThread) == "function" then
-                ExecuteInGameThread(function() pcall(self.onRightClick) end)
-            else
-                pcall(self.onRightClick)
-            end
-        end)
-        rmbBound = ok
-        return ok
     end
 
     return self

@@ -368,7 +368,12 @@ for _, key in ipairs({ "VariantBlock", "Variant0", "Variant0Label", "Variant0Mar
         SetColorAndOpacity = function(self, value) self.color = value end,
     }
 end
+local missingCalls = 0
+select.Variant0Line = setmetatable({ invalid = true }, {
+    __index = function() missingCalls = missingCalls + 1; error("no second line") end,
+})
 h.picker.showVariants(select, Modes.tileOf(tiles, "team_race"), Modes.byId("team_race"))
+eq(missingCalls, 0, "map select never calls a method on a missing variant label")
 eq(select.VariantBlock.visibility, 0, "map select shows a family's variants")
 eq(select.Variant3Label.text, "TEAM RALLY", "all of them")
 eq(select.Variant4.visibility, 1, "and only those")

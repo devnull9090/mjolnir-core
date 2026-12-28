@@ -1,10 +1,11 @@
 -- Player actions shared by the main menu corner, the lobby's CommonUI
--- screen and the UE4SS shortcuts. The caller keeps its own navigation.
+-- screen and the Ctrl shortcuts. The caller keeps its own navigation.
 local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 return function(ui, split, env)
     local opts = split.options
     local panel, panelFromLobby
-    local addKey, removeKey
+    local nav = opts.enabled and not opts.stock and ui.navigation
+    local addKey, removeKey = nav and nav.shortcut("Y"), nav and nav.shortcut("U")
     local self = {}
 
     function self.shortcut(add)
@@ -139,6 +140,42 @@ return function(ui, split, env)
         if fromLobby then env.note(add and self.status() or note) else env.mainChanged() end
     end
 
+    function self.press(key)
+        local add = key == "add"
+        if not ((add and addKey) or (key == "remove" and removeKey)) then return end
+        if not env.inFrontend() or ui.shadersCompiling() or env.cardOpen() then return end
+        local setup = panel and env.alive(panel.screen) and panel or nil
+        local lobby = env.alive(env.lobby())
+        if setup or lobby or env.mainReady() then
+            change(add, setup, lobby or (setup and panelFromLobby))
+        end
+    end
+
+    -- Setup uses a stock CommonUI screen, outside the lobby and corner
+    -- focus loops. Sample its two shortcuts only while it is on top.
+    local function watchSetup(rec)
+        local id = ui.addressOf(rec.screen)
+        local waiting = os.clock() + 1
+        local function sample()
+            if panel ~= rec or not ui.valid(rec.screen) then return end
+            -- BP_AddWidget can return before activation. A popup can
+            -- also cover the panel while it stays activated.
+            if not env.alive(rec.screen) then return waiting and os.clock() < waiting end
+            waiting = nil
+            if not ui.menuReady(rec.screen) then nav.press(id, false); return true end
+            local key = nav.press(id, true)
+            if key then self.press(key) end
+            return true
+        end
+        local function tick()
+            local ok, more = pcall(sample)
+            if ok and more then return ExecuteInGameThreadWithDelay(40, tick) end
+            nav.press(id, false)
+            if not ok then ui.log("split screen shortcuts: " .. tostring(more)) end
+        end
+        ExecuteInGameThreadWithDelay(40, tick)
+    end
+
     function self.open(fromLobby)
         if not opts.enabled or not env.inFrontend() or ui.shadersCompiling() then return end
         if panel and env.alive(panel.screen) then return end
@@ -191,31 +228,7 @@ return function(ui, split, env)
         })
         panel, panelFromLobby = rec, fromLobby
         if rec and not active and not fromLobby then pcall(env.hideInvites, rec.screen) end
-    end
-
-    if opts.enabled and not opts.stock then
-        local function bind(key, add)
-            local mods = { ModifierKey.CONTROL }
-            if IsKeyBindRegistered and IsKeyBindRegistered(key, mods) then return end
-            RegisterKeyBind(key, mods, function()
-                ExecuteInGameThread(function()
-                    if not env.inFrontend() then return end
-                    local setup = panel and env.alive(panel.screen) and panel or nil
-                    local lobby = env.alive(env.lobby())
-                    if setup or lobby or env.mainReady() then
-                        if env.cardOpen() then return end
-                        change(add, setup, lobby or (setup and panelFromLobby))
-                    end
-                end)
-            end)
-            return true
-        end
-        -- A UE4SS build without shortcut support still has the full menu.
-        local ok, why = pcall(function()
-            addKey = bind(Key.Y, true)
-            removeKey = bind(Key.U, false)
-        end)
-        if not ok then ui.log("split screen shortcuts: " .. tostring(why)) end
+        if rec and (addKey or removeKey) then watchSetup(rec) end
     end
     return self
 end
