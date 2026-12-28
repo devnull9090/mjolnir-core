@@ -1715,6 +1715,38 @@ def ce_rotation(yaw, pitch, roll):
     return mul(mul(rx, ry), rz)
 
 
+def h2_flight_limits(manifest, to_ue):
+    """Translate a single Halo 2 BSP's aircraft bounds into level centimetres.
+
+    All MCC multiplayer maps have one BSP. Never apply one BSP's limits to
+    its neighbours. Zero means absent only in the original coordinates.
+    """
+    if not isinstance(manifest, dict) or manifest.get("source") != "halo2_mcc":
+        return None
+    bsps = manifest.get("bsps")
+    if not isinstance(bsps, list) or len(bsps) != 1 or not isinstance(bsps[0], dict):
+        return None
+    bounds = bsps[0].get("flight_limits")
+    if not isinstance(bounds, dict) or bounds.get("units") != "halo_wu":
+        return None
+
+    def valid(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    out = {}
+    for key in ("floor", "ceiling"):
+        height = bounds.get(key)
+        if valid(height) and height != 0:
+            out[key] = to_ue([0, 0, height])[2]
+    if "floor" in out and "ceiling" in out and out["floor"] >= out["ceiling"]:
+        return None
+    radius, center = bounds.get("radius"), bounds.get("center")
+    if (valid(radius) and radius > 0 and isinstance(center, list)
+            and len(center) == 3 and all(valid(v) for v in center)):
+        out.update(radius=round(radius * WU_CM, 1), center=to_ue(center))
+    return out or None
+
+
 def h2_lifts(placement, to_ue):
     """Halo 2's lifts, jump pads and vents (placement.json `lifts`, from
     crate::h2::phantom) in Unreal space for MJOLNIRLevelLoader's lifts.lua:
@@ -6211,6 +6243,10 @@ def main():
     lifts = h2_lifts(placement, to_ue)
     if lifts:
         level["lifts"] = lifts
+    if source == "halo2_mcc":
+        limits = h2_flight_limits(_read_optional_json(os.path.join(a.staging, "manifest.json")), to_ue)
+        if limits:
+            level["flight_limits"] = limits
     kill_vols = staged_kill_volumes(placement, to_ue)
     if kill_vols:
         level["kill_volumes"] = kill_vols

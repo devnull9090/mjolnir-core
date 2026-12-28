@@ -343,8 +343,19 @@ units and axes, so every later step reads them unchanged:
   in the source map. A positive `radius` also supplies a three-axis `center`.
   Values use Halo world units (`halo_wu`). Zero disables an individual limit,
   so Coagulation has only a ceiling of 15. Ascension has a floor of −5, a
-  ceiling of 11 and a radius of 40. These fields are staging metadata only.
-  The bake and runtime do not yet enforce them.
+  ceiling of 11 and a radius of 40. On single-BSP maps the level generator
+  and parity splice convert those limits to level centimetres. Regenerate
+  the level file from staging that includes these fields. Older level files
+  have no aircraft limits.
+
+  Each pilot's game applies a restoring force to the occupied Banshee
+  outside a height limit or the three-dimensional sphere. The aircraft
+  can pass the boundary and stay beyond it under sustained thrust.
+  Crossing both applies the height
+  response first. Players on foot and ground vehicles are unaffected.
+  The loader log includes `aircraft limits` when the native simulation
+  accepts them. Verify both climb and descent, lateral flight at the radius
+  and a guest pilot observed by the host.
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,

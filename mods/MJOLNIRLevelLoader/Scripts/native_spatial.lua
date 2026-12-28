@@ -128,8 +128,22 @@ local function appendSortedKeys(dst, srcMap)
     end
 end
 
+-- Optional trailing arguments to spatial_set leave the text format intact.
+-- Older DLLs ignore them. A missing height is nil, since translating the
+-- map can put an enabled floor or ceiling exactly at zero.
+local function flightLimits(level)
+    local limits = level.game == "halo2" and level.flight_limits
+    if type(limits) ~= "table" then return end
+    local lo = finite(limits.floor) and limits.floor or nil
+    local hi = finite(limits.ceiling) and limits.ceiling or nil
+    if lo and hi and lo >= hi then return end
+    local x, y, z = vec3All(limits.center)
+    local r = x and finite(limits.radius) and limits.radius > 0 and limits.radius or nil
+    if lo or hi or r then return { lo, hi, r, x, y, z } end
+end
+
 --- Serializes `level` into the `mjolnir-spatial 1` text payload plus slot metadata.
---- Returns `{ text, volMeta, wpolyMeta, hasAny }`.
+--- Returns `{ text, volMeta, wpolyMeta, flight, hasAny }`.
 function NativeSpatial.serialize(level, scenarioCode, killFloorFn, activeZone)
     local volMeta = {}
     local wpolyMeta = {}
@@ -449,11 +463,13 @@ function NativeSpatial.serialize(level, scenarioCode, killFloorFn, activeZone)
     end
 
     lines[#lines + 1] = "end\n"
+    local flight = flightLimits(level)
     return {
         text = table.concat(lines, "\n"),
         volMeta = volMeta,
         wpolyMeta = wpolyMeta,
-        hasAny = hasAny,
+        flight = flight,
+        hasAny = hasAny or flight ~= nil,
     }
 end
 
@@ -684,7 +700,12 @@ function NativeSpatial.new(dllDir, loadlib, log)
             return true
         end
 
-        local ok, res, info = pcall(fnSet, ser.text, hostFlag)
+        local ok, res, info
+        if ser.flight then
+            ok, res, info = pcall(fnSet, ser.text, hostFlag, table.unpack(ser.flight, 1, 6))
+        else
+            ok, res, info = pcall(fnSet, ser.text, hostFlag)
+        end
         if ok and res == true then
             st.synced = true
             st.failed = false
