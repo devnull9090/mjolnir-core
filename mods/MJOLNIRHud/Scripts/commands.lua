@@ -183,17 +183,21 @@ end
 --- Runs `text` on the host. `who` = { name, index, here } for the sender:
 --- `here` when it was typed on the host itself, `index` its seat (nil when
 --- not seated yet). `cx` = { players (), kick (name, ban), unban (name),
---- blam (line), setPublic (on), isHost }. Returns the lines to answer the sender with.
+--- blam (line), setPublic (on), isHost, remote }. Returns the lines to answer
+--- the sender with, or a notice code as the second result for a remote client.
 function Commands.run(cx, who, text)
     local name, rest = Commands.parse(text)
     local c = name and BY_NAME[name]
     if not c then
+        if cx.remote then return {}, "unknown" end
         return { L("chat.unknown", "Unknown command /{command}. Type /help for the list.", { command = tostring(name) }) }
     end
     if c.who == "host" and not who.here then
+        if cx.remote then return {}, "host" end
         return { L("chat.host_only", "/{command} is for the host.", { command = c.name }) }
     end
     if c.here then
+        if cx.remote then return {} end
         -- Typed on a client, these never reach the host; on the host itself
         -- they run here like any other.
         if c.name == "help" then return Commands.helpLines(cx.isHost) end
@@ -207,6 +211,7 @@ function Commands.run(cx, who, text)
     end
     if c.name == "suicide" then
         if type(who.index) ~= "number" then
+            if cx.remote then return {}, "wait" end
             return { L("chat.not_ready", "You are not seated yet. Try again in a few seconds.") }
         end
         cx.blam("(unit_kill " .. unitOf(who.index) .. ")")

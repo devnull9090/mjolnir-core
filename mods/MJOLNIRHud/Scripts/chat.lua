@@ -23,7 +23,6 @@
 -- to the hub (POST /matches/chat). Private matches are recorded too: a
 -- report cites the match id whether the game was listed or not.
 
-local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Chat = {}
 
 Chat.SAY = "MJOLNIR|say|"
@@ -35,6 +34,24 @@ Chat.FADE_SECONDS = 1.5
 Chat.HISTORY = 40
 Chat.RATE = { count = 5, seconds = 6 }   -- per sender, on the host
 Chat.MAX_RECORD = 5000
+
+-- Reserved negative seats tag system notices. Keep -1 for untyped lines,
+-- and always send the English text that older clients will display.
+local NOTICE = { rate = -2, wait = -3, failed = -4, host = -5, unknown = -6 }
+
+local function noticeText(L, id)
+    if id == NOTICE.rate then
+        return L("chat.notice.rate", "(slow down: chat is limited to {lines} lines in {seconds} s)",
+            { lines = Chat.RATE.count, seconds = Chat.RATE.seconds })
+    end
+    if id == NOTICE.wait then return L("chat.not_ready", "You are not seated yet. Try again in a few seconds.") end
+    if id == NOTICE.failed then return L("chat.notice.failed", "That command failed.") end
+    if id == NOTICE.host then return L("chat.notice.host", "This command is for the host.") end
+    if id == NOTICE.unknown then return L("chat.notice.unknown", "Unknown command. Type /help for the list.") end
+end
+
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
+local english = L.english()
 
 local CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRChat.WBP_MJOLNIRChat_C"
 
@@ -94,13 +111,26 @@ function Chat.encodeLine(l)
         team, tonumber(l.index) or -1, name, Chat.clean(l.text))
 end
 
+function Chat.encodeNotice(code)
+    local id = assert(NOTICE[code])
+    return Chat.encodeLine({ channel = "all", name = "", index = id, text = noticeText(english, id) })
+end
+
+local function sendNotice(pc, code)
+    pcall(function() pc:ClientMessage(Chat.encodeNotice(code), FName("MJOLNIR"), 0) end)
+end
+
 function Chat.decodeLine(msg)
     if type(msg) ~= "string" or msg:sub(1, #Chat.LINE) ~= Chat.LINE then return nil end
     local ch, team, index, name, text = msg:sub(#Chat.LINE + 1):match("^([at])|([%a%-]+)|(%-?%d+)|([^|]*)|(.*)$")
     if not ch then return nil end
     index = tonumber(index)
+    text = Chat.clean(text)
+    if index < -1 and ch == "a" and team == "-" and name == "" then
+        text = noticeText(L, index) or text
+    end
     return { channel = ch == "t" and "team" or "all", team = (team == "Red" or team == "Blue") and team or nil,
-        index = index >= 0 and index or nil, name = name, text = Chat.clean(text) }
+        index = index >= 0 and index or nil, name = name, text = text }
 end
 
 --- Whether `who` may send another line at `t` (host): RATE.count lines in
@@ -486,11 +516,7 @@ local function hostTake(sender, channel, text, senderPc)
     if not record then return end
     local t = ctx.now()
     if not Chat.allow(record.seen, sender, t) then
-        if senderPc then
-            pcall(function() senderPc:ClientMessage(Chat.encodeLine({ channel = "all", name = "", index = -1,
-                text = "(slow down: chat is limited to " .. Chat.RATE.count .. " lines in " .. Chat.RATE.seconds .. " s)" }),
-                FName("MJOLNIR"), 0) end)
-        end
+        if senderPc then sendNotice(senderPc, "rate") end
         return
     end
     local seat = ctx.seatOf(sender) or {}
@@ -547,7 +573,7 @@ end
 --- What the commands may do, on this machine.
 local function commandCx(isHost, remote)
     return {
-        isHost = isHost,
+        isHost = isHost, remote = remote,
         players = ctx.players,
         kick = function(name, ban) ctx.console("mjolnir_auto " .. (ban and "ban " or "kick ") .. name) end,
         unban = function(name) ctx.console("mjolnir_auto unban " .. name) end,
@@ -581,11 +607,13 @@ local function hostCommand(sender, text, pc)
             who.index = seat.index
         end
     end
-    local ok, answer = pcall(Commands.run, commandCx(who.here, pc ~= nil), who, text)
+    local ok, answer, notice = pcall(Commands.run, commandCx(who.here, pc ~= nil), who, text)
     if not ok then
         ctx.log("chat command: " .. tostring(answer))
-        answer = { "That command failed." }
+        if pc then return sendNotice(pc, "failed") end
+        answer = { noticeText(L, NOTICE.failed) }
     end
+    if pc and notice then return sendNotice(pc, notice) end
     for _, line in ipairs(answer) do
         if who.here then
             systemLine(line)
