@@ -28,6 +28,7 @@ local post = {
     Reason0Label = field("CHEATING"), VoteMineText3 = field("YOUR VOTE"),
 }
 local search = { SearchBox = field("Río"), SelectLabel = field("SELECT") }
+local download = { InfoSizeLabel = field("DOWNLOAD"), DownloadLabel = field("DOWNLOAD") }
 local chat = { ChatInput = field("¡Sí!"), ChatRulesAcceptLabel = field("I AGREE") }
 L.bind(lobby, "lobby")
 assert(lobby.Title.text == "MULTIPLAYER")
@@ -36,6 +37,8 @@ for _ = 1, 2 do
     L.bind(lobby, "lobby")
     L.bind(post, "postgame")
     L.bind(search, "mapselect")
+    L.bind(download, "download")
+    assert(download.InfoSizeLabel.text == "TAMAÑO" and download.DownloadLabel.text == "DESCARGAR")
     L.bind(chat, "chat")
     assert(lobby.Title.text == "MULTIJUGADOR" and lobby.BackLabel.text == "ATRÁS")
     assert(lobby.PlayerCardName.text == "MULTIPLAYER" and lobby.StartLabel.text == "READY")
