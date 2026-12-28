@@ -39,6 +39,41 @@
   ],
   "releases": [
     {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
+      "version": "0.19.0",
+      "tag": "cli-v0.19.0",
+      "title": "Bring Halo 2 sound, collision and flight settings into map builds",
+      "date": "2026-12-28",
+      "summary": "Map makers can carry more Halo 2 settings into converted levels, including separate collision for shots and players, room audio and aircraft limits.",
+      "body": "### Added\n\n- Stage the room boundaries, background sound settings and directional sound sources used by the updated Level Loader.\n- Read aircraft boundaries, lift forces, sea levels and the image choices for crate markings. Use the matching conversion scripts for new builds.\n- Inspect the original weights and height settings for moving spawn influences in the staged placement data. These settings do not yet change respawn choices during play.\n\n### Fixed\n\n- New collision builds distinguish surfaces that block players from those that stop shots. This also keeps some lift pads from adding an invisible floor.\n\n### Known issues\n\n- Existing maps keep their baked collision, crate images and shorelines until rebuilt and installed. Reading a sea level does not create a missing shoreline.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Stage the room boundaries, background sound settings and directional sound sources used by the updated Level Loader.",
+            "Read aircraft boundaries, lift forces, sea levels and the image choices for crate markings. Use the matching conversion scripts for new builds.",
+            "Inspect the original weights and height settings for moving spawn influences in the staged placement data. These settings do not yet change respawn choices during play."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "New collision builds distinguish surfaces that block players from those that stop shots. This also keeps some lift pads from adding an invisible floor."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Existing maps keep their baked collision, crate images and shorelines until rebuilt and installed. Reading a sea level does not create a missing shoreline."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.19.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.19.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.19.0"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.34.0",
@@ -66,6 +101,35 @@
       "path": "/changelog/launcher/0.34.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.34.0.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.34.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.91.0",
+      "tag": "mods-v0.91.0",
+      "title": "Hear Halo 2 rooms change as you move",
+      "date": "2026-12-28",
+      "summary": "Update your Halo 2 maps for more precise ambient sounds, a better push out of Relic’s lift and soft flight limits for Banshees.",
+      "body": "### Added\n\n- Background sounds can play around you at the distances, pitches and volumes set by the map. On updated maps, nearby rooms can have different sounds even when their boundaries overlap.\n- On maps with flight limits, a Banshee flying beyond a boundary gets a gentle push back toward the play area. You can still fly past a soft limit under sustained thrust.\n\n### Fixed\n\n- Positional sounds fade with distance. Updated maps can also narrow a sound to the direction it faces.\n- Relic’s watchtower lift now helps you step out onto the deck. Other Halo 2 lifts also respect the direction of their push and settings that disable speed limits.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Background sounds can play around you at the distances, pitches and volumes set by the map. On updated maps, nearby rooms can have different sounds even when their boundaries overlap.",
+            "On maps with flight limits, a Banshee flying beyond a boundary gets a gentle push back toward the play area. You can still fly past a soft limit under sustained thrust."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Positional sounds fade with distance. Updated maps can also narrow a sound to the direction it faces.",
+            "Relic’s watchtower lift now helps you step out onto the deck. Other Halo 2 lifts also respect the direction of their push and settings that disable speed limits."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.91.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.91.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.91.0"
     },
     {
       "product": "mods",
