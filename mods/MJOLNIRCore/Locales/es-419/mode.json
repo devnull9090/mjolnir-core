@@ -1,0 +1,22 @@
+{
+  "mode.assault": "ASALTO",
+  "mode.crazy_king": "REY LOCO",
+  "mode.ctf": "CAPTURAR LA BANDERA",
+  "mode.ctf.short": "CTF",
+  "mode.forge": "FORGE",
+  "mode.juggernaut": "JUGGERNAUT",
+  "mode.koth": "REY DE LA COLINA",
+  "mode.koth.short": "REY",
+  "mode.oddball": "BOLA LOCA",
+  "mode.race": "CARRERA",
+  "mode.rally": "RALLY",
+  "mode.reverse_tag": "MANCHA INVERSA",
+  "mode.slayer": "ASESINO",
+  "mode.stalker": "ACECHADOR",
+  "mode.team_koth": "REY POR EQUIPOS",
+  "mode.team_oddball": "BOLA LOCA POR EQUIPOS",
+  "mode.team_race": "CARRERA POR EQUIPOS",
+  "mode.team_rally": "RALLY POR EQUIPOS",
+  "mode.team_slayer": "ASESINO POR EQUIPOS",
+  "mode.warfare": "GUERRA DE PELICANS"
+}
