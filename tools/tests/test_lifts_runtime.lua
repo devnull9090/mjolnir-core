@@ -77,4 +77,45 @@ local before = #logged
 Lifts.tick(); Lifts.tick()
 assert(#logged == before + 1 and logged[#logged]:match("MJOLNIRLobby 0%.25%.0"), "an old DLL is reported once")
 
+-- Negotiate the record type through the real script adapter. An old DLL
+-- must still get the whole set, and Forge records keep the original rules.
+local pod = { asset = "pod", origin = tube.origin, forward = tube.forward, bounds = tube.bounds,
+    pill = tube.pill, radius = tube.radius, direction = { 914.4, 0 }, axis = { -914.4, 1524 } }
+local function loadSet(game, modern)
+    local loader = dofile("mods/MJOLNIRLevelLoader/Scripts/lifts.lua")
+    local adapter = dofile("mods/MJOLNIRLevelLoader/Scripts/sim_script.lua")
+    local request, name
+    local old = package.loadlib
+    package.loadlib = function(_, symbol)
+        if symbol == "mjolnir_request_put" then
+            return function(file, text)
+                assert(file == "lifts.txt" and not request, "one handoff per set")
+                request = text
+                return true
+            end
+        elseif symbol == "mjolnir_sim_lifts" or (modern and symbol == "mjolnir_sim_lifts_v2") then
+            return function() name = symbol end
+        end
+    end
+    adapter.init("Mods/MJOLNIRLevelLoader")
+    current.level, dynamic = { game = game, lifts = { pod } }, { phantom }
+    loader.init({ Current = current, PackLifts = packs, getWorld = function() return world end,
+        Log = function() end, Script = adapter })
+    loader.tick()
+    loader.tick()
+    package.loadlib = old
+    assert(request:match("\nlift test 1 "), "Forge lift keeps the ordinary record")
+    return name, request
+end
+local modern, text = loadSet("halo2", true)
+assert(modern == "mjolnir_sim_lifts_v2" and text:match("^mjolnir%-lifts 2\nh2lift pod 0 "))
+assert(text:find("-3.000000 5.000000", 1, true))
+local legacy, oldText = loadSet("halo2", false)
+assert(legacy == "mjolnir_sim_lifts" and oldText:match("^mjolnir%-lifts 1\nlift pod 0 "))
+assert(not oldText:find("-3.000000 5.000000", 1, true))
+for _, game in ipairs({ "halo1", "halo3", "haloreach", "halo2a" }) do
+    local name, ordinary = loadSet(game, true)
+    assert(name == legacy and ordinary == oldText, game)
+end
+
 print("test_lifts_runtime: ok")

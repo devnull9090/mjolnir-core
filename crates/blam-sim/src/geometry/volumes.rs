@@ -521,22 +521,38 @@ impl PhantomLiftZone {
     }
 
     /// Applies one 60 Hz tick of `direction`, `axis`, and `center` lift forces to `vel`.
-    pub fn apply_forces(&self, pos: [f32; 3], mut vel: [f32; 3], dt: f32) -> [f32; 3] {
+    pub fn apply_forces(&self, pos: [f32; 3], vel: [f32; 3], dt: f32) -> [f32; 3] {
+        self.apply_lift_pairs(pos, vel, dt, false)
+    }
+
+    /// Halo 2 reverses negative pushes and ignores a pair with either field
+    /// zero. Other profiles keep the existing unlimited zero-speed setting.
+    pub(crate) fn apply_lift_pairs(
+        &self,
+        pos: [f32; 3],
+        mut vel: [f32; 3],
+        dt: f32,
+        halo2: bool,
+    ) -> [f32; 3] {
         if !dt.is_finite() || dt <= 0.0 || !pos.iter().all(|v| v.is_finite()) {
             return vel;
         }
-        let apply_along = |vel: &mut [f32; 3], dir: [f32; 3], accel: f32, max_vel: f32| {
-            if !accel.is_finite() || accel <= 0.0 {
-                return;
+        let active = |[accel, speed]: [f32; 2]| {
+            if halo2 {
+                accel.is_finite() && accel != 0.0 && speed.is_finite() && speed > 0.0
+            } else {
+                accel.is_finite() && accel > 0.0
             }
+        };
+        let apply_along = |vel: &mut [f32; 3], dir: [f32; 3], accel: f32, max_vel: f32| {
             let len_sq = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
             if !len_sq.is_finite() || len_sq <= 1e-12 {
                 return;
             }
-            let inv = 1.0 / len_sq.sqrt();
+            let inv = accel.signum() / len_sq.sqrt();
             let u = [dir[0] * inv, dir[1] * inv, dir[2] * inv];
             let current = vel[0] * u[0] + vel[1] * u[1] + vel[2] * u[2];
-            let mut dv = accel * dt;
+            let mut dv = accel.abs() * dt;
             if max_vel.is_finite() && max_vel > 0.0 {
                 if current >= max_vel {
                     return;
@@ -549,10 +565,12 @@ impl PhantomLiftZone {
         };
 
         // 1. Directional push along marker forward
-        apply_along(&mut vel, self.forward, self.direction[0], self.direction[1]);
+        if active(self.direction) {
+            apply_along(&mut vel, self.forward, self.direction[0], self.direction[1]);
+        }
 
         // 2. Radial pull towards marker axis (origin + t * forward)
-        if self.axis[0].is_finite() && self.axis[0] > 0.0 {
+        if active(self.axis) {
             let rel = [
                 pos[0] - self.origin[0],
                 pos[1] - self.origin[1],
@@ -579,7 +597,7 @@ impl PhantomLiftZone {
         }
 
         // 3. Point pull towards marker origin
-        if self.center[0].is_finite() && self.center[0] > 0.0 {
+        if active(self.center) {
             let to_origin = [
                 self.origin[0] - pos[0],
                 self.origin[1] - pos[1],

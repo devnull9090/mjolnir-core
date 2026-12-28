@@ -54,7 +54,7 @@ static void test_parse(void) {
 
     /* Refused whole: the line number of the first bad line. */
     CHECK(parse("", &scratch) == 1);
-    CHECK(parse("mjolnir-lifts 2\nend\n", &scratch) == 1);
+    CHECK(parse("mjolnir-lifts 3\nend\n", &scratch) == 1);
     CHECK(parse("mjolnir-lifts 1\n", &scratch) == 2);                       /* no end: half written */
     CHECK(parse("mjolnir-lifts 1\nend\nend\n", &scratch) == 3);              /* nothing after end */
     CHECK(parse("mjolnir-lifts 1\n\nend\n", &scratch) != 0);                 /* no blank lines */
@@ -93,6 +93,69 @@ static void test_parse(void) {
     for (int i = 0; i <= LIFT_MAX; i++) at += (size_t)snprintf(many + at, sizeof many - at, "%s", pill);
     snprintf(many + at, sizeof many - at, "end\n");
     CHECK(lift_parse(many, &scratch) == LIFT_MAX + 2);
+}
+
+static void test_h2_push(void) {
+    /* A pod with the source's pairs, and an ordinary Forge lift in the same set. */
+    const char *pod = "h2lift pod 1 0 0 0 0 0 1 0 0 1 2 3 0 -3 5 0 0 pill 0 0 0 0 0 2 0.5\n";
+    const char *block = "lift block 1 0 0 0 0 0 1 0 0 1 2 8 4 0 0 0 0 pill 0 0 0 0 0 2 0.5\n";
+    char text[1024];
+    snprintf(text, sizeof text, "mjolnir-lifts 1\n%send\n", pod);
+    CHECK(parse(text, &scratch) == 2);
+    CHECK(parse("mjolnir-lifts 2\nlift a 0 0 0 0 0 0 1 0 0 1 2 3 0 -3 5 0 0 pill 0 0 0 0 0 2 0.5\nend\n",
+                &scratch) == 2);
+    CHECK(parse("mjolnir-lifts 2\nh2lift a 0 0 0 0 0 0 1 0 0 1 2 0 0 -1001 5 0 0 planes 1\n", &scratch) == 2);
+    CHECK(parse("mjolnir-lifts 2\nh2lift a 0 0 0 0 0 0 1 0 0 1 2 0 0 -3 -5 0 0 planes 1\n", &scratch) == 2);
+    snprintf(text, sizeof text, "mjolnir-lifts 2\n%s%send\n", pod, block);
+    CHECK(parse(text, &scratch) == 0);
+    CHECK(scratch.count == 2 && scratch.lifts[0].halo2 && !scratch.lifts[1].halo2);
+    lift_phantom lift = scratch.lifts[0];
+    CHECK(lift.axis[0] == -3 && lift.axis[1] == 5 && lift.direction[0] == 0);
+    CHECK(lift.negates_gravity && scratch.lifts[1].direction[0] == 8);
+    const float dt = 1.0f / 60.0f;
+    const float x[3] = {0.1f, 0, 1}, y[3] = {0, -0.1f, 1}, on_axis[3] = {0, 0, 1};
+    const float last[3] = {0, 0, 1.5f};
+    float v[3] = {0, 0, -0.5f};
+    lift_push(&lift, x, v, dt, last);
+    CHECK(near_to(v[0], 3 * dt, 1e-6f) && v[1] == 0 && v[2] == -0.5f); /* no forward brake or carry */
+    lift_push(&lift, y, v, dt, NULL);
+    CHECK(near_to(v[1], -3 * dt, 1e-6f) && v[2] == -0.5f);
+    float still[3] = {0};
+    lift_push(&lift, on_axis, still, dt, NULL);
+    CHECK(still[0] == 0 && still[1] == 0 && still[2] == 0); /* no arbitrary radial direction */
+    float fast[3] = {4.98f, 0, 0};
+    lift_push(&lift, x, fast, dt, NULL); /* above an inward pull's distance cap */
+    CHECK(near_to(fast[0], 5, 1e-6f));
+    lift_push(&lift, x, fast, dt, NULL);
+    CHECK(near_to(fast[0], 5, 1e-6f));
+    /* From rest halfway to either side of a 0.3 wu pod, a 3 wu/s^2 push
+       should take 19 steps to clear the rim. Gravity ticks in pairs. */
+    lift.radius = 0.3f;
+    for (int side = -1; side <= 1; side += 2) {
+        float p[3] = {side * 0.15f, 0, 1}, speed[3] = {0}, intended[3] = {0};
+        int t = 0;
+        while (t < 60 && lift_inside(&scratch, &lift, p)) {
+            lift_push(&lift, p, speed, dt, t ? intended : NULL);
+            memcpy(intended, speed, sizeof intended);
+            lift_sent(speed, lift.negates_gravity, dt);
+            if (t % 2) speed[2] -= 2 * LIFT_GRAVITY * dt;
+            for (int k = 0; k < 3; k++) p[k] += speed[k] * dt;
+            t++;
+        }
+        CHECK(t == 19 && near_to(speed[0], side * 0.95f, 1e-5f));
+        CHECK(p[1] == 0 && near_to(p[2], 1.0f, 0.02f));
+    }
+    /* An outward centre force and a backwards marker force. */
+    lift.axis[0] = 0;
+    lift.center[0] = -2; lift.center[1] = 3;
+    lift_push(&lift, on_axis, still, dt, NULL);
+    CHECK(near_to(still[2], 2 * dt, 1e-6f));
+    lift.center[0] = 0;
+    lift.direction[0] = -8; lift.direction[1] = 3;
+    float reverse[3] = {0}, held[3] = {0};
+    lift_push(&lift, on_axis, reverse, dt, NULL);
+    lift_push(&lift, on_axis, held, dt, reverse);
+    CHECK(near_to(held[2], -16 * dt, 1e-6f));
 }
 
 static void test_inside(void) {
@@ -301,6 +364,7 @@ int main(int argc, char **argv) {
     }
     test_fixture(argv[1]);
     test_parse();
+    test_h2_push();
     test_inside();
     test_push();
     test_ratchet();

@@ -25,7 +25,9 @@
 //!   bit 5 ignores bipeds), marker 0x08 (string id, a render model marker
 //!   whose forward is the push), then pairs of acceleration and maximum
 //!   speed: towards the marker 0x20, towards its axis 0x28, along its
-//!   forward 0x30 (world units per second, and per second squared).
+//!   forward 0x30 (world units per second squared, and per second).
+//!   Negative acceleration pushes away. A zero in either field disables
+//!   that pair, independently of the others.
 //! - mode: marker groups 0x58 (0x0C: name, markers 0x04 of 0x24: translation
 //!   0x04, rotation 0x10 as i, j, k, w).
 //!
@@ -115,10 +117,13 @@ pub fn lifts(cache: &Cache, object: &Tag<'_>) -> Vec<Value> {
     let mut out = Vec::new();
     for phantom in root.block(0x108, 0x40).iter() {
         let Some((shape, material)) = shape(&root, phantom.u16(0x18), phantom.u16(0x1A) as usize) else { continue };
-        let Some(t) = materials.get(material as usize).and_then(|m| types.get(m.i16(0x08).max(0) as usize)) else { continue };
+        let Some(m) = materials.get(material as usize) else { continue };
+        let Ok(index) = usize::try_from(m.i16(0x08)) else { continue }; // -1 is a solid material
+        let Some(t) = types.get(index) else { continue };
         let flags = t.u32(0x00);
         let pairs = [t.f32(0x20), t.f32(0x24), t.f32(0x28), t.f32(0x2C), t.f32(0x30), t.f32(0x34)];
-        if flags & (IGNORES_PLAYERS | IGNORES_BIPEDS) != 0 || pairs.iter().step_by(2).all(|&a| a <= 0.0) {
+        let pushes = pairs.chunks_exact(2).any(|p| p[0].is_finite() && p[0] != 0.0 && p[1].is_finite() && p[1] > 0.0);
+        if flags & (IGNORES_PLAYERS | IGNORES_BIPEDS) != 0 || (!pushes && flags & NEGATES_GRAVITY == 0) {
             continue;
         }
         let name = t.sid(0x08);
@@ -132,6 +137,52 @@ pub fn lifts(cache: &Cache, object: &Tag<'_>) -> Vec<Value> {
         }));
     }
     out
+}
+
+#[cfg(test)]
+mod lift_tests {
+    use super::*;
+    use crate::h2::testmap::TestMap;
+
+    // A single pill in a scenery physics model, with no render marker.
+    fn pill(flags: u32, material_type: i16, pairs: [f32; 6]) -> Vec<Value> {
+        let mut map = TestMap::new();
+        let (datum, object) = map.tag(b"scen", "test", 0x40);
+        let (model, hlmt) = map.tag(b"hlmt", "test", 0x28);
+        let (physics, phmo) = map.tag(b"phmo", "test", 0x110);
+        map.tagref(object + 0x34, b"hlmt", model);
+        map.tagref(hlmt, b"mode", u32::MAX);
+        map.tagref(hlmt + 0x20, b"phmo", physics);
+        let material = map.block(phmo + 0x40, 1, 0x0C);
+        map.put(material + 0x08, &material_type.to_le_bytes());
+        let kind = map.block(phmo + 0x28, 1, 0x68);
+        map.u32s(kind, &[flags]);
+        map.u32s(kind + 0x20, &pairs.map(f32::to_bits));
+        let pill = map.block(phmo + 0x58, 1, 0x60);
+        map.u32s(pill + 0x38, &[1.0f32.to_bits()]);
+        let phantom = map.block(phmo + 0x108, 1, 0x40);
+        map.u32s(phantom + 0x18, &[1]);
+        let cache = map.open();
+        lifts(&cache, &cache.tag(&cache.map, datum).unwrap())
+    }
+
+    #[test]
+    fn signed_pushes_and_inactive_pairs() {
+        let mut pairs = [0., 0., -3., 5., 3., 0.]; // Relic: outward, no forward push
+        let pod = pill(NEGATES_GRAVITY, 0, pairs);
+        assert_eq!(pod.len(), 1);
+        assert_eq!(pod[0]["axis"], json!([-3., 5.]));
+        assert_eq!(pod[0]["direction"], json!([3., 0.]));
+        assert_eq!(pod[0]["negates_gravity"], true);
+        pairs[4] = 0.;
+        assert_eq!(pill(0, 0, pairs).len(), 1); // negative push alone is enough
+        assert!(pill(0, -1, pairs).is_empty()); // ordinary material, not type zero
+        assert!(pill(IGNORES_PLAYERS, 0, pairs).is_empty());
+        assert!(pill(IGNORES_BIPEDS, 0, pairs).is_empty());
+        let inactive = [0., 1., -3., 0., 3., 0.];
+        assert!(pill(0, 0, inactive).is_empty());
+        assert_eq!(pill(NEGATES_GRAVITY, 0, inactive).len(), 1);
+    }
 }
 
 fn cross3(u: [f32; 3], v: [f32; 3]) -> [f32; 3] {

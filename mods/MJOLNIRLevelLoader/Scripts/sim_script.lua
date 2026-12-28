@@ -34,6 +34,11 @@ local function export(name)
     return exports[name]
 end
 
+--- Check for an optional request format before handing any data to the DLL.
+function Script.supports(name)
+    return type(export(name)) == "function"
+end
+
 --- Hands `text` to the DLL as its request file `file`: in memory
 --- (mjolnir_request_put), or written to native\`file` by a DLL without that
 --- export. On a PC with Windows Defender's real-time scan, the DLL opening a
