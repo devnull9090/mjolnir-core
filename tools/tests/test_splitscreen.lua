@@ -143,13 +143,22 @@ eq(split.change(true), false); eq(routed, false)
 fail, opts.keyboard = nil, false
 
 -- UI actions and the familiar shortcuts share the same state and guards.
-local keys, opened, refreshed, record, changed = {}, 0, 0, nil, 0
-Key = { Y = "Y", U = "U" }
-ModifierKey = { CONTROL = "Ctrl" }
-function IsKeyBindRegistered(key) return keys[key] ~= nil end
-function RegisterKeyBind(key, mods, callback) eq(mods[1], "Ctrl"); keys[key] = callback end
-function ExecuteInGameThread(fn) fn() end
-function ExecuteInGameThreadWithDelay(_, fn) fn() end
+local opened, refreshed, record, changed = 0, 0, nil, 0
+local sampleSetup, key
+ui.menuReady = function(screen) return screen.active and not screen.popup end
+ui.navigation = {
+    shortcut = function(letter) return letter == "Y" or letter == "U" end,
+    press = function(id, active)
+        if not active then key = nil; return end
+        eq(id, record.screen)
+        local pending = key
+        key = nil
+        return pending
+    end,
+}
+function ExecuteInGameThreadWithDelay(delay, fn)
+    if delay == 40 then sampleSetup = fn else fn() end
+end
 local main = { active = true }
 local lobby = { active = false }
 local env = {
@@ -169,11 +178,14 @@ ui.describe = function(rec, text) rec.spec.description = text end
 ui.pop = function(rec) rec.screen.active = false end
 opts.stock = true
 local stock = Menu(ui, split, env)
-eq(next(keys), nil); stock.open(false); eq(record.buttons[1].label, "BACK")
+eq(stock.shortcut(true), "+"); stock.open(false); eq(record.buttons[1].label, "BACK")
+eq(sampleSetup, nil)
 opts.stock, opts.enabled = false, false
-Menu(ui, split, env); eq(next(keys), nil)
+eq(Menu(ui, split, env).shortcut(false), "-")
 opts.enabled = true
 local menu = Menu(ui, split, env)
+eq(menu.shortcut(true), "CTRL+Y")
+eq(menu.shortcut(false), "CTRL+U")
 eq(menu.inject, nil)
 opts.warning = xbox.warning
 menu.open(false)
@@ -253,12 +265,25 @@ do
     lobby.active = true
     ExecuteInGameThreadWithDelay = schedule
 end
-worldName = "BGL"; keys.U(); eq(split.count(), 2)
-worldName = "Frontend"; keys.U(); eq(split.count(), 1); eq(routed, false)
+worldName = "BGL"; menu.press("remove"); eq(split.count(), 2)
+worldName = "Frontend"; menu.press("remove"); eq(split.count(), 1); eq(routed, false)
 menu.open(true); eq(record.buttons[1].label, "INVITE FRIENDS")
 eq(record.screen.localSetup, nil)
 lobby.active = false -- the setup screen is now on top
-keys.Y(); eq(split.count(), 2); eq(opened, 0)
+record.screen.active = false
+sampleSetup()
+record.screen.active, record.screen.popup = true, true
+key = "add"
+sampleSetup()
+record.screen.popup = false
+sampleSetup()
+eq(split.count(), 1, "a popup cancels the setup shortcut")
+key = "add"
+sampleSetup(); eq(split.count(), 2); eq(opened, 0)
+local closedSetup = sampleSetup
+sampleSetup = nil
+closedSetup()
+eq(sampleSetup, nil, "stop sampling the closed setup")
 eq(changed, 1) -- lobby-originated actions never jump to the main menu
 localPlayers[2], states[2] = nil, nil
 split.sync(true); eq(split.active(), false); eq(maps.bUseSplitscreen, false)
