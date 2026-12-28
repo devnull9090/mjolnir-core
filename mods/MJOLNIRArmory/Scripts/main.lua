@@ -66,6 +66,7 @@ local function makeView()
     })
     view = dofile(folder .. "screen.lua").new({ engine = engine, catalog = parts.catalog, ownership = parts.ownership,
         stage = stage, hub = hub, looks = parts.Looks, store = parts.store, log = log, paint = parts.paint,
+        hasHints = navigation ~= nil and polish ~= nil,
         changed = function() if navigation then navigation.refresh() end end })
 end
 

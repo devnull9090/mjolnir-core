@@ -44,7 +44,7 @@ local REASON = {
 }
 
 --- deps: { engine, catalog, ownership, stage, hub, looks, store, paint, changed,
---- log, os }. changed() is called when buttons may have come or gone.
+--- hasHints, log, os }. changed() is called when buttons may have come or gone.
 function Screen.new(deps)
     local self = {}
     local engine, catalog, ownership = deps.engine, deps.catalog, deps.ownership
@@ -90,6 +90,13 @@ function Screen.new(deps)
     end
 
     local function captions()
+        put("Watermark", L("common.build", "MJOLNIR MULTIPLAYER"))
+        -- Older installations without Lobby navigation keep the default
+        -- keyboard hints. Otherwise pages.lua supplies per-device actions.
+        if not deps.hasHints then
+            put("HintAct0", L("armory.hint.select", "SELECT"))
+            put("HintAct1", L("armory.hint.back", "BACK"))
+        end
         put("Title", L("armory.title", "ARMORY"))
         put("Subtitle", L("armory.subtitle", "YOUR SPARTAN  /  MJOLNIR"))
         put("TabArmorText", L("armory.tab.armor", "ARMOR"))

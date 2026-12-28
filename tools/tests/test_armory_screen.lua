@@ -410,6 +410,9 @@ do
     local es = make()
     local ui = es.w
     eq(ui.Title.text, "ARMERÍA")
+    eq(ui.Watermark.text, "MJOLNIR MULTIJUGADOR")
+    eq(ui.HintAct0.text, "SELECCIONAR")
+    eq(ui.HintAct1.text, "ATRÁS")
     eq(ui.TabWeaponsText.text, "ARMAS")
     eq(ui.ListTitle.text, "ARMADURAS")
     eq(ui.NameBox.hint, "NOMBRE DEL ESTILO")
