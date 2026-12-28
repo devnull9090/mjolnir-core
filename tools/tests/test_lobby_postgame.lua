@@ -1128,8 +1128,21 @@ do
     eq(pick.score({ title = "El Cañón", code = "XYZ" }, { "cañón" }), 3)
     MapLive.cached = cached
     broadcast()
+    -- CommonUI can leave the lobby underneath the settings picker. Returning
+    -- to that lobby does not adopt the widget again.
+    local activate, refreshed = fakeLobby.IsActivated, nil
+    fakeLobby.IsActivated = function() return false end
+    UI.polish.refreshLocale = function(screen, kind)
+        if screen == fakeLobby then refreshed = kind end
+    end
     selected = "en"
     locale.refresh()
+    eq(refreshed, "lobby", "update static labels even on covered screens")
+    eq(captions.StartLabel, "INICIAR PARTIDA", "no active redraw behind the picker")
+    fakeLobby.IsActivated = activate
+    UI.polish.refreshLocale = nil
+    draw()
+    eq(captions.StartLabel, "START GAME")
     local fields = sent[#sent]
     eq(table.remove(fields, 1), "lobby")
     eq(fields[1], "BGL")

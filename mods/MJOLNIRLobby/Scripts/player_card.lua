@@ -356,6 +356,11 @@ function M.new(deps)
     end
 
     --- Update the roster slot table from `drawLobby` and decorate row badges.
+    function self.localize()
+        if active then drawCard() end
+        if report then drawReport() end
+    end
+
     function self.setRoster(entries)
         slots = entries or {}
         if hovered and not slots[hovered] then hovered = nil end

@@ -313,6 +313,15 @@ spanish.onEvent("pcard_report")
 check(lobby.ReportCount.text == "2 REPORTES EN EL HUB", "translated history")
 spanish.onEvent("reason:0")
 lobby.ReportText.text = string.rep("a", 999) .. "ñ"
+language = "en-US"
+locale.refresh()
+spanish.localize()
+check(lobby.ReportCount.text == "2 REPORTS ON THE HUB", "open report updates on language change")
+check(lobby.ReportText.text == string.rep("a", 999) .. "ñ", "changing language preserves the draft")
+language = "es"
+locale.refresh()
+spanish.localize()
+check(lobby.ReportCount.text == "2 REPORTES EN EL HUB", "return to the previous language")
 spanish.onEvent("report_send")
 check(posted.reason == "cheating" and posted.subject_name == "Peña %1", "canonical reason and original user name")
 check(#posted.detail == 999 and utf8.len(posted.detail) == 999, "report detail ends on a character boundary")

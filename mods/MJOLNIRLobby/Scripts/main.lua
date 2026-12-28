@@ -64,7 +64,7 @@ UI.polish = UI.guarded((function(ok, m)
     local hasFit, fit = pcall(dofile, MOD_DIR .. "\\Scripts\\text_fit.lua")
     return ok and type(m) == "table" and m.new and m.new({
         valid = UI.valid,
-        reflow = hasFit and fit.new(UI.valid, ExecuteInGameThreadWithDelay) or nil,
+        reflow = hasFit and type(fit) == "table" and fit.new and fit.new(UI.valid, ExecuteInGameThreadWithDelay) or nil,
         playerController = UI.playerController,
         navigate = function(screen, kind)
             if UI.navigation then UI.navigation.adopt(screen, kind) end
@@ -766,6 +766,15 @@ local function alive(screen)
     return ok and active
 end
 
+-- CommonUI deactivates the screen underneath a picker or download. It can
+-- become active again without a new adoption. Refresh its labels and build
+-- line as well, but only run active input and network work on the top screen.
+function UI.localizeScreen(screen, kind)
+    if not UI.valid(screen) then return end
+    UI.polish.refreshLocale(screen, kind)
+    setText(screen.Watermark, BuildLine.text(MODS_DIR))
+end
+
 -------------------------------------------------------------------------------
 -- Maps from the hub: screenshots, the download screen, live installs
 -------------------------------------------------------------------------------
@@ -1384,10 +1393,8 @@ function Live.prompt(code, opts)
 end
 
 function Live.localizeDownload()
-    if alive(Dl.screen) then
-        UI.polish.refreshLocale(Dl.screen, "download")
-        draw()
-    end
+    UI.localizeScreen(Dl.screen, "download")
+    if alive(Dl.screen) then draw() end
 end
 
 --- The download screen's map, while it is up. The older UI's fallback
@@ -2000,6 +2007,7 @@ end
 -- Older runtime UI packs can still choose explicitly through CHANGE MAP.
 Pick.gameType = dofile(MOD_DIR .. "\\Scripts\\gametype.lua").new({
     reflow = UI.polish.reflow,
+    localizeScreen = UI.localizeScreen,
     valid = UI.valid, alive = alive, loadClass = loadClass, pushScreen = pushScreen,
     sameWidget = function(a, b) return UI.addressOf(a) == UI.addressOf(b) end,
     current = function() return Game.map, Game.mode end,
@@ -2964,9 +2972,9 @@ end
 Pick.find = { note = findNote, show = showGame, join = joinGame }
 function Pick.find.localize()
     localizeFind()
+    UI.localizeScreen(Find, "findgames")
+    Found.statusShown = nil
     if alive(Find) then
-        UI.polish.refreshLocale(Find, "findgames")
-        Found.statusShown = nil
         drawFind()
     end
 end
@@ -6359,32 +6367,31 @@ local function initialize()
         if entry.button and UI.valid(entry.button.widget) then
             UI.label(entry.button, L("lobby.multiplayer", "MULTIPLAYER"))
         end
-        if alive(Lobby) then
-            UI.polish.refreshLocale(Lobby, "lobby")
+        if UI.valid(Lobby) then
+            UI.localizeScreen(Lobby, "lobby")
             listingStatus = nil
-            setText(Lobby.Status, Pick.defaultHint(Net.isHost()))
-            drawLobby()
+            setText(Lobby.Status, UI.split.active() and UI.splitMenu.status() or Pick.defaultHint(Net.isHost()))
+            if alive(Lobby) then
+                drawLobby()
+                if Pick.playerCard and Pick.playerCard.localize then Pick.playerCard.localize() end
+            end
         end
-        if alive(Select) then
-            UI.polish.refreshLocale(Select, "mapselect")
-            drawSelect()
-        end
-        if alive(Tweak.screen) then
-            UI.polish.refreshLocale(Tweak.screen, "settings")
-            drawSettings()
-        end
+        UI.localizeScreen(Select, "mapselect")
+        if alive(Select) then drawSelect() end
+        UI.localizeScreen(Tweak.screen, "settings")
+        if alive(Tweak.screen) then drawSettings() end
         if Pick.gameType then Pick.gameType.localize() end
         Pick.find.localize()
         Live.localizeDownload()
-        if Post and alive(Post.screen) then
-            UI.polish.refreshLocale(Post.screen, "postgame")
+        if Post then
+            UI.localizeScreen(Post.screen, "postgame")
             Post.resultsOn, Post.voteOn = nil, nil
             drawPostGame()
         end
         local browser = Pick.theater.browser
-        if browser and alive(browser.screen) then
-            UI.polish.refreshLocale(browser.screen, "theater")
-            if browser.localize then browser.localize() end
+        if browser then
+            UI.localizeScreen(browser.screen, "theater")
+            if alive(browser.screen) and browser.localize then browser.localize() end
         end
     end)
     L.refresh()
