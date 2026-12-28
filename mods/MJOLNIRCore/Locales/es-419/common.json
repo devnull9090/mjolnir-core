@@ -2,6 +2,9 @@
   "common.blue_wins": "GANA EL EQUIPO AZUL",
   "common.covenant_wins": "GANA EL COVENANT",
   "common.draw": "EMPATE",
+  "common.keyboard_chat": "A  ESCRIBIR    X  BORRAR    Y  ESPACIO    LS  MAYÚS    LB  COMPLETAR    RB  ENVIAR    B  CANCELAR",
+  "common.keyboard_edit": "A  ESCRIBIR    X  BORRAR    Y  ESPACIO    LS  MAYÚS    RB  LISTO    B  ATRÁS    ENTER  TECLADO",
+  "common.keyboard_extra": "áéíóúüñ¿¡%",
   "common.player_wins": "GANA {player}",
   "common.red_wins": "GANA EL EQUIPO ROJO"
 }
