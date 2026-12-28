@@ -199,6 +199,7 @@ jobs:
         run: |
           lua5.4 tools/tests/test_dress.lua
           lua5.4 tools/tests/test_level_files.lua
+          lua5.4 tools/tests/test_niagara_fx.lua
           lua5.4 tools/tests/test_sky_fog.lua
 
       - name: Test a converted vehicle's sound helpers
