@@ -2002,6 +2002,63 @@ def _blam_plane_to_ue(plane, to_ue, convention="dot_minus_d_le_0"):
     return [n_ue[0], n_ue[1], n_ue[2], d_ue]
 
 
+def h2_sound_room_bsp(staging, zoned, zones, origin):
+    """Give each collision leaf its sound zone before packing the level.
+
+    This is the staged 3D tree, before the bake adds scenery collision.
+    Children are signed, one-based indices: node (+), zone (-), or 0 for
+    solid / no zone. Keep the original float32 planes in world units.
+    """
+    if not staging or not zones or len(zoned) != len(zones) or len(zones) > 32767:
+        return None
+    if len({(z["set"], z["fade"], tuple(z["levels"])) for z in zones}) == 1:
+        return None
+    # A second BSP needs a choice of active tree before the point query.
+    by_cluster = {}
+    for i, z in enumerate(zoned, 1):
+        c = z.get("cluster")
+        if z.get("bsp_index") != 0 or type(c) is not int or c < 0 or c in by_cluster:
+            return None
+        by_cluster[c] = i
+    folder = os.path.join(staging, "bsp")
+    graph = _read_optional_json(os.path.join(folder, "clusters_0.json"))
+    leaves = graph.get("leaf_clusters") if isinstance(graph, dict) else None
+    if not isinstance(leaves, list) or not leaves or any(type(c) is not int for c in leaves):
+        return None
+    try:
+        with open(os.path.join(folder, "collision_0.bin"), "rb") as f:
+            n, = struct.unpack("<I", f.read(4))
+            if not 0 < n <= 32767:
+                return None
+            nodes = f.read(12 * n)
+            m, = struct.unpack("<I", f.read(4))
+            if not 0 < m <= 65536:
+                return None
+            planes = f.read(16 * m)
+            count, = struct.unpack("<I", f.read(4))
+    except (OSError, struct.error):
+        return None
+    if count != len(leaves) or not all(math.isfinite(v) for v, in struct.iter_unpack("<f", planes)):
+        return None
+
+    def child(c):
+        if c >= 0:
+            return c + 1 if c < n else 0
+        leaf = c & 0x7fffffff
+        if c == -1 or leaf >= count:
+            return 0
+        return -by_cluster.get(leaves[leaf], 0)
+
+    # Two hex strings avoid creating a Lua table per node and per plane.
+    # Only the current path is unpacked at run time.
+    tree = bytearray()
+    for plane, back, front in struct.iter_unpack("<iii", nodes):
+        if not 0 <= plane < m:
+            return None
+        tree.extend(struct.pack("<Hhh", plane, child(back), child(front)))
+    return {"origin": origin, "nodes": tree.hex(), "planes": planes.hex()}
+
+
 def cluster_sky_override(sky):
     """A second sky sharing the main model. Keep fog in the same units and
     colour space as the distance fog in ce_material_spec. The light changes
@@ -3835,8 +3892,9 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=Non
                     and entries[index].get("asset") == e.get("attached_to")):
                 moving.setdefault((index, e["node"]), []).extend(
                     emitters[first_loop:] + details[first_detail:])
+    room_bsp = h2_sound_room_bsp(staging, zoned, zones, origin) if h2_classes and has_zones else None
     return {"background": background, "emitters": emitters, **({"details": details} if details else {}),
-            **({"zones": zones} if zones else {})}
+            **({"zones": zones} if zones else {}), **({"room_bsp": room_bsp} if room_bsp else {})}
 
 
 def add_gears(level, decor, gear_actors):

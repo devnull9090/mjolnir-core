@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -43,6 +44,72 @@ class MapSounds(unittest.TestCase):
     def level(self):
         (self.folder / "sounds.json").write_text(json.dumps(self.data), encoding="utf-8")
         return ambient_sounds(self.folder, "/Game/Sounds", lambda p: [v * WU_CM for v in p])
+
+    def rooms(self):
+        (self.folder / "sounds.json").write_text(json.dumps(self.data))
+        return ambient_sounds(self.folder, "/Game/Sounds",
+                              lambda p: [5 + p[0] * WU_CM, 1 - p[1] * WU_CM, 1 + p[2] * WU_CM],
+                              staging=self.folder)
+
+    def stage_rooms(self):
+        # Zone order need not match cluster or leaf order. Leave one
+        # cluster without a box, as in the shipped Halo 2 maps.
+        for area, cluster in zip(self.data["background_zones"], [2, 1, 4, 0]):
+            area.update(bsp_index=0, cluster=cluster)
+        folder = self.folder / "bsp"
+        folder.mkdir()
+        (folder / "clusters_0.json").write_text(json.dumps({"leaf_clusters": [4, 0, 1, -1, 3]}))
+        leaf = -0x80000000
+        nodes = [(0, leaf, 1), (1, leaf + 1, 2), (2, leaf + 2, 3),
+                 (1, leaf + 3, 4), (0, leaf + 4, -1)]
+        planes = [(0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0.375)]
+        data = (struct.pack("<I", len(nodes)) + b"".join(struct.pack("<iii", *n) for n in nodes)
+                + struct.pack("<I", len(planes)) + b"".join(struct.pack("<ffff", *p) for p in planes)
+                + struct.pack("<I", 5))
+        (folder / "collision_0.bin").write_bytes(data)
+        return folder
+
+    def test_sound_bsp_follows_leaf_clusters_and_preserves_missing_slots(self):
+        self.stage_rooms()
+        before = self.level()
+        self.assertNotIn("room_bsp", before)
+        rooms = self.rooms()
+        tree = rooms.pop("room_bsp")
+        self.assertEqual(tree["origin"], [5, 1, 1])
+        self.assertEqual(list(struct.iter_unpack("<Hhh", bytes.fromhex(tree["nodes"]))),
+                         [(0, -3, 2), (1, -4, 3), (2, -2, 4), (1, 0, 5), (0, 0, 0)])
+        self.assertEqual(list(struct.iter_unpack("<ffff", bytes.fromhex(tree["planes"]))),
+                         [(0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0.375)])
+        self.assertEqual(rooms["zones"][3]["set"], -1)
+        self.assertEqual(rooms["background"], before["background"])
+
+    def test_sound_bsp_keeps_different_levels_in_one_set_but_skips_a_constant_mix(self):
+        self.stage_rooms()
+        zones = self.data["background_zones"]
+        for z in zones:
+            z.update(sound="outside", weather=False)
+        self.assertIn("room_bsp", self.rooms())
+        for z in zones:
+            z.update(scale=1)
+        self.assertNotIn("room_bsp", self.rooms())
+
+    def test_sound_bsp_falls_back_on_legacy_partial_or_mismatched_staging(self):
+        self.assertNotIn("room_bsp", self.rooms())
+        folder = self.stage_rooms()
+        zones = self.data["background_zones"]
+        zones[0]["bsp_index"] = 1
+        self.assertNotIn("room_bsp", self.rooms())
+        zones[0]["bsp_index"] = 0
+        path = folder / "collision_0.bin"
+        raw = path.read_bytes()
+        for bad in [raw[:8], raw[:-1], raw[:-4] + struct.pack("<I", 6),
+                    struct.pack("<I", 32768) + raw[4:], raw[:4] + struct.pack("<I", 3) + raw[8:],
+                    raw[:-8] + struct.pack("<f", float("nan")) + raw[-4:]]:
+            path.write_bytes(bad)
+            self.assertNotIn("room_bsp", self.rooms())
+        path.write_bytes(raw)
+        (folder / "clusters_0.json").write_text("{}")
+        self.assertNotIn("room_bsp", self.rooms())
 
     def test_per_frame_sounds_keep_their_separate_anchors(self):
         (self.folder / "sounds.json").write_text(json.dumps(self.data))
@@ -109,10 +176,12 @@ class MapSounds(unittest.TestCase):
         self.assertTrue(s["background"][1]["wave"].endswith(".wind_loop"))
 
     def test_old_h2_and_other_games_use_their_existing_mix(self):
+        self.stage_rooms()
         for game, tables, lift in [("halo2_mcc", False, 10), ("halo3_mcc", True, 10),
                                    ("haloreach_mcc", True, 10), ("halo1_mcc", True, 0)]:
             self.data.update(source=game, class_tables=tables)
-            s = self.level()
+            s = self.rooms()
+            self.assertNotIn("room_bsp", s)
             self.assertEqual(len(s["background"]), 2)
             self.assertEqual(len(s["zones"]), 3)
             self.assertNotIn("levels", s["zones"][0])

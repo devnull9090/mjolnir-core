@@ -69,6 +69,7 @@ end
 
 local MOD_DIR = modDirectory()
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
+local SoundRooms = dofile(MOD_DIR .. "\\Scripts\\sound_rooms.lua")
 local VariantSettings = dofile(MOD_DIR .. "\\Scripts\\variant_settings.lua")
 local VehicleSets = dofile(MOD_DIR .. "\\Scripts\\vehicle_sets.lua")
 -- CTF flags and team armour in their team's colours (Teams.init in
@@ -400,6 +401,7 @@ local function resetState()
     Current.claimed = {}
     Current.volumed = {}
     Current.soundSet = nil
+    Current.roomBsp = nil
     Current.sunMids = {}
     Current.scalarMids = {}
     Current.sharedMids = {}
@@ -556,6 +558,7 @@ local function clearActors()
     Current.claimed = {}
     Current.volumed = {}
     Current.soundSet = nil
+    Current.roomBsp = nil
     Current.spawned = 0
     Current.failed = 0
 end
@@ -2273,9 +2276,7 @@ end
 local function syncVolumes()
     if #Current.volumed == 0 then return end
     local volumes, changed = {}, {}
-    -- Halo 2's background loops belong to BSP clusters (`zones`: bounds and
-    -- the set of loops each plays): the set of the zone the camera is in,
-    -- or nearest to, is heard and the others fade out.
+    -- One listener query for all the room's loops and intermittent sounds.
     local env = Current.level and Current.level.environment
     local zones = type(env) == "table" and type(env.sounds) == "table" and env.sounds.zones
     local active, zone
@@ -2285,19 +2286,8 @@ local function syncVolumes()
         end)
         if ok and cam then
             local o = (Current.level.canvas or {}).origin or { 0, 0, 0 }
-            local p = { cam.X - o[1], cam.Y - o[2], cam.Z - o[3] }
-            local best, bestSize = math.huge, math.huge
-            for _, z in ipairs(zones) do
-                local d, size = 0, 1
-                for k = 1, 3 do
-                    local gap = math.max(z.min[k] - p[k], 0, p[k] - z.max[k])
-                    d = d + gap * gap
-                    size = size * math.max(z.max[k] - z.min[k], 1)
-                end
-                if d < best or (d == best and size < bestSize) then
-                    best, bestSize, active, zone = d, size, z.set, z
-                end
-            end
+            zone = SoundRooms.at(zones, Current.roomBsp, cam.X - o[1], cam.Y - o[2], cam.Z - o[3])
+            active = zone and zone.set
         end
     end
     if active and active ~= Current.soundSet then
@@ -2359,6 +2349,7 @@ local function spawnSounds(world)
     local env = Current.level and Current.level.environment
     local sounds = type(env) == "table" and env.sounds
     if type(sounds) ~= "table" then return end
+    Current.roomBsp = SoundRooms.decode(sounds.room_bsp)
     local gs = findObject("/Script/Engine.Default__GameplayStatics")
     local attClass = findObject("/Script/Engine.SoundAttenuation")
     local limitClass = findObject("/Script/Engine.SoundConcurrency")

@@ -1174,16 +1174,29 @@ units and axes, so every later step reads them unchanged:
   linear. Rebuild the event groups and update the loader together.
   Remasters must regenerate their physics props and door list too.
 
-  A background loop belongs to BSP clusters. The loader takes the
-  smallest cluster box containing the camera or the nearest one. It
-  fades each track to the room's level, interpolated between the two
+  A background loop belongs to BSP clusters. Where the mix varies, the
+  loader follows the camera through the original collision tree to find
+  the room. Cluster boxes can overlap. On Gemini a start in the hallway
+  falls inside a smaller outdoor box. On Waterworks the old lookup cut
+  the level to 40% at three starts that should play at full volume.
+  The camera check runs once per background mix update (every 500 ms).
+  It uses the nearest box, preferring the smallest in a tie, for older
+  packs and wherever the collision tree returns solid or no room.
+
+  Stage the cache again for `leaf_clusters` in `bsp/clusters_0.json`.
+  This table maps each collision leaf to its cluster even on maps with
+  no planar fog. Regenerate the level with the staged collision, cluster
+  and sound data. The loader uses the resulting `room_bsp` on 23 of the
+  25 multiplayer maps. Ascension and Midship have a single mix.
+
+  The loader fades each track to the room's level, interpolated between the two
   scale bounds in linear amplitude. A room with no background fades
   the loops to silence. Sets sharing a wave at the same pitch use one
   playing component. Unreal stops a loop when a fade reaches zero, so
   the loader starts it again on re-entry. The same restart works with
   older zoned packs. Backwash uses the alternate rain loop in the 12
   weather clusters. Rebuild the pack to include that wave and the new
-  room data. The box test is an approximation near cluster boundaries.
+  room data.
   An attachment scaled
   by an object function (the jump pads' launch loop, `phantom_power`) is
   left out: it sounds only while the object drives it.
