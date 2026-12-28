@@ -277,6 +277,7 @@ end
 -- Runtime UE4SS widget binding -------------------------------------------------
 
 local W = nil
+local widgetLanguage
 local retainedCls = nil
 local ctx = nil
 local toastUntil = 0
@@ -351,7 +352,7 @@ local function acquireWidget()
         return u
     end)
     if not (okW and valid(created)) then return false end
-    W = created
+    W, widgetLanguage = created, nil
     pcall(function()
         local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         if not ksl then return end
@@ -392,11 +393,50 @@ local function acquireWidget()
     return true
 end
 
-local KEYBOARD = { "[", "]", "- / +", "P / SPACE", "F6", "F7", "H" }
-local PAD = { "LB", "RB", "↓ / ↑", "A", "Y", "VIEW + X", "X" }
-
 function Hud.controlKeys(pad)
-    return pad and PAD or KEYBOARD
+    if pad then return { "LB", "RB", "↓ / ↑", "A", "Y", L("playback.key.share", "VIEW + X"), "X" } end
+    return { "[", "]", "- / +", L("playback.key.pause", "P / SPACE"), "F6", "F7", "H" }
+end
+
+local function bindLabels()
+    if widgetLanguage == L.language then return end
+    widgetLanguage = L.language
+    setText(W.TheaterTitle, L("playback.title", "THEATER"))
+    setText(W.Control0Act, L("playback.prev", "PREV BOOKMARK"))
+    setText(W.Control1Act, L("playback.next", "NEXT BOOKMARK"))
+    setText(W.Control2Act, L("playback.speed", "SPEED"))
+    setText(W.Control4Act, L("playback.camera", "CAMERA"))
+    setText(W.Control5Act, L("playback.share", "SHARE"))
+    setText(W.Control6Act, L("playback.hide", "HIDE HUD"))
+end
+
+local function playbackLabel(status)
+    if status.paused then return L("playback.paused", "PAUSED") end
+    if status.seeking then return L("playback.seeking", "SEEKING") end
+    if status.play_state == "armed" then return L("playback.armed", "ARMED") end
+    if status.play_state == "error" then return L("playback.error", "ERROR") end
+    if status.play_state == "idle" then return L("playback.idle", "IDLE") end
+    return L("playback.playing", "PLAYING")
+end
+
+-- Only the typed incident IDs recorded by main.lua carry game labels.
+-- A caption, including its original case and punctuation, belongs to the film.
+local function bookmarkText(slot)
+    local id = slot.label
+    if slot.kind == "medal" then
+        if id == "double_kill" then return L.upper(L.medal("multikill_x2", "Double Kill")) end
+        if id == "triple_kill" then return L.upper(L.medal("multikill_x3", "Triple Kill")) end
+        if id == "overkill" then return L.upper(L.medal("multikill_x4", "Overkill")) end
+        if id == "killtacular" then return L.upper(L.medal("multikill_x5", "Killtacular")) end
+    elseif slot.kind == "objective" and id == "flag_scored" then
+        return L.upper(L.medal("flag_scored", "Flag Scored"))
+    elseif slot.kind == "kill" and id == "kill" then
+        return L("playback.mark.kill", "KILL")
+    elseif slot.kind == "round" then
+        if id == "round_over" then return L("playback.mark.round", "ROUND OVER") end
+        if id == "game_over" then return L("playback.mark.end", "GAME OVER") end
+    end
+    return slot.label
 end
 
 function Hud.render(status, totalTicks, visible, pad)
@@ -411,22 +451,26 @@ function Hud.render(status, totalTicks, visible, pad)
         return false
     end
     status = effective
+    bindLabels()
     setShown(W, true)
     setShown(W.Root, true)
     for i, label in ipairs(Hud.controlKeys(pad)) do
         setText(W["Control" .. (i - 1) .. "Key"], label)
     end
-    setText(W.Control3Act, status.paused and "RESUME" or "PAUSE")
+    setText(W.Control3Act, status.paused and L("playback.resume", "RESUME") or L("playback.pause", "PAUSE"))
 
     local liveCam = tonumber(status.live_camera_mode)
     local camMode = (liveCam and liveCam >= 0) and liveCam or status.camera_mode
     local cam = Hud.cameraLabel(camMode)
     setText(W.CameraMode, cam)
-    local filmLabel = (status.film_name and status.film_name ~= "") and status.film_name or "LIVE / SAVED FILM"
-    setText(W.FilmMeta, string.format("%s  |  %d HIGHLIGHT%s", filmLabel, status.bookmarks or 0, (status.bookmarks == 1) and "" or "S"))
-    local subState = (status.play_state and status.play_state ~= "") and string.upper(status.play_state)
-        or (status.paused and "PAUSED" or "PLAYING")
-    setText(W.FilmSubtitle, string.format("%s  •  %.2fx  •  %s CAMERA", subState, tonumber(status.speed) or 1.0, cam))
+    local filmLabel = (status.film_name and status.film_name ~= "") and status.film_name
+        or L("playback.live", "LIVE / SAVED FILM")
+    setText(W.FilmMeta, L.plural("playback.highlights", status.bookmarks or 0,
+        "{film}  |  {count} HIGHLIGHT", "{film}  |  {count} HIGHLIGHTS", { film = filmLabel }))
+    local playState = playbackLabel(status)
+    local speed = string.format("%.2fx", tonumber(status.speed) or 1.0)
+    setText(W.FilmSubtitle, L("playback.subtitle", "{state}  •  {speed}  •  {camera} CAMERA",
+        { state = playState, speed = speed, camera = cam }))
 
     local tierTitle, sizeText, subText, tierCol = Hud.tierSummary(status)
     setText(W.ReplayTier, tierTitle)
@@ -434,16 +478,16 @@ function Hud.render(status, totalTicks, visible, pad)
     setText(W.ReplaySize, sizeText)
     setText(W.ReplayState, subText)
 
-    setText(W.PlayState, status.paused and "PAUSED" or (status.seeking and "SEEKING" or "PLAYING"))
+    setText(W.PlayState, playState)
     setColor(W.PlayState, status.paused and GOLD or ACCENT)
-    setText(W.SpeedValue, string.format("%.2fx", tonumber(status.speed) or 1.0))
+    setText(W.SpeedValue, speed)
 
     local stTotal = tonumber(status.total_ticks) or 0
     local effTotal = math.max(stTotal > 0 and stTotal or (tonumber(totalTicks) or 0), tonumber(status.tick) or 0, 1)
     setText(W.TimeValue, string.format("%s / %s",
         Hud.formatTime(math.floor(((status.tick or 0) * 1000) / 60)),
         Hud.formatTime(math.floor((effTotal * 1000) / 60))))
-    setText(W.TickValue, string.format("TICK %d / %d", tonumber(status.tick) or 0, effTotal))
+    setText(W.TickValue, L("playback.tick", "TICK {tick} / {total}", { tick = tonumber(status.tick) or 0, total = effTotal }))
 
     local ratio = Hud.scrubRatio(status.tick, effTotal)
     pcall(function() W.ScrubFill:SetWidthOverride(math.floor(ratio * Hud.SCRUB_WIDTH)) end)
@@ -467,7 +511,7 @@ function Hud.render(status, totalTicks, visible, pad)
 
     local latest = slots[#slots]
     if latest then
-        setText(W.BookmarkNow, string.upper(latest.label))
+        setText(W.BookmarkNow, bookmarkText(latest))
         setShown(W.BookmarkNow, true)
     else
         setShown(W.BookmarkNow, false)

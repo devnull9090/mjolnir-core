@@ -1,5 +1,6 @@
 -- Match keyboard and controller playback actions. Keep the sampler alive
 -- only while a real film is playing (including a paused film).
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Playback = {}
 local SPEEDS = { 0.25, 0.5, 1.0, 1.5, 2.0, 3.0 }
 local CAMERAS = { 3, 0, 1, 2 }
@@ -55,7 +56,7 @@ function Playback.new(d)
         if not film or name ~= status.film_name or not (film:match(".+%.film$") or film:match(".+%.filmhce$")) or
             path:find('["\r\n]') or status.play_state ~= "playing" then
             armed = nil
-            hud.toast("CHOOSE A SAVED FILM IN THE THEATER BROWSER TO SHARE", 3)
+            hud.toast(L("playback.share.choose", "CHOOSE A SAVED FILM IN THE THEATER BROWSER TO SHARE"), 3)
             return
         end
         state.hudVisible = true
@@ -63,11 +64,12 @@ function Playback.new(d)
         if armed and now <= armed.expires and armed.path == path and armed.pad == pad then
             armed = nil
             d.send('share_playing "' .. path .. '"')
-            hud.toast("SHARING SAVED FILM TO HUB...", 3)
+            hud.toast(L("playback.share.start", "SHARING SAVED FILM TO HUB..."), 3)
             return
         end
         armed = nil
-        local message = (pad and "VIEW + X" or "F7") .. " AGAIN TO SHARE PUBLICLY WITH PLAYER NAMES AND IDS"
+        local message = L("playback.share.confirm", "{key} AGAIN TO SHARE PUBLICLY WITH PLAYER NAMES AND IDS",
+            { key = pad and L("playback.key.share", "VIEW + X") or "F7" })
         if hud.toast(message, 4) then armed = { path = path, pad = pad, expires = now + 4 } end
     end
 
@@ -90,7 +92,7 @@ function Playback.new(d)
             state.cameraIndex = state.cameraIndex % #CAMERAS + 1
             local mode = CAMERAS[state.cameraIndex]
             d.send("camera " .. mode)
-            hud.toast("CAMERA  " .. hud.cameraLabel(mode), 2)
+            hud.toast(L("playback.camera.changed", "CAMERA  {mode}", { mode = hud.cameraLabel(mode) }), 2)
         elseif which == "hide" then
             state.hudVisible = not state.hudVisible
             render()
@@ -145,6 +147,7 @@ function Playback.new(d)
             return
         end
         if not wasActive or not status or st.film_name ~= status.film_name then
+            L.refresh()
             reset()
             state.hudVisible = true
             state.speedIndex = index(SPEEDS, st.speed, 3)

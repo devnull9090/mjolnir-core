@@ -128,4 +128,70 @@ assert(es.shareFailure("put_413"):find("HTTP 413"))
 assert(es.shareFailure("post_0"):find("ERROR DE CONEXIÓN"))
 assert(es.shareFailure("other_error"):find("OTHER_ERROR"))
 
+-- Exercise the overlay and dispatcher together. Captions and filenames
+-- containing format tokens must survive display and the two-press confirmation.
+local function yes() return true end
+local function noop() end
+local function identity(s) return s end
+local panel = setmetatable({ IsValid = yes, AddToViewport = noop, SetVisibility = noop }, {
+    __index = function(self, name)
+        local block = {
+            IsValid = yes, SetText = function(field, value) field.text = value end, SetVisibility = noop,
+            SetBrushColor = noop, SetColorAndOpacity = noop, SetWidthOverride = noop, Slot = { SetPosition = noop },
+        }
+        self[name] = block
+        return block
+    end,
+})
+env.FName, env.FText = identity, identity
+env.StaticFindObject = function()
+    return {
+        MakeSoftClassPath = noop, Conv_SoftClassPathToSoftClassRef = noop,
+        LoadClassAsset_Blocking = function() return { IsValid = yes } end,
+        Create = function() return panel end,
+    }
+end
+es.init({ pc = function() return { IsValid = yes } end })
+local film = "Ñandú %1 {count}.film"
+local path = "D:\\Films\\" .. film
+local caption = "Mi jugada %1 {film}"
+local playing = {
+    film_name = film, playback_active = true, play_state = "playing", tick = 60, total_ticks = 600,
+    bookmarks = 1, recent_bookmarks = { { kind = "medal", label = caption, tick = 50 } },
+    live_camera_mode = 0, speed = 1.5,
+}
+assert(es.render(playing, 600, true, false))
+eq(panel.TheaterTitle.text, "REPETICIONES")
+eq(panel.FilmMeta.text, film .. "  |  1 MOMENTO DESTACADO")
+eq(panel.FilmSubtitle.text, "REPRODUCIENDO  •  1.50x  •  CÁMARA: SEGUIMIENTO")
+eq(panel.Control3Act.text, "PAUSAR")
+eq(panel.Control3Key.text, "P / ESPACIO")
+eq(panel.BookmarkNow.text, caption)
+playing.bookmarks, playing.paused = 2, true
+playing.recent_bookmarks[2] = { kind = "medal", label = "double_kill", tick = 60 }
+assert(es.render(playing, 600, true, true))
+eq(panel.PlayState.text, "EN PAUSA")
+eq(panel.Control3Act.text, "REANUDAR")
+eq(panel.Control5Key.text, "VISTA + X")
+eq(panel.Control5Act.text, "COMPARTIR")
+eq(panel.BookmarkNow.text, "DOBLE BAJA")
+eq(playing.recent_bookmarks[2].label, "double_kill")
+eq(panel.FilmMeta.text, film .. "  |  2 MOMENTOS DESTACADOS")
+local sent = {}
+local playback = script("playback_controls").new({
+    state = {}, hud = es, film = function() return path end,
+    send = function(command) sent[#sent + 1] = command end,
+})
+playback.update(playing)
+playback.press("share", true, 10)
+eq(#sent, 0)
+assert(panel.ToastText.text:find("VISTA + X", 1, true))
+assert(panel.ToastText.text:find("PÚBLICA") and panel.ToastText.text:find("NOMBRES E ID"))
+playback.press("share", true, 11)
+eq(sent[1], 'share_playing "' .. path .. '"')
+assert(panel.ToastText.text:find("COMPARTIENDO"))
+playback.press("camera", true, 12)
+eq(sent[2], "camera 1")
+eq(panel.ToastText.text, "CÁMARA  ORBITAL")
+
 print("test_theater_hud: all assertions passed")
