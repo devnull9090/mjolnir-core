@@ -446,7 +446,8 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
                     field.track(nil)
                     local action = side.neutral == "flag" and L("hud.flag.return", "RETURN {distance}", { distance = words })
                         or L("hud.flag.plant", "PLANT {distance}", { distance = words })
-                    field.mark(pc, { x = goal.x, y = goal.y, z = goal.z + HEIGHT_CM }, goalTeam, "Ctf", action, now)
+                    local post = { x = goal.x, y = goal.y, z = goal.z + HEIGHT_CM, goal = true }
+                    field.mark(pc, post, goalTeam, "Ctf", action, now)
                 elseif flag and at and not (inside or flag.mine) then
                     local colour = side and side.neutral and "empty" or team
                     markObjective(Hill, field, pc, flag, colour, "Ctf", metres, level, now)

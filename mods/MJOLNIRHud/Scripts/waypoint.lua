@@ -81,7 +81,16 @@ function Waypoint.project(view, target, width, height, marginX, marginY, out, ma
     else
         ex, ey = right, math.max(-ahead, 1)
     end
-    if ey > 0 and marginBottom then limitY = halfH - marginBottom end
+    if ey > 0 and marginBottom then
+        limitY = halfH - marginBottom
+        if target.splitGoal and ex ~= 0 then
+            -- In a horizontal split the weapon shortcut starts 72% down
+            -- the view. Allow 10% for the PLANT or RETURN line and arrow.
+            -- Clip along the bearing, above the readouts or between them.
+            local gap = math.min(width, height * 16 / 9) * 0.20
+            limitY = math.min(limitY, math.max(height * 0.12, gap * ey / math.abs(ex)))
+        end
+    end
     if ahead > 1 and math.abs(ex) <= limitX and math.abs(ey) <= limitY then
         -- A fixed world height loses its screen clearance with distance.
         -- Project the helmet too. Only lift a visible carrier's badge,
@@ -322,6 +331,7 @@ function Waypoint.new(log, bounds, fit)
         target = target or {}
         target.x, target.y, target.z = spot.x, spot.y, spot.z
         target.helmetGap = spot.helmetGap
+        target.splitGoal = spot.goal and bounds and bounds.height < bounds.width
         pulse = flashing
         return true
     end

@@ -300,11 +300,13 @@ do
     eq(marks.Red.spot.x, 4800, "the shared model leads blue home")
     eq(marks.Red.holder, "Blue", "the carrier's own goal colour")
     eq(marks.Red.words, "RETURN 46 M", "flag return prompt")
+    eq(marks.Red.spot.goal, true, "reserve room for the return direction")
     eq(marks.line, nil, "no side clock")
     local bomb = FlagMark.new(Hill, { neutral="bomb", posts=posts }, nil, carrier)
     at(bomb, 66, "Blue")
     eq(marks.Red.spot.x, -1200, "the same carrier takes a bomb to the nearest enemy post")
     eq(marks.Red.words, "PLANT 10 M", "bomb delivery prompt")
+    eq(marks.Red.spot.goal, true, "reserve room for the plant direction")
     language = "es-MX"
     assert(locale.refresh())
     at(flag, 68, "Blue")
@@ -317,6 +319,7 @@ do
     at(bomb, 70, "Red")
     eq(marks.Red.holder, "empty", "other players see a neutral marker")
     eq(marks.Red.spot.x, 3400, "neutral marker follows carrier")
+    eq(marks.Red.spot.goal, nil, "the carrier is not a delivery post")
     blue.GetAttachParentActor = was
     bomb.hide()
 end

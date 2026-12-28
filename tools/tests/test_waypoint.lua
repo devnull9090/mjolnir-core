@@ -310,6 +310,27 @@ local function exercisePointer(hasArt)
         local left, width = bounds and bounds.x * 1920 or 0, bounds and bounds.width * 1920 or 1920
         assert(mark.point(controller, { x = 100, y = 0, z = 0 }, { 1, 1, 1 }, "Ctf", "1 M", false, 0))
         local caption = parts.MJOLNIRWaypointWords
+        -- At these two bearings on Turf even moving the caption above
+        -- the badge could put PLANT on a weapon shortcut or grenade count.
+        local height = bounds and bounds.height * 1080 or 1080
+        local function delivery(y, goal)
+            local post = { x = -1000, y = y, z = 0, goal = goal }
+            assert(mark.point(controller, post, { 1, 1, 1 }, "Ctf", "PLANT 70 M", false, 0))
+            mark.frame(controller, 0)
+            return mark.projected
+        end
+        for _, y in ipairs({ -2700, 2700 }) do
+            local spot = delivery(y, true)
+            if height == 540 then
+                assert(spot.y <= height * 0.65, "direction clears both split HUD readouts")
+                near((spot.x - width / 2) / (spot.y - height / 2), y / 1000, "same bearing")
+                near(delivery(y, nil).y, height * 0.82, "drop restores the loose flag margin")
+            else
+                near(spot.x, y < 0 and width * (bounds and 0.08 or 0.05)
+                    or width * (bounds and 0.92 or 0.95), "ordinary side margin")
+            end
+        end
+        near(delivery(0, true).y, height * 0.82, "straight behind still fits between readouts")
         for _, y in ipairs({ -9000, 9000 }) do
             local line = y < 0 and "RETURN 123 M ABOVE" or "REGRESA 123 M ARRIBA"
             caption.desired = y < 0 and 580 or 752
