@@ -3297,6 +3297,7 @@ do
     h.hold(true)
     eq(w.visibility, 1)
     h.binds.T()
+    eq(w.visibility, 4, "a covered panel is visible before it takes keyboard focus")
     h.poll(0.1)
     eq(w.ChatRules.visibility, 0)
     eq(w.visibility, 4, "holding Tab must not hide an active agreement")

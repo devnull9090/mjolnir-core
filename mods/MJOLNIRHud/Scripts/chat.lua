@@ -296,17 +296,20 @@ local function ensureWidget()
     return W
 end
 
---- Leave room for the game's medal row. The board occupies the same area
---- as longer chat lines. Hide the passive feed while it is covered, keeping
---- input and the agreement usable, and keep receiving messages as usual.
-function Chat.layout(units, board)
-    lift.to = units
-    local hidden = ctx.hidden() or (board and not open and not rules.open) or false
+local function setHidden(hidden)
     if hidden ~= lift.hidden and valid(W) then
         setVisibility(W, hidden and COLLAPSED or PASS)
         lift.hidden = hidden
         if not hidden then dirty = true end
     end
+end
+
+--- Leave room for the game's medal row. The board occupies the same area
+--- as longer chat lines. Hide the passive feed while it is covered, keeping
+--- input and the agreement usable, and keep receiving messages as usual.
+function Chat.layout(units, board)
+    lift.to = units
+    setHidden(ctx.hidden() or (board and not open and not rules.open) or false)
 end
 
 --- The lines and the box glide to where Chat.layout has them, most of the way
@@ -553,6 +556,9 @@ openBox = function(channel, key)
     if Chat.inputActive() or not ctx.match() or ctx.hidden() then return end
     local w = ensureWidget()
     if not w then return end
+    -- Slate can only give focus to a visible control. Opening from the
+    -- scoreboard happens before the next HUD layout pass.
+    setHidden(false)
     if not agreed() then
         showRules(w, channel)
         return
