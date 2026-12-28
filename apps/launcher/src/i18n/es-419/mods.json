@@ -159,7 +159,7 @@
   "mods.installed.profile": "Perfil",
   "mods.installed.profile_name": "Nombre del perfil",
   "mods.installed.search": "Buscar mods de contenido",
-  "mods.installed.search_hint": "Buscar mods, mapas o autores",
+  "mods.installed.search_hint": "Mods, mapas o autores",
   "mods.installed.shared": {
     "one": "Comparte {count} bloque con {other}. Tiene prioridad el mod que aparece más abajo.",
     "other": "Comparte {count} bloques con {other}. Tiene prioridad el mod que aparece más abajo."
@@ -221,7 +221,7 @@
   "mods.map.players_max": "Hasta {max}",
   "mods.map.players_range": "{min}–{max} jugadores",
   "mods.map.repair": "Faltan los siguientes archivos en esta instalación: {files}. El mapa se muestra sin césped o sin calcomanías. Vuelve a descargar la versión v{version} para recuperarlos.",
-  "mods.map.search": "Buscar mapas por nombre o código…",
+  "mods.map.search": "Nombre o código…",
   "mods.map.search_label": "Buscar mapas",
   "mods.map.size": "Aproximadamente {size} MB, más los archivos necesarios",
   "mods.map.small": "Pequeño",
