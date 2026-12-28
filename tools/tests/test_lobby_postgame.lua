@@ -1174,8 +1174,26 @@ do
     setUpvalue(browserDraw, "Find", browser)
     browserDraw()
     eq(text.GameKicker, "MATCH UNDER WAY")
+    -- Keep a join waiting for its map while the language changes. No new
+    -- request should be submitted just to update the prompt's text.
+    pick.find.join({ map_code = "EXT", game_type = "slayer", host = "Raúl", name = "Raúl's game" })
+    local promptCount = #prompts
+    dialog.code, dialog.opts, dialog.event = "EXT", prompts[promptCount].opts, nil
+    dialog.screen = { IsValid = function() return true end, IsActivated = function() return true end }
+    for _, key in ipairs({ "Kicker", "Reason", "DownloadLabel", "CancelLabel" }) do
+        dialog.screen[key] = { SetText = function(_, value) text[key] = value end }
+    end
+    Live.localizeDownload()
+    eq(text.Reason, "Needed to join Raúl's game.")
+    eq(text.DownloadLabel, "DOWNLOAD AND JOIN")
     selected = "es-MX"
     locale.refresh()
+    eq(text.Kicker, "MAPA NO INSTALADO")
+    eq(text.Reason, "Se requiere para unirte a la partida de Raúl.")
+    eq(text.DownloadLabel, "DESCARGAR Y UNIRSE")
+    eq(text.CancelLabel, "CANCELAR")
+    eq(#prompts, promptCount)
+    dialog.screen, dialog.opts, dialog.code = nil, {}, nil
     eq(text.GameKicker, "PARTIDA EN CURSO")
     eq(text.GameState0, "EN CURSO")
     eq(text.GameTitle, listing.name)

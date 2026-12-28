@@ -1145,11 +1145,22 @@ function Live.checkMembers(players, now)
     return waiting, remove
 end
 
+-- A prompt can outlive a game-language change. A renderer holds only the
+-- original data and does not restart the install or the pending join.
+local function promptText(value)
+    if type(value) == "function" then return value() end
+    return value
+end
+
+local function promptAction(opts)
+    return promptText(opts.action) or (opts.update and L("lobby.update", "UPDATE") or L("lobby.download", "DOWNLOAD"))
+end
+
 local function draw()
     local s, code = Dl.screen, Dl.code
     if Dl.fallback then
         local e = Dl.event
-        local text = Dl.opts.reason or ""
+        local text = promptText(Dl.opts.reason) or ""
         if e and e.stage == "download" then
             text = L("lobby.download.progress_fallback", "Downloading {map}: {received} of {total}", {
                 map = shown(code), received = MapLive.size(e.received), total = e.total and MapLive.size(e.total) or "?",
@@ -1185,7 +1196,7 @@ local function draw()
     end
     setText(s.Kicker, heading)
     setText(s.MapTitle, shown(code))
-    setText(s.Reason, Dl.opts.reason or "")
+    setText(s.Reason, promptText(Dl.opts.reason) or "")
     setText(s.InfoAuthorValue, m and m.owner and (L.upper(tostring(m.owner)) ..
         (m.official and "   /   " .. L("lobby.map.official", "OFFICIAL") or "")) or "?")
     setText(s.InfoRatingValue, not m and "?" or (tonumber(m.rating_mean) and string.format("%.1f / 5", m.rating_mean))
@@ -1219,7 +1230,7 @@ local function draw()
     elseif stage == "installing" then
         line = L("lobby.download.check", "Checking and loading the map...")
     elseif stage == "ready" then
-        line = L("lobby.download.done", "Installed.") .. (Dl.opts.readyText and " " .. Dl.opts.readyText or "")
+        line = L("lobby.download.done", "Installed.") .. (Dl.opts.readyText and " " .. promptText(Dl.opts.readyText) or "")
     end
     setText(s.ProgressText, line)
 
@@ -1227,8 +1238,7 @@ local function draw()
     local blocked = other and other.code ~= code
     setShown(s.Download, not busy and stage ~= "ready" and (m ~= nil or stage ~= "error"))
     pcall(function() s.Download:SetIsEnabled(not blocked and m ~= nil) end)
-    setText(s.DownloadLabel, stage == "error" and L("lobby.retry", "TRY AGAIN") or
-        Dl.opts.action or (update and L("lobby.update", "UPDATE") or L("lobby.download", "DOWNLOAD")))
+    setText(s.DownloadLabel, stage == "error" and L("lobby.retry", "TRY AGAIN") or promptAction(Dl.opts))
     setText(s.CancelLabel, busy and L("lobby.hide", "HIDE") or
         ((stage == "error" or stage == "ready") and L("lobby.close", "CLOSE") or L("lobby.cancel", "CANCEL")))
     local status
@@ -1330,7 +1340,7 @@ end
 --- Offer `code` for download. opts: reason (why it is needed), action (the
 --- button's label), readyText (after it installs), onReady (once it is in
 --- the game), onCancel (closed without downloading). Joins a download of the
---- same map already running.
+--- same map already running. Text options accept strings or renderers.
 function Live.prompt(code, opts)
     opts = opts or {}
     if not code then return end
@@ -1353,12 +1363,12 @@ function Live.prompt(code, opts)
         -- A runtime pack from before the download screen: the campaign
         -- menu's kind of screen, one button.
         Dl.fallbackAt = os.clock()
+        local reason = promptText(opts.reason) or ""
         Dl.fallback = UI.push({
             title = L("lobby.download.map", "DOWNLOAD MAP"),
             subtitle = shown(code),
-            description = opts.reason or "",
-            buttons = { { label = opts.action
-                or L("lobby.download", "DOWNLOAD"), description = opts.reason or "", onClick = start } },
+            description = reason,
+            buttons = { { label = promptAction(opts), description = reason, onClick = start } },
         })
     else
         pcall(function() Dl.screen.Download:SetFocus() end)
@@ -2683,16 +2693,24 @@ local function joinGame(g)
         -- The map first (the host's release of it), then the join (maplive.lua).
         local update = otherRelease(g)
         Live.prompt(g.map_code, {
-            reason = g.name and L("lobby.download.join", "Needed to join {name}.", { name = gameName(g) })
-                or L("lobby.download.join_host", "Needed to join {host}'s game.",
-                    { host = g.host or L("lobby.host.name", "the host") }),
-            action = update and L("lobby.download.update_join", "UPDATE AND JOIN") or
-                L("lobby.download.download_join", "DOWNLOAD AND JOIN"),
+            reason = function()
+                if g.name and not (g.host and g.name == g.host .. "'s game") then
+                    return L("lobby.download.join", "Needed to join {name}.", { name = gameName(g) })
+                end
+                if g.host then
+                    return L("lobby.download.join_host", "Needed to join {host}'s game.", { host = g.host })
+                end
+                return L("lobby.download.join_default", "Needed to join the host's game.")
+            end,
+            action = function()
+                return update and L("lobby.download.update_join", "UPDATE AND JOIN")
+                    or L("lobby.download.download_join", "DOWNLOAD AND JOIN")
+            end,
             release = g.map_release_id,
             version = g.map_version,
             update = update,
             have = update and (MapLive.release(g.map_code) or {}).version or nil,
-            readyText = L("lobby.joining", "Joining..."),
+            readyText = function() return L("lobby.joining", "Joining...") end,
             onReady = function()
                 indexMaps()
                 if ownMap(g) and not otherRelease(g) then
@@ -3053,10 +3071,9 @@ local SELECT_EVENTS = {
     select = function()
         if Pick.map and Pick.map.missing then
             -- Download it first, then come back to it here, installed.
-            local code, modeId = Pick.map.code, Pick.mode and Pick.mode.id
+            local code, modeId, title = Pick.map.code, Pick.mode and Pick.mode.id, titleOf(Pick.map)
             Live.prompt(code, {
-                reason = L("lobby.download.host", "To host {map}.", { map = titleOf(Pick.map) }),
-                action = L("lobby.download", "DOWNLOAD"),
+                reason = function() return L("lobby.download.host", "To host {map}.", { map = title }) end,
                 onReady = function()
                     Pick.installed = installedMaps()
                     for _, map in ipairs(Pick.installed) do
@@ -3285,8 +3302,8 @@ Pick.theater.ensure = function()
             if not Live or not Live.prompt then return false end
             Live.prompt(code, {
                 reason = reason,
-                action = L("lobby.download.map", "DOWNLOAD MAP"),
-                readyText = L("lobby.download.theater", "READY FOR THEATER"),
+                action = function() return L("lobby.download.map", "DOWNLOAD MAP") end,
+                readyText = function() return L("lobby.download.theater", "READY FOR THEATER") end,
                 onReady = function()
                     if Pick.theater.open then Pick.theater.open() end
                 end,
@@ -3750,7 +3767,9 @@ function Live.showNotice()
             version = (Live.hostRelease[n.code] or {}).version,
             update = have and true or nil,
             have = mine and mine.version,
-            readyText = L("lobby.download.rejoin", "Join the host again from FIND GAMES or their invite."),
+            readyText = function()
+                return L("lobby.download.rejoin", "Join the host again from FIND GAMES or their invite.")
+            end,
         })
         return
     end
@@ -5115,9 +5134,11 @@ Net.on("vote", function(f)
     local release, version = f[7] ~= "" and f[7] or nil, f[8] ~= "" and f[8] or nil
     if next_ then Live.hostRelease[next_.code] = release and { id = release, version = version } or nil end
     if next_ and not mapByCode(next_.code) then
-        Live.offerHostMap(next_.code, false, L("post.vote.won",
-            "The fireteam voted for {map}. Download it to keep playing: the host waits for you.",
-            { map = Live.title(next_.code) }), release, version)
+        Live.offerHostMap(next_.code, false, function()
+            return L("post.vote.won",
+                "The fireteam voted for {map}. Download it to keep playing: the host waits for you.",
+                { map = Live.title(next_.code) })
+        end, release, version)
     elseif next_ and MapLive.differs(next_.code, release) then
         Live.offerHostMap(next_.code, false, nil, release, version)
     elseif next_ then
@@ -5159,17 +5180,20 @@ function Live.offerHostMap(code, again, reason, release, version)
     if (Live.prompted[key] and not again) or Live.showing() == code then return end
     Live.prompted[key] = true
     Live.prompt(code, {
-        reason = reason or (update and L("lobby.download.version",
-            "The host runs {map} {version}; you have {mine}. Update to play: no restart.", {
-            map = Live.title(code), version = version or "?", mine = mine and mine.version or "?",
-        }) or L("lobby.download.picked", "The host picked {map} for the next game. Download it to play.",
-            { map = Live.title(code) })),
-        action = update and L("lobby.update", "UPDATE") or L("lobby.download", "DOWNLOAD"),
+        reason = reason or function()
+            if update then
+                return L("lobby.download.version",
+                    "The host runs {map} {version}; you have {mine}. Update to play: no restart.",
+                    { map = Live.title(code), version = version or "?", mine = mine and mine.version or "?" })
+            end
+            return L("lobby.download.picked", "The host picked {map} for the next game. Download it to play.",
+                { map = Live.title(code) })
+        end,
         release = release,
         version = version,
         update = update,
         have = mine and mine.version,
-        readyText = L("lobby.download.back", "Back to the lobby."),
+        readyText = function() return L("lobby.download.back", "Back to the lobby.") end,
         onReady = function()
             local map = mapByCode(code)
             if map and Game.map and Game.map.code == code then
@@ -6283,8 +6307,7 @@ local AUTO = {
     download = function(args)
         local code = string.upper(args[1] or "")
         Live.prompt(code, {
-            reason = L("lobby.download.console", "Asked for from the console."),
-            action = L("lobby.download", "DOWNLOAD"),
+            reason = function() return L("lobby.download.console", "Asked for from the console.") end,
             onReady = function() autoState({ result = "installed " .. code }) end,
         })
         autoState({ result = "download screen " .. code })
