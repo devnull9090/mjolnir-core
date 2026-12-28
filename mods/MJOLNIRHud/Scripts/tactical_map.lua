@@ -188,11 +188,28 @@ function Map.new(deps)
         self.open, self.next = true, 0
     end
 
+    local captions = {}
+    local function caption(w, key, value)
+        if captions[key] == value then return end
+        local block = w[key]
+        if not valid(block) then return end
+        text(block, value)
+        if value ~= "" and deps.fit then deps.fit.slot(block) end
+        captions[key] = value
+    end
+
     function self.refreshLanguage()
         local w = self.widget
         if not valid(w) then return end
+        captions = {}
         L.bind(w, "tactical")
-        if w.North then text(w.North, L("warfare.compass.n", "N")) end
+        if w.North then caption(w, "North", L("warfare.compass.n", "N")) end
+        if deps.fit then
+            for _, name in ipairs({ "Eyebrow", "Title", "Mode", "ScoreTitle", "ObjectivesTitle",
+                    "LegendTitle", "LegendText0", "LegendText5", "IntelNote" }) do
+                deps.fit.slot(w[name])
+            end
+        end
         self.drawn = false -- repaint on the next scheduled telemetry update
     end
 
@@ -214,18 +231,18 @@ function Map.new(deps)
         return w
     end
 
-    local function reset(w, s)
-        for _, item in ipairs(self.items) do item.icon:SetVisibility(1); item.label:SetVisibility(1) end
-        text(w.RedScore, L("warfare.map.red_score", "RED   {score}", { score = s and string.format("%03d", s.score[1]) or "--" }))
-        text(w.BlueScore, L("warfare.map.blue_score", "BLUE  {score}", { score = s and string.format("%03d", s.score[2]) or "--" }))
-        text(w.Position, ""); text(w.TeamStatus, "")
-        for i=0,2 do
-            text(w["Site"..i], L("warfare.map.wait", "{site}   /   WAITING", { site = string.char(65+i) }))
-        end
-    end
-
     local function draw(w, s, match)
-        reset(w, s)
+        for _, item in ipairs(self.items) do item.icon:SetVisibility(1); item.label:SetVisibility(1) end
+        -- Resolve every caption once. Resetting a site to WAITING on every
+        -- move would trigger a pair of redundant text and layout updates.
+        local labels = {
+            RedScore = L("warfare.map.red_score", "RED   {score}", { score = s and string.format("%03d", s.score[1]) or "--" }),
+            BlueScore = L("warfare.map.blue_score", "BLUE  {score}", { score = s and string.format("%03d", s.score[2]) or "--" }),
+            Position = "", TeamStatus = "",
+        }
+        for i=0,2 do
+            labels["Site"..i] = L("warfare.map.wait", "{site}   /   WAITING", { site = string.char(65+i) })
+        end
         local view={zoom=self.zoom,x=0,y=0}
         if s and self.zoom>1 then
             for _,m in ipairs(s.markers) do if m.kind=="self" then
@@ -239,30 +256,30 @@ function Map.new(deps)
         w.Overview.Slot:SetPosition({X=550-(view.x+1000)/2000*imageSize,Y=550-(1000-view.y)/2000*imageSize})
         for i=1,4 do w["GridX"..i]:SetVisibility(self.zoom==1 and 3 or 1);w["GridY"..i]:SetVisibility(self.zoom==1 and 3 or 1) end
         for i=0,4 do w["GridCol"..i]:SetVisibility(self.zoom==1 and 3 or 1);w["GridRow"..i]:SetVisibility(self.zoom==1 and 3 or 1) end
-        text(w.Scale, self.zoom == 1 and L("warfare.map.north", "NORTH UP  /  2 KM x 2 KM")
+        labels.Scale = self.zoom == 1 and L("warfare.map.north", "NORTH UP  /  2 KM x 2 KM")
             or L("warfare.map.follow", "FOLLOW {zoom}x  /  {width} M ACROSS",
-                { zoom = self.zoom, width = math.floor(2000 / self.zoom) }))
+                { zoom = self.zoom, width = math.floor(2000 / self.zoom) })
         if not s then
-            text(w.LiveStatus, L("warfare.map.acquiring", "ACQUIRING FIELD TELEMETRY"))
-            return
+            labels.LiveStatus = L("warfare.map.acquiring", "ACQUIRING FIELD TELEMETRY")
+            return labels
         end
-        text(w.LiveStatus, s.phase == 0 and L("warfare.map.warmup", "WARMUP")
+        labels.LiveStatus = s.phase == 0 and L("warfare.map.warmup", "WARMUP")
             or s.phase == 1 and L("warfare.map.insertion", "PELICAN INSERTION")
-            or L("warfare.map.live", "LIVE FIELD TELEMETRY"))
-        text(w.TeamStatus, s.team == 0 and L("warfare.map.red_team", "RED TEAM") or L("warfare.map.blue_team", "BLUE TEAM"))
+            or L("warfare.map.live", "LIVE FIELD TELEMETRY")
+        labels.TeamStatus = s.team == 0 and L("warfare.map.red_team", "RED TEAM") or L("warfare.map.blue_team", "BLUE TEAM")
         for i,m in ipairs(s.markers) do
             local x,y = Map.project(m.x,m.y,view)
             if m.kind == "capture" and m.id <= 2 then
                 local owner = m.team == 0 and L("warfare.red", "RED") or m.team == 1 and L("warfare.blue", "BLUE")
                     or L("warfare.neutral", "NEUTRAL")
-                text(w["Site"..m.id], string.char(65+m.id) .. "   /   " .. owner)
+                labels["Site"..m.id] = string.char(65+m.id) .. "   /   " .. owner
                 w["Site"..m.id]:SetColorAndOpacity({SpecifiedColor=m.team==0 and RED or m.team==1 and BLUE or MUTED,ColorUseRule=0})
             end
             if m.kind == "self" then
                 local column = string.char(65 + math.max(0, math.min(4, math.floor((m.x + 1000) / 400))))
                 local row = 1 + math.max(0, math.min(4, math.floor((1000 - m.y) / 400)))
-                text(w.Position, L("warfare.map.position", "GRID {cell}  /  {x}, {y} M",
-                    { cell = column .. row, x = string.format("%.0f", m.x), y = string.format("%.0f", m.y) }))
+                labels.Position = L("warfare.map.position", "GRID {cell}  /  {x}, {y} M",
+                    { cell = column .. row, x = string.format("%.0f", m.x), y = string.format("%.0f", m.y) })
             end
             if x then
                 local item = self.items[i]
@@ -287,13 +304,17 @@ function Map.new(deps)
                     label=teammateLabel(match,m.id,deps.displayName)
                 end
                 if label ~= "" then
-                    text(item.label,label)
-                    item.label.Slot:SetPosition({X=math.min(x+size/2+5,1340)-480,Y=(m.kind=="base" and y-42 or y-13)-210})
+                    -- The 240 x 32.4 label stays inside the clipped map,
+                    -- even when the icon is exactly on a projected edge.
+                    labels["Label"..(i-1)] = label
+                    local top = math.max(0, math.min(1067, (m.kind=="base" and y-42 or y-13)-210))
+                    item.label.Slot:SetPosition({X=math.min(x+size/2+5,1340)-480,Y=top})
                     item.label:SetColorAndOpacity({SpecifiedColor=color,ColorUseRule=0})
                     item.label:SetVisibility(3)
                 end
             end
         end
+        return labels
     end
 
     function self.tick()
@@ -313,7 +334,7 @@ function Map.new(deps)
         if not self.drawn or self.pad ~= pad then
             self.pad = pad
             if w.CloseHint then
-                text(w.CloseHint, pad and L("warfare.map.close_pad", "VIEW + UP   CLOSE     VIEW + DOWN   ZOOM")
+                caption(w, "CloseHint", pad and L("warfare.map.close_pad", "VIEW + UP   CLOSE     VIEW + DOWN   ZOOM")
                     or L("warfare.map.close_key", "[ M ]  CLOSE MAP     [ N ]  ZOOM"))
             end
         end
@@ -326,7 +347,7 @@ function Map.new(deps)
         -- HUD identity can resolve independently of native pose telemetry.
         local names=teammateNames(snapshot,match,deps.displayName)
         if not self.drawn or self.lastZoom~=self.zoom or names~=self.lastNames or not sameContent(snapshot,self.lastDraw) then
-            draw(w,snapshot,match)
+            for key, value in pairs(draw(w, snapshot, match)) do caption(w, key, value) end
             self.drawn,self.lastDraw,self.lastZoom,self.lastNames=true,snapshot,self.zoom,names
         end
         if not self.visible then w:SetVisibility(3);self.visible=true end

@@ -41,7 +41,9 @@ local calls = { create = 0, text = {}, visibility = {} }
 local function valid() return true end
 local fakeText = { IsValid = valid, Font = {},
     SetText = function(_, t) calls.text[#calls.text + 1] = t end,
-    SetColorAndOpacity = function() end, SetRenderScale = function() end,
+    SetColorAndOpacity = function() end, SetRenderScale = function(_, value) calls.scale = value.X end,
+    ForceLayoutPrepass = function() end,
+    GetDesiredSize = function() return { X = tonumber(calls.text[#calls.text]) and 340 or 2400 } end,
     SetShadowOffset = function() end, SetShadowColorAndOpacity = function() end,
     SetRenderTransformPivot = function() end }
 local fakeWidget = { IsValid = valid, WidgetTree = {},
@@ -50,6 +52,7 @@ local fakeWidget = { IsValid = valid, WidgetTree = {},
     RemoveFromParent = function() error("never remove a Lua-made widget") end }
 local library = { Create = function() calls.create = calls.create + 1; return fakeWidget end }
 local c = Countdown.new({
+    fit = { viewport = function() return 1200 end, group = dofile("mods/MJOLNIRHud/Scripts/text_fit.lua").group },
     object = function(path)
         if path:find("WidgetBlueprintLibrary") then return library end
         if path == Countdown.FONT then return { IsValid = valid, font = true } end
@@ -63,9 +66,11 @@ c.update({}, snap(0, 10), 0); c.update({}, snap(0, 10), 0.5); c.update({}, snap(
 eq(calls.create, 1, "one widget"); eq(#calls.text, 2, "text set once per number")
 eq(calls.text[1], "10"); eq(calls.text[2], "9")
 eq(fakeText.Font.Size, Countdown.SIZE, "font size written before the widget is shown")
+eq(calls.scale, 1, "do not magnify digits")
 eq(fakeText.Font.FontObject.font, true, "the game's countdown face")
 c.update({}, snap(0, 1), 9); c.update({}, snap(1, 60), 9.5)
 eq(calls.text[#calls.text], "DEPLOY", "the phase edge shows DEPLOY")
+eq(calls.scale, 0.5, "a long insertion word still fits in the viewport")
 c.update({}, snap(1, 60), 12)
 eq(calls.visibility[#calls.visibility], 1, "then hides (collapsed)")
 local texts = #calls.text

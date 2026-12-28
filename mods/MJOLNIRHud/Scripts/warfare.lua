@@ -369,8 +369,8 @@ function Warfare.new(deps)
             remoteChutes[index] = { heard = true, stage = stage, unit = p and p.unit or nil }
         end
     end
-    if deps.Instruments then self.instruments = deps.Instruments.new() end
-    if deps.Countdown then self.countdown = deps.Countdown.new() end
+    if deps.Instruments then self.instruments = deps.Instruments.new(deps.fit) end
+    if deps.Countdown then self.countdown = deps.Countdown.new({ fit = deps.fit }) end
     -- With no teammate to watch while waiting, the view looks over the three
     -- zones from behind and above them (their centre, Unreal cm).
     local function overview()

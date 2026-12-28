@@ -55,10 +55,17 @@ local motion = { vx = -3, vy = 4, vz = -12, brake = true }
 local speed, sink, bearing, height, direction = Flight.readout(motion, 82)
 assert(speed == "47" and sink == "12" and bearing == "323° NO" and height == "82" and direction == "DESCENSO")
 assert(select(3, Flight.readout({ vx = -10, vy = 0, vz = 1 })) == "270° O")
+local Fit = script("text_fit")
 local blocks = {}
 local function widget()
     local item = { IsValid = yes, WidgetTree = {}, AddChildToCanvas = function() return widget() end,
         SetText = function(self, text) self.text = text end,
+        SetRenderScale = function(self, scale) self.scale = scale.X end,
+        ForceLayoutPrepass = function(self) self.passes = (rawget(self, "passes") or 0) + 1 end,
+        GetDesiredSize = function(self)
+            return { X = rawget(self, "width") or 20 * utf8.len(rawget(self, "text") or "") }
+        end,
+        GetSize = function(self) return { X = rawget(self, "width") } end,
         SetColorAndOpacity = function(self, color) self.color = color.SpecifiedColor end }
     return setmetatable(item, { __index = function() return noop end })
 end
@@ -67,10 +74,12 @@ env.StaticConstructObject = function(_, _, name)
     blocks[name] = widget()
     return blocks[name]
 end
-local panel, pc = Flight.new(), { GetAddress = function() return 8 end }
+local panel, pc = Flight.new(Fit), { GetAddress = function() return 8 end }
 assert(panel.update(pc, 4, motion, 82, jump, brake, 72))
 assert(blocks.Mode.text == "FRENANDO" and blocks.Track.text == "RUMBO  323° NO")
 assert(blocks.Control.text:find("MAYÚS") and blocks.Opens.text == "ZONAS EN   1:12")
+assert(blocks.Track.scale * blocks.Track:GetDesiredSize().X <= 175.001)
+assert(blocks.Mode.scale == 1.18)
 local amber = blocks.Mode.color
 -- The tint follows the input state even if a translation uses the same label.
 local glide = L.messages["warfare.flight.glide"]
@@ -81,6 +90,10 @@ assert(blocks.Mode.text == "FRENANDO" and blocks.Mode.color ~= amber)
 L.messages["warfare.flight.glide"] = glide
 assert(panel.update(pc, 3, motion, 77, "RB"))
 assert(blocks.Mode.text == "CAÍDA LIBRE" and blocks.Control.text == "RB  ABRIR PARACAÍDAS")
+assert(blocks.Mode.scale * blocks.Mode:GetDesiredSize().X <= 205.001)
+assert(blocks.Control.scale * blocks.Control:GetDesiredSize().X <= 390.001)
+assert(panel.update(pc, 4, motion, 77, "RB"))
+assert(blocks.Mode.scale == 1.18, "a shorter flight mode restores the normal magnification")
 
 local Map = script("tactical_map")
 local tick, pad = 1, false
@@ -116,7 +129,9 @@ marker player 65538 0 10 10 90
 end 4
 ]], tick, tick * 1000)
 end
+fields.CloseHint.Slot.width, fields.Label3.Slot.width = 720, 240
 local map = Map.new({
+    fit = Fit,
     now = function() return tick end, match = function() return match end, hidden = noop, blocked = noop,
     localIndex = function() return 0 end, createWidget = function() return fields end,
     gamepad = function() return pad end, displayName = identity, read = read, pump = noop,
@@ -131,11 +146,31 @@ assert(fields.LiveStatus.text == "TELEMETRÍA EN VIVO" and fields.TeamStatus.tex
 assert(fields.RedScore.text == "ROJO  010" and fields.BlueScore.text == "AZUL  020")
 assert(fields.Site0.text == "A   /   AZUL" and fields.Position.text == "SECTOR C3  /  0, 0 M")
 assert(fields.Label0.text == "TÚ" and fields.Label2.text == "BASE ROJA" and fields.Label3.text == "COMPAÑERO")
+local hint = L.messages["warfare.map.close_pad"]
+L.messages["warfare.map.close_pad"] = hint .. string.rep("   EQUIPO", 8)
 tick, pad = 3, true
 match.players[2] = { name = "ROJO {score} Ñ" }
 map.cycleZoom()
 map.tick()
 assert(fields.Label3.text == "ROJO {score} Ñ")
 assert(fields.CloseHint.text:find("VISTA") and fields.Scale.text == "SEGUIR 2x  /  1000 M DE ANCHO")
+
+assert(fields.CloseHint.scale * fields.CloseHint:GetDesiredSize().X <= 716.001)
+assert(fields.Label3.scale * fields.Label3:GetDesiredSize().X <= 236.001)
+L.messages["warfare.map.close_pad"] = hint
+tick, pad = 4, false
+match.players[2] = { name = "Ñ" }
+map.tick()
+assert(fields.Label3.text == "Ñ" and fields.Label3.scale == 1)
+assert(fields.CloseHint.passes == 3, "only the two changes of input device remeasure the hint")
+
+local tiles = Zones.new({ fit = Fit, createWidget = function() return fields end })
+fields.Zone0Head.width = 680
+s.phase = 2
+tiles.tick(s, nil, nil, false, 5)
+assert(fields.Zone0Head.scale == 0.5)
+fields.Zone0Head.width, s.sites[1].owner = 120, 1
+tiles.tick(s, nil, nil, false, 6)
+assert(fields.Zone0Head.scale == 1 and fields.Zone0State.text == "ROJO")
 
 print("Warfare Spanish HUD and protocol checks passed")

@@ -110,6 +110,7 @@ function Zones.new(deps)
             part(p .. "Ink"):SetBrushColor(rgba(look.ink, 1))
             part(p .. "RedPipSize"):SetVisibility(look.red and HIDDEN_NO_HIT or COLLAPSED)
             part(p .. "BluePipSize"):SetVisibility(look.blue and HIDDEN_NO_HIT or COLLAPSED)
+            if deps.fit then deps.fit.group(part(p .. "Head"), TRACK, 0, 0.5) end
         end)
     end
 

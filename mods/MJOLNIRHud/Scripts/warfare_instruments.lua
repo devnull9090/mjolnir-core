@@ -65,8 +65,10 @@ local function strip(root, name, x, y, width, height, color, angle)
     if angle then w:SetRenderTransformAngle(angle) end
 end
 
-local function label(root, name, x, y, scale, color)
+local function label(root, name, x, y, scale, color, right)
     local t = child(root,"TextBlock",name,x,y)
+    -- End at the glass inset or just before the neighboring column.
+    root.limits[t] = { width = (right or 410) - x, normal = scale }
     t:SetRenderTransformPivot({X=0,Y=0})
     t:SetRenderScale({X=scale,Y=scale})
     t:SetColorAndOpacity({SpecifiedColor=color,ColorUseRule=0})
@@ -84,11 +86,12 @@ local function panel(pc)
     strip(p,"Glass",0,0,430,262,BACK)
     strip(p,"LeadingEdge",0,0,5,262,CYAN)
     strip(p,"Divider",20,48,390,2,{R=.39,G=.91,B=1,A=.35})
-    p.mode = label(p,"Mode",20,8,1.18,CYAN)
+    p.limits = {}
+    p.mode = label(p,"Mode",20,8,1.18,CYAN,225)
     p.track = label(p,"Track",235,10,.93,MUTED)
-    p.speedTitle = label(p,"SpeedTitle",20,56,.85,MUTED)
+    p.speedTitle = label(p,"SpeedTitle",20,56,.85,MUTED,216)
     p.sinkTitle = label(p,"SinkTitle",226,56,.85,MUTED)
-    p.speed = label(p,"Speed",19,82,1.95,WHITE)
+    p.speed = label(p,"Speed",19,82,1.95,WHITE,215)
     p.sink = label(p,"Sink",225,82,1.95,WHITE)
     p.terrain = label(p,"Terrain",20,142,.96,MUTED)
     p.help = label(p,"Control",20,180,1.04,WHITE)
@@ -110,7 +113,7 @@ local function flightMarker(pc)
     return r.widget
 end
 
-function Flight.new()
+function Flight.new(fit)
     local self = {}
     local p, marker, owner, velocity, last, lastBraking, markerShown
     local lastFrame, worldPoint, pixel, size, spare = 0, {}, {}, {}, {}
@@ -148,7 +151,14 @@ function Flight.new()
                 { time = string.format("%d:%02d", math.floor(opens / 60), opens % 60) }) or "",
         }
         for name,value in pairs(content) do
-            if not last or last[name]~=value then p[name]:SetText(FText(value)) end
+            if not last or last[name]~=value then
+                local block = p[name]
+                block:SetText(FText(value))
+                if fit and value ~= "" then
+                    local limit = p.limits[block]
+                    fit.group(block, limit.width, 0, 0, limit.normal)
+                end
+            end
         end
         if not last or lastBraking ~= braking then
             p.mode:SetColorAndOpacity({SpecifiedColor=braking and AMBER or CYAN,ColorUseRule=0})

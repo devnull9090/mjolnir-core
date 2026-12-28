@@ -226,7 +226,8 @@ for _,p in ipairs({{-1000,1000},{1000,1000},{1000,-1000},{-1000,-1000}}) do
     eq(xoff,(selfX<0) and 0 or -3300,"4x horizontal terrain-edge clamp")
     eq(yoff,(selfY>0) and 0 or -3300,"4x vertical terrain-edge clamp")
     assert(w.Label0.Slot.position.X+240<=1100,"label right edge exceeds clipped map width")
-    checks=checks+1
+    assert(w.Label0.Slot.position.Y>=0 and w.Label0.Slot.position.Y+32.4<=1100,"label exceeds clipped map height")
+    checks=checks+2
 end
 typing=true;clock=clock+.3;bound[0x4E]();eq(presenter.zoom,4,"N remains text while typing")
 typing=false;hudHidden=true;bound[0x4E]();eq(presenter.zoom,4,"hidden HUD blocks zoom")

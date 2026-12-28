@@ -10,7 +10,7 @@
 -- Size and face: a TextBlock's font can be set from Lua only before the
 -- widget first reaches the screen (Slate reads it once, at AddToViewport;
 -- SetFont afterwards changes nothing, and a hand-built font struct passed to
--- SetFont crashed the game, 2026-11-22). Render scale would blur the glyphs.
+-- SetFont crashed the game, 2026-11-22). Never magnify the rendered glyphs.
 -- So the font is written into the block's own struct before it is shown.
 -- The face is the game's own match-start countdown's (WBP_MatchStartCountdown:
 -- Font_Oxanium, Medium, its cyan); 420 pt makes a digit about a sixth of the
@@ -126,6 +126,8 @@ function Countdown.new(deps)
             text:SetText(deps.FText(words))
             text:SetColorAndOpacity({ SpecifiedColor = colour, ColorUseRule = 0 })
             widget:SetVisibility(VISIBLE_NO_HIT_TEST)
+            local width = deps.fit and deps.fit.viewport(pc)
+            if width then deps.fit.group(text, width, 0.5, 0.5) end
             shown = words
         end
     end
