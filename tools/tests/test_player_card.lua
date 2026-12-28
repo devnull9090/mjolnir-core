@@ -24,6 +24,9 @@ check(Card.statsPath({ userId = "abc-123", name = "chief" }) == "/users/abc-123/
     "hub user queries /users/<id>/match-stats")
 check(Card.statsPath({ name = "John 117" }) == "/players/John%20117/stats",
     "unlinked player queries /players/<name>/stats")
+check(Card.statsPath({ name = "Álex Martín" }) == "/players/%C3%81lex%20Mart%C3%ADn/stats",
+    "profile links percent-encode each UTF-8 byte")
+check(Card.humanWeapon("CañónAzul") == "CAÑÓN AZUL", "custom weapon names keep their accents")
 check(Card.formatStats({ matches = 0 }) == nil, "zero matches returns nil")
 
 local formatted = Card.formatStats({
@@ -77,7 +80,7 @@ end
 
 local t = 10.0
 local isHost = true
-local launched, hubCalls, kicked, banned, openedAnims, rmbCallback = {}, {}, {}, {}, 0, nil
+local launched, hubCalls, kicked, banned, openedAnims = {}, {}, {}, {}, 0
 
 local pc = Card.new({
     playerText = PlayerText,
@@ -94,22 +97,33 @@ local pc = Card.new({
     kick = function(rp, why) kicked[#kicked + 1] = { rp = rp, why = why }; return true end,
     ban = function(p, rp) banned[#banned + 1] = { p = p, rp = rp }; return true end,
     onOpenCard = function() openedAnims = openedAnims + 1 end,
-    registerKeyBind = function(key, mods, fn) rmbCallback = { key = key, fn = fn } end,
 })
 
-check(pc.armRightClick() == true and rmbCallback ~= nil, "arms RMB keybind")
-
-pc.setRoster({
+local roster = {
     ["FFA:0"] = { name = "DevNull", hubName = "devnull", userId = "u-self", reports = 0, group = "FFA", isLocal = true, isHost = true },
     ["FFA:1"] = { name = "SpartanTwo", hubName = "𝙀𝙢𝙞𝙡𝙚", userId = "u-guest", reports = 2, group = "FFA", isLocal = false, isHost = false },
-})
+}
+pc.setRoster(roster)
 check(lobby.FFAPlayerBadge0.text == "HOST", "host row receives HOST badge")
 check(lobby.FFAPlayerBadge1.text == "", "guest row badge empty")
 
 -- Right-click while hovering guest opens PlayerCard and fetches stats
 check(pc.onEvent("roster_hover:FFA:1") == true, "roster_hover consumed")
 check(pc.hoveredSlot() == "FFA:1", "hovered slot recorded")
-rmbCallback.fn()
+pc.setRoster({ ["FFA:1"] = { name = "Other", userId = "u-other" } })
+check(not pc.onRightClick() and #hubCalls == 0, "a reused row cannot open a different player")
+pc.setRoster(roster)
+pc.onEvent("roster_hover:FFA:1")
+pc.setRoster(roster)
+check(pc.hoveredSlot() == "FFA:1", "same player survives a roster redraw")
+t = t + 0.5
+local panel = lobby.PlayerCard
+lobby.PlayerCard = nil
+check(not pc.onRightClick() and not pc.isOpen() and #hubCalls == 0, "older lobby without a card is a no-op")
+lobby.PlayerCard = panel
+t = t + 0.5
+check(pc.onRightClick(), "game-thread right-click handled")
+check(not pc.onRightClick(), "a second press in the debounce window is ignored")
 check(pc.isOpen() and lobby.PlayerCard.vis == 0, "right-click opens PlayerCard")
 check(lobby.PlayerCardName.text == "Emile", "PlayerCard shows hub display name")
 check(lobby.PlayerCardHostActions.vis == 0, "host sees kick/ban row for guest")
@@ -143,6 +157,8 @@ check(#kicked == 1 and kicked[1].rp.name == "SpartanTwo", "kick callback invoked
 
 -- Report transition & submission
 check(pc.onEvent("pcard_report") == true, "pcard_report transitions to report modal")
+t = t + 0.5
+check(not pc.onRightClick() and pc.isOpen(), "right-click never replaces a report")
 check(lobby.PlayerCard.vis == 1 and lobby.Report.vis == 0, "PlayerCard hides and Report opens")
 check(lobby.ReportName.text == "Emile", "report shows the same readable name as the card")
 check(lobby.ReportSend.enabled == false, "send disabled before reason chosen")
@@ -162,11 +178,13 @@ check(pc.onEvent("roster_click:FFA:0") == true, "left-click opens self card")
 check(lobby.PlayerCardHostActions.vis == 1, "host actions hidden for self")
 check(lobby.PlayerCardReport.vis == 1, "report hidden for self")
 
--- Right-clicking outside (unhovered) closes open card
+-- A late hover from the underlying roster must not replace an open card.
 t = t + 0.5
-check(pc.onEvent("roster_unhover:FFA:1") == true, "roster_unhover clears hover")
-rmbCallback.fn()
-check(not pc.isOpen() and lobby.PlayerCard.vis == 1, "right-click away closes PlayerCard")
+pc.onEvent("roster_hover:FFA:1")
+pc.onRightClick()
+check(not pc.isOpen() and lobby.PlayerCard.vis == 1 and not pc.hoveredSlot(), "right-click closes the card and clears hover")
+pc.onEvent("roster_hover:FFA:1")
+check(pc.onEvent("roster_unhover:FFA:1") and not pc.hoveredSlot(), "roster_unhover clears hover")
 
 -- A team game's lobby (#516): JOIN on your own card, MOVE on the host's card
 -- for another player; the backdrop still only closes.
@@ -195,7 +213,6 @@ local teamCard = Card.new({
     joinTeam = function(team) joined[#joined + 1] = team; return true end,
     moveTeam = function(name, team) moved[#moved + 1] = { name = name, team = team }; return true end,
     delay = function(ms, fn) delayed[#delayed + 1] = fn end,
-    noKeyBind = true,
 })
 teamCard.setRoster({
     ["Red:0"] = { name = "DevNull", hubName = "devnull", userId = "u-self", group = "Red", isLocal = true, isHost = true },
@@ -262,7 +279,6 @@ local own = Card.new({
     openArmory = function() opened, cardUp = opened + 1, lobby.PlayerCard.vis == 0 end,
     remotePlayers = function() return { { name = "SpartanTwo" } } end,
     kick = function(rp) kicked[#kicked + 1] = { rp = rp } return true end,
-    noKeyBind = true,
 })
 own.setRoster({
     ["FFA:0"] = { name = "DevNull", userId = "u-self", group = "FFA", isLocal = true, isHost = true },
@@ -288,4 +304,50 @@ check(lobby.PlayerCardHostActions.vis == 0 and lobby.PlayerCardBan.vis == 0, "th
 check(lobby.PlayerCardKickLabel.text == "KICK FROM LOBBY", "with its own label")
 check(own.onEvent("pcard_kick") and opened == 1 and #kicked == before + 1, "and still kicks")
 
+local language = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return language end)
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local localCard = assert(loadfile("mods/MJOLNIRLobby/Scripts/player_card.lua", "t", env))()
+language = "es-MX"
+locale.refresh()
+local stats = localCard.formatStats({ matches = 2, completed = 1, wins = 1, draws = 1, kills = 1,
+    weapons = { { weapon = "Shotgun", kills = 1 } } })
+check(stats[1].label == "PARTIDAS" and stats[1].sub == "1 COMPLETADA", "singular completion")
+check(stats[2].sub == "1V / 0D / 1E" and stats[3].sub == "1B / 0M", "stats abbreviations")
+check(stats[4].value == "ESCOPETA" and stats[4].sub == "1 BAJA", "translated weapon and kill count")
+local posted
+local spanish = localCard.new({
+    playerText = PlayerText, valid = function(w) return w and w:IsValid() end,
+    alive = function() return true end, clock = function() return t end,
+    getLobby = function() return lobby end, isHost = function() return false end,
+    hubCall = function(method, _, body) if method == "POST" then posted = body end end,
+})
+spanish.setRoster({ ["FFA:1"] = { name = "Peña %1", userId = "u-2", group = "FFA", reports = 2 } })
+spanish.onEvent("roster_click:FFA:1")
+spanish.onEvent("pcard_report")
+check(lobby.ReportCount.text == "2 REPORTES EN EL HUB", "translated history")
+spanish.onEvent("reason:0")
+lobby.ReportText.text = string.rep("a", 999) .. "ñ"
+language = "en-US"
+locale.refresh()
+spanish.localize()
+check(lobby.ReportCount.text == "2 REPORTS ON THE HUB", "open report updates on language change")
+check(lobby.ReportText.text == string.rep("a", 999) .. "ñ", "changing language preserves the draft")
+language = "es"
+locale.refresh()
+spanish.localize()
+check(lobby.ReportCount.text == "2 REPORTES EN EL HUB", "return to the previous language")
+spanish.onEvent("report_send")
+check(posted.reason == "cheating" and posted.subject_name == "Peña %1", "canonical reason and original user name")
+check(posted.detail == string.rep("a", 999) .. "ñ", "the thousandth character survives sending the report")
+check(PlayerText.reportDetail("  \r\n Bogotá, São João, déjà \t") == "Bogotá, São João, déjà",
+    "trim ASCII whitespace without damaging UTF-8")
+check(PlayerText.reportDetail(string.rep("ñ", 1001)) == string.rep("ñ", 1000),
+    "report details use UTF-16 units")
+check(PlayerText.reportDetail(string.rep("a", 999) .. "😃") == string.rep("a", 999),
+    "report detail cannot end on a partial surrogate pair")
+language = "en"
+locale.refresh()
+check(localCard.humanWeapon("Shotgun") == "SHOTGUN", "language change updates weapon names")
 print(string.format("Player card: %d checks passed", checks))

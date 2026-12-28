@@ -9,6 +9,7 @@
 -- tick() runs on the HUD poll (twice a second at most it sees a new sample);
 -- frame() eases the capture bars and pulses a contested rim, and does nothing
 -- once every bar has arrived and no zone is contested.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Zones = {}
 local CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRWarfareZones.WBP_MJOLNIRWarfareZones_C"
 local TRACK = 340          -- the bar's full width (build_pwr_warfare_zones.py)
@@ -24,7 +25,13 @@ local WHITE = { R = 0.88, G = 0.95, B = 1 }
 local PURPLE = { R = 0.72, G = 0.36, B = 1 }
 -- Owner 3: the Covenant hold the zone (warfare.rs OWNER_COVENANT).
 local TEAM = { [1] = RED, [2] = BLUE, [3] = PURPLE }
-local NAME = { [1] = "RED", [2] = "BLUE", [3] = "COVENANT" }
+
+local function ownerName(owner)
+    if owner == 1 then return L("warfare.red", "RED") end
+    if owner == 2 then return L("warfare.blue", "BLUE") end
+    if owner == 3 then return L("warfare.covenant", "COVENANT") end
+    return L("warfare.neutral", "NEUTRAL")
+end
 
 local function rgba(c, a) return { R = c.R, G = c.G, B = c.B, A = a } end
 local function mix(a, b, t)
@@ -43,23 +50,23 @@ function Zones.look(site, here, steps)
         rim = owner > 0 and TEAM[owner] or LINE, rimAlpha = owner > 0 and 0.95 or 0.9,
         tint = owner > 0 and TEAM[owner] or LINE, tintAlpha = owner > 0 and 0.22 or 0,
         letter = owner > 0 and TEAM[owner] or WHITE,
-        state = owner > 0 and NAME[owner] or "NEUTRAL", stateColor = owner > 0 and TEAM[owner] or GREY,
+        state = ownerName(owner), stateColor = owner > 0 and TEAM[owner] or GREY,
         fill = taken > 0 and taken / steps or progress and math.abs(progress) / steps or (owner > 0 and 1 or 0),
         ink = lead > 0 and TEAM[lead] or (owner > 0 and TEAM[owner] or LINE),
         red = red, blue = blue, contested = (red and blue) or (covenant and (red or blue)) or false,
     }
     if look.contested then
-        look.state, look.stateColor = "CONTESTED", WHITE
+        look.state, look.stateColor = L("warfare.contested", "CONTESTED"), WHITE
     elseif covenant then
         -- Covenant alone: they drain a team's hold, then take it.
-        if owner == 3 then look.state = "COVENANT"
-        elseif owner == 0 then look.state = "OVERRUN" else look.state = "UNDER ATTACK" end
+        if owner == 0 then look.state = L("warfare.overrun", "OVERRUN")
+        elseif owner ~= 3 then look.state = L("warfare.attacked", "UNDER ATTACK") end
         look.stateColor = PURPLE
     elseif present > 0 and owner == 3 or present > 0 and taken > 0 then
-        look.state, look.stateColor = "CLEARING", TEAM[present]
+        look.state, look.stateColor = L("warfare.clearing", "CLEARING"), TEAM[present]
     elseif present > 0 and owner ~= present then
         -- The team in the zone first neutralises the other's hold, then takes it.
-        if owner == 0 then look.state = "CAPTURING" else look.state = "NEUTRALIZING" end
+        look.state = owner == 0 and L("warfare.capturing", "CAPTURING") or L("warfare.neutralizing", "NEUTRALIZING")
         look.stateColor = TEAM[present]
     end
     if here then look.rim, look.rimAlpha = GOLD, 1 end
@@ -80,6 +87,7 @@ function Zones.new(deps)
         if widget and widget:IsValid() then return true end
         widget = deps.createWidget(CLASS, 42)
         if not widget then return false end
+        L.bind(widget, "warfare")
         for i = 0, 2 do self.bars[i] = { at = 0, from = 0, to = 0, t = 0 } end
         return true
     end
@@ -102,6 +110,7 @@ function Zones.new(deps)
             part(p .. "Ink"):SetBrushColor(rgba(look.ink, 1))
             part(p .. "RedPipSize"):SetVisibility(look.red and HIDDEN_NO_HIT or COLLAPSED)
             part(p .. "BluePipSize"):SetVisibility(look.blue and HIDDEN_NO_HIT or COLLAPSED)
+            if deps.fit then deps.fit.group(part(p .. "Head"), TRACK, 0, 0.5) end
         end)
     end
 

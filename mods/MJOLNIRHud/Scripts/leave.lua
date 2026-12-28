@@ -11,9 +11,9 @@
 --                    SAVE AND EXIT (EndCampaign), or MJOLNIRLobby's own LeaveGame
 --   client -> host   ServerExecRPC "MJOLNIR|leaving|<kicked|banned|removed>"
 --                    the same leave when the host had sent it back: the client
---                    heard MJOLNIRLobby's "MJOLNIR|kick|<why>|<code>" first. (The
---                    host cannot see that kick itself: a client RPC it calls runs
---                    on the client only, so its own hook never sees it.)
+--                    heard the lobby's MJOLNIR|kick|<why>|<code>[|<reason>|<detail>]
+--                    first. A client RPC runs only on the client, so the host's
+--                    own hook never sees the kick.
 --
 -- and decides when the game says the player quit:
 --
@@ -29,6 +29,7 @@
 -- HOST_WAIT seconds for a notice; a client holds its line up to CLIENT_WAIT
 -- seconds for the host's word, and without it shows the plain line.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Leave = {}
 
 Leave.HELLO = "MJOLNIR|leaves"
@@ -41,13 +42,12 @@ Leave.HOST_WAIT = 3
 Leave.CLIENT_WAIT = 6
 Leave.HEARD_SECONDS = 10 -- the host's word, heard before this client's own quit
 
-Leave.PLAIN = "left the game"
 Leave.WORDS = {
-    left = "left the game",
-    lost = "lost connection",
-    kicked = "was kicked",
-    banned = "was banned",
-    removed = "was removed by the host",
+    left = function() return L("hud.feed.left", "left the game") end,
+    lost = function() return L("hud.feed.lost", "lost connection") end,
+    kicked = function() return L("hud.feed.kicked", "was kicked") end,
+    banned = function() return L("hud.feed.banned", "was banned") end,
+    removed = function() return L("hud.feed.removed", "was removed by the host") end,
 }
 --- The reasons the host itself caused: the feed's Kicked glyph.
 Leave.KICKS = { kicked = true, banned = true, removed = true }
@@ -62,15 +62,18 @@ function Leave.new()
 end
 
 function Leave.words(why)
-    return Leave.WORDS[why] or Leave.PLAIN
+    return (Leave.WORDS[why] or Leave.WORDS.left)()
 end
 
 --- The reason a lobby message sends a player back for, or nil when `text`
 --- is not a kick.
 function Leave.kickWhy(text)
     if type(text) ~= "string" or text:sub(1, #Leave.KICK_PREFIX) ~= Leave.KICK_PREFIX then return nil end
-    local said = text:sub(#Leave.KICK_PREFIX + 1):match("^([^|]*)") or ""
-    said = said:lower()
+    local fields = text:sub(#Leave.KICK_PREFIX + 1)
+    local reason = fields:match("^[^|]*|[^|]*|([^|]+)")
+    if Leave.KICKS[reason] then return reason end
+    -- Older lobby builds sent only an English notice and a short code.
+    local said = fields:match("^([^|]*)"):lower()
     if said:find("banned", 1, true) then return "banned" end
     if said:find("kicked", 1, true) then return "kicked" end
     return "removed"

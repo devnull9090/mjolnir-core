@@ -2,7 +2,13 @@
 -- Pure formatting, filtering, and JSON parsing functions can be required and
 -- unit tested directly under Lua / LuaJIT without UE4SS.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local M = {}
+
+-- Windows %s includes 0xA0, which can end a player name or search term.
+local function trim(text)
+    return (text:gsub("^[ \t-\r]+", ""):gsub("[ \t-\r]+$", ""))
+end
 
 M.CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRTheaterBrowser.WBP_MJOLNIRTheaterBrowser_C"
 M.ROWS = 48
@@ -178,12 +184,12 @@ function M.parseFilmsJson(raw)
             local plist = {}
             if type(f.players) == "table" then
                 for _, p in ipairs(f.players) do
-                    local s = tostring(p or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    local s = trim(tostring(p or ""))
                     if s ~= "" then plist[#plist + 1] = s end
                 end
             elseif type(f.players) == "string" and f.players ~= "" then
                 for part in f.players:gmatch("[^,]+") do
-                    local s = part:gsub("^%s+", ""):gsub("%s+$", "")
+                    local s = trim(part)
                     if s ~= "" then plist[#plist + 1] = s end
                 end
             end
@@ -217,7 +223,8 @@ end
 function M.runtimeNote(film)
     local was, is = film.runtime or "", film.installed_runtime or ""
     if was == "" or is == "" or was == is then return nil end
-    return string.format("RUNTIME %s, YOU HAVE %s: MAY PLAY DIFFERENTLY", was, is)
+    return L("theater.runtime", "RUNTIME {recorded}, YOU HAVE {installed}: MAY PLAY DIFFERENTLY",
+        { recorded = was, installed = is })
 end
 
 function M.formatDuration(ms)
@@ -242,13 +249,37 @@ function M.formatBytes(bytes)
     return string.format("%d B", b)
 end
 
+-- Only the known film-header date shape is structured text. Keep
+-- arbitrary descriptions and custom film names as supplied.
+local function dateNames()
+    return {
+        Sunday = L("theater.sun", "Sunday"), Monday = L("theater.mon", "Monday"),
+        Tuesday = L("theater.tue", "Tuesday"), Wednesday = L("theater.wed", "Wednesday"),
+        Thursday = L("theater.thu", "Thursday"), Friday = L("theater.fri", "Friday"),
+        Saturday = L("theater.sat", "Saturday"),
+        January = L("theater.jan", "January"), February = L("theater.feb", "February"),
+        March = L("theater.mar", "March"), April = L("theater.apr", "April"),
+        May = L("theater.may", "May"), June = L("theater.jun", "June"),
+        July = L("theater.jul", "July"), August = L("theater.aug", "August"),
+        September = L("theater.sep", "September"), October = L("theater.oct", "October"),
+        November = L("theater.nov", "November"), December = L("theater.dec", "December"),
+    }
+end
+local calendar = dateNames()
+L.onChange(function() calendar = dateNames() end)
+
 function M.formatRecorded(raw)
-    if type(raw) ~= "string" then return "DATE UNKNOWN" end
-    local trimmed = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    if type(raw) ~= "string" then return L("theater.date_unknown", "DATE UNKNOWN") end
+    local trimmed = trim(raw)
     -- Header description often begins with " on <map>, Saturday December 12, 2026 ..."
     trimmed = trimmed:gsub("^on [^,]+,%s*", "")
-    if trimmed == "" then return "DATE UNKNOWN" end
-    return string.upper(trimmed)
+    if trimmed == "" then return L("theater.date_unknown", "DATE UNKNOWN") end
+    local weekday, month, day, year, time = trimmed:match("^(%a+) (%a+) (%d%d?), (%d%d%d%d) (.+)$")
+    if calendar[weekday] and calendar[month] then
+        trimmed = L("theater.date", "{weekday} {month} {day}, {year} {time}",
+            { weekday = calendar[weekday], month = calendar[month], day = day, year = year, time = time })
+    end
+    return L.upper(trimmed)
 end
 
 -- Firefight scenarios have no entry in the multiplayer map catalog. Keep
@@ -263,19 +294,19 @@ local FIREFIGHT = {
 }
 
 function M.resolveMapTitle(code, maps)
-    local up = string.upper(tostring(code or ""))
-    if up == "" then return "UNKNOWN MAP" end
+    local up = L.upper(tostring(code or ""))
+    if up == "" then return L("theater.map_unknown", "UNKNOWN MAP") end
     if FIREFIGHT[up] then return FIREFIGHT[up] end
     if type(maps) == "function" then
         local title = maps(up)
         if type(title) == "string" and title ~= "" then
-            return string.upper(title):gsub(" %(CLASSIC CE%)$", "")
+            return L.upper(title):gsub(" %(CLASSIC CE%)$", "")
         end
     elseif type(maps) == "table" then
         for _, m in ipairs(maps) do
-            if type(m) == "table" and string.upper(tostring(m.code or "")) == up then
+            if type(m) == "table" and L.upper(tostring(m.code or "")) == up then
                 local title = m.title or m.name or up
-                return string.upper(tostring(title)):gsub(" %(CLASSIC CE%)$", "")
+                return L.upper(tostring(title)):gsub(" %(CLASSIC CE%)$", "")
             end
         end
     end
@@ -283,15 +314,15 @@ function M.resolveMapTitle(code, maps)
 end
 
 function M.tierInfo(film)
-    if not film then return "UNKNOWN", GREY end
+    if not film then return L("theater.unknown", "UNKNOWN"), GREY end
     if film.replay_url and film.replay_url ~= "" then
-        return "ON MJOLNIR HUB", GREEN
+        return L("theater.on_hub", "ON MJOLNIR HUB"), GREEN
     end
     local bytes = tonumber(film.bytes) or 0
     if bytes > 64 * 1024 * 1024 then
-        return "LOCAL ONLY (> 24 MIB GZ)", GREY
+        return L("theater.too_large", "LOCAL ONLY (> 24 MIB GZ)"), GREY
     end
-    return "READY TO SHARE", ACCENT
+    return L("theater.ready", "READY TO SHARE"), ACCENT
 end
 
 local function isForgeFilm(film)
@@ -300,12 +331,22 @@ local function isForgeFilm(film)
     return gt:find("forge", 1, true) ~= nil
 end
 
+local function filmMode(film)
+    local raw = tostring(film.game_type or "")
+    local id = L.lower(raw):gsub(" ", "_")
+    if id == "campaign" then return L("theater.campaign", "CAMPAIGN") end
+    if id == "firefight" then return L("theater.firefight", "FIREFIGHT") end
+    if id == "infection" then return L("theater.infection", "INFECTION") end
+    if id == "" then return film.valid and L("ui.multiplayer", "MULTIPLAYER") or L("theater.invalid_film", "INVALID FILM") end
+    return L.mode(id, L.upper(raw))
+end
+
 function M.filterFilms(films, filterKey, query, maps)
     local fk = string.lower(tostring(filterKey or "all"))
-    local q = string.lower(tostring(query or "")):gsub("^%s+", ""):gsub("%s+$", "")
+    local q = trim(L.lower(tostring(query or "")))
     local tokens = {}
     if q ~= "" then
-        for tok in q:gmatch("%S+") do
+        for tok in q:gmatch("[^ \t-\r]+") do
             tokens[#tokens + 1] = tok
         end
     end
@@ -331,11 +372,12 @@ function M.filterFilms(films, filterKey, query, maps)
                 M.resolveMapTitle(f.map_code, maps),
                 f.game_type or "",
                 f.recorded or "",
+                filmMode(f), M.formatRecorded(f.recorded),
             }
             for _, p in ipairs(f.players or {}) do
                 haystackParts[#haystackParts + 1] = tostring(p)
             end
-            local hay = string.lower(table.concat(haystackParts, " "))
+            local hay = L.lower(table.concat(haystackParts, " "))
             for _, tok in ipairs(tokens) do
                 if not hay:find(tok, 1, true) then
                     keep = false
@@ -369,42 +411,41 @@ end
 function M.rowModel(film, maps)
     if film.target then
         return {
-            code = film.newer and "<<" or ">>", title = film.newer and "NEWER FILMS" or "OLDER FILMS",
+            code = film.newer and "<<" or ">>", title = film.newer and L("theater.newer", "NEWER FILMS") or L("theater.older", "OLDER FILMS"),
             sub = M.formatRecorded(film.target.recorded), duration = "", size = "", badge = "", badgeColor = GREY,
         }
     end
-    local code = string.upper(tostring(film.map_code or ""))
+    local code = L.upper(tostring(film.map_code or ""))
     if code == "" then code = "---" end
     local mapTitle = M.resolveMapTitle(film.map_code, maps)
-    local mode = string.upper(tostring(film.game_type or ""))
-    if mode == "" then mode = film.valid and "MULTIPLAYER" or "INVALID FILM" end
+    local mode = filmMode(film)
     local title = mapTitle .. "  /  " .. mode
 
     local subParts = { M.formatRecorded(film.recorded) }
     local pc = tonumber(film.player_count) or #(film.players or {})
     if pc > 0 then
-        subParts[#subParts + 1] = string.format("%d %s", pc, pc == 1 and "PLAYER" or "PLAYERS")
+        subParts[#subParts + 1] = L.plural("theater.players", pc, "{count} PLAYER", "{count} PLAYERS")
     end
     if not film.valid then
-        subParts[#subParts + 1] = "UNSUPPORTED HEADER"
+        subParts[#subParts + 1] = L("theater.bad_header", "UNSUPPORTED HEADER")
     end
 
-    local badge = "LOCAL"
+    local badge = L("theater.local", "LOCAL")
     local badgeColor = GREY
     if not film.valid then
-        badge = "INVALID"
+        badge = L("theater.invalid", "INVALID")
         badgeColor = RED
     elseif film.replay_url and film.replay_url ~= "" then
-        badge = "ON HUB"
+        badge = L("ui.on_hub", "ON HUB")
         badgeColor = GREEN
     elseif (tonumber(film.bookmarks) or 0) > 0 then
-        badge = string.format("%d BM", tonumber(film.bookmarks))
+        badge = L("theater.bookmarks", "{count} BM", { count = film.bookmarks })
         badgeColor = GOLD
     end
 
     return {
         -- The code pill is three characters wide.
-        code = FIREFIGHT[code] and mapTitle:gsub(" ", ""):sub(1, 3) or code:sub(1, 3),
+        code = L.clip(FIREFIGHT[code] and mapTitle:gsub(" ", "") or code, 3),
         title = title,
         sub = table.concat(subParts, "  •  "),
         duration = M.formatDuration(film.duration_ms),
@@ -412,6 +453,40 @@ function M.rowModel(film, maps)
         badge = badge,
         badgeColor = badgeColor,
     }
+end
+
+-- The browser and Theater HUD run in separate mod packages. Use the
+-- same playback translations without loading Theater's HUD in the lobby.
+local function shareError(code)
+    if code == "open_failed" then return L("playback.error.open", "CAN'T OPEN FILM") end
+    if code == "invalid_archive" then return L("playback.error.archive", "INVALID ARCHIVE") end
+    if code == "oom" then return L("playback.error.memory", "OUT OF MEMORY") end
+    if code == "read_failed" then return L("playback.error.read", "CAN'T READ FILM") end
+    if code == "unsupported_recording" then return L("playback.error.format", "UNSUPPORTED RECORDING") end
+    if code == "gzip_failed" then return L("playback.error.compression", "COMPRESSION FAILED") end
+    if code == "sha256_failed" then return L("playback.error.checksum", "CHECKSUM FAILED") end
+    if code == "json_overflow" then return L("playback.error.metadata", "METADATA TOO LARGE") end
+    if code == "thread_failed" then return L("playback.error.thread", "CAN'T START UPLOAD") end
+    local http = code:match("^post_(%d+)$") or code:match("^put_(%d+)$")
+    if http == "0" then return L("playback.error.network", "CONNECTION FAILED") end
+    if http then return "HTTP " .. http end
+    return code
+end
+
+function M.uploadNotice(state)
+    if state == "already_uploaded" then return L("theater.exists", "ALREADY ON MJOLNIR HUB — READY TO OPEN."), GREEN end
+    if state == "uploaded" then return L("theater.uploaded", "UPLOADED TO MJOLNIR HUB!"), GREEN end
+    if state == "local_only:too_large" then
+        return L("theater.limit", "FILM EXCEEDS 24 MIB HUB LIMIT (KEPT LOCALLY)."), GOLD
+    end
+    local code = state:match("^error:(.+)$")
+    if code then return L("theater.failed", "HUB SHARE FAILED: {reason}", { reason = shareError(code) }), RED end
+    local status = state
+    if state == "idle" then status = L("playback.idle", "IDLE")
+    elseif state == "skipped:no_film_found" then status = L("playback.no_film", "NO FILM FOUND")
+    elseif state == "skipped:empty" then status = L("playback.empty_film", "EMPTY FILM")
+    elseif state == "ready_for_optional_share" then status = L("theater.ready", "READY TO SHARE") end
+    return L("theater.status", "HUB STATUS: {status}", { status = status }), ACCENT
 end
 
 -------------------------------------------------------------------------------
@@ -559,11 +634,12 @@ function M.create(deps)
     local function drawInspector(film)
         local s = ctrl.screen
         if not ui.valid(s) then return end
+        if ui.polish and ui.polish.reflow then ui.polish.reflow(s, "theater") end
         if not film then
             if deps.showCover then pcall(deps.showCover, s, nil, "DetailCover") end
-            setText(s.DetailMode, "THEATER")
-            setText(s.DetailTitle, "NO FILM SELECTED")
-            setText(s.DetailRecorded, "Select a recording on the left to inspect, watch, or share.")
+            setText(s.DetailMode, L("ui.theater", "THEATER"))
+            setText(s.DetailTitle, L("theater.none", "NO FILM SELECTED"))
+            setText(s.DetailRecorded, L("theater.pick", "Select a recording on the left to inspect, watch, or share."))
             setText(s.StatDurationValue, "—")
             setText(s.StatSizeValue, "—")
             setText(s.StatTierValue, "—")
@@ -577,7 +653,7 @@ function M.create(deps)
         end
 
         local title = M.resolveMapTitle(film.map_code, deps.mapTitle)
-        local mode = string.upper(tostring(film.game_type ~= "" and film.game_type or "MULTIPLAYER"))
+        local mode = filmMode(film)
         setText(s.DetailMode, string.format("%s  /  %d HZ", mode, tonumber(film.tick_rate) or 60))
         setText(s.DetailTitle, title)
         local note = M.runtimeNote(film)
@@ -589,18 +665,19 @@ function M.create(deps)
             pcall(deps.showCover, s, nil, "DetailCover")
         end
 
-        setText(s.StatDurationValue, string.format("%s (%d TICKS)", M.formatDuration(film.duration_ms), film.tick_count))
+        setText(s.StatDurationValue, L("theater.ticks", "{duration} ({count} TICKS)",
+            { duration = M.formatDuration(film.duration_ms), count = film.tick_count }))
         setText(s.StatSizeValue, M.formatBytes(film.bytes))
         local tierText, tierColor = M.tierInfo(film)
         setText(s.StatTierValue, tierText)
         setTint(s.StatTierValue, tierColor)
         setText(s.StatBookmarksValue, tostring(film.bookmarks))
 
-        local playersText = "SOLO / UNKNOWN"
+        local playersText = L("theater.solo", "SOLO / UNKNOWN")
         if #(film.players or {}) > 0 then
             playersText = table.concat(film.players, ", ")
         elseif film.player_count > 0 then
-            playersText = string.format("%d PLAYERS", film.player_count)
+            playersText = L.plural("theater.players", film.player_count, "{count} PLAYER", "{count} PLAYERS")
         end
         setText(s.StatPlayersValue, playersText)
         setText(s.StatFileValue, film.film_name)
@@ -610,7 +687,7 @@ function M.create(deps)
         pcall(function() s.ShareFilm:SetIsEnabled(film.valid and not ctrl.uploading) end)
         local hasHub = type(film.replay_url) == "string" and film.replay_url ~= ""
         setShown(s.OpenHub, hasHub)
-        setText(s.ShareFilmLabel, hasHub and "RE-CHECK HUB" or "SHARE TO HUB")
+        setText(s.ShareFilmLabel, hasHub and L("theater.check", "RE-CHECK HUB") or L("ui.share_film", "SHARE TO HUB"))
     end
 
     local function drawList()
@@ -633,13 +710,13 @@ function M.create(deps)
         local matches = M.filterFilms(ctrl.films, ctrl.filter, ctrl.query, deps.mapTitle)
         ctrl.selected = (ctrl.selected and findByPath(matches, ctrl.selected.path)) or matches[1]
         ctrl.shown = M.filmPage(matches, ctrl.selected)
-        setText(s.CountLabel, string.format("%d %s", #matches, #matches == 1 and "SAVED FILM" or "SAVED FILMS"))
+        setText(s.CountLabel, L.plural("theater.films", #matches, "{count} SAVED FILM", "{count} SAVED FILMS"))
         setShown(s.EmptyBox, #matches == 0)
         if #matches == 0 then
             local filtered = #ctrl.films > 0
-            setText(s.EmptyTitle, filtered and "NO MATCHING FILMS" or "NO SAVED FILMS FOUND")
-            setText(s.EmptyBody, filtered and "Clear your search or choose All Films to see more recordings."
-                or "Finish a match or open a replay from the Hub, then select Refresh.")
+            setText(s.EmptyTitle, filtered and L("theater.no_matches", "NO MATCHING FILMS") or L("theater.empty", "NO SAVED FILMS FOUND"))
+            setText(s.EmptyBody, filtered and L("theater.clear", "Clear your search or choose All Films to see more recordings.")
+                or L("theater.record", "Finish a match or open a replay from the Hub, then select Refresh."))
         end
 
         for i = 0, M.ROWS - 1 do
@@ -697,23 +774,23 @@ function M.create(deps)
 
         ctrl.uploading = false
         reloadFilms()
+        setNotice(M.uploadNotice(ustate))
         if ustate == "uploaded" or ustate == "already_uploaded" then
             local url = st and tostring(st.last_replay_url or "") or ""
-            setNotice(ustate == "already_uploaded"
-                and "ALREADY ON MJOLNIR HUB — READY TO OPEN."
-                or "UPLOADED TO MJOLNIR HUB!", GREEN)
             if url ~= "" and ctrl.selected then
                 ctrl.selected.replay_url = url
                 drawInspector(ctrl.selected)
             end
-        elseif ustate == "local_only:too_large" then
-            setNotice("FILM EXCEEDS 24 MIB HUB LIMIT (KEPT LOCALLY).", GOLD)
-        elseif ustate:find("^error:", 1) then
-            local why = ustate:sub(7)
-            setNotice("HUB SHARE FAILED: " .. string.upper(why), RED)
-        else
-            setNotice("HUB STATUS: " .. string.upper(ustate), ACCENT)
         end
+    end
+
+    function ctrl.localize()
+        if not ui.valid(ctrl.screen) then return end
+        -- Require a new disclosure in the selected language before sharing.
+        ctrl.shareConfirm = nil
+        setNotice(ctrl.uploading and L("theater.uploading", "COMPRESSING & UPLOADING TO MJOLNIR HUB...") or nil)
+        setText(ctrl.screen.Status, L("theater.hint", "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM"))
+        drawList()
     end
 
     function ctrl.isOpen()
@@ -747,7 +824,7 @@ function M.create(deps)
         ctrl.uploading = false
         pcall(function() s.SearchBox:SetText(FText("")) end)
         setNotice(nil)
-        setText(s.Status, "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM")
+        setText(s.Status, L("theater.hint", "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM"))
         reloadFilms()
         pcall(function() (ctrl.selected and s.FilmRow0 or s.FilterAll):SetFocus() end)
         return true
@@ -767,7 +844,7 @@ function M.create(deps)
             return
         elseif event == "search" then
             local ok, txt = pcall(function() return s.SearchBox:GetText():ToString() end)
-            local q = ok and tostring(txt or ""):gsub("^%s+", ""):gsub("%s+$", "") or ""
+            local q = ok and trim(tostring(txt or "")) or ""
             if q ~= ctrl.query then
                 ctrl.query = q
                 ctrl.clickAt = nil
@@ -794,20 +871,21 @@ function M.create(deps)
         elseif event == "play" then
             local f = ctrl.selected
             if not (f and f.valid and f.map_code ~= "") then
-                setNotice("SELECT A VALID SAVED FILM FIRST.", RED)
+                setNotice(L("theater.select", "SELECT A VALID SAVED FILM FIRST."), RED)
                 return
             end
             if session or readFile(handoff) then
-                setNotice("ANOTHER FILM IS ALREADY STARTING.", RED)
+                setNotice(L("theater.starting", "ANOTHER FILM IS ALREADY STARTING."), RED)
                 return
             end
             local installed = deps.hasMap and deps.hasMap(f.map_code)
             if not installed then
                 if deps.openDownload then
-                    local started = deps.openDownload(f.map_code, "THIS FILM NEEDS " .. M.resolveMapTitle(f.map_code, deps.mapTitle) .. " INSTALLED TO PLAY.")
+                    local started = deps.openDownload(f.map_code, L("theater.requires", "THIS FILM NEEDS {map} INSTALLED TO PLAY.",
+                        { map = M.resolveMapTitle(f.map_code, deps.mapTitle) }))
                     if started then return end
                 end
-                setNotice("MAP " .. string.upper(f.map_code) .. " IS NOT INSTALLED ON THIS PC.", RED)
+                setNotice(L("theater.missing", "MAP {code} IS NOT INSTALLED ON THIS PC.", { code = L.upper(f.map_code) }), RED)
                 return
             end
             -- A successful DLL call can still reject a damaged recording.
@@ -818,9 +896,9 @@ function M.create(deps)
                 or not st.sim_resolved or not st.launch_hooked then
                 if sent then sendCmd("cancel_play") end
                 local reason = type(st) == "table" and st.play_error
-                setNotice(reason == "archive_failed" and "COULD NOT UNPACK THIS FILM. CHECK THE FILE AND FREE SPACE."
-                    or reason == "incompatible_build" and "THIS FILM REQUIRES CU5."
-                    or "COULD NOT ARM THEATER PLAYBACK ENGINE.", RED)
+                setNotice(reason == "archive_failed" and L("theater.unpack", "COULD NOT UNPACK THIS FILM. CHECK THE FILE AND FREE SPACE.")
+                    or reason == "incompatible_build" and L("theater.cu5", "THIS FILM REQUIRES CU5.")
+                    or L("theater.arm_failed", "COULD NOT ARM THEATER PLAYBACK ENGINE."), RED)
                 return
             end
             local gt = tostring(f.game_type or ""):lower():gsub("[^%w_]", "")
@@ -830,13 +908,13 @@ function M.create(deps)
             if not checked or not supported then
                 sendCmd("cancel_play")
                 restorePlayer()
-                setNotice("THE SAVED FILM PLAYER IS UNAVAILABLE ON THIS BUILD.", RED)
+                setNotice(L("theater.unavailable", "THE SAVED FILM PLAYER IS UNAVAILABLE ON THIS BUILD."), RED)
                 return
             end
             if not writeFile(handoff, pending) then
                 sendCmd("cancel_play")
                 restorePlayer()
-                setNotice("COULD NOT PREPARE THEATER MAP.", RED)
+                setNotice(L("theater.prepare", "COULD NOT PREPARE THEATER MAP."), RED)
                 return
             end
             local called, ok, err = pcall(deps.launchTheaterMap, f.map_code)
@@ -845,7 +923,7 @@ function M.create(deps)
                 restorePlayer()
                 if readFile(handoff) == pending then os.remove(handoff) end
                 log("theater play failed: " .. tostring(called and err or ok))
-                setNotice(called and err or "COULD NOT LAUNCH THEATER.", RED)
+                setNotice(called and err or L("theater.launch", "COULD NOT LAUNCH THEATER."), RED)
                 return
             end
             ctrl.close()
@@ -853,7 +931,7 @@ function M.create(deps)
         elseif event == "share" then
             local f = ctrl.selected
             if not (f and f.valid) then
-                setNotice("SELECT A VALID SAVED FILM TO SHARE.", RED)
+                setNotice(L("theater.select_share", "SELECT A VALID SAVED FILM TO SHARE."), RED)
                 return
             end
             if ctrl.uploading then return end
@@ -861,16 +939,16 @@ function M.create(deps)
             local prior = ctrl.shareConfirm
             if not prior or prior.path ~= f.path or now < prior.at or now - prior.at > 8 then
                 ctrl.shareConfirm = { path = f.path, at = now }
-                setNotice("PUBLIC DOWNLOAD WITH PLAYER NAMES AND IDS. SELECT SHARE AGAIN TO CONFIRM.", GOLD)
+                setNotice(L("theater.confirm", "PUBLIC DOWNLOAD WITH PLAYER NAMES AND IDS. SELECT SHARE AGAIN TO CONFIRM."), GOLD)
                 return
             end
             ctrl.shareConfirm = nil
             ctrl.uploading = true
-            setNotice("COMPRESSING & UPLOADING TO MJOLNIR HUB...", ACCENT)
+            setNotice(L("theater.uploading", "COMPRESSING & UPLOADING TO MJOLNIR HUB..."), ACCENT)
             drawInspector(f)
             if not sendCmd('share_film "' .. f.path .. '"') then
                 ctrl.uploading = false
-                setNotice("COULD NOT START HUB UPLOAD.", RED)
+                setNotice(L("theater.upload_failed", "COULD NOT START HUB UPLOAD."), RED)
                 drawInspector(f)
                 return
             end
@@ -881,7 +959,7 @@ function M.create(deps)
             local url = f and f.replay_url or ""
             if url:sub(1, 8) == "https://" and deps.launchUrl then
                 deps.launchUrl(url)
-                setText(s.Status, "OPENING REPLAY ON MJOLNIRCORE.COM")
+                setText(s.Status, L("theater.opening", "OPENING REPLAY ON MJOLNIRCORE.COM"))
             end
             return
         end
@@ -925,14 +1003,14 @@ function M.create(deps)
         if hIdxStr then
             local f = ctrl.shown[tonumber(hIdxStr) + 1]
             if f and f.target then
-                setText(s.Status, f.newer and "SHOW NEWER FILMS" or "SHOW OLDER FILMS")
+                setText(s.Status, f.newer and L("theater.show_newer", "SHOW NEWER FILMS") or L("theater.show_older", "SHOW OLDER FILMS"))
             elseif f then
                 setText(s.Status, M.resolveMapTitle(f.map_code, deps.mapTitle) .. "  /  " .. f.film_name)
             end
             return
         end
         if event:match("^film_unhover:%d+$") then
-            setText(s.Status, "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM")
+            setText(s.Status, L("theater.hint", "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM"))
         end
     end
 

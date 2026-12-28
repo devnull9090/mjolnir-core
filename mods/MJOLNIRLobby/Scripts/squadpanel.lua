@@ -20,6 +20,7 @@
 -- OnBackingDataChanged, so the row's text is set after that, every time; the
 -- view model and the list are left as they are.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local SquadPanel = {}
 
 local WIDGET = "/Game/UI/Shared/Widgets/Squad/WBP_SquadWidget.WBP_SquadWidget_C"
@@ -223,7 +224,7 @@ function SquadPanel.refresh(size)
         for i = 1, #entries do nameRow(entries[i]:get()) end
     end)
 
-    local text = string.format("Fireteam %d/%d", #everyone, size)
+    local text = L("menu.fireteam_count", "Fireteam {count}/{max}", { count = #everyone, max = size })
     pcall(function()
         if widget.FireteamHeader:GetText():ToString() ~= text then widget.FireteamHeader:SetText(FText(text)) end
     end)

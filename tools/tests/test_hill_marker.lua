@@ -54,6 +54,30 @@ eq(inside, true, "under the hill, inside its circle")
 eq(metres, 0, "is no distance from its edge, never a negative one")
 eq(level, " ABOVE", "and it is above")
 
+-- The locale can change when a match starts, after these modules load.
+-- Distance and contested state stay independent of the displayed text.
+do
+    local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return "es-MX" end)
+    local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+    env._G = env
+    local function hud(module)
+        return assert(loadfile("mods/MJOLNIRHud/Scripts/" .. module .. ".lua", "t", env))()
+    end
+    local hillsEs, raceEs, wayEs, softEs = hud("hill"), hud("race"), hud("waypoint"), hud("soft_kill")
+    local here, near = { X = 0, Y = 0, Z = 0 }, { X = 0, Y = -2500, Z = -900 }
+    eq(hillsEs.describe(hill, here, 0), "ON THE HILL", "before detection")
+    locale.refresh()
+    eq(hillsEs.describe(hill, here, 0), "EN LA COLINA", "inside")
+    eq(hillsEs.describe(hill, here, 0, true, "contested"), "COLINA EN DISPUTA", "contested")
+    eq(hillsEs.describe(hill, near, 0), "COLINA A 20 M DERECHA ARRIBA", "directions")
+    local on, dist, way, height = hillsEs.bearing(hill, near, 0)
+    eq(wayEs.label(dist, height), "20 M ARRIBA", "elevation")
+    eq(raceEs.flagLine(1, 3, false, on, dist, way, height), "BANDERA 2 DE 3, A 20 M DERECHA ARRIBA", "race")
+    eq(raceEs.flagLine(1, 3, true, true, 0, way, ""), "BANDERA AQUÍ", "rally")
+    eq(raceEs.lapLine(0, 3), "VUELTA 1 DE 3", "lap")
+    eq(softEs.format(2.5), "VUELVE AL CAMPO DE BATALLA  2.5", "out-of-bounds timer")
+end
+
 local panels = Hill.panels({ x = 100, y = 200, z = 0, r = 800 })
 eq(#panels, 34, "a panel about every 150 cm")
 eq(math.floor(math.sqrt((panels[1].x - 100) ^ 2 + (panels[1].y - 200) ^ 2) + 0.5), 800, "on the circle")

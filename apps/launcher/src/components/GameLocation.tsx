@@ -1,3 +1,4 @@
+import { rich, t } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -24,12 +25,27 @@ interface InstallPathCheck {
   message: string;
 }
 
+// Preserve the path validated by the native command, even if the player
+// has already started entering another. Unknown OS details pass through.
+function locationMessage(message: string) {
+  if (message === "Halo Campaign Evolved found here.") {
+    return t("shell.folder.found", "Halo Campaign Evolved found here.");
+  }
+  const root = message.match(/^Halo Campaign Evolved found\. Using the install root: (.+)$/);
+  if (root) return t("shell.folder.root", "Halo Campaign Evolved found. Using the install root: {root}", { root: root[1] });
+  const missing = message.match(/^No Halo Campaign Evolved install at (.+)\. Pick the folder holding Meteorite\\Binaries —/);
+  if (missing) {
+    return t("shell.folder.missing", "No Halo Campaign Evolved install at {path}. Pick the folder holding Meteorite\\Binaries — usually the one named \"Halo Campaign Evolved\", or its Content folder for the Xbox app version.", { path: missing[1] });
+  }
+  return message;
+}
+
 /** How the current path was arrived at, in the player's terms. */
 const SOURCE_LABEL: Record<string, string> = {
-  manual: "Set by you",
-  env: "From MJOLNIR_GAME_DIR",
-  auto: "Detected automatically",
-  none: "Not found",
+  get manual() { return t("shell.folder.manual", "Set by you"); },
+  get env() { return t("shell.folder.env", "From MJOLNIR_GAME_DIR"); },
+  get auto() { return t("shell.folder.auto", "Detected automatically"); },
+  get none() { return t("shell.folder.none", "Not found"); },
 };
 
 /**
@@ -65,7 +81,7 @@ export default function GameLocation({
     void load();
   }, [load]);
 
-  /** Check as soon as there is something to check, so "Use this folder" is
+  /** Check as soon as there is something to check, so t("shell.folder.apply", "Use this folder") is
    *  never the first thing to say no. */
   const inspect = useCallback(async (path: string) => {
     const trimmed = path.trim();
@@ -120,13 +136,13 @@ export default function GameLocation({
         <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
         </svg>
-        Game Location
+        {t("shell.folder.title", "Game Location")}
       </h3>
 
       {/* Where things stand */}
       <div className="rounded-xl border border-border-subtle bg-surface-card p-4 mb-4 text-left">
         <div className="flex items-center justify-between gap-3 mb-1">
-          <span className="text-xs text-text-secondary">Install folder</span>
+          <span className="text-xs text-text-secondary">{t("shell.folder.install", "Install folder")}</span>
           <span
             className={`text-[11px] px-2 py-0.5 rounded-full border ${
               status?.game_found
@@ -138,20 +154,20 @@ export default function GameLocation({
           </span>
         </div>
         <p className="font-mono text-xs text-text-primary break-all">
-          {status?.install_path ?? status?.manual_path ?? "Not found"}
+          {status?.install_path ?? status?.manual_path ?? SOURCE_LABEL.none}
         </p>
 
         {brokenManual && (
           <p className="mt-3 text-xs text-accent-red">
-            That folder is not there any more, or no longer holds the game. Pick it again
-            below, or go back to detecting it automatically.
+            {t("shell.folder.moved", "That folder is not there any more, or no longer holds the game. Pick it again below, or go back to detecting it automatically.")}
           </p>
         )}
 
         {source === "env" && (
           <p className="mt-3 text-xs text-text-secondary">
-            Set by the <code className="bg-surface-hover px-1 py-0.5 rounded">MJOLNIR_GAME_DIR</code>{" "}
-            environment variable. Choosing a folder here overrides it.
+            {rich("shell.folder.variable", "Set by the {variable} environment variable. Choosing a folder here overrides it.", {
+              variable: <code className="bg-surface-hover px-1 py-0.5 rounded">MJOLNIR_GAME_DIR</code>,
+            })}
           </p>
         )}
 
@@ -162,14 +178,14 @@ export default function GameLocation({
             className="mt-3 text-xs text-text-secondary hover:text-mjolnir-gold disabled:opacity-50
               transition-colors duration-150 cursor-pointer underline underline-offset-2"
           >
-            Detect automatically instead
+            {t("shell.folder.detect", "Detect automatically instead")}
           </button>
         )}
       </div>
 
       {/* Choosing a new one */}
       <label className="block text-xs text-text-secondary mb-1.5">
-        Choose the folder holding the game
+        {t("shell.folder.choose", "Choose the folder holding the game")}
       </label>
       <div className="flex items-center gap-2">
         <input
@@ -191,17 +207,18 @@ export default function GameLocation({
             text-text-secondary hover:text-text-primary hover:border-mjolnir-gold/40
             transition-all duration-150 cursor-pointer whitespace-nowrap"
         >
-          Browse…
+          {t("shell.folder.browse", "Browse…")}
         </button>
       </div>
       <p className="mt-1.5 text-xs text-text-secondary/70">
-        The game folder, or anything inside it — <code className="text-[11px]">Meteorite</code>,
-        the <code className="text-[11px]">Win64</code> folder, or the executable itself.
+        {rich("shell.folder.example", "The game folder, or anything inside it — {game}, the {binaries} folder, or the executable itself.", {
+          game: <code className="text-[11px]">Meteorite</code>, binaries: <code className="text-[11px]">Win64</code>,
+        })}
       </p>
 
       {check && (
-        <p className={`mt-3 text-xs ${check.valid ? "text-accent-green" : "text-accent-red"}`}>
-          {check.message}
+        <p className={`mt-3 text-xs break-words ${check.valid ? "text-accent-green" : "text-accent-red"}`}>
+          {locationMessage(check.message)}
         </p>
       )}
 
@@ -214,11 +231,11 @@ export default function GameLocation({
             hover:brightness-110 active:brightness-90 disabled:opacity-50
             transition-all duration-150 cursor-pointer shadow-md shadow-mjolnir-gold/15"
         >
-          {busy ? "Saving…" : "Use this folder"}
+          {busy ? t("shell.folder.saving", "Saving…") : t("shell.folder.apply", "Use this folder")}
         </button>
       )}
 
-      {error && <p className="mt-3 text-xs text-accent-red">{error}</p>}
+      {error && <p className="mt-3 text-xs text-accent-red">{locationMessage(error)}</p>}
     </section>
   );
 }

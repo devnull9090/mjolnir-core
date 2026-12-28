@@ -52,6 +52,9 @@ env = setmetatable({
     dofile = function(path) return assert(loadfile((path:gsub("\\", "/")), "t", env))() end,
 }, { __index = _G })
 env._G = env
+local language = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return language end)
+env.MJOLNIRLocale = locale
 local Games = assert(loadfile("mods/MJOLNIRLobby/Scripts/games.lua", "t", env))()
 local Json = assert(loadfile("mods/MJOLNIRLobby/Scripts/json.lua", "t", env))()
 Games.init({
@@ -152,7 +155,31 @@ for _, m in ipairs(toClients) do
     if m[1] == "publicsession" then eq(m[2], "", "guests are told of no public session") end
 end
 ok(Games.status():find("join code ready", 1, true), "the status says so: " .. Games.status())
+-- The same private listing survives a language change. Its code and link
+-- are untouched and remain hidden in the share row and chat.
+language = "es-MX"
+eq(locale.refresh(), true)
+ok(Games.status():find("Código de acceso listo", 1, true), "render the standing listing in Spanish")
+eq(Games.share().code, share.code)
+eq(Games.share().link, share.link)
+local Share = assert(loadfile("mods/MJOLNIRLobby/Scripts/share.lua", "t", env))()
+local words = Share.words(Games.share(), false)
+eq(words.caption, "CÓDIGO")
+eq(words.action, "COPIAR")
+eq(words.code, nil)
+eq(Games.explain(409), "Esa partida está llena.")
+eq(Games.nativeFailure("the Steam join handler faulted (0xC0000005)"),
+    "falló la función de Steam para unirse (0xC0000005)")
+eq(Games.nativeFailure("no lobby owner (0x8ABC0002)"), "La sala no tiene anfitrión (0x8ABC0002).")
+eq(Games.nativeFailure("20 is not between 2 and 16"), "20 está fuera del intervalo de 2 a 16.")
+eq(Games.nativeFailure("no lobby owner (0x8ABC0002): extra"), "no lobby owner (0x8ABC0002): extra")
+eq(Games.explain(403, { error = "matchmaking_banned",
+    message = "Banned from matchmaking until 2026-01-02 12:34 UTC: a {reason} 10%" }),
+    "No puedes usar el emparejamiento hasta 2026-01-02 12:34 UTC. Motivo: a {reason} 10%")
+noteStatus()
 nowhere("K7QF2M9X", "the private code")
+language = "en"
+eq(locale.refresh(), true)
 
 -- Its heartbeat keeps the code; a hub that lost the row gives a new one.
 advance(30)
@@ -205,6 +232,11 @@ respond(latest("POST", "/lobbies"), 401, '{"error":"unauthenticated"}')
 noteStatus()
 eq(Games.share().state, "failed", "refused")
 ok(Games.share().why:find("to make a join code", 1, true), "why: " .. tostring(Games.share().why))
+language = "es-419"
+locale.refresh()
+ok(Games.share().why:find("crear un código de acceso", 1, true), "a private rejection uses the join code hint")
+language = "en"
+locale.refresh()
 Games.invite(false)
 
 -- The mod check keeps a game out of join codes as it does public games.
@@ -357,6 +389,20 @@ do
     eq(#sent, previous, "no registration on the next tick")
     Games.gate, Games.localOnly = nil, nil
     eq(Games.share().kind, "private")
+end
+
+-- The same platform reply is displayed in the selected language without
+-- changing any of the request or response data.
+for _, lang in ipairs({ "es-419", "en" }) do
+    language = lang
+    eq(locale.refresh(), true)
+    local why
+    exports.mjolnir_join = function() mailbox["join_reply.txt"] = "error no Xbox user is signed in\n" end
+    Games.join({ id = "row-xbox" }, function(ok_, reason) eq(ok_, false); why = reason end)
+    respond(latest("GET", "/lobbies/row-xbox/join"), 200, '{"connection_string":"unchanged"}')
+    advance(1)
+    eq(requests["join_request.txt"], "unchanged\n")
+    eq(why, lang == "en" and "no Xbox user is signed in" or "no has iniciado sesión en Xbox")
 end
 
 print("games share: " .. checks .. " checks passed")

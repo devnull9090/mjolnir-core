@@ -18,6 +18,7 @@
 -- flag; a player who joined late has no such start, so theirs begins at the first
 -- swap they see.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local FlagMark = {}
 
 local CLASS_PATH = "/Game/Weapons/Melee/Skull/Blueprints/BP_SkullActor.BP_SkullActor_C"
@@ -57,8 +58,8 @@ end
 --- Assault's line: the player's role against the defending team, and the time
 --- to the next swap, either of which can be unknown. Nil when both are.
 function FlagMark.sideLine(defender, mine, left)
-    local role = mine and (mine == defender and "DEFEND" or "ATTACK") or nil
-    local clock = left and ("SIDES SWAP IN " .. FlagMark.clock(left)) or nil
+    local role = mine and (mine == defender and L("hud.flag.defend", "DEFEND") or L("hud.flag.attack", "ATTACK")) or nil
+    local clock = left and L("hud.flag.swap", "SIDES SWAP IN {time}", { time = FlagMark.clock(left) }) or nil
     if role and clock then return role .. "  /  " .. clock end
     return role or clock
 end
@@ -98,8 +99,8 @@ local function pickupPrompt(pc, glyph, key)
     if not valid(current) or current:GetFName():ToString() ~= "T_UI_SkullBase" then return end
     local label = prompt.InteractPromptTextBlock
     if not valid(label) or not valid(glyph) then return end
-    local text, count = label:GetText():ToString():gsub("[Ss][Kk][Uu][Ll][Ll]", "FLAG")
-    label:SetText(FText(count > 0 and text or "PICK UP FLAG"))
+    -- The icon above identifies the interaction regardless of the base game's language.
+    label:SetText(FText(L("hud.flag.pickup", "PICK UP FLAG")))
     prompt:UpdatePromptIconImage(glyph) -- uses the flag's square dimensions
 end
 
@@ -411,7 +412,7 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
                     local words = Hill.Waypoint and Hill.Waypoint.label(distance, elevation) or ""
                     field.track(nil)
                     field.mark(pc, { x = goal.x, y = goal.y, z = goal.z + HEIGHT_CM },
-                        team, "Ctf", "PLANT " .. words, now)
+                        team, "Ctf", L("hud.flag.plant", "PLANT {distance}", { distance = words }), now)
                 elseif flag and at and not (inside or flag.mine) then
                     markObjective(Hill, field, pc, flag, team, "Ctf", metres, level, now)
                 else

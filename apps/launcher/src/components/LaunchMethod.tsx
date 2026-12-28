@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+import { verificationError } from "../launch/preflight";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -18,18 +20,19 @@ interface LaunchOptions {
 
 const stores = [
   { value: "steam", name: "Steam" },
-  { value: "gamepass", name: "Game Pass (Xbox app)" },
+  { value: "gamepass", get name() { return t("shell.method.xbox", "Game Pass (Xbox app)"); } },
 ] as const;
 
 /** What Launch Game will do with the chosen copy, in the player's terms. */
 function outcome(options: LaunchOptions): string {
   if (options.active === "exe") {
-    return "Launch Game starts your EXE with Easy Anti-Cheat off (-noeac). To go back, choose a store above.";
+    return t("shell.method.use_exe", "Launch Game starts your EXE with Easy Anti-Cheat off (-noeac). To go back, choose a store above.");
   }
-  const copies = options.steam && options.gamepass ? " Each copy has its own mods folder." : "";
-  return (options.modded
-    ? "Launch Game starts this copy with Easy Anti-Cheat off (-noeac), so your mods and MJOLNIR lobbies work. For Firefight and other protected modes, set aside your mods in Home’s play options."
-    : "No mods are in this copy’s folder, so Launch Game starts it through the store as usual.") + copies;
+  const copies = options.steam && options.gamepass ? t("shell.method.both", "Each copy has its own mods folder.") : "";
+  const launch = options.modded
+    ? t("shell.method.modded", "Launch Game starts this copy with Easy Anti-Cheat off (-noeac), so your mods and MJOLNIR lobbies work. For Firefight and other protected modes, set aside your mods in Home’s play options.")
+    : t("shell.method.vanilla", "No mods are in this copy’s folder, so Launch Game starts it through the store as usual.");
+  return [launch, copies].filter(Boolean).join(" ");
 }
 
 /** Which copy of the game Launch Game starts. Whether Easy Anti-Cheat runs is
@@ -68,7 +71,7 @@ export default function LaunchMethod({ shown, onInstallation, onChanged }: {
 
   const browse = async () => {
     try {
-      const exe = await open({ multiple: false, filters: [{ name: "Executable", extensions: ["exe"] }] });
+      const exe = await open({ multiple: false, filters: [{ name: t("shell.method.executable", "Executable"), extensions: ["exe"] }] });
       if (typeof exe === "string") await choose("exe", exe);
     } catch (e) {
       setError(String(e));
@@ -77,11 +80,11 @@ export default function LaunchMethod({ shown, onInstallation, onChanged }: {
 
   return (
     <div className="mb-4 space-y-3">
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorNote>{verificationError(error)}</ErrorNote>}
       {options?.problem && (
         <ErrorNote>
-          {options.problem}{" "}
-          <button onClick={onInstallation} className="underline">Choose game folder</button>
+          {verificationError(options.problem)}{" "}
+          <button onClick={onInstallation} className="underline">{t("shell.method.choose", "Choose game folder")}</button>
         </ErrorNote>
       )}
       {stores.map((store) => {
@@ -99,8 +102,8 @@ export default function LaunchMethod({ shown, onInstallation, onChanged }: {
             <div className="min-w-0">
               <span className="text-sm font-medium">{store.name}</span>
               <p className="mt-0.5 break-all text-xs leading-relaxed text-text-secondary">
-                {!options ? "Looking for the game…"
-                  : path ?? (options.folder_set ? "Not used: the game folder is set in Installation" : "Not found on this PC")}
+                {!options ? t("shell.method.looking", "Looking for the game…")
+                  : path ?? (options.folder_set ? t("shell.method.disabled", "Not used: the game folder is set in Installation") : t("shell.method.missing", "Not found on this PC"))}
               </p>
             </div>
           </label>
@@ -110,12 +113,12 @@ export default function LaunchMethod({ shown, onInstallation, onChanged }: {
         <p className="text-xs leading-relaxed text-text-secondary">{outcome(options)}</p>
       )}
       <details open={options?.active === "exe" || undefined} className="text-xs text-text-secondary">
-        <summary className="cursor-pointer">Use a specific EXE</summary>
+        <summary className="cursor-pointer">{t("shell.method.exe", "Use a specific EXE")}</summary>
         <div className="mt-2 flex items-center gap-3">
           <span className="min-w-0 flex-1 select-text break-all">
-            {options?.custom_exe ?? "Only for a copy the launcher cannot find. It always starts with Easy Anti-Cheat off."}
+            {options?.custom_exe ?? t("shell.method.info", "Only for a copy the launcher cannot find. It always starts with Easy Anti-Cheat off.")}
           </span>
-          <button onClick={() => void browse()} disabled={busy || !options} className="subtle-button shrink-0">Browse…</button>
+          <button onClick={() => void browse()} disabled={busy || !options} className="subtle-button shrink-0">{t("shell.method.browse", "Browse…")}</button>
         </div>
       </details>
     </div>

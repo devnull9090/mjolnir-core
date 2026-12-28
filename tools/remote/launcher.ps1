@@ -134,22 +134,36 @@ function Invoke-Page([string]$expression) {
     }
 }
 
-# What the Updates screen shows (Updates.tsx): its heading and the apply
-# button's label, or null before the screen is open.
+# Read state independently of translated labels (Updates.tsx). The English
+# text fallback keeps older launchers updatable in the same pass.
 $ReadScreen = @'
 (() => {
+  const page = document.querySelector("h2[data-updates-state]");
+  if (page) {
+    const action = document.querySelector("[data-updates-action]");
+    return JSON.stringify({
+      heading: page.textContent.trim(),
+      button: action?.textContent.trim() ?? null,
+      checking: page.dataset.updatesState === "checking",
+      applying: action?.dataset.updatesAction === "applying",
+    });
+  }
   const h2 = [...document.querySelectorAll("h2")].map(e => e.textContent.trim())
     .find(t => /^(Checking for updates|\d+ updates? available|Could not check every source|Everything is up to date)/.test(t));
   const button = [...document.querySelectorAll("button")].map(b => b.textContent.trim())
     .find(t => /^(Update all|Update selected|Updating)/.test(t));
-  return JSON.stringify({ heading: h2 ?? null, button: button ?? null });
+  return JSON.stringify({
+    heading: h2 ?? null, button: button ?? null,
+    checking: /^Checking/.test(h2), applying: /^Updating/.test(button),
+  });
 })()
 '@
 
 $OpenUpdates = @'
 (() => {
   // The sidebar item carries a count badge when anything is out of date ("Updates6").
-  const nav = [...document.querySelectorAll("button, a")].find(e => /^Updates\s*\d*$/.test(e.textContent.trim()));
+  const nav = document.querySelector('[data-launcher-nav="updates"]')
+    ?? [...document.querySelectorAll("button, a")].find(e => /^Updates\s*\d*$/.test(e.textContent.trim()));
   if (!nav) return "no Updates button";
   nav.click();
   return "opened";
@@ -158,7 +172,9 @@ $OpenUpdates = @'
 
 $PressUpdateAll = @'
 (() => {
-  const b = [...document.querySelectorAll("button")].find(e => /^Update all/.test(e.textContent.trim()));
+  const b = document.querySelector("h2[data-updates-state]")
+    ? document.querySelector('[data-updates-action="all"] button')
+    : [...document.querySelectorAll("button")].find(e => /^Update all/.test(e.textContent.trim()));
   if (!b) return "no Update all button";
   if (b.disabled) return "Update all is disabled";
   b.click();
@@ -196,7 +212,7 @@ function Invoke-UpdateAll {
         if ((Get-Date) -gt $Deadline) { throw "timed out on the launcher's check" }
         Start-Sleep -Seconds 2
         $screen = Read-Screen
-    } while (-not $screen.heading -or $screen.heading -match "^Checking")
+    } while (-not $screen.heading -or $screen.checking)
     Log "screen: $($screen.heading)"
     $script:Heading = $screen.heading
     if (-not $screen.button) { return "nothing" }
@@ -211,8 +227,8 @@ function Invoke-UpdateAll {
         $now = "$($screen.heading) / $($screen.button)"
         if ($now -ne $last) { Log "screen: $now"; $last = $now }
         # Refresh can hide the button or briefly show the previous count.
-        if ($screen.heading -match "^Checking") { continue }
-        if ($screen.button -notmatch "^Updating") { return "done" }
+        if ($screen.checking) { continue }
+        if (-not $screen.applying) { return "done" }
     }
     throw "timed out while the launcher was updating"
 }

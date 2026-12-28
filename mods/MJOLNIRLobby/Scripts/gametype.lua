@@ -8,6 +8,7 @@
 -- The UI container ships apart from this mod. One from before Variant0 has six
 -- tiles and no other button: there each tile is an engine, a click on the chosen
 -- tile steps through its variants, and its format line names the one it stands for.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local M = {}
 local CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRGameTypeSelect.WBP_MJOLNIRGameTypeSelect_C"
 local ICON_ROOT = "/Game/MJOLNIR/UI/ModeIcons/T_MJMode_"
@@ -25,13 +26,6 @@ local WHITE = { R = 0.88, G = 0.95, B = 1, A = 1 }
 local CYAN = { R = 0.56, G = 0.88, B = 1.0, A = 1 }
 local GREY = { R = 0.64, G = 0.78, B = 0.87, A = 1 }
 local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
-local function text(w, value)
-    pcall(function() w:SetText(FText(value or "")) end)
-end
-local function format(mode)
-    if not mode then return "" end
-    return mode.forge and "SANDBOX" or (mode.teams and "RED TEAM  /  BLUE TEAM" or "FREE FOR ALL")
-end
 local function names(tile)
     local list = {}
     for i, mode in ipairs(tile.variants) do list[i] = mode.name end
@@ -43,6 +37,16 @@ function M.new(deps)
     local self = { class = CLASS }
     local screen, mapCode, selected, hovered, modes, tiles, currentId, split
     local available, textures = nil, {}
+
+    local function text(w, value)
+        if not deps.valid(w) then return end
+        pcall(function() w:SetText(FText(value or "")) end)
+    end
+
+    local function visibility(w, value)
+        if not deps.valid(w) then return end
+        pcall(function() w:SetVisibility(value) end)
+    end
 
     function self.available()
         if available == nil then available = deps.loadClass(CLASS) ~= nil end
@@ -80,18 +84,20 @@ function M.new(deps)
     self.showIcon = icon
 
     local function preview(mode)
-        text(screen.ModeTitle, mode and mode.name or "NO GAME TYPES AVAILABLE")
-        text(screen.ModeDescription, mode and mode.description or "No installed game type supports this map.")
-        text(screen.MatchFormat, format(mode))
+        text(screen.ModeTitle, mode and mode.name or L("lobby.picker.none", "NO GAME TYPES AVAILABLE"))
+        text(screen.ModeDescription, mode and mode.description
+            or L("lobby.picker.unsupported", "No installed game type supports this map."))
+        text(screen.MatchFormat, Modes.format(mode))
         icon(screen.ModeIcon, mode)
     end
 
     --- The tile's line under its name: its variants, or on an older container
     --- the one it stands for.
     local function tileLine(tile, mode)
-        if #tile.variants < 2 then return format(mode) end
+        if #tile.variants < 2 then return Modes.format(mode) end
         if split then return names(tile) end
-        return string.format("%s  /  VARIANT %d OF %d", mode.name, Modes.position(tile, mode.id), #tile.variants)
+        return L("lobby.picker.variant", "{mode}  /  VARIANT {index} OF {total}",
+            { mode = mode.name, index = Modes.position(tile, mode.id), total = #tile.variants })
     end
 
     --- The tile `selected` belongs to, or nil.
@@ -106,25 +112,28 @@ function M.new(deps)
     --- the other way round.
     local function drawVariants(target, tile, chosen, hostedId)
         local several = tile ~= nil and #tile.variants > 1
-        pcall(function() target.VariantBlock:SetVisibility(several and 0 or 2) end)
+        visibility(target.VariantBlock, several and 0 or 2)
         for i = 0, VARIANT_BUTTONS - 1 do
             local mode = several and tile.variants[i + 1] or nil
             local key = "Variant" .. i
-            pcall(function() target[key]:SetVisibility(mode and 0 or 1) end)
-            if mode then
+            local button = target[key]
+            visibility(button, mode and 0 or 1)
+            if mode and deps.valid(button) then
                 local lit = chosen ~= nil and chosen.id == mode.id
                 local current = hostedId == mode.id
-                local line = mode.teams and "TEAMS" or "FREE FOR ALL"
-                pcall(function()
-                    target[key .. "Label"]:SetText(FText(mode.name))
-                    target[key]:SetBackgroundColor(lit and CHOSEN or NORMAL)
-                    target[key .. "Label"]:SetColorAndOpacity({ SpecifiedColor = lit and CYAN or WHITE, ColorUseRule = 0 })
-                end)
-                pcall(function() target[key .. "Mark"]:SetVisibility(lit and 3 or 2) end)
-                pcall(function()
-                    target[key .. "Line"]:SetText(FText(current and line .. "  /  CURRENT" or line))
-                    target[key .. "Line"]:SetColorAndOpacity({ SpecifiedColor = current and GOLD or GREY, ColorUseRule = 0 })
-                end)
+                local label, detail = target[key .. "Label"], target[key .. "Line"]
+                pcall(function() button:SetBackgroundColor(lit and CHOSEN or NORMAL) end)
+                if deps.valid(label) then
+                    text(label, mode.name)
+                    pcall(function() label:SetColorAndOpacity({ SpecifiedColor = lit and CYAN or WHITE, ColorUseRule = 0 }) end)
+                end
+                visibility(target[key .. "Mark"], lit and 3 or 2)
+                if deps.valid(detail) then
+                    local line = mode.teams and L("lobby.format.teams", "TEAMS") or L("lobby.format.ffa", "FREE FOR ALL")
+                    text(detail, current and L("lobby.picker.current_format", "{format}  /  CURRENT",
+                        { format = line }) or line)
+                    pcall(function() detail:SetColorAndOpacity({ SpecifiedColor = current and GOLD or GREY, ColorUseRule = 0 }) end)
+                end
             end
         end
     end
@@ -133,33 +142,48 @@ function M.new(deps)
     self.showVariants = drawVariants
 
     local function draw()
+        if deps.reflow then deps.reflow(screen, "gametype") end
         for i = 0, (split and FAMILY_TILES or OLD_TILES) - 1 do
             local tile, button = tiles[i + 1], screen["Mode" .. i]
-            pcall(function() button:SetVisibility(tile and 0 or 1) end)
-            if tile then
+            visibility(button, tile and 0 or 1)
+            if tile and deps.valid(button) then
                 local mode = Modes.shown(tile, selected)
                 local chosen = selected and selected.id == mode.id
                 text(screen["Mode" .. i .. "Label"], tile.name)
                 text(screen["Mode" .. i .. "Format"], tileLine(tile, mode))
-                text(screen["Mode" .. i .. "Current"], Modes.position(tile, currentId) and "CURRENT" or "")
+                text(screen["Mode" .. i .. "Current"], Modes.position(tile, currentId) and
+                    L("lobby.picker.current", "CURRENT") or "")
                 icon(screen["Mode" .. i .. "Icon"], mode)
                 pcall(function()
                     button:SetBackgroundColor(chosen and CHOSEN or NORMAL)
                     screen["Mode" .. i .. "Label"]:SetColorAndOpacity({ SpecifiedColor = chosen and CYAN or WHITE, ColorUseRule = 0 })
                 end)
-                pcall(function() screen["Mode" .. i .. "Mark"]:SetVisibility(chosen and 3 or 2) end)
+                visibility(screen["Mode" .. i .. "Mark"], chosen and 3 or 2)
             end
         end
         local count = split and #modes or #tiles
-        text(screen.ListCount, string.format("%d GAME TYPE%s %s", count, count == 1 and "" or "S",
-            split and "ON THIS MAP" or "AVAILABLE"))
+        text(screen.ListCount, split
+            and L.plural("lobby.picker.on_map", count, "{count} GAME TYPE ON THIS MAP", "{count} GAME TYPES ON THIS MAP")
+            or L.plural("lobby.picker.available", count, "{count} GAME TYPE AVAILABLE", "{count} GAME TYPES AVAILABLE"))
         pcall(function() screen.Select:SetIsEnabled(selected ~= nil and deps.isHost()) end)
-        text(screen.SelectLabel, selected and "SELECT " .. selected.name or "SELECT")
-        text(screen.Status, (split and "Pick a game type on the left and a variant on the right, then SELECT. "
-            or "Choose a game type, choose it again for its variants, then SELECT. ")
-            .. "BACK keeps your current game type.")
+        text(screen.SelectLabel, selected and L("lobby.picker.select_mode", "SELECT {mode}", { mode = selected.name })
+            or L("lobby.select", "SELECT"))
+        text(screen.Status, split
+            and L("lobby.picker.choose_variant",
+                "Pick a game type on the left and a variant on the right, then SELECT. BACK keeps your current game type.")
+
+                or L("lobby.picker.choose_again",
+                    "Choose a game type, choose it again for its variants, then SELECT. BACK keeps your current game type."))
         if split then drawVariants(screen, chosenTile(), selected, currentId) end
         preview(hovered or selected)
+    end
+
+    function self.localize()
+        if not deps.valid(screen) then return end
+        (deps.localizeScreen or L.bind)(screen, "gametype")
+        if not self.active() then return end
+        tiles = split and Modes.families(modes) or Modes.engines(modes)
+        draw()
     end
 
     local function close()
@@ -175,7 +199,7 @@ function M.new(deps)
         if not self.available() then deps.fallback(); return false end
         screen = deps.pushScreen(CLASS)
         if not deps.valid(screen) then
-            deps.note("Could not open the game type screen.")
+            deps.note(L("lobby.picker.failed", "Could not open the game type screen."))
             return false
         end
         mapCode, currentId, hovered = map.code, mode and mode.id, nil
@@ -205,7 +229,7 @@ function M.new(deps)
         local map = deps.current()
         if not deps.isHost() or not map or map.code ~= mapCode then
             close()
-            deps.note("The lobby changed. Open GAME TYPE again to choose a mode.")
+            deps.note(L("lobby.picker.changed", "The lobby changed. Open GAME TYPE again to choose a mode."))
             return
         end
         local verb, index = event:match("^(%a+):(%d+)$")
@@ -234,7 +258,7 @@ function M.new(deps)
                 if candidate.id == selected.id then chosen = candidate; break end
             end
             if not chosen then
-                text(screen.Status, "That game type is no longer available. Go BACK and choose again.")
+                text(screen.Status, L("lobby.picker.gone", "That game type is no longer available. Go BACK and choose again."))
                 pcall(function() screen.Select:SetIsEnabled(false) end)
                 return
             end

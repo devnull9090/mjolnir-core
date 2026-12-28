@@ -324,4 +324,17 @@ do
     eq(softened(instance("Rough", "MaterialInstanceConstant", { { "Metallic", 3, 1 }, { "Roughness", 3, 0.6 } }, base)), "", "the nearest value counts") eq(made, 0)
     eq(softened(base), "")
 end
+do
+    local previous = rawget(_G, "MJOLNIRLocale")
+    _G.MJOLNIRLocale = dofile(F.SCRIPTS .. "Locale.lua").load("mods/MJOLNIRCore", "es-419")
+    local failed, game = make({ noFigure = true })
+    local image, reason = failed.open()
+    eq(image, nil)
+    eq(reason, "No se pudo crear la vista previa.")
+    failed.picture("D\\", "none.png", function(_, message) reason = message end)
+    eq(reason, "No hay una vista previa para capturar.")
+    eq(game.alive(game.actors), 0)
+    _G.MJOLNIRLocale = previous
+end
+
 F.done("armory stage")

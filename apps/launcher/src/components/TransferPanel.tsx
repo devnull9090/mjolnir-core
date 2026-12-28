@@ -3,6 +3,7 @@
  * network as bars, the disk as a line, the last minute scrolling right to
  * left, and the numbers a player actually looks at beside it.
  */
+import { plural, t } from "../i18n";
 import type { UpdateProgress } from "../updates/useUpdates";
 import {
   HISTORY,
@@ -42,13 +43,15 @@ export default function TransferPanel({
         <SpeedGraph stats={stats} />
         <div className="md:w-72 shrink-0 flex flex-col">
           <h3 className="text-lg font-bold">
-            {applying ? "Downloading" : failed > 0 ? "Finished with errors" : "Finished"}
+            {applying ? t("updates.downloading", "Downloading")
+              : failed > 0 ? t("updates.with_errors", "Finished with errors")
+              : t("updates.finished", "Finished")}
           </h3>
           <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
-            <Stat label="Current" value={formatRate(stats.current)} />
-            <Stat label="Peak" value={formatRate(stats.peak)} />
-            <Stat label="Total" value={formatBytes(stats.received)} />
-            <Stat label="Disk usage" value={formatRate(stats.diskRate)} />
+            <Stat label={t("updates.current", "Current")} value={formatRate(stats.current)} />
+            <Stat label={t("updates.peak", "Peak")} value={formatRate(stats.peak)} />
+            <Stat label={t("updates.total", "Total")} value={formatBytes(stats.received)} />
+            <Stat label={t("updates.disk_usage", "Disk usage")} value={formatRate(stats.diskRate)} />
           </dl>
           <div className="mt-auto pt-3 flex items-center gap-4 text-[11px] uppercase tracking-wide text-text-secondary">
             <span className="flex items-center gap-1.5">
@@ -57,25 +60,29 @@ export default function TransferPanel({
                 <rect x="4" y="1" width="2" height="9" fill="currentColor" />
                 <rect x="7.5" y="3" width="2" height="7" fill="currentColor" />
               </svg>
-              Network
+              {t("updates.network", "Network")}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-3.5 h-0.5 rounded bg-accent-green" aria-hidden />
-              Disk
+              {t("updates.disk", "Disk")}
             </span>
           </div>
         </div>
       </div>
 
       <div className="border-t border-border-subtle px-4 py-3">
-        <div className="flex items-baseline justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs">
           <span className="font-semibold uppercase tracking-wide text-mjolnir-gold tabular-nums">
             {applying
-              ? `Updating ${Math.min(finished + 1, run.length)} of ${run.length} · ${Math.floor(overall * 100)}%`
-              : `${finished - failed} of ${run.length} updated`}
+              ? t("updates.updating_progress", "Updating {current} of {total} · {percent}%", {
+                  current: Math.min(finished + 1, run.length), total: run.length, percent: Math.floor(overall * 100),
+                })
+              : plural("updates.updated_progress", finished - failed, "{count} of {total} updated", "{count} of {total} updated", { total: run.length })}
           </span>
           <span className="text-text-secondary font-mono tabular-nums">
-            {formatDuration(stats.elapsed)} {applying ? "elapsed" : "total"}
+            {applying
+              ? t("updates.elapsed", "{time} elapsed", { time: formatDuration(stats.elapsed) })
+              : t("updates.time_total", "{time} total", { time: formatDuration(stats.elapsed) })}
           </span>
         </div>
         <div className="mt-1.5 h-1.5 rounded-full bg-surface-hover overflow-hidden">
@@ -120,7 +127,7 @@ function SpeedGraph({ stats }: { stats: TransferStats }) {
         preserveAspectRatio="none"
         className="absolute inset-0 w-full h-full"
         role="img"
-        aria-label={`Download speed over the last minute, now ${formatRate(stats.current)}`}
+        aria-label={t("updates.graph", "Download speed over the last minute, now {rate}", { rate: formatRate(stats.current) })}
       >
         {[25, 50, 75].map((g) => (
           <line
@@ -176,7 +183,7 @@ function SpeedGraph({ stats }: { stats: TransferStats }) {
       </span>
       {history.length === 0 && (
         <span className="absolute inset-0 grid place-items-center text-xs text-text-secondary">
-          Waiting for the first bytes…
+          {t("updates.waiting", "Waiting for the first bytes…")}
         </span>
       )}
     </div>

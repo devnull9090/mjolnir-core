@@ -28,7 +28,7 @@ end
 g.objects["/Script/Engine.MeshComponent"] = F.object("MeshComponent")
 g.objects["/Script/BlamSynchronization.BlamMeshCustomizationComponent"] = F.object("customization")
 
-disk.files[".\\mjolnir-settings\\MJOLNIRArmory.looks.json"] = '{"schema_version":1,"looks":[{"name":"Night Watch","look":{"schema_version":1,"armor":{"set":"'
+disk.files[".\\mjolnir-settings\\MJOLNIRArmory.looks.json"] = '{"schema_version":1,"looks":[{"name":"Águila de Martín","look":{"schema_version":1,"armor":{"set":"'
     .. A .. 'Mkiv_001","helmet":"' .. A .. 'Default"},"weapons":{"' .. R:sub(1, -2) .. '":"' .. R .. 'Classic_001"}}},'
     .. '{"name":"Locked","look":{"schema_version":1,"armor":{"set":"' .. A .. 'Ship_003"}}}]}'
 local Api = dofile("./mods/MJOLNIRArmory/Scripts/armory_api.lua")
@@ -37,8 +37,8 @@ local api = Api.new()
 eq(#g.loads, 0, "nothing is read before it is asked for")
 
 local looks = api.looks()
-eq(#looks, 2) eq(looks[1].name, "Night Watch")
-local look = assert(api.find("night watch")) eq(api.find("nope"), nil)
+eq(#looks, 2) eq(looks[1].name, "Águila de Martín")
+local look = assert(api.find("águila DE MARTÍN")) eq(api.find("nope"), nil)
 local r = assert(api.resolve(look))
 eq(r.set.tag, A .. "Mkiv_001") eq(r.helmet, nil) eq(#r.skipped, 2, "a helmet that needs the update, a skin that is locked")
 eq(api.resolve({ schema_version = 1 }), nil) eq(api.resolve(nil), nil)

@@ -9,7 +9,7 @@
 import { useState } from "react";
 
 import type { ProfileAbout, UserProfile } from "../types";
-import { useHub } from "./context";
+import { useHub, useHubText } from "./context";
 import { ActionButton } from "./primitives";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileSummary } from "./ProfileSummary";
@@ -17,6 +17,8 @@ import { ReportButton } from "./ReportButton";
 
 export function EditableProfile({ profile, onSaved }: { profile: UserProfile; onSaved?: () => void }) {
   const { user: me, ready, openProfile, openUrl } = useHub();
+  const text = useHubText();
+  const { t } = text;
   const [editing, setEditing] = useState(false);
   // Set once the form has closed, when focus goes back to the button.
   const [closed, setClosed] = useState<"saved" | "cancelled" | null>(null);
@@ -28,6 +30,7 @@ export function EditableProfile({ profile, onSaved }: { profile: UserProfile; on
 
   return (
     <ProfileSummary
+      text={text}
       profile={{ ...profile, user }}
       // An app with its own way to open a profile is not a web page (UserLink).
       onOpenUrl={openProfile ? openUrl : undefined}
@@ -37,16 +40,16 @@ export function EditableProfile({ profile, onSaved }: { profile: UserProfile; on
         !ready ? null : mine ? (
           <>
             <span role="status" className="sr-only">
-              {!editing && closed === "saved" ? "Profile saved" : ""}
+              {!editing && closed === "saved" ? t("kit.profile.saved", "Profile saved") : ""}
             </span>
             {!editing && (
               <ActionButton tone="neutral" size="sm" autoFocus={closed !== null} onClick={() => setEditing(true)}>
-                {empty ? "Add a bio and links" : "Edit profile"}
+                {empty ? t("kit.profile.add", "Add a bio and links") : t("kit.profile.edit", "Edit profile")}
               </ActionButton>
             )}
           </>
         ) : (
-          !empty && <ReportButton subjectType="user" subjectId={user.id} label="Report profile" />
+          !empty && <ReportButton subjectType="user" subjectId={user.id} label={t("kit.profile.report", "Report profile")} />
         )
       }
       editor={

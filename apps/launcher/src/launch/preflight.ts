@@ -6,8 +6,13 @@
  * start the game, and the update the game's own out-of-date prompt asks for
  * (`mjolnir://update`). docs/update_check.md describes the whole flow.
  */
+import { getLocale, knownText, plural, t } from "../i18n";
+import { multiplayerNeeds } from "../components/MultiplayerNotice";
+import { verificationError } from "./errors";
 import { createContext, useContext } from "react";
 import { invoke } from "@tauri-apps/api/core";
+
+export { verificationError };
 
 export interface Outdated {
   kind: "launcher" | "core" | "code" | "content";
@@ -74,6 +79,121 @@ export interface Problem {
   release_id: string | null;
 }
 
+// Match only the status formats emitted by preflight.rs. Content labels,
+// filenames, identifiers and unrecognized diagnostics are never translated.
+function builtInName(key: string, label: string): string {
+  switch (key) {
+    case "launcher": return knownText(label, "launch.launcher", "MJOLNIR Launcher");
+    case "core": return knownText(label, "launch.core", "MJOLNIR core (UE4SS)");
+    case "code": return knownText(label, "launch.signed", "Code mods (the signed set)");
+    case "unsupported": return knownText(label, "launch.unsupported_label", "Mods outside the multiplayer set");
+    case "files:core": return knownText(label, "launch.core_files", "MJOLNIR core files");
+    case "files:code": return knownText(label, "launch.code_files", "Code mod files");
+    case "files:multiplayer": return knownText(label, "launch.requirements", "Multiplayer requirements");
+    default: return label;
+  }
+}
+
+export function itemName(item: Pick<Outdated | Problem, "kind" | "name">): string {
+  if (item.kind === "launcher" || item.kind === "core") return builtInName(item.kind, item.name);
+  if (item.kind === "multiplayer") return builtInName("files:multiplayer", item.name);
+  return item.name;
+}
+
+export function unsupportedName(mod: UnsupportedMod): string {
+  // Only scan_ue4ss reports a file *under* a known mod folder.
+  const folder = mod.kind === "ue4ss" && mod.files[0]?.match(/\/ue4ss\/Mods\/([^/]+)\//)?.[1];
+  if (folder && mod.name === `Extra scripts in ${folder}`) {
+    return t("launch.extra_scripts", "Extra scripts in {folder}", { folder });
+  }
+  return mod.name;
+}
+
+export function checkLabel(step: CheckStep): string {
+  return builtInName(step.key, step.label);
+}
+
+export function multiplayerDetail(detail: string): string {
+  if (detail === "Restore UE4SS and the multiplayer mods for your installed maps.") {
+    return t("launch.restore_mods", "Restore UE4SS and the multiplayer mods for your installed maps.");
+  }
+  if (detail === "Restore the multiplayer map list from your installed maps.") {
+    return t("launch.restore_list", "Restore the multiplayer map list from your installed maps.");
+  }
+  return multiplayerNeeds(detail);
+}
+
+function fileDetail(detail: string): string {
+  switch (detail) {
+    case "nothing on record": return t("launch.no_record", "nothing on record");
+    case "intact": return t("launch.intact", "intact");
+    case "its files differ from the signed release":
+      return t("launch.differ", "its files differ from the signed release");
+  }
+  const missing = detail.match(/^(\d+) of (\d+) files missing or changed \((.+)\)$/);
+  if (missing) {
+    return t("launch.missing_changed", "{bad} of {total} files missing or changed ({names})", {
+      bad: missing[1], total: missing[2], names: missing[3],
+    });
+  }
+  const code = detail.match(/^(\d+) (intact|changed)$/);
+  if (code) {
+    return code[2] === "intact"
+      ? plural("launch.intact_count", Number(code[1]), "{count} intact", "{count} intact")
+      : plural("launch.changed_count", Number(code[1]), "{count} changed", "{count} changed");
+  }
+  if (detail.startsWith("changed: ")) return t("launch.changed", "changed: {files}", { files: detail.slice(9) });
+  if (!/^\d+ files?(?: (?:missing|changed))?(?:, \d+ (?:files? changed|changed and rechecked))?$/.test(detail)) return detail;
+  return detail.split(", ").map((part) => {
+    const count = part.match(/^(\d+) files?(?: (missing|changed))?$/);
+    if (count) {
+      const n = Number(count[1]);
+      if (count[2] === "missing") return plural("launch.missing_files", n, "{count} file missing", "{count} files missing");
+      if (count[2] === "changed") return plural("launch.changed_files", n, "{count} file changed", "{count} files changed");
+      return plural("launch.files", n, "{count} file", "{count} files");
+    }
+    const read = part.match(/^(\d+) changed and rechecked$/);
+    return read ? plural("launch.rechecked", Number(read[1]), "{count} changed and rechecked", "{count} changed and rechecked") : part;
+  }).join(", ");
+}
+
+export function checkDetail(step: CheckStep): string | null {
+  const { key, detail } = step;
+  if (!detail) return detail;
+  if (step.state === "fail") return verificationError(detail);
+  if (key === "files:multiplayer") return multiplayerDetail(detail);
+  if (step.group === "files") return fileDetail(detail);
+  if (key === "core" && detail === "not installed") return t("launch.not_installed", "not installed");
+  if (key === "code" && detail === "all current") return t("launch.current", "all current");
+  if (key === "unsupported" && detail === "none") return t("launch.none", "none");
+  const behind = key === "code" && detail.match(/^(\d+) behind$/);
+  if (behind) return plural("launch.behind", Number(behind[1]), "{count} behind", "{count} behind");
+  const found = key === "unsupported" && detail.match(/^(\d+) found$/);
+  if (found) return plural("launch.found", Number(found[1]), "{count} found", "{count} found");
+  if (key === "unsupported") return verificationError(detail);
+  const again = key.startsWith("content:") && detail.match(/^v(.+) again: files missing$/);
+  if (again) return t("launch.again", "v{version} again: files missing", { version: again[1] });
+  return detail;
+}
+
+export function unreachableLabel(service: string): string {
+  const hub = service.match(/^the hub, for (\d+) mods?$/);
+  if (hub) return plural("launch.hub_unreachable", Number(hub[1]), "the hub, for {count} mod", "the hub, for {count} mods");
+  const split = service.indexOf(": ");
+  if (split === -1) return verificationError(service);
+  const reason = verificationError(service.slice(split + 2));
+  switch (service.slice(0, split)) {
+    case "launcher releases": return t("launch.launcher_unreachable", "launcher releases: {reason}", { reason });
+    case "the release server": return t("launch.release_unreachable", "the release server: {reason}", { reason });
+    case "the signed code-mod set": return t("launch.signed_unreachable", "the signed code-mod set: {reason}", { reason });
+    default: return service;
+  }
+}
+
+export function problemDetail(problem: Problem): string {
+  return problem.kind === "multiplayer" ? multiplayerDetail(problem.detail) : fileDetail(problem.detail);
+}
+
 export interface EacStatus {
   eac_present: boolean;
   direct_launch: boolean;
@@ -126,13 +246,22 @@ function install(kind: Outdated["kind"], id: string, releaseId: string | null, t
   }
 }
 
+// Steps can outlive a language switch while files are still downloading.
+function updateLabel(item: Outdated): string {
+  return t("launch.update_version", "Update {name}{installed} → {latest}", {
+    name: itemName(item), installed: item.installed ? ` ${item.installed}` : "", latest: item.latest,
+  });
+}
+
 export function updateStep(o: Outdated): Step {
   const key = `update:${o.kind}:${o.id}`;
   return {
     key,
-    label: o.repair
-      ? `Repair ${o.name} (v${o.latest})`
-      : `Update ${o.name}${o.installed ? ` ${o.installed}` : ""} → ${o.latest}`,
+    get label() {
+      return o.repair
+        ? t("launch.repair_version", "Repair {name} (v{version})", { name: itemName(o), version: o.latest })
+        : updateLabel(o);
+    },
     run: () => install(o.kind, o.id, o.release_id, key),
   };
 }
@@ -146,7 +275,9 @@ export function updateStep(o: Outdated): Step {
 export function launcherStep(o: Outdated, installLauncher: () => Promise<void>, launch: boolean, replay?: ReplaySelection): Step {
   return {
     key: `update:${o.kind}:${o.id}`,
-    label: `Update ${o.name}${o.installed ? ` ${o.installed}` : ""} → ${o.latest}, then restart it`,
+    get label() {
+      return t("launch.restart", "{update}, then restart it", { update: updateLabel(o) });
+    },
     restarts: true,
     run: async () => {
       await invoke("resume_after_update_set", { launch, keys: [], replay });
@@ -183,13 +314,13 @@ export function repairStep(p: Problem): Step {
   if (kind === "multiplayer") {
     return {
       key,
-      label: "Restore multiplayer requirements",
+      get label() { return t("launch.repair_multiplayer", "Restore multiplayer requirements"); },
       run: () => invoke<void>("repair_multiplayer", { task: key }),
     };
   }
   return {
     key,
-    label: `Reinstall ${p.name}`,
+    get label() { return t("launch.reinstall", "Reinstall {name}", { name: itemName(p) }); },
     run: () => install(kind, p.id, p.release_id, key),
   };
 }
@@ -241,7 +372,7 @@ export const PreflightContext = createContext<PreflightApi>({
 export const usePreflight = () => useContext(PreflightContext);
 
 export function formatSize(bytes: number): string {
-  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
+  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
   if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(0)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }

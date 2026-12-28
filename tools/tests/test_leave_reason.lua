@@ -105,6 +105,10 @@ eq(Leave.kickWhy("MJOLNIR|kick|You don't have Zanzibar, so the host started the 
     "a missing map")
 eq(Leave.kickWhy("MJOLNIR|chat|a|-|1|x|hi"), nil, "not a kick")
 eq(Leave.kickWhy(nil), nil, "nothing")
+eq(Leave.kickWhy("MJOLNIR|kick|opaque||banned|"), "banned", "the reason is separate from the text")
+eq(Leave.kickWhy("MJOLNIR|kick|opaque|map|kicked|extra"), "kicked", "a new kick")
+eq(Leave.kickWhy("MJOLNIR|kick|You were kicked.|map|removed|Banned"), "removed", "the explicit reason wins")
+eq(Leave.kickWhy("MJOLNIR|kick|You were banned.|map|bad|kicked"), "banned", "unknown reasons fall back")
 
 -- The leaving notice --------------------------------------------------------------
 

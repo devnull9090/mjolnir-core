@@ -1197,6 +1197,31 @@ fn load_settings() -> LauncherSettings {
     LauncherSettings::default()
 }
 
+/// Windows display language, independent of the user's region, number
+/// format, keyboard and Halo language. The webview supplies the fallback.
+#[tauri::command]
+fn system_ui_language() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
+        let mut name = [0_u16; 85]; // LOCALE_NAME_MAX_LENGTH, including the terminator
+        // SAFETY: A LANGID with the default sort order has the same numeric
+        // value as its LCID. The buffer is writable for the supplied length.
+        let size = unsafe {
+            LCIDToLocaleName(
+                u32::from(GetUserDefaultUILanguage()),
+                name.as_mut_ptr(),
+                name.len() as i32,
+                0,
+            )
+        };
+        if size > 1 {
+            return String::from_utf16(&name[..size as usize - 1]).ok();
+        }
+    }
+    None
+}
+
 #[tauri::command]
 async fn get_settings() -> Result<LauncherSettings, String> {
     tauri::async_runtime::spawn_blocking(load_settings)
@@ -3083,6 +3108,7 @@ pub fn run() {
             toggle_mod,
             launch_game,
             get_settings,
+            system_ui_language,
             get_launch_options,
             set_launch_method,
             game_settings::get_game_settings,
@@ -3178,6 +3204,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn display_language_is_a_language_tag() {
+        let tag = system_ui_language().expect("Windows UI language");
+        assert!(tag.split('-').all(|part| !part.is_empty()
+            && part.chars().all(|c| c.is_ascii_alphanumeric())));
+    }
 
     #[test]
     fn the_intro_goes_aside_and_comes_back() {

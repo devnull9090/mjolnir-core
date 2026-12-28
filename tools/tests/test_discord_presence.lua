@@ -19,6 +19,15 @@ eq(Presence.snapshot(raw:gsub("kills=3", "kills=1.5"), "game-123", 1001), nil)
 eq(Presence.snapshot(Snapshot.encode(nil, 7, "game-123", 1000), "game-123", 1001), nil)
 assert(Presence.snapshot(raw:gsub("title=Blood Gulch\n", ""), "game-123", 1001).title == "BGL")
 
+local mapName = "Río Ámbar"
+local accented = Snapshot.encode({ code = "BGL", title = mapName, variant = "slayer", players = {} }, 0, "game-123", 1000)
+local snapshotTitle = Presence.snapshot(accented, "game-123", 1001).title
+eq(snapshotTitle, mapName, "snapshot preserves accents")
+eq(Json.decode(Presence.encode({ value = snapshotTitle })).value, mapName, "presence JSON preserves accents")
+local long = string.rep("a", 159)
+eq(Snapshot.encode({ title = long .. "í", players = {} }, 0, "game-123", 1000):match("title=([^\n]*)"),
+    long, "snapshot never cuts a UTF-8 codepoint")
+
 local public = { id = "public-123", players = 6, maxPlayers = 16, joinable = true }
 local activity = Presence.activity({ world_code = "BGL" }, hud, public)
 eq(activity.name, "MJOLNIR Core")

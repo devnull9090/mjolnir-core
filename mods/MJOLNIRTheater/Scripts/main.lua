@@ -21,6 +21,7 @@ local NATIVE_DIR = MOD_DIR .. "\\native"
 
 local ModSettings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
 local ClassLifetime = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua")
+local L = dofile(MOD_DIR .. "\\Scripts\\Locale.lua").install(MOD_DIR)
 local Hud = dofile(MOD_DIR .. "\\Scripts\\hud.lua")
 local hasControls, Controls = pcall(dofile, MODS_ROOT .. "\\MJOLNIRCore\\Scripts\\Controls.lua")
 if not hasControls then Controls = nil end
@@ -137,7 +138,7 @@ end
 
 local function trimLine(raw)
     if not raw then return nil end
-    local s = raw:match("^%s*(.-)%s*$")
+    local s = raw:match("^[ \t-\r]*(.-)[ \t-\r]*$")
     if not s or s == "" then return nil end
     return s:match("^[^\r\n]+")
 end
@@ -272,12 +273,13 @@ if LoopAsync then
                     end
                     if st.upload_state ~= State.lastUploadNotice then
                         State.lastUploadNotice = st.upload_state
+                        L.refresh()
                         if st.upload_state == "uploaded" or st.upload_state == "already_uploaded" then
-                            Hud.toast("REPLAY ATTACHED TO HUB MATCH PAGE", 3.5)
+                            Hud.toast(L("playback.toast.attached", "REPLAY ATTACHED TO HUB MATCH PAGE"), 3.5)
                         elseif st.upload_state == "ready_for_optional_share" then
-                            Hud.toast("REPLAY SAVED LOCALLY  /  SHARE IN THEATER", 4)
+                            Hud.toast(L("playback.toast.saved", "REPLAY SAVED LOCALLY  /  SHARE IN THEATER"), 4)
                         elseif type(st.upload_state) == "string" and st.upload_state:find("^error:", 1) then
-                            Hud.toast("HUB SHARE FAILED  " .. string.upper(st.upload_state:sub(7)), 4)
+                            Hud.toast(Hud.shareFailure(st.upload_state:sub(7)), 4)
                         end
                     end
                 end)

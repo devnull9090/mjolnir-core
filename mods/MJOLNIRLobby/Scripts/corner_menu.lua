@@ -1,5 +1,6 @@
 -- A small panel attached to the main menu. All actions, including hotkeys,
 -- re-check the live menu, so a popup, travel or a different screen wins.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Corner = {}
 local PAGE_SIZE = 4
 
@@ -7,7 +8,7 @@ local PAGE_SIZE = 4
 -- change without playing, and the game's Resume panel belongs to campaign.
 local function caption(value, limit)
     if type(value) ~= "string" then return nil end
-    value = value:gsub("[%c%s]+", " "):match("^%s*(.-)%s*$")
+    value = value:gsub("[%z\1-\32\127]+", " "):match("^ *(.-) *$")
     local length = utf8.len(value)
     if not length or length == 0 then return nil end
     if length > limit then return value:sub(1, utf8.offset(value, limit) - 1) .. "…" end
@@ -18,16 +19,18 @@ function Corner.lastMultiplayer(r, now)
     if not r or not r.endedAt or r.endedAt <= 0 or r.endedAt > now then return nil end
     if not r.variant or r.variant == "" or r.variant == "forge" or r.variant == "theater" then return nil end
     local map = caption(r.title, 32) or caption(r.code, 8)
-    local mode = caption(r.modeTitle, 24)
-    if map and mode then return "LAST MULTIPLAYER\n" .. map .. "   /   " .. mode end
+    local mode = caption(L.mode(r.variant, r.modeTitle), 24)
+    if map and mode then return L("menu.last_game", "LAST MULTIPLAYER\n{map}   /   {mode}", { map = map, mode = mode }) end
 end
 
 function Corner.new(ui, viewClass, api, env)
     local self = {}
     local split, opts = ui.split, ui.split.options
-    local view, watching, failedMenu, gamepad, lastMultiplayer
+    local view, watching, failedMenu, gamepad, lastMultiplayer, lastLanguage
     local page, number, folded = "menu", 1, false
-    local items, first, note, locked, shortcut = {}, 1
+    local items, first, note, locked = {}, 1
+    local nav = ui.navigation
+    local shortcut = nav and nav.shortcut("M")
 
     local function active()
         return not locked and view and view:valid() and env.ready(view.menu)
@@ -44,16 +47,16 @@ function Corner.new(ui, viewClass, api, env)
     local function options(guest)
         local entries = {}
         if page == "settings" then
-            entries[1] = row("sounds", "MENU SOUNDS", ui.polish.effect("sounds") and "ON" or "OFF")
-            entries[2] = row("motion", "MENU MOTION", ui.polish.effect("motion") and "ON" or "OFF")
+            entries[1] = row("sounds", L("menu.sounds", "MENU SOUNDS"), ui.polish.effect("sounds") and L("menu.on", "ON") or L("menu.off", "OFF"))
+            entries[2] = row("motion", L("menu.motion", "MENU MOTION"), ui.polish.effect("motion") and L("menu.on", "ON") or L("menu.off", "OFF"))
         else
             if opts.enabled then
-                entries[1] = row("split", "SPLIT SCREEN", guest and "2 / 2" or "1 / 2")
+                entries[1] = row("split", L("menu.split", "SPLIT SCREEN"), guest and "2 / 2" or "1 / 2")
             end
             if not guest and env.theaterAvailable() then
-                entries[#entries + 1] = row("theater", "THEATER", ">")
+                entries[#entries + 1] = row("theater", L("ui.theater", "THEATER"), ">")
             end
-            entries[#entries + 1] = row("settings", "MOD SETTINGS", ">")
+            entries[#entries + 1] = row("settings", L("menu.mods", "MOD SETTINGS"), ">")
         end
         for _, mod in ipairs(api.list()) do
             if mod.section == page or (mod.section == "solo" and page == "menu" and not guest) then
@@ -65,20 +68,20 @@ function Corner.new(ui, viewClass, api, env)
 
     local function compose()
         local guest = split.active()
-        local backHint = gamepad and "[B] BACK" or "< BACK"
+        local backHint = (gamepad and "[B] " or "< ") .. L("ui.back", "BACK")
         if page == "split" then
             return {
-                row("back", "SPLIT SCREEN", backHint),
-                row("keyboard", "CONTROLS", opts.keyboard and "KEYBOARD + PAD" or "TWO CONTROLLERS"),
-                row("vertical", "LAYOUT", opts.vertical and "SIDE BY SIDE" or "TOP AND BOTTOM"),
-                guest and row("remove", "REMOVE PLAYER 2", gamepad and "[A]" or ui.splitMenu.shortcut(false))
-                    or row("add", "ADD PLAYER 2", gamepad and "[A]" or ui.splitMenu.shortcut(true), true),
+                row("back", L("menu.split", "SPLIT SCREEN"), backHint),
+                row("keyboard", L("menu.controls", "CONTROLS"), opts.keyboard and L("menu.keyboard_pad", "KEYBOARD + PAD") or L("menu.two_pads", "TWO CONTROLLERS")),
+                row("vertical", L("menu.layout", "LAYOUT"), opts.vertical and L("menu.vertical", "SIDE BY SIDE") or L("menu.horizontal", "TOP AND BOTTOM")),
+                guest and row("remove", L("menu.remove", "REMOVE PLAYER 2"), gamepad and "[A]" or ui.splitMenu.shortcut(false))
+                    or row("add", L("menu.add", "ADD PLAYER 2"), gamepad and "[A]" or ui.splitMenu.shortcut(true), true),
             }, guest and 2 or 4
         end
         local settings = page == "settings"
-        local hint = folded and guest and "2 / 2   " or gamepad and (folded and "EXPAND   " or "COLLAPSE   ")
+        local hint = folded and guest and "2 / 2   " or gamepad and (folded and L("menu.expand", "EXPAND") or L("menu.collapse", "COLLAPSE")) .. "   "
             or shortcut and "CTRL+M   " or ""
-        local rows = { settings and row("back", "MOD SETTINGS", backHint)
+        local rows = { settings and row("back", L("menu.mods", "MOD SETTINGS"), backHint)
             or row("fold", "MJOLNIR", hint .. (folded and "+" or "-")) }
         if folded then return rows, 1 end
         local entries = options(guest)
@@ -87,14 +90,14 @@ function Corner.new(ui, viewClass, api, env)
         for i = (number - 1) * PAGE_SIZE + 1, math.min(number * PAGE_SIZE, #entries) do
             rows[#rows + 1] = entries[i]
         end
-        if pages > 1 then rows[#rows + 1] = row("more", "NEXT PAGE", number .. " / " .. pages) end
+        if pages > 1 then rows[#rows + 1] = row("more", L("menu.next_page", "NEXT PAGE"), number .. " / " .. pages) end
         return rows, 2
     end
 
     local function draw()
         items, first = compose()
         local message = note or (page == "split" and opts.warning)
-            or (page == "settings" and "MJOLNIR menus   /   This session" or nil)
+            or (page == "settings" and L("menu.session", "MJOLNIR menus   /   This session") or nil)
         local history = page == "menu" and not folded and not message and lastMultiplayer or nil
         view:draw(items, message, first, env.multiplayer(view.menu), history)
     end
@@ -145,7 +148,7 @@ function Corner.new(ui, viewClass, api, env)
         elseif id == "theater" then
             if not split.active() and env.theaterAvailable() then
                 if env.theater() then return end
-                note = "Could not open Theater. Check the MJOLNIR Theater installation."
+                note = L("menu.theater_error", "Could not open Theater. Check the MJOLNIR Theater installation.")
             end
         elseif id == "add" or id == "remove" then
             local ok, why = ui.splitMenu.change(id == "add")
@@ -163,7 +166,7 @@ function Corner.new(ui, viewClass, api, env)
                 view:restore()
                 return
             end
-            note = "This mod action is no longer available."
+            note = L("menu.action_unavailable", "This mod action is no longer available.")
         end
         draw()
         for i, spec in ipairs(items) do
@@ -172,16 +175,35 @@ function Corner.new(ui, viewClass, api, env)
         view:focus(first)
     end
 
+    local function toggle()
+        if view:hasFocus() then return back() end
+        view:remember()
+        folded = false
+        reset()
+        draw()
+        view:focus(first)
+    end
+
     -- CommonUI handles movement and accept. It forgets the selected
     -- main button as soon as focus crosses to another group, and Back
     -- is unbound on this screen. Only sample Back while the corner has
     -- focus. No controller polling under another screen or during play.
+    local function stopWatching()
+        if watching and nav then nav.press(ui.addressOf(view.menu), false) end
+        watching = nil
+        api.host(false)
+    end
+
     local function watch()
         if watching then return end
         local owner, previous, focused = view, nil, false
+        local id = ui.addressOf(owner.menu)
         api.host(true)
         local function sample()
             if not active() then return end
+            local press = nav and nav.press(id, true)
+            if shortcut and press == "corner" then toggle()
+            elseif press == "add" or press == "remove" then ui.splitMenu.press(press) end
             local pad = owner:gamepad()
             if pad ~= gamepad then
                 gamepad = pad
@@ -203,8 +225,7 @@ function Corner.new(ui, viewClass, api, env)
             if watching ~= tick then return end
             local ok, delay = pcall(sample)
             if ok and delay then return ExecuteInGameThreadWithDelay(delay, tick) end
-            watching = nil
-            api.host(false)
+            stopWatching()
             if not ok then ui.log("corner focus: " .. tostring(delay)) end
         end
         watching = tick
@@ -218,8 +239,8 @@ function Corner.new(ui, viewClass, api, env)
         -- Do not construct a panel over it, or leave an existing one active.
         if compiling then
             if not locked then
-                locked, watching = true, nil
-                api.host(false)
+                locked = true
+                stopWatching()
                 if view and view:valid() then view:show(false) end
             end
             return
@@ -227,10 +248,10 @@ function Corner.new(ui, viewClass, api, env)
         if not view or not view:valid() or ui.addressOf(view.menu) ~= ui.addressOf(menu) then
             if failedMenu and ui.valid(failedMenu) and ui.addressOf(menu) == ui.addressOf(failedMenu) then return end
             if view then
+                stopWatching()
                 view:release()
-                api.host(false)
             end
-            watching, view = nil, nil
+            view = nil
             local ok, built = pcall(viewClass.new, ui, menu, activate)
             if not ok then
                 failedMenu = menu
@@ -242,7 +263,8 @@ function Corner.new(ui, viewClass, api, env)
         end
         if locked then view:show(true) end
         locked = false
-        if not watching then
+        if not watching or lastLanguage ~= L.language then
+            lastLanguage = L.language
             reset()
             gamepad = view:gamepad()
             -- Once per return to the menu. No disk reads in the focus loop.
@@ -253,22 +275,6 @@ function Corner.new(ui, viewClass, api, env)
         watch()
     end
 
-    local function toggle()
-        if not active() then return end
-        if view:hasFocus() then return back() end
-        view:remember()
-        folded = false
-        reset()
-        draw()
-        view:focus(first)
-    end
-    local ok, err = pcall(function()
-        local mods = { ModifierKey.CONTROL }
-        if IsKeyBindRegistered and IsKeyBindRegistered(Key.M, mods) then return end
-        RegisterKeyBind(Key.M, mods, function() ExecuteInGameThread(toggle) end)
-        shortcut = true
-    end)
-    if not ok then ui.log("corner shortcut: " .. tostring(err)) end
     return self
 end
 

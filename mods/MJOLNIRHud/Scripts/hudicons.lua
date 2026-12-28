@@ -13,6 +13,7 @@
 --
 -- The catalogue is plain data; the loaders need the game.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Icons = {}
 
 local WEAPON_DIR = "/Game/UI/Hud/WeaponCradle/Textures/"
@@ -91,9 +92,105 @@ function Icons.damageType(tag)
     return tail
 end
 
---- "AssaultRifle" -> "Assault Rifle".
+-- CU5 damage ids (blam-sim/bridge/match_state.rs) also cover events
+-- without silhouettes. Keep ids for relays and local totals. Only these
+-- labels reach the text feed, fallback notes and /pve statistics.
+local LABELS = {
+    KnownGuardians = function() return L("hud.damage.known_guardians", "Known Guardians") end,
+    Scripting = function() return L("hud.damage.scripting", "Scripting") end,
+    AISuicide = function() return L("hud.damage.ai_suicide", "AI Suicide") end,
+    MagnumPistol = function() return L("hud.damage.magnum_pistol", "Magnum Pistol") end,
+    AssaultRifle = function() return L("hud.damage.assault_rifle", "Assault Rifle") end,
+    Marksman_rifle = function() return L("hud.damage.marksman_rifle", "Marksman Rifle") end,
+    Shotgun = function() return L("hud.damage.shotgun", "Shotgun") end,
+    SniperRifle = function() return L("hud.damage.sniper_rifle", "Sniper Rifle") end,
+    RocketLauncher = function() return L("hud.damage.rocket_launcher", "Rocket Launcher") end,
+    SpartanLaser = function() return L("hud.damage.spartan_laser", "Spartan Laser") end,
+    FragGrenade = function() return L("hud.damage.frag_grenade", "Frag Grenade") end,
+    GrenadeLauncher = function() return L("hud.damage.grenade_launcher", "Grenade Launcher") end,
+    PlasmaPistol = function() return L("hud.damage.plasma_pistol", "Plasma Pistol") end,
+    Needler = function() return L("hud.damage.needler", "Needler") end,
+    PlasmaRifle = function() return L("hud.damage.plasma_rifle", "Plasma Rifle") end,
+    PlasmaRepeater = function() return L("hud.damage.plasma_repeater", "Plasma Repeater") end,
+    NeedleRifle = function() return L("hud.damage.needle_rifle", "Needle Rifle") end,
+    SpikeRifle = function() return L("hud.damage.spike_rifle", "Spike Rifle") end,
+    PlasmaLauncher = function() return L("hud.damage.plasma_launcher", "Plasma Launcher") end,
+    GravityHammer = function() return L("hud.damage.gravity_hammer", "Gravity Hammer") end,
+    EnergyBlade = function() return L("hud.damage.energy_blade", "Energy Blade") end,
+    PlasmaGrenade = function() return L("hud.damage.plasma_grenade", "Plasma Grenade") end,
+    PlasmaShot = function() return L("hud.damage.plasma_shot", "Plasma Shot") end,
+    Ghost = function() return L("hud.damage.ghost", "Ghost") end,
+    RevenantDriver = function() return L("hud.damage.revenant_driver", "Revenant Driver") end,
+    RevenantGunner = function() return L("hud.damage.revenant_gunner", "Revenant Gunner") end,
+    Wraith = function() return L("hud.damage.wraith", "Wraith") end,
+    WraithAntiinfantry = function() return L("hud.damage.wraith_anti_infantry", "Wraith Anti-Infantry") end,
+    Banshee = function() return L("hud.damage.banshee", "Banshee") end,
+    BansheeBomb = function() return L("hud.damage.banshee_bomb", "Banshee Bomb") end,
+    Seraph = function() return L("hud.damage.seraph", "Seraph") end,
+    Mongoose = function() return L("hud.damage.mongoose", "Mongoose") end,
+    WarthogDriver = function() return L("hud.damage.warthog_driver", "Warthog Driver") end,
+    WarthogGunner = function() return L("hud.damage.warthog_gunner", "Warthog Gunner") end,
+    WarthogGunnerGauss = function() return L("hud.damage.warthog_gunner_gauss", "Warthog Gunner Gauss") end,
+    WarthogGunnerRocket = function() return L("hud.damage.warthog_gunner_rocket", "Warthog Gunner Rocket") end,
+    Scorpion = function() return L("hud.damage.scorpion", "Scorpion") end,
+    ScorpionGunner = function() return L("hud.damage.scorpion_gunner", "Scorpion Gunner") end,
+    FalconDriver = function() return L("hud.damage.falcon_driver", "Falcon Driver") end,
+    FalconGunner = function() return L("hud.damage.falcon_gunner", "Falcon Gunner") end,
+    FallingDamage = function() return L("hud.damage.falling_damage", "Falling Damage") end,
+    CollisionDamage = function() return L("hud.damage.collision_damage", "Collision Damage") end,
+    Melee = function() return L("hud.damage.melee", "Melee") end,
+    Explosion = function() return L("hud.damage.explosion", "Explosion") end,
+    BirthdayPartyExplosion = function() return L("hud.damage.birthday_party_explosion", "Birthday Party Explosion") end,
+    Flag = function() return L("hud.damage.flag", "Flag") end,
+    Bomb = function() return L("hud.damage.bomb", "Bomb") end,
+    BombExplosion = function() return L("hud.damage.bomb_explosion", "Bomb Explosion") end,
+    Ball = function() return L("hud.damage.ball", "Ball") end,
+    Teleporter = function() return L("hud.damage.teleporter", "Teleporter") end,
+    TransferDamage = function() return L("hud.damage.transfer_damage", "Transfer Damage") end,
+    ArmorLockCrush = function() return L("hud.damage.armor_lock_crush", "Armor Lock Crush") end,
+    Airstrike = function() return L("hud.damage.airstrike", "Airstrike") end,
+    HumanTurret = function() return L("hud.damage.human_turret", "Human Turret") end,
+    PlasmaCannon = function() return L("hud.damage.plasma_cannon", "Plasma Cannon") end,
+    PlasmaMortar = function() return L("hud.damage.plasma_mortar", "Plasma Mortar") end,
+    PlasmaTurret = function() return L("hud.damage.plasma_turret", "Plasma Turret") end,
+    ShadeTurret = function() return L("hud.damage.shade_turret", "Shade Turret") end,
+    Excavator = function() return L("hud.damage.excavator", "Excavator") end,
+    Smg = function() return L("hud.damage.smg", "SMG") end,
+    BattleRifle = function() return L("hud.damage.battle_rifle", "Battle Rifle") end,
+    Carbine = function() return L("hud.damage.carbine", "Carbine") end,
+    BeamRifle = function() return L("hud.damage.beam_rifle", "Beam Rifle") end,
+    FlakCannon = function() return L("hud.damage.flak_cannon", "Flak Cannon") end,
+    MissleLauncher = function() return L("hud.damage.missile_launcher", "Missile Launcher") end,
+    BruteShot = function() return L("hud.damage.brute_shot", "Brute Shot") end,
+    FlameThrower = function() return L("hud.damage.flame_thrower", "Flame Thrower") end,
+    SentinalGun = function() return L("hud.damage.sentinel_gun", "Sentinel Gun") end,
+    ClaymoreGrenade = function() return L("hud.damage.claymore_grenade", "Claymore Grenade") end,
+    FirebombGrenade = function() return L("hud.damage.firebomb_grenade", "Firebomb Grenade") end,
+    ElephantTurret = function() return L("hud.damage.elephant_turret", "Elephant Turret") end,
+    SpectreDriver = function() return L("hud.damage.spectre_driver", "Spectre Driver") end,
+    SpectreGunner = function() return L("hud.damage.spectre_gunner", "Spectre Gunner") end,
+    Tank = function() return L("hud.damage.tank", "Tank") end,
+    Chopper = function() return L("hud.damage.chopper", "Chopper") end,
+    Hornet = function() return L("hud.damage.hornet", "Hornet") end,
+    Mantis = function() return L("hud.damage.mantis", "Mantis") end,
+    Mauler = function() return L("hud.damage.mauler", "Mauler") end,
+    SentinelBeam = function() return L("hud.damage.sentinel_beam", "Sentinel Beam") end,
+    SentinelRPG = function() return L("hud.damage.sentinel_rpg", "Sentinel RPG") end,
+    ProximityMine = function() return L("hud.damage.proximity_mine", "Proximity Mine") end,
+    Forklift = function() return L("hud.damage.forklift", "Forklift") end,
+    Sabre = function() return L("hud.damage.sabre", "Sabre") end,
+    Unknown = function() return L("hud.damage.unknown", "Unknown") end,
+}
+-- The simulation's spelling can differ from the damage tag's.
+LABELS.WraithAntiInfantry = LABELS.WraithAntiinfantry
+LABELS.MissileLauncher = LABELS.MissleLauncher
+LABELS.SentinelGun = LABELS.SentinalGun
+LABELS.MarksmanRifle = LABELS.Marksman_rifle
+
+--- Custom damage types still get their readable tag in every language.
 function Icons.label(kind)
     if not kind then return nil end
+    if LABELS[kind] then return LABELS[kind]() end
     return (kind:gsub("(%l)(%u)", "%1 %2"):gsub("_", " "))
 end
 

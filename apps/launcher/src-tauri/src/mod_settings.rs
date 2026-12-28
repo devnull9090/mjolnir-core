@@ -443,6 +443,39 @@ mod tests {
     }
 
     #[test]
+    fn core_language_roundtrips_the_shipped_options_outside_the_mod() {
+        let install = tempfile::tempdir().unwrap();
+        let root = install.path();
+        let id = "MJOLNIRCore";
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../../mods/MJOLNIRCore/mod.json")).unwrap();
+        write_manifest(root, id, &manifest);
+        let config = settings_file_path(root, id).unwrap();
+        let initial = load_for_install(root, id).unwrap();
+        assert_eq!(initial.values["language"], "auto");
+        assert!(!config.exists());
+
+        let save = |tag: &str| {
+            let mut values = Map::new();
+            values.insert("language".into(), json!(tag));
+            save_for_install(root, id, values)
+        };
+        for tag in ["en", "es-419", "auto"] {
+            save(tag).unwrap();
+            let stored: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+            assert_eq!(stored["values"]["language"], tag);
+            assert_eq!(load_for_install(root, id).unwrap().values["language"], tag);
+        }
+        assert!(config.ends_with("mjolnir-settings/MJOLNIRCore.json"));
+        assert!(!config.starts_with(crate::mods_dir(root)));
+        assert!(save("../es-419").is_err());
+        assert_eq!(
+            load_for_install(root, id).unwrap().values["language"],
+            "auto"
+        );
+    }
+
+    #[test]
     fn rejects_path_traversal_mod_ids() {
         assert!(validate_mod_id("MJOLNIRHudColor").is_ok());
         assert!(validate_mod_id("my-mod_1").is_ok());

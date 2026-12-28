@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { Box, CodeXml, Map } from "lucide-react";
 import Sections from "./Sections";
 import type { Library } from "../hub/library";
@@ -24,13 +25,13 @@ export default function Browse({
 }) {
   return (
     <div className="collection-page">
-      <h1 className="page-title">Browse Hub</h1>
+      <h1 className="page-title">{t("mods.browse", "Browse Hub")}</h1>
       <Sections<BrowseTab>
-        label="Browse category" value={tab} onSelect={onTab}
+        label={t("mods.browse_category", "Browse category")} value={tab} onSelect={onTab}
         options={[
-          { id: "content", label: "Content mods", icon: Box },
-          { id: "maps", label: "Maps", icon: Map },
-          { id: "code", label: "Script mods", icon: CodeXml },
+          { id: "content", label: t("mods.content", "Content mods"), icon: Box },
+          { id: "maps", label: t("mods.maps", "Maps"), icon: Map },
+          { id: "code", label: t("mods.scripts", "Script mods"), icon: CodeXml },
         ]}
       />
 

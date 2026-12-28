@@ -7,6 +7,7 @@
 import type { ReactNode } from "react";
 import { GAME_TYPE_NAMES, type MapListing } from "@mjolnir/hub-kit";
 
+import { modeName, plural, t } from "../../i18n";
 import { HUB_SITE } from "../../hub/client";
 import { isNewerVersion, type InstalledMod } from "../../hub/library";
 
@@ -49,11 +50,11 @@ export function isHaloCeMap(listing: MapListing): boolean {
   return game == null || game === "halo1";
 }
 
-const BADGE: Record<MapStatus, { label: string; className: string }> = {
-  installed: { label: "Installed", className: "bg-surface-primary/85 text-emerald-400 border-emerald-400/35" },
-  update: { label: "Update", className: "bg-surface-primary/85 text-mjolnir-gold border-mjolnir-gold/45" },
-  "missing-files": { label: "Files missing", className: "bg-surface-primary/85 text-red-400 border-red-400/40" },
-  "not-installed": { label: "Not installed", className: "bg-surface-primary/85 text-text-secondary border-white/10" },
+const BADGE: Record<MapStatus, { label: () => string; className: string }> = {
+  installed: { label: () => t("mods.installed", "Installed"), className: "bg-surface-primary/85 text-emerald-400 border-emerald-400/35" },
+  update: { label: () => t("mods.update", "Update"), className: "bg-surface-primary/85 text-mjolnir-gold border-mjolnir-gold/45" },
+  "missing-files": { label: () => t("mods.map.files_missing", "Files missing"), className: "bg-surface-primary/85 text-red-400 border-red-400/40" },
+  "not-installed": { label: () => t("mods.map.not_installed", "Not installed"), className: "bg-surface-primary/85 text-text-secondary border-white/10" },
 };
 
 function versionTitle(
@@ -61,15 +62,25 @@ function versionTitle(
   have: InstalledMod | undefined,
   latest: string | undefined,
 ): string | undefined {
+  const version = have?.version ?? "?";
   switch (status) {
     case "installed":
-      return `Installed v${have?.version}, the newest on the hub`;
+      return t("mods.map.current", "Installed v{version}, the newest on the hub", { version });
     case "update":
-      return `Installed v${have?.version}; v${latest} is on the hub`;
+      return t("mods.map.outdated", "Installed v{version}; v{latest} is on the hub", { version, latest: latest ?? "?" });
     case "missing-files":
-      return `v${have?.version} was installed but its files are gone; Install puts them back`;
+      return t("mods.map.missing", "v{version} was installed but its files are gone; Install puts them back", { version });
     case "not-installed":
-      return latest ? `v${latest} is on the hub` : undefined;
+      return latest ? t("mods.map.available", "v{latest} is on the hub", { latest }) : undefined;
+  }
+}
+
+export function mapSizeLabel(size: string) {
+  switch (size) {
+    case "small": return t("mods.map.small", "Small");
+    case "medium": return t("mods.map.medium", "Medium");
+    case "large": return t("mods.map.large", "Large");
+    default: return size;
   }
 }
 
@@ -78,18 +89,18 @@ function facts(m: MapListing): string[] {
   const out: string[] = [];
   const game = mapGame(m);
   if (game) out.push(GAME_NAMES[game]);
-  if (m.size) out.push(m.size[0].toUpperCase() + m.size.slice(1));
+  if (m.size) out.push(mapSizeLabel(m.size));
   if (m.players_min && m.players_max) {
     out.push(
       m.players_min === m.players_max
-        ? `${m.players_max} players`
-        : `${m.players_min}–${m.players_max} players`,
+        ? plural("mods.map.players", m.players_max, "{count} player", "{count} players")
+        : t("mods.map.players_range", "{min}–{max} players", { min: m.players_min, max: m.players_max }),
     );
   } else if (m.players_max) {
-    out.push(`Up to ${m.players_max}`);
+    out.push(t("mods.map.players_max", "Up to {max}", { max: m.players_max }));
   }
-  if (m.vehicles === true) out.push("Vehicles");
-  if (m.vehicles === false) out.push("On foot");
+  if (m.vehicles === true) out.push(t("mods.map.vehicles", "Vehicles"));
+  if (m.vehicles === false) out.push(t("mods.map.foot", "On foot"));
   return out;
 }
 
@@ -112,7 +123,8 @@ export function MapTile({
   showOwner?: boolean;
 }) {
   const latest = map.release?.version;
-  const details = facts(map);
+  const details = facts(map).join(" · ");
+  const modes = map.modes.map((mode) => modeName(mode, GAME_TYPE_NAMES[mode] ?? mode)).join(" · ");
   const cover = (
     <div className="relative w-full aspect-video overflow-hidden bg-surface-hover">
       {map.cover_url ? (
@@ -139,7 +151,7 @@ export function MapTile({
       <span
         className={`absolute right-2.5 top-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-full backdrop-blur-sm border border-white/10 ${BADGE[status].className}`}
       >
-        {BADGE[status].label}
+        {BADGE[status].label()}
       </span>
     </div>
   );
@@ -155,7 +167,7 @@ export function MapTile({
           type="button"
           onClick={onSelect}
           className="block text-left cursor-pointer w-full"
-          title={`Open ${map.title}`}
+          title={t("mods.map.open", "Open {name}", { name: map.title })}
         >
           {cover}
         </button>
@@ -190,13 +202,11 @@ export function MapTile({
             ) : null}
           </span>
         </div>
-        <p className="mt-1 text-xs text-text-secondary truncate">
-          {map.modes.map((mode) => GAME_TYPE_NAMES[mode] ?? mode).join(" · ")}
-        </p>
+        <p className="mt-1 text-xs text-text-secondary truncate" title={modes}>{modes}</p>
         {(details.length > 0 || showOwner) && (
           <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-text-secondary/80">
-            <span className="truncate">{details.join(" · ")}</span>
-            {showOwner && <span className="truncate shrink-0 max-w-[45%]">by {map.owner}</span>}
+            <span className="truncate" title={details}>{details}</span>
+            {showOwner && <span className="truncate shrink-0 max-w-[45%]" title={map.owner}>{t("mods.map.by", "by {name}", { name: map.owner })}</span>}
           </div>
         )}
         {action && <div className="mt-3 pt-2.5 border-t border-border-subtle/50 flex items-center gap-2">{action}</div>}

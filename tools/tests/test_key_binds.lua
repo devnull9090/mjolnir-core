@@ -4,16 +4,8 @@
 -- the work to the game thread; only noting the time may come before it.
 -- lua5.4 tools/tests/test_key_binds.lua [files...]   (default: every mod)
 
--- Files whose callback starts with plain Lua state and touches no engine
--- object: Enter noted for a game-thread tick, and Escape asking that page.
-local RECORDS_ONLY = {
-    ["mods/MJOLNIRLobby/Scripts/navigation.lua"] = true,
-    ["mods/MJOLNIRLobby/Scripts/ui_polish.lua"] = true,
-}
--- Keys that need not ask whether Unreal's console is open: the lobby's keys
--- go through Controls' Input:poll or are not letters, the Space fallback is
--- for old native builds only, and the console mod is the one opening it.
-local NO_CONSOLE_CHECK = { MJOLNIRLobby = true, MJOLNIRLevelLoader = true }
+-- The Space fallback is for old native builds only.
+local NO_CONSOLE_CHECK = { MJOLNIRLevelLoader = true }
 local REACH = 6 -- lines from the bind to its hand-over
 
 --- The bind's own lines: up to REACH more, ending where its indentation does.
@@ -76,14 +68,15 @@ for _, path in ipairs(files) do
     local f = io.open(path, "rb")
     if f then
         local source = f:read("a"); f:close()
-        local mod = path:match("^mods/([^/]+)/")
+        local mod = ("/" .. path:gsub("\\", "/")):match("/mods/([^/]+)/")
         if mod and source:lower():find("controls.console()", 1, true) then asks[mod] = true end
         if source:find("RegisterKeyBind", 1, true) then
             if mod then binds[mod] = true end
             seen = seen + 1
-            if not RECORDS_ONLY[path] then
-                for _, line in ipairs(unqueued(source)) do failed[#failed + 1] = path .. ":" .. line end
-            end
+            -- Even a callback which only queues work can enter the very
+            -- same Lua state while Lobby is drawing on the game thread.
+            assert(mod ~= "MJOLNIRLobby", path .. ": use the menu's game-thread input reader")
+            for _, line in ipairs(unqueued(source)) do failed[#failed + 1] = path .. ":" .. line end
         end
     end
 end

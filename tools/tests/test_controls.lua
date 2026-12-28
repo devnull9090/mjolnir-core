@@ -84,6 +84,15 @@ assert(edit(16384, "hi猫") == "hi")
 assert(select(2, edit(8192)) == "cancel")
 assert(select(2, edit(512)) == "done")
 assert(select(2, edit(256)) == "complete")
+edit(2)
+edit(2)
+edit(2)
+assert(keyboard:letter() == "Á" and keyboard:letter(6, 7) == "Ñ")
+assert(edit(4096, "x", 2) == nil, "a two-byte letter must fit in the remaining space")
+assert(edit(4096, "x", 3) == "xÁ")
+edit(64)
+assert(keyboard:letter(6, 7) == "ñ" and keyboard:letter(6, 8) == "¿")
+assert(edit(16384, "Niño") == "Niñ" and edit(16384, "Niñ") == "Ni")
 
 local held, sent, registrations, notes, shared = {}, {}, {}, {}, {}
 local paused, hidden, two, pad, raw, route, saved = false, false, false, true, 0, nil, nil
@@ -147,7 +156,8 @@ do
     other.Root = widget()
     grid:show(w, false)
     local original = grid.panel
-    assert(focused == original.anchor and #original.cells == 50)
+    assert(focused == original.anchor and #original.cells == 60)
+    assert(original.cells[57].label.value == "ñ")
     grid:show(other, false)
     assert(original.frame.visibility == 1 and original.anchor.visibility == 1 and grid.panel ~= original)
     other.IsValid = function() return false end

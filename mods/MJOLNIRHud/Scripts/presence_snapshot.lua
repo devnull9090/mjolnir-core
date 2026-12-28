@@ -1,9 +1,10 @@
 -- Deliberately small file shared with the Lobby Lua state, never a network
 -- payload. Counts are the observed incidents, not authoritative match totals.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Snapshot = {}
 
 local function line(value)
-    return tostring(value or ""):gsub("[%c]", " "):sub(1, 160)
+    return L.clip(tostring(value or ""):gsub("[%z\1-\31\127]", " "), 160)
 end
 
 function Snapshot.encode(match, localIndex, session, at)

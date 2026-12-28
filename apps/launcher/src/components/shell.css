@@ -63,7 +63,9 @@
     display: flex;
     align-items: center;
     text-align: left;
-    height: clamp(34px, 9vh - 23px, 44px);
+    /* A third line in a translation must expand its own hit target.
+       The containing nav scrolls if the rail no longer fits the window. */
+    min-height: clamp(34px, 9vh - 23px, 44px);
     padding-inline: 12px;
     gap: 11px;
     border-radius: 7px;
@@ -76,6 +78,13 @@
   .destination:hover, .sidebar-footer button:hover, .icon-button:hover:not(:disabled) {
     color: var(--mj-text);
     background: var(--mj-surface-hover);
+  }
+  .destination > svg, .nav-badge { flex: none; }
+  .nav-label {
+    min-width: 0;
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .destination[aria-current] {
     color: var(--mj-gold);
@@ -278,7 +287,7 @@
     .brand { padding-block: 9px; }
     .nav-group + .nav-group { margin-top: 10px; }
     .nav-group .eyebrow { padding-bottom: 0; }
-    .destination { height: 33px; }
+    .destination { min-height: 33px; }
     .sidebar-footer, .rail-launch { padding-block: 6px; }
     .launcher-shell { --bar: 56px; }
   }
@@ -287,7 +296,7 @@
     .nav-group { gap: 1px; }
     .nav-group .eyebrow { display: none; }
     .nav-group + .nav-group { border-top: 1px solid var(--mj-border); padding-top: 6px; margin-top: 5px; }
-    .destination { height: clamp(31px, 7vh - 2px, 34px); }
+    .destination { min-height: clamp(31px, 7vh - 2px, 34px); }
   }
   @media (max-width: 980px) {
     .search-trigger kbd { display: none; }

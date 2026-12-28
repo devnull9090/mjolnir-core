@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 
@@ -37,7 +38,7 @@ export default function Dialog({
       <div>
         <div className="flex items-center justify-between gap-4 border-b border-border-subtle px-5 py-3">
           <h2 id={label} className="text-base font-semibold">{title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label="Close">
+          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t("shell.close", "Close")}>
             <X size={18} />
           </button>
         </div>

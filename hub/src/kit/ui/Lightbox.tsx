@@ -9,6 +9,7 @@
  * The caller owns which item is open, so the mod gallery can count views as
  * the index moves and a Markdown page can open it from any image in its body.
  */
+import { useHubText } from "./context";
 import { useCallback, useEffect, useRef } from "react";
 
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "./icons";
@@ -31,6 +32,7 @@ export function Lightbox({
   index: number | null;
   onIndexChange: (index: number | null) => void;
 }) {
+  const { t } = useHubText();
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
@@ -89,18 +91,18 @@ export function Lightbox({
       className="fixed inset-0 z-[100] bg-[var(--mj-bg)]/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 focus:outline-none"
       onClick={close}
       onTouchStart={(e) => {
-        const t = e.touches[0];
-        touchStart.current = { x: t.clientX, y: t.clientY };
+        const touch = e.touches[0];
+        touchStart.current = { x: touch.clientX, y: touch.clientY };
       }}
       onTouchEnd={(e) => {
         const from = touchStart.current;
         touchStart.current = null;
         if (!from || items.length < 2) return;
-        const t = e.changedTouches[0];
-        const dx = t.clientX - from.x;
+        const touch = e.changedTouches[0];
+        const dx = touch.clientX - from.x;
         // Only a decisively horizontal swipe pages; anything else is a
         // scroll attempt or a tap, and stealing those would be worse.
-        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(t.clientY - from.y)) {
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(touch.clientY - from.y)) {
           step(dx < 0 ? 1 : -1);
         }
       }}
@@ -110,7 +112,7 @@ export function Lightbox({
     >
       <button
         type="button"
-        aria-label="Close"
+        aria-label={t("kit.close", "Close")}
         className="absolute top-3 right-3 sm:top-4 sm:right-4 p-2 rounded-full bg-[var(--mj-surface-raised)]/80 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] cursor-pointer"
         onClick={close}
       >
@@ -121,7 +123,7 @@ export function Lightbox({
         <>
           <button
             type="button"
-            aria-label="Previous"
+            aria-label={t("kit.gallery.prev", "Previous")}
             className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 p-3 sm:p-2 rounded-full bg-[var(--mj-surface-raised)]/80 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] cursor-pointer"
             onClick={(e) => {
               e.stopPropagation();
@@ -132,7 +134,7 @@ export function Lightbox({
           </button>
           <button
             type="button"
-            aria-label="Next"
+            aria-label={t("kit.gallery.next", "Next")}
             className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 p-3 sm:p-2 rounded-full bg-[var(--mj-surface-raised)]/80 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] cursor-pointer"
             onClick={(e) => {
               e.stopPropagation();
@@ -172,7 +174,7 @@ export function Lightbox({
           {open.alt}
           <span className="text-[var(--mj-text-dim)]">
             {open.detail}
-            {items.length > 1 && ` · ${(index ?? 0) + 1} of ${items.length}`}
+            {items.length > 1 && " · " + t("kit.gallery.position", "{current} of {total}", { current: (index ?? 0) + 1, total: items.length })}
           </span>
         </figcaption>
       </figure>

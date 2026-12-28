@@ -2,12 +2,11 @@
 -- game thread, from the frontend only. A third local player can hang a match
 -- at spawn, and a guest added before a network join can strand the joiner.
 -- See docs/fireteam_join_and_cap.md.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Split = {}
 
 local MAPS = "/Script/EngineSettings.Default__GameMapsSettings"
 local GAMEPLAY = "/Script/Engine.Default__GameplayStatics"
-local ONLINE = "Remove Player 2 in SPLIT SCREEN before playing online."
-local STOCK = "Turn off UE4SS SplitScreenMod in mods.txt and restart to use MJOLNIR split screen."
 
 function Split.options(json, raw, mods, enabledFile, root)
     local ok, data = pcall(json.decode, raw or "")
@@ -19,11 +18,18 @@ function Split.options(json, raw, mods, enabledFile, root)
     -- CU5 on the Xbox app can have two menu seats but only one player
     -- in the match (#687). Keep guest removal and local play available.
     local xbox = (root or ""):lower():gsub("/", "\\"):find("\\binaries\\wingdk\\", 1, true)
-    return {
+    local options = {
         enabled = v.split_input ~= "off", keyboard = v.split_input == "keyboard",
         vertical = v.split_layout == "vertical", stock = stock,
-        warning = xbox and "Player 2 may get a black screen in Xbox app multiplayer." or nil,
     }
+    if xbox then
+        local function warning()
+            options.warning = L("menu.xbox", "Player 2 may get a black screen in Xbox app multiplayer.")
+        end
+        warning()
+        L.onChange(warning)
+    end
+    return options
 end
 
 function Split.new(ui, net, games, options)
@@ -42,7 +48,7 @@ function Split.new(ui, net, games, options)
     end
 
     function self.onlineBlock()
-        if self.active() then return ONLINE end
+        if self.active() then return L("menu.remove_online", "Remove Player 2 in SPLIT SCREEN before playing online.") end
     end
 
     function self.managed()
@@ -58,7 +64,7 @@ function Split.new(ui, net, games, options)
         local ok, why = games.splitPad(on)
         if not ok then
             ui.log("split screen: " .. tostring(why or "controller routing unavailable"))
-            return false, "Keyboard + gamepad is unavailable. Update MJOLNIR or use two controllers."
+            return false, L("menu.keyboard_unavailable", "Keyboard + gamepad is unavailable. Update MJOLNIR or use two controllers.")
         end
         saved.routed = on
         return true
@@ -76,15 +82,15 @@ function Split.new(ui, net, games, options)
     end
 
     local function ready()
-        if not options.enabled then return "Split screen is off in MJOLNIRLobby settings." end
-        if options.stock then return STOCK end
+        if not options.enabled then return L("menu.split_disabled", "Split screen is off in MJOLNIRLobby settings.") end
+        if options.stock then return L("menu.disable_stock", "Turn off UE4SS SplitScreenMod in mods.txt and restart to use MJOLNIR split screen.") end
         local pc = ui.playerController()
         if not ui.valid(pc) or pc:GetWorld():GetFName():ToString() ~= "Frontend" or not ui.startupReady() then
-            return "Finish signing in and return to the main menu first."
+            return L("menu.sign_in", "Finish signing in and return to the main menu first.")
         end
-        if countdown and os.clock() - countdown < 15 then return "Wait for the countdown to finish." end
-        if ui.shadersCompiling() then return "Wait for Loading Shaders to finish." end
-        if not net.isHost() then return "Leave the online fireteam before adding a local player." end
+        if countdown and os.clock() - countdown < 15 then return L("menu.countdown", "Wait for the countdown to finish.") end
+        if ui.shadersCompiling() then return L("menu.shaders", "Wait for Loading Shaders to finish.") end
+        if not net.isHost() then return L("menu.leave_fireteam", "Leave the online fireteam before adding a local player.") end
     end
 
     local function guest(players)
@@ -118,13 +124,13 @@ function Split.new(ui, net, games, options)
 
     function self.startError(mode)
         local n = self.count()
-        if n > 2 then return "Only two local players can start a match. Remove the extra players first." end
+        if n > 2 then return L("menu.two_only", "Only two local players can start a match. Remove the extra players first.") end
         if n == 2 or saved then
-            if mode.forge then return "Remove Player 2 before starting Forge." end
+            if mode.forge then return L("menu.no_forge", "Remove Player 2 before starting Forge.") end
             local pc = guest(ui.localPlayers())
-            if not pc or not ui.valid(pc.PlayerState) then return "Wait for both local players to reach the lobby." end
+            if not pc or not ui.valid(pc.PlayerState) then return L("menu.wait_lobby", "Wait for both local players to reach the lobby.") end
             if not net.isHost() or partySize(pc) ~= 2 then
-                return "Split screen needs two local players and no online guests."
+                return L("menu.no_guests", "Split screen needs two local players and no online guests.")
             end
         end
     end
@@ -146,31 +152,31 @@ function Split.new(ui, net, games, options)
         local why = ready()
         if why then return false, why end
         local players = ui.localPlayers()
-        if not players then return false, "Waiting for local players." end
+        if not players then return false, L("menu.waiting_local", "Waiting for local players.") end
         local n = #players
         local gameplay = StaticFindObject(GAMEPLAY)
-        if not ui.valid(gameplay) then return false, "Local players are unavailable in this build." end
+        if not ui.valid(gameplay) then return false, L("menu.local_unavailable", "Local players are unavailable in this build.") end
         if not add then
-            if not saved then return false, "MJOLNIR has no local guest to remove." end
+            if not saved then return false, L("menu.no_local_guest", "MJOLNIR has no local guest to remove.") end
             local pc = guest(players)
             if not pc or not saved.owned or ui.addressOf(players[1]) ~= saved.host then
-                return false, "Could not identify Player 2. No player was removed."
+                return false, L("menu.guest_unknown", "Could not identify Player 2. No player was removed.")
             end
             gameplay:RemovePlayer(pc, true)
-            if self.count() ~= 1 then return false, "Player 2 is still connected. Try again in the main menu." end
+            if self.count() ~= 1 then return false, L("menu.still_connected", "Player 2 is still connected. Try again in the main menu.") end
             restore()
-            return true, "Player 2 left. The lobby is private."
+            return true, L("menu.guest_left", "Player 2 left. The lobby is private.")
         end
-        if n > 1 or saved then return false, "There are already two local players." end
+        if n > 1 or saved then return false, L("menu.already_two", "There are already two local players.") end
         if n ~= 1 or players[1].ControllerId ~= 0 or not ui.addressOf(players[1]) then
-            return false, "Waiting for controller 1."
+            return false, L("menu.wait_controller", "Waiting for controller 1.")
         end
         local host = players[1].PlayerController
         if not ui.valid(host) or partySize(host) ~= 1 then
-            return false, "Start with an empty fireteam. Split screen is local only."
+            return false, L("menu.empty_first", "Start with an empty fireteam. Split screen is local only.")
         end
         local maps = StaticFindObject(MAPS)
-        if not ui.valid(maps) then return false, "Split-screen settings are unavailable in this build." end
+        if not ui.valid(maps) then return false, L("menu.split_unavailable", "Split-screen settings are unavailable in this build.") end
         saved = { host = ui.addressOf(players[1]), split = maps.bUseSplitscreen,
             offset = maps.bOffsetPlayerGamepadIds, layout = maps.TwoPlayerSplitscreenLayout }
         if options.keyboard then
@@ -181,7 +187,7 @@ function Split.new(ui, net, games, options)
         local created = gameplay:CreatePlayer(host, 1, true)
         local pc = guest(ui.localPlayers())
         if not (pc and ui.valid(created) and ui.addressOf(pc) == ui.addressOf(created)) then
-            return false, "Could not add Player 2. Check the controllers and try again at the main menu."
+            return false, L("menu.cannot_add", "Could not add Player 2. Check the controllers and try again at the main menu.")
         end
         saved.owned = true
         pcall(function()
@@ -191,11 +197,11 @@ function Split.new(ui, net, games, options)
                 host:GetWorld().AuthorityGameMode:ChangeName(pc, label, true)
             end
         end)
-        return true, "Player 2 joined. Choose Firefight or Multiplayer."
+        return true, L("menu.guest_joined", "Player 2 joined. Choose Firefight or Multiplayer.")
     end
 
     function self.change(add)
-        if changing then return false, "Wait for the previous player change." end
+        if changing then return false, L("menu.wait_change", "Wait for the previous player change.") end
         changing = true
         local ok, done, note = pcall(change, add)
         changing = false
@@ -210,7 +216,7 @@ function Split.new(ui, net, games, options)
         end
         if not ok then
             ui.log("split screen: " .. tostring(done))
-            return false, "Could not change players. Return to the main menu and try again."
+            return false, L("menu.cannot_change", "Could not change players. Return to the main menu and try again.")
         end
         return done, note
     end
@@ -218,9 +224,9 @@ function Split.new(ui, net, games, options)
     function self.toggle(key)
         local why = ready()
         if why then return false, why end
-        if self.active() and not self.managed() then return false, "Another mod controls Player 2." end
+        if self.active() and not self.managed() then return false, L("menu.other_mod", "Another mod controls Player 2.") end
         local maps = saved and StaticFindObject(MAPS)
-        if saved and not ui.valid(maps) then return false, "Split-screen settings are unavailable in this build." end
+        if saved and not ui.valid(maps) then return false, L("menu.split_unavailable", "Split-screen settings are unavailable in this build.") end
         if saved and key == "keyboard" then
             local ok, note = route(not options.keyboard)
             if not ok then return false, note end

@@ -20,6 +20,7 @@ eq(Catalog.parsePath("/Game/Tags/globals/" .. id .. "." .. id), "/Game/Tags/glob
 eq(Catalog.parseText('LOCTABLE("Menus", "a_b")').key, "a_b")
 eq(Catalog.parseText('NSLOCTEXT("", "K", "It \\"works\\".")'), 'It "works".') eq(Catalog.parseText('INVTEXT("x")'), "x")
 eq(Catalog.parseText("Plain"), "Plain") eq(Catalog.readable("Mkiv_001"), "MKIV 001")
+eq(Catalog.readable("CañónAzul_Águila"), "CAÑÓN AZUL ÁGUILA")
 
 local function read(options)
     local g = F.game()

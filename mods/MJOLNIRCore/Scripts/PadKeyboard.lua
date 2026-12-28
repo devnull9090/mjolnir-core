@@ -3,19 +3,30 @@
 -- filtering, validation and chat moderation follow the same paths.
 local Keyboard = {}
 Keyboard.__index = Keyboard
+local L = rawget(_G, "MJOLNIRLocale") or dofile((debug.getinfo(1, "S").source:sub(2):gsub("[^/\\]+$", "Locale.lua"))).english()
+-- Keep accented letters available to players typing in both languages.
+-- A language pack can supply a different row of ten Unicode characters.
 local ROWS = { "1234567890", "qwertyuiop", "asdfghjkl/", "zxcvbnm.,?", "-_:'!@#+&=" }
 local WIDTH = 10
+local function extraRow()
+    local extra = {}
+    for ch in L("common.keyboard_extra", "áéíóúüñ¿¡%"):gmatch("[^\128-\191][\128-\191]*") do
+        extra[#extra + 1] = ch
+    end
+    return extra
+end
 local IDLE = { R = .032, G = .105, B = .155, A = 1 }
 local SELECTED = { R = .12, G = .44, B = .62, A = 1 }
 local TEXT = { SpecifiedColor = { R = .90, G = .97, B = 1, A = 1 }, ColorUseRule = 0 }
 
 function Keyboard.new(makeAnchor)
-    return setmetatable({ row = 2, col = 1, caps = false, panels = {}, makeAnchor = makeAnchor }, Keyboard)
+    return setmetatable({ row = 2, col = 1, caps = false, panels = {}, makeAnchor = makeAnchor, extra = extraRow() }, Keyboard)
 end
 
-function Keyboard:letter()
-    local c = ROWS[self.row]:sub(self.col, self.col)
-    return self.caps and c:upper() or c
+function Keyboard:letter(row, col)
+    row, col = row or self.row, col or self.col
+    local c = ROWS[row] and ROWS[row]:sub(col, col) or self.extra[col] or " "
+    return self.caps and L.upper(c) or c
 end
 
 -- Returns a replacement string or a named action, never both. No repeat
@@ -28,8 +39,8 @@ function Keyboard:edit(input, value, maxBytes)
     if input:padPressed("ls") then self.caps = not self.caps end
     local move = input.move
     if move and input:padDown(move) then
-        if move == "up" then self.row = (self.row - 2) % #ROWS + 1
-        elseif move == "down" then self.row = self.row % #ROWS + 1
+        if move == "up" then self.row = (self.row - 2) % (#ROWS + 1) + 1
+        elseif move == "down" then self.row = self.row % (#ROWS + 1) + 1
         elseif move == "left" then self.col = (self.col - 2) % WIDTH + 1
         else self.col = self.col % WIDTH + 1 end
         self:paint()
@@ -38,7 +49,10 @@ function Keyboard:edit(input, value, maxBytes)
     self:paint()
     if #value < maxBytes then
         if input:padPressed("y") then return value .. " " end
-        if input:padPressed("a") then return value .. self:letter() end
+        if input:padPressed("a") then
+            local letter = self:letter()
+            if #value + #letter <= maxBytes then return value .. letter end
+        end
     end
 end
 
@@ -73,7 +87,7 @@ local function build(screen)
     local canvas = make("CanvasPanel")
     frame:SetContent(canvas)
     local cells = {}
-    for i = 1, #ROWS * WIDTH do
+    for i = 1, (#ROWS + 1) * WIDTH do
         local box, label = make("Border"), text(29)
         box:SetBrushColor(IDLE)
         box:SetContent(label)
@@ -82,8 +96,8 @@ local function build(screen)
         cells[i] = { box = box, label = label }
     end
     local hint = text(18)
-    place(canvas, hint, 12, 416, 1168, 46)
-    local slot = place(screen.Root, frame, 684, 880, 1192, 464)
+    place(canvas, hint, 12, 492, 1168, 46)
+    local slot = place(screen.Root, frame, 684, 804, 1192, 540)
     slot:SetZOrder(110)
     return { screen = screen, frame = frame, slot = slot, cells = cells, hint = hint }
 end
@@ -94,8 +108,7 @@ function Keyboard:paint()
     if self.caps ~= panel.lastCaps then
         for i, cell in ipairs(panel.cells) do
             local col = (i - 1) % WIDTH + 1
-            local c = ROWS[math.floor((i - 1) / WIDTH) + 1]:sub(col, col)
-            cell.label:SetText(FText(self.caps and c:upper() or c))
+            cell.label:SetText(FText(self:letter(math.floor((i - 1) / WIDTH) + 1, col)))
         end
         panel.lastCaps = self.caps
     end
@@ -119,9 +132,13 @@ function Keyboard:show(screen, chat, above)
     self.panels[id], self.panel = panel, panel
     -- The report box sits below center. Keep its last lines visible.
     -- Search, join codes and chat sit above the lower keyboard position.
-    panel.slot:SetPosition({ X = 684, Y = above and 64 or 880 })
-    panel.hint:SetText(FText("A  TYPE     X  ERASE     Y  SPACE     LS  CAPS     "
-        .. (chat and "LB  COMPLETE     RB  SEND     B  CANCEL" or "RB  DONE     B  BACK     ENTER  KEYBOARD")))
+    panel.slot:SetPosition({ X = 684, Y = above and 64 or 804 })
+    if panel.language ~= L.language then
+        self.extra, panel.language, panel.lastCaps = extraRow(), L.language, nil
+    end
+    panel.hint:SetText(FText(chat
+        and L("common.keyboard_chat", "A  TYPE     X  ERASE     Y  SPACE     LS  CAPS     LB  COMPLETE     RB  SEND     B  CANCEL")
+        or L("common.keyboard_edit", "A  TYPE     X  ERASE     Y  SPACE     LS  CAPS     RB  DONE     B  BACK     ENTER  KEYBOARD")))
     self:paint()
     panel.frame:SetVisibility(3)
     self.visible = true

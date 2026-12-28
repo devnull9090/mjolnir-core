@@ -8,6 +8,7 @@
 --
 -- Pure-Lua helpers run under stock Lua / lupa in tools/tests/test_soft_kill_hud.lua.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local SoftKill = {}
 
 SoftKill.COLLAPSED = 1
@@ -18,7 +19,7 @@ SoftKill.URGENT_SECONDS = 3.0
 function SoftKill.format(seconds)
     local s = tonumber(seconds) or 0.0
     if s < 0.0 or s ~= s then s = 0.0 end
-    return string.format("RETURN TO BATTLEFIELD  %.1f", s)
+    return L("hud.return", "RETURN TO BATTLEFIELD  {time}", { time = string.format("%.1f", s) })
 end
 
 --- Linear RGBA tint: amber above 3.0s, urgent crimson at <= 3.0s.
@@ -67,6 +68,7 @@ end
 function SoftKill.new(dllPath, loadlib, log, widgetApi)
     local self = {}
     local fnPoll, tried, warned = nil, false, false
+    local fit = type(widgetApi) == "table" and widgetApi.fit
     local state = {
         widget = nil,
         text = nil,
@@ -150,7 +152,7 @@ function SoftKill.new(dllPath, loadlib, log, widgetApi)
         local msg = SoftKill.format(secs)
         local urgent = secs <= SoftKill.URGENT_SECONDS
         if msg ~= state.lastText then
-            state.lastText = msg
+            state.lastText, state.fitted = msg, nil
             pcall(function() state.text:SetText(toFText(msg)) end)
         end
         if urgent ~= state.lastUrgent then
@@ -163,6 +165,10 @@ function SoftKill.new(dllPath, loadlib, log, widgetApi)
         if not state.visible then
             state.visible = true
             pcall(function() state.widget:SetVisibility(SoftKill.VISIBLE_NO_HIT_TEST) end)
+        end
+        local width = fit and fit.viewport(pc)
+        if width and width ~= state.fitted and fit.group(state.text, width, 0.5, 0.5) then
+            state.fitted = width
         end
         return true
     end

@@ -110,7 +110,7 @@ eq(filesTouched("hub_"), 0, "no hub request or reply file")
 -- as a literal name, including adjacent pairs and the following BMP text.
 local Identity = assert(loadfile("mods/MJOLNIRLobby/Scripts/identity.lua", "t", env))()
 local text = dofile("mods/MJOLNIRLobby/Scripts/player_text.lua")
-local platform = string.rep("猫", 22)
+local platform = "Álex Martín" .. string.rep("猫", 22)
 Identity.init({
     Games = Games, Net = { on = function() end }, log = function() end, modDir = "mods\\MJOLNIRLobby",
     nameForHub = text.forHub, localName = function() return platform end, presentNames = function() return { platform } end,

@@ -8,8 +8,13 @@ end
 
 FText = function(value) return value end
 StaticFindObject = function() return nil end -- Missing icons must not prevent selection.
-local GameType = dofile("mods/MJOLNIRLobby/Scripts/gametype.lua")
-local Modes = dofile("mods/MJOLNIRLobby/Scripts/modes.lua")
+local language = "en"
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").load("mods/MJOLNIRCore", "auto", function() return language end)
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local GameType = assert(loadfile("mods/MJOLNIRLobby/Scripts/gametype.lua", "t", env))()
+local Modes = assert(loadfile("mods/MJOLNIRLobby/Scripts/modes.lua", "t", env))()
+locale.onChange(Modes.localize)
 
 local MODES = {
     { id = "slayer", name = "SLAYER", description = "Every Spartan for themselves." },
@@ -363,7 +368,12 @@ for _, key in ipairs({ "VariantBlock", "Variant0", "Variant0Label", "Variant0Mar
         SetColorAndOpacity = function(self, value) self.color = value end,
     }
 end
+local missingCalls = 0
+select.Variant0Line = setmetatable({ invalid = true }, {
+    __index = function() missingCalls = missingCalls + 1; error("no second line") end,
+})
 h.picker.showVariants(select, Modes.tileOf(tiles, "team_race"), Modes.byId("team_race"))
+eq(missingCalls, 0, "map select never calls a method on a missing variant label")
 eq(select.VariantBlock.visibility, 0, "map select shows a family's variants")
 eq(select.Variant3Label.text, "TEAM RALLY", "all of them")
 eq(select.Variant4.visibility, 1, "and only those")
@@ -419,6 +429,30 @@ h.map = nil
 h.open()
 eq(#h.screens, 0, "no map cannot open picker")
 
+-- A language switch on the variant picker keeps the pending selection,
+-- including its engine slot. Only SELECT commits the stable identifier.
+h = harness(true)
+h.modes = { Modes.byId("slayer"), Modes.byId("team_slayer") }
+h.mode = h.modes[1]
+s = h.open()
+h.event("variant:1")
+eq(s.SelectLabel.text, "SELECT TEAM SLAYER")
+local slot = h.modes[2].slot
+language = "es-MX"
+locale.refresh()
+h.picker.localize()
+eq(s.SelectLabel.text, "SELECCIONAR ASESINO POR EQUIPOS")
+eq(s.Mode0Label.text, "ASESINO")
+eq(s.ModeDescription.text, "Rojo contra azul. Cada baja suma un punto para tu equipo.")
+eq(s.ListCount.text, "2 TIPOS DE JUEGO EN ESTE MAPA")
+eq(h.mode.id, "slayer")
+eq(#h.commits, 0)
+h.event("select")
+eq(h.mode.id, "team_slayer")
+eq(h.mode.slot, slot)
+language = "en"
+locale.refresh()
+eq(h.mode.name, "TEAM SLAYER")
 print("Game type picker: families, variant buttons, previews, explicit selection, cancellation, stale events, host/map changes and compatibility passed")
 
 -- A map with a game type of its own opens on it (modes.lua, Modes.own).

@@ -11,10 +11,9 @@
 import type { ReactNode } from "react";
 
 import type { Mod } from "../types";
-import { formatCount } from "./format";
 import { DownloadIcon } from "./icons";
 import { Avatar } from "./Avatar";
-import { useHub } from "./context";
+import { useHub, useHubText } from "./context";
 import { Badge, Stars, TypeBadge } from "./primitives";
 
 export function ModCard({
@@ -34,6 +33,7 @@ export function ModCard({
   badges?: ReactNode;
   selected?: boolean;
 }) {
+  const { categoryName, formatCount, t } = useHubText();
   const { client } = useHub();
   const body = (
     <>
@@ -57,16 +57,16 @@ export function ModCard({
           </span>
           <TypeBadge type={mod.type} />
           {mod.map_code && (
-            <Badge tone="gold" title="Map codename" className="font-mono">
+            <Badge tone="gold" title={t("kit.card.map_code", "Map codename")} className="font-mono">
               {mod.map_code}
             </Badge>
           )}
-          <Badge>{mod.category}</Badge>
-          {mod.nsfw && <Badge tone="red">nsfw</Badge>}
+          <Badge>{categoryName(mod.category)}</Badge>
+          {mod.nsfw && <Badge tone="red">{t("kit.card.nsfw", "nsfw")}</Badge>}
           {badges}
         </div>
         <p className="text-sm text-[var(--mj-text-muted)] mt-1 line-clamp-2">
-          {mod.summary ?? "No summary."}
+          {mod.summary ?? t("kit.card.no_summary", "No summary.")}
         </p>
         <div className="flex items-center gap-3 mt-2 text-xs text-[var(--mj-text-dim)]">
           {/* The author is shown, not linked: the card as a whole is already

@@ -22,7 +22,7 @@ local function cut(name)
     local chars = {}
     for ch in name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
         chars[#chars + 1] = ch
-        if #chars > LONGEST then return table.concat(chars, "", 1, LONGEST - 1):gsub("%s+$", "") .. "…" end
+        if #chars > LONGEST then return table.concat(chars, "", 1, LONGEST - 1):gsub("[ \t-\r]+$", "") .. "…" end
     end
     return name
 end

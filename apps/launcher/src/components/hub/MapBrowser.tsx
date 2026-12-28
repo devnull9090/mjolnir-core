@@ -21,26 +21,14 @@ import {
   type MapQuery,
 } from "@mjolnir/hub-kit";
 
+import { modeName, t } from "../../i18n";
 import type { Library } from "../../hub/library";
-import { MapTile, mapStatus } from "./MapTile";
+import { MapTile, mapSizeLabel, mapStatus } from "./MapTile";
 
 type Source = "all" | "official" | "community";
 type Size = "any" | NonNullable<MapQuery["size"]>;
 type Vehicles = "any" | "yes" | "no";
 type Sort = NonNullable<MapQuery["sort"]>;
-
-const SOURCES: { key: Source; label: string }[] = [
-  { key: "all", label: "All maps" },
-  { key: "official", label: "Classics" },
-  { key: "community", label: "Community" },
-];
-
-const SORTS: { key: Sort; label: string }[] = [
-  { key: "newest", label: "Newest" },
-  { key: "downloads", label: "Downloads" },
-  { key: "rating", label: "Top rated" },
-  { key: "title", label: "A–Z" },
-];
 
 const MODES = ["all", ...MAP_MODES];
 const SIZES: Size[] = ["any", "small", "medium", "large"];
@@ -63,6 +51,19 @@ export function MapBrowser({
   library: Library;
   onSelect: (slug: string) => void;
 }) {
+  const sources: { key: Source; label: string }[] = [
+    { key: "all", label: t("mods.map.all", "All maps") },
+    { key: "official", label: t("mods.map.classic", "Classics") },
+    { key: "community", label: t("mods.map.community", "Community") },
+  ];
+
+  const sorts: { key: Sort; label: string }[] = [
+    { key: "newest", label: t("mods.sort.newest", "Newest") },
+    { key: "downloads", label: t("mods.sort.downloads", "Downloads") },
+    { key: "rating", label: t("mods.sort.rating", "Top rated") },
+    { key: "title", label: t("mods.sort.title", "A–Z") },
+  ];
+
   const { client } = useHub();
   const [maps, setMaps] = useState<MapListing[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -78,8 +79,8 @@ export function MapBrowser({
   const [offline, setOffline] = useState<string | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(query.trim()), 250);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setDebounced(query.trim()), 250);
+    return () => clearTimeout(timer);
   }, [query]);
 
   const filters = useMemo<MapQuery>(
@@ -142,11 +143,11 @@ export function MapBrowser({
     const label =
       status === "update"
         ? busy
-          ? "Updating…"
-          : `Update → ${m.release.version}`
+          ? t("mods.updating", "Updating…")
+          : t("mods.update_version", "Update → {version}", { version: m.release.version })
         : busy
-          ? "Installing…"
-          : "Install";
+          ? t("mods.installing", "Installing…")
+          : t("mods.install", "Install");
     return (
       <ActionButton
         onClick={() =>
@@ -158,7 +159,7 @@ export function MapBrowser({
         disabled={!!library.busy}
         title={
           m.release.file_size
-            ? `About ${(m.release.file_size / 1_048_576).toFixed(0)} MB, plus anything it needs`
+            ? t("mods.map.size", "About {size} MB, plus anything it needs", { size: (m.release.file_size / 1_048_576).toFixed(0) })
             : undefined
         }
       >
@@ -178,14 +179,15 @@ export function MapBrowser({
           <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary" />
           <input
             type="search"
+            aria-label={t("mods.map.search_label", "Search maps")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search maps by name or code…"
+            placeholder={t("mods.map.search", "Search maps by name or code…")}
             className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-surface-secondary border border-border-subtle focus:border-mjolnir-gold/60 focus:outline-none"
           />
         </div>
-        <div className="flex items-center gap-1 text-xs">
-          {SORTS.map((s) => (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          {sorts.map((s) => (
             <button
               key={s.key}
               onClick={() => setSort(s.key)}
@@ -202,45 +204,45 @@ export function MapBrowser({
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-1">
-          {SOURCES.map((s) => (
+        <div className="flex flex-wrap items-center gap-1">
+          {sources.map((s) => (
             <button key={s.key} onClick={() => setSource(s.key)} className={chip(source === s.key)}>
               {s.label}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {MODES.map((m) => (
             <button key={m} onClick={() => setMode(m)} className={chip(mode === m)}>
-              {m === "all" ? "Any game type" : (GAME_TYPE_NAMES[m] ?? m)}
+              {m === "all" ? t("mods.map.any_mode", "Any game type") : modeName(m, GAME_TYPE_NAMES[m] ?? m)}
             </button>
           ))}
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {SIZES.map((s) => (
-            <button key={s} onClick={() => setSize(s)} className={`${chip(size === s)} capitalize`}>
-              {s === "any" ? "Any size" : s}
+            <button key={s} onClick={() => setSize(s)} className={chip(size === s)}>
+              {s === "any" ? t("mods.map.any_size", "Any size") : mapSizeLabel(s)}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(["any", "yes", "no"] as Vehicles[]).map((v) => (
             <button key={v} onClick={() => setVehicles(v)} className={chip(vehicles === v)}>
-              {v === "any" ? "Vehicles or not" : v === "yes" ? "Vehicles" : "On foot"}
+              {v === "any" ? t("mods.map.any_vehicles", "Vehicles or not") : v === "yes" ? t("mods.map.vehicles", "Vehicles") : t("mods.map.foot", "On foot")}
             </button>
           ))}
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
-          <span id="map-players-label">Players</span>
+          <span id="map-players-label">{t("mods.map.players_label", "Players")}</span>
           <Select
             value={String(players)}
             onChange={(v) => setPlayers(Number(v))}
             ariaLabelledBy="map-players-label"
             size="sm"
-            options={PLAYERS.map((n) => ({ value: String(n), label: n === 0 ? "Any" : `Fits ${n}` }))}
+            options={PLAYERS.map((n) => ({ value: String(n), label: n === 0 ? t("mods.map.any_players", "Any") : t("mods.map.fits", "Fits {n}", { n }) }))}
             className="w-24"
           />
         </div>
@@ -248,7 +250,7 @@ export function MapBrowser({
 
       {offline && (
         <ErrorNote>
-          Could not reach the hub ({offline}). Installed maps keep working offline.
+          {t("mods.map.offline", "Could not reach the hub ({offline}). Installed maps keep working offline.", { offline })}
         </ErrorNote>
       )}
 
@@ -268,17 +270,17 @@ export function MapBrowser({
 
       {loading && (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner /> Loading…
+          <Spinner /> {t("mods.loading", "Loading…")}
         </p>
       )}
       {!loading && maps.length === 0 && !offline && (
         <p className="text-sm text-text-secondary">
-          {filtered ? "No maps match those filters." : "No maps are published yet."}
+          {filtered ? t("mods.map.unmatched", "No maps match those filters.") : t("mods.map.unpublished", "No maps are published yet.")}
         </p>
       )}
       {cursor && !loading && (
         <ActionButton tone="neutral" onClick={() => void load(true, cursor)}>
-          Load more
+          {t("mods.load_more", "Load more")}
         </ActionButton>
       )}
     </div>

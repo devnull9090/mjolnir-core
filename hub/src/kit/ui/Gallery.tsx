@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Media, MediaOwner } from "../types";
-import { useHub } from "./context";
+import { useHub, useHubText } from "./context";
 import { ClockIcon, EyeIcon, PlayIcon, TrashIcon } from "./icons";
 import { Lightbox } from "./Lightbox";
 import { MediaUploader } from "./MediaUploader";
@@ -33,14 +33,15 @@ export interface GalleryItem {
 }
 
 function StatusBadge({ status }: { status: "pending" | "rejected" }) {
+  const { t } = useHubText();
   return status === "pending" ? (
-    <Badge tone="amber" title="Visible only to you until a moderator approves it.">
+    <Badge tone="amber" title={t("kit.gallery.pending_help", "Visible only to you until a moderator approves it.")}>
       <ClockIcon className="w-3 h-3" />
-      awaiting review
+      {t("kit.gallery.pending", "awaiting review")}
     </Badge>
   ) : (
-    <Badge tone="red" title="A moderator rejected this item. Only you can see it.">
-      rejected
+    <Badge tone="red" title={t("kit.gallery.rejected_help", "A moderator rejected this item. Only you can see it.")}>
+      {t("kit.gallery.rejected", "rejected")}
     </Badge>
   );
 }
@@ -52,6 +53,7 @@ export function Gallery({
   items: GalleryItem[];
   onView?: (item: GalleryItem) => void;
 }) {
+  const { plural, t } = useHubText();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const viewed = useRef(new Set<string>());
   const open = openIndex === null ? null : items[openIndex];
@@ -109,7 +111,7 @@ export function Gallery({
               <button
                 type="button"
                 onClick={m.onRemove}
-                aria-label={`Remove ${m.alt}`}
+                aria-label={t("kit.gallery.remove", "Remove {name}", { name: m.alt })}
                 className="absolute top-1.5 right-1.5 p-2 sm:p-1 rounded bg-[var(--mj-bg)]/80 text-[var(--mj-text-dim)] hover:text-[var(--mj-red)] sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100 transition-opacity cursor-pointer"
               >
                 <TrashIcon className="w-3.5 h-3.5" />
@@ -126,7 +128,7 @@ export function Gallery({
           kind: m.kind,
           detail:
             (m.uploader ? ` — ${m.uploader}` : "") +
-            (m.status === "approved" || !m.status ? ` · ${m.views} views` : ""),
+            (m.status === "approved" || !m.status ? " · " + plural("kit.gallery.views", m.views, "{count} view", "{count} views") : ""),
         }))}
         index={openIndex}
         onIndexChange={setOpenIndex}
@@ -166,10 +168,11 @@ export function MediaGallery({
   uploads?: "anyone" | "moderators" | "nobody";
   initial?: Media[];
 }) {
+  const { t } = useHubText();
   const { client, user, signIn } = useHub();
   const [media, setMedia] = useState<Media[]>(initial ?? []);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<"pending" | "added" | null>(null);
 
   const moderator = !!user && user.role !== "user";
   const mayUpload = uploads === "anyone" ? !!user : uploads === "moderators" && moderator;
@@ -198,11 +201,7 @@ export function MediaGallery({
   // submitter should see their screenshot land the moment it finishes.
   const onUploaded = useCallback((created: Media) => {
     setMedia((prev) => [...prev, created]);
-    setNotice(
-      created.status === "pending"
-        ? "Submitted — it will appear publicly once a moderator approves it."
-        : "Added to the gallery.",
-    );
+    setNotice(created.status === "pending" ? "pending" : "added");
   }, []);
 
   const remove = async (id: string) => {
@@ -247,12 +246,18 @@ export function MediaGallery({
 
       {items.length === 0 && (
         <p className="text-xs text-[var(--mj-text-dim)]">
-          No screenshots yet{mayUpload ? " — add the first one." : "."}
+          {mayUpload
+            ? t("kit.gallery.first", "No screenshots yet — add the first one.")
+            : t("kit.gallery.empty", "No screenshots yet.")}
         </p>
       )}
 
       {error && <ErrorNote>{error}</ErrorNote>}
-      {notice && <p className="text-xs text-[var(--mj-text-muted)]">{notice}</p>}
+      {notice && <p className="text-xs text-[var(--mj-text-muted)]">
+        {notice === "pending"
+          ? t("kit.gallery.submitted", "Submitted — it will appear publicly once a moderator approves it.")
+          : t("kit.gallery.added", "Added to the gallery.")}
+      </p>}
 
       {mayUpload && (
         <MediaUploader owner={{ type, slug }} variant="inline" onUploaded={onUploaded} />
@@ -264,7 +269,7 @@ export function MediaGallery({
           onClick={signIn}
           className="text-xs text-[var(--mj-gold)] hover:underline cursor-pointer [@media(pointer:coarse)]:min-h-9"
         >
-          Sign in to add screenshots or videos
+          {t("kit.gallery.sign_in", "Sign in to add screenshots or videos")}
         </button>
       )}
     </div>

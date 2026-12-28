@@ -10,6 +10,7 @@
 -- host with an older mod, and whenever something goes wrong on a machine, the
 -- final standings come up instead, as before. A host without a podium of its
 -- own still keeps the time for the others.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Podium = {}
 
 -- Seconds. The match's last moment stays on screen for BEAT; the stage is
@@ -77,8 +78,14 @@ function Podium.places(players, score)
 end
 
 local function counted(n, unit)
-    unit = string.upper(unit)
-    return tostring(n) .. " " .. (n == 1 and unit:gsub("S$", "") or unit)
+    if unit == "kills" then return L.plural("hud.tally.kills", n, "{count} KILL", "{count} KILLS") end
+    if unit == "deaths" then return L.plural("hud.tally.deaths", n, "{count} DEATH", "{count} DEATHS") end
+    if unit == "captures" then return L.plural("hud.tally.captures", n, "{count} CAPTURE", "{count} CAPTURES") end
+    if unit == "points" then return L.plural("hud.tally.points", n, "{count} POINT", "{count} POINTS") end
+    if unit == "seconds" then return L.plural("hud.tally.seconds", n, "{count} SECOND", "{count} SECONDS") end
+    if unit == "laps" then return L.plural("hud.tally.laps", n, "{count} LAP", "{count} LAPS") end
+    if unit == "flags" then return L.plural("hud.tally.flags", n, "{count} FLAG", "{count} FLAGS") end
+    return tostring(n) .. " " .. L.upper(unit)
 end
 
 --- What a player did, for their nameplate: the score in what the game type
@@ -90,29 +97,31 @@ function Podium.tally(p, mode, score)
     return counted(score, mode.unit) .. "   " .. counted(p.kills, "kills")
 end
 
---- The team that won, from Scoreboard.winner's words: "Red", "Blue" or nil.
-function Podium.side(mode, winner)
-    local side = mode.teams and winner:match("^(%u+) TEAM WINS$")
-    return side and side:sub(1, 1) .. side:sub(2):lower() or nil
+--- The team id drives the stage colour and score order independently of the headline.
+function Podium.side(mode, outcome)
+    return mode.teams and outcome.kind == "team" and outcome.value or nil
 end
 
---- What stands over the picture. `winner` is Scoreboard.winner's words,
---- `totals` the teams' scores, `best` the first player's.
-function Podium.words(mode, map, winner, totals, best)
-    local side = Podium.side(mode, winner)
+--- What stands over the picture. The mode and totals are the scoreboard's.
+function Podium.words(mode, map, outcome, totals, best, variant)
+    local side = Podium.side(mode, outcome)
+    local name = outcome.guestNumber and L("hud.player", "Player {number}", { number = outcome.guestNumber })
+        or outcome.localName or outcome.value
     local chip = ""
-    if mode.teams and (side or winner == "DRAW") then
+    if mode.teams and (side or outcome.kind == "draw") then
         local other = side == "Red" and "Blue" or "Red"
         chip = string.format("%d - %d", totals[side or "Blue"] or 0, totals[other] or 0)
     elseif not mode.teams and best then
         chip = counted(best, mode.unit)
     end
     return {
-        over = "RETURNING TO THE LOBBY",
-        title = side and string.upper(side) .. " TEAM VICTORY" or string.upper(winner),
-        sub = mode.title .. "  •  MATCH COMPLETE",
+        over = L("hud.returning", "RETURNING TO THE LOBBY"),
+        title = side == "Red" and L("hud.victory.red", "RED TEAM VICTORY")
+            or side == "Blue" and L("hud.victory.blue", "BLUE TEAM VICTORY")
+            or L.winner(outcome.kind, name, outcome.legacy),
+        sub = L("hud.complete", "{mode}  •  MATCH COMPLETE", { mode = L.mode(variant, mode.title) }),
         chip = chip,
-        kind = string.upper(map or ""),
+        kind = L.upper(map or ""),
         side = side,
     }
 end
@@ -202,10 +211,11 @@ local function dimmed(fade) return 1 - (1 - fade) ^ 2.2 end
 ---     create()          the widget, or nil to be asked again a tick later
 ---     font(family)      a font asset
 ---     display(name)     a name as the game's faces can write it
+---     playerName(p)     a player's display name, including localized seat labels
 ---     avatar(p)         a player's hub picture, or nil
 ---     look(p)           their armor (spartan_looks.lua), or nil
 ---     color(team)       a team's color
----     score(p), winner(match), totals(match)   the scoreboard's
+---     score(p), outcome(match), totals(match)   the scoreboard's
 ---     controller()      the local player's controller
 ---     guest()           the second local player's, or nil
 ---     hudShown()        whether the game's HUD is on
@@ -279,44 +289,63 @@ function Podium.new(deps)
     local function hints()
         local pad = deps.pad() == true
         if run.pad == pad then return end
-        run.pad = pad
-        text("SkipKey", pad and "A" or "ENTER")
-        text("ScoresKey", pad and "VIEW" or "TAB")
+        run.pad, run.footerDirty = pad, true
+        text("SkipKey", pad and "A" or L("hud.key.enter", "ENTER"))
+        text("ScoresKey", pad and L("hud.key.view", "VIEW") or L("hud.key.tab", "TAB"))
     end
 
     local function votes()
         if run.asks ~= (run.all ~= 0) then
-            run.asks = run.all ~= 0
+            run.asks, run.footerDirty = run.all ~= 0, true
             shown("Skip", run.asks)
         end
         local all = run.all or 1
         local line = all > 1 and string.format("%d / %d", run.want or 0, all) or ""
-        local ask = run.mine and all > 1 and "WAITING FOR THE OTHERS" or "CONTINUE"
+        local ask = run.mine and all > 1 and L("hud.waiting", "WAITING FOR THE OTHERS") or L("hud.continue", "CONTINUE")
         if line ~= run.votesLine then
-            run.votesLine = line
+            run.votesLine, run.footerDirty = line, true
             text("Votes", line)
             shown("Votes", line ~= "")
         end
         if ask ~= run.askLine then
-            run.askLine = ask
+            run.askLine, run.footerDirty = ask, true
             text("SkipText", ask)
         end
     end
 
-    --- Everything that is written. The scores are final by now.
-    local function fill()
+    local function captions()
         local match, mode = run.match, run.match.mode
         local best = run.places[1]
-        local words = Podium.words(mode, match.title or match.code, deps.display(run.winner), deps.totals(match),
-            best and deps.score(best))
-        fonts()
+        local words = Podium.words(mode, match.title or match.code, run.outcome, deps.totals(match),
+            best and deps.score(best), match.variant)
         text("BrandKind", words.kind)
         text("Over", words.over)
-        text("Title", words.title)
+        text("Title", deps.display(words.title))
         text("Sub", words.sub)
         text("ChipText", words.chip)
         shown("Chip", words.chip ~= "")
-        local ours = words.side and deps.color(words.side) or mode.teams and NOBODY or METAL[1]
+        for i, p in ipairs(run.places) do
+            text("Name" .. i, deps.display(deps.playerName(p)))
+            text("Tag" .. i, Podium.tally(p, mode, deps.score(p)))
+        end
+        return words.side
+    end
+
+    function self.refreshLanguage()
+        if valid(self.widget) then L.bind(self.widget, "podium") end
+        if not (run and run.filled and valid(run.widget)) then return end
+        captions()
+        run.pad = nil
+        hints()
+        votes()
+    end
+
+    --- The scores are final by now. Set up the pictures and animations once.
+    local function fill()
+        local mode = run.match.mode
+        fonts()
+        local side = captions()
+        local ours = side and deps.color(side) or mode.teams and NOBODY or METAL[1]
         tint("TitleFrame", deep(ours, 1.8))
         tint("ChipBack", deep(ours, 1.8))
         ink("ChipText", deep(ours, 0.75))
@@ -325,8 +354,6 @@ function Podium.new(deps)
             shown("Plate" .. i, p ~= nil)
             if p then
                 local color = mode.teams and deps.color(p.team) or METAL[i]
-                text("Name" .. i, deps.display(p.display or nameOf(p)))
-                text("Tag" .. i, Podium.tally(p, mode, deps.score(p)))
                 tint("PlateArt" .. i, deep(color, 2.6, 0.9))
                 tint("Line" .. i, deep(color, 1.8))
                 local picture = deps.avatar(p) or self.blank
@@ -437,7 +464,7 @@ function Podium.new(deps)
         if not here and (demo or not timekeeper(match)) then return false end
         local at = deps.now()
         run = { match = match, demo = demo, at = at, phase = here and "building" or "timing", places = places, votes = {},
-            winner = match.over and match.over.winner or deps.winner(match), widget = self.widget }
+            outcome = match.over and match.over.outcome or deps.outcome(match), widget = self.widget }
         run.ends = at + Podium.LENGTH
         if match.travelAt and not demo then
             run.standings = match.travelAt
@@ -450,7 +477,7 @@ function Podium.new(deps)
         if not here then return false end
         local looks = {}
         for i, p in ipairs(places) do looks[i] = deps.look(p) or false end
-        local side = Podium.side(match.mode, run.winner)
+        local side = Podium.side(match.mode, run.outcome)
         local ok, err = pcall(deps.stage.build, pc, looks, side and deep(deps.color(side), 1.4) or nil)
         if not ok then giveUp(tostring(err)) end
         return ok
@@ -465,6 +492,7 @@ function Podium.new(deps)
     local function build(t)
         if not valid(run.widget) then
             run.widget = deps.create()
+            if valid(run.widget) then L.bind(run.widget, "podium") end
             self.widget = run.widget
             run.filled = false
             -- The picture of whoever has none, for when the widget is used again.
@@ -583,8 +611,13 @@ function Podium.new(deps)
         local left = math.max(0, math.min(Podium.SHOWN, run.ends - Podium.LEAVE - t))
         local number = math.max(1, math.ceil(left))
         if number < (run.number or math.huge) then
-            run.number = number
+            run.number, run.footerDirty = number, true
             text("Count", tostring(number))
+        end
+        if run.footerDirty and deps.fit then
+            -- FooterRow starts at x=156 and its shade ends at x=1180.
+            with("FooterRow", function(b) deps.fit.group(b, 1000, 0, 0.5) end)
+            run.footerDirty = false
         end
         move(run.bar, left / Podium.SHOWN)
     end

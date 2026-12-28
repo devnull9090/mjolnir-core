@@ -6,6 +6,7 @@
  * (arrows, Home/End, Enter/Space, Escape, type-ahead), outside-click dismiss,
  * and an optional hidden input so standard HTML forms keep working.
  */
+import { useHubText } from "./context";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { CheckIcon, ChevronDownIcon } from "./icons";
@@ -21,7 +22,7 @@ export function Select<T extends string = string>({
   value,
   onChange,
   options,
-  placeholder = "Select…",
+  placeholder,
   ariaLabel,
   ariaLabelledBy,
   disabled = false,
@@ -44,6 +45,7 @@ export function Select<T extends string = string>({
   align?: "auto" | "left" | "right";
   className?: string;
 }) {
+  const { t } = useHubText();
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [menuAlign, setMenuAlign] = useState<"left" | "right">("left");
@@ -195,7 +197,7 @@ export function Select<T extends string = string>({
         }`}
       >
         <span className={`truncate ${selected ? "" : "text-[var(--mj-text-muted)]"}`}>
-          {selected ? selected.label : placeholder}
+          {selected ? selected.label : placeholder ?? t("kit.select", "Select…")}
         </span>
         <ChevronDownIcon
           className={`shrink-0 transition-transform duration-150 ${

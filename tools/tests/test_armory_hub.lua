@@ -50,6 +50,12 @@ for code, want in pairs({ [401] = "Sign in", [403] = "Sign in again", [404] = "n
 end
 eq(hub.explain(400, { message = "Too long.\n" }), "Too long.")
 
+-- Only opening a look reports an hourly limit on wrong codes.
+eq(hub.explain(429, { error = "rate_limited" }), "Too many requests. Wait a minute and try again.")
+with({ 429, { error = "rate_limited" } })
+hub.open("ABCD-EFGH", function(a, b) got, more = a, b end)
+eq(got, nil) eq(more, "Too many wrong codes. Try again in an hour.")
+
 -- One look.
 with({ 200, row({ look = LOOK }) })
 hub.open("abcd-efgh", function(a, b) got, more = a, b end)
@@ -97,4 +103,35 @@ with({ 200 }) hub.prepare("a", "b", "c", function(yes) got = yes end) eq(got, tr
 local bare = Hub.new({ looks = Looks })
 eq(bare.available(), false) eq(bare.canShare(), false)
 bare.list({}, function(a, b) got, more = a, b end) eq(got, nil) ok(more:find("MJOLNIR Lobby"))
+-- Known server codes and document errors use local text. An unknown
+-- future error can still carry the Hub's explanation, cleaned as before.
+do
+    local locale = dofile(F.SCRIPTS .. "Locale.lua").load("mods/MJOLNIRCore", "es-419")
+    local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+    env._G = env
+    local function read(file) return assert(loadfile(F.SCRIPTS .. file, "t", env))() end
+    local looksEs = read("looks.lua")
+    local es = read("hub.lua").new({ looks = looksEs, call = call, upload = upload })
+    eq(es.explain(401), "Primero inicia sesión en el Hub desde el iniciador de MJOLNIR.")
+    eq(es.explain(409, { error = "duplicate", message = "Server detail" }), "Ya tienes otro estilo con estas piezas.")
+    eq(es.explain(400, { error = "future", message = "Server detail.\n" }), "Server detail.")
+    local field = ("a"):rep(39) .. "ñ"
+    local _, bad = looksEs.validate({ schema_version = 1, [field] = true })
+    eq(bad, "campo desconocido " .. ("a"):rep(39), "clip a field on a UTF-8 boundary")
+    with({ 200, row({ look = { schema_version = 1, armor = { set = "/Game/Evil" } } }) })
+    es.open(ID, function(a, b) got, more = a, b end)
+    eq(got, nil)
+    eq(more, "No se puede mostrar este estilo: armor.set no es un identificador de personalización.")
+    with({ 201, { id = ID, code = "ABCDEFGH" } }, { 200 }, { 400, { error = "bad_dimensions" } })
+    local progress = {}
+    es.share("Cañón", LOOK, "unlisted", "full.jpg", "small.jpg", function(line) progress[#progress + 1] = line end,
+        function(a, b) code, why = a, b end)
+    eq(progress[1], "Enviando el estilo...")
+    eq(progress[2], "Enviando la imagen...")
+    eq(code, nil)
+    eq(why, "Se guardó el estilo sin la imagen. La miniatura debe medir 640x360.")
+    eq(json.decode(asked[1].body).name, "Cañón")
+    eq(asked[3].path, "/looks/" .. ID .. "/image?variant=thumb")
+end
+
 F.done("armory hub")

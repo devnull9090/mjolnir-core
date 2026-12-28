@@ -581,7 +581,6 @@ function M.new(deps)
     local tracks = {}          -- key -> animation track
     local adopted = {}         -- widget address -> when it was last adopted
     local backScreen           -- address only, never dereference a popped screen
-    local backKeyBound = false
     local voteState = nil      -- { screen, left, leftAt, total, held, barWidth, lastTick }
     local pump = { scheduled = false, errors = 0 }
     local loggedInit = false
@@ -755,6 +754,11 @@ function M.new(deps)
             screen.PagesSize:ClearHeightOverride()
             screen.PagesSize:SetMinDesiredHeight(608)
         end)
+        -- Kills, deaths and ratio share a narrow card. Use the available
+        -- height first, before shrinking a long line down to fit its width.
+        for i = 0, 2 do
+            pcall(function() screen["PodLine" .. i]:SetAutoWrapText(true) end)
+        end
         -- Already shipped screens wrap the winner and give the timeline
         -- names as much space as they ask for. Keep "WINS" on the same
         -- line, with Slate shortening the name between its ends.
@@ -993,8 +997,8 @@ function M.new(deps)
         return okA and addr or screen
     end
 
-    -- CommonUI can release the old Slate tree before the deferred key callback
-    -- runs. Arm one cue on entry, including a return from a pushed screen.
+    -- CommonUI can release the old Slate tree before the next input sample.
+    -- Arm one cue on entry, including a return from a pushed screen.
     function self.armBack(screen)
         backScreen = screen and screenKey(screen)
     end
@@ -1008,30 +1012,18 @@ function M.new(deps)
         return false
     end
 
-    local function bindEscape()
-        if backKeyBound or deps.noKeyBind then return backKeyBound end
-        local reg = deps.registerKeyBind or RegisterKeyBind
-        if type(reg) ~= "function" then return false end
-        local key = (Key and Key.ESCAPE) or 0x1B
-        local ok = pcall(reg, key, {}, function()
-            -- Inline panels play their own cue on dismissal. Leave the
-            -- parent screen armed for the next CommonUI Back.
-            if deps.escape and deps.escape() then return end
-            if type(ExecuteInGameThread) == "function" then
-                ExecuteInGameThread(function() pcall(self.onEscapeKey) end)
-            else
-                pcall(self.onEscapeKey)
-            end
-        end)
-        backKeyBound = ok
-        return ok
+    self.reflow = deps.reflow or function() end
+
+    function self.refreshLocale(screen, kind)
+        local L = rawget(_G, "MJOLNIRLocale")
+        if L and valid(screen) then L.bind(screen, kind) end
+        self.reflow(screen, kind, true)
     end
 
     --- Adopt a newly opened/activated screen: fonts + open sound + entrance motion.
     function self.adopt(screen, classPath)
         if not valid(screen) then return end
         local kind = M.screenKind(classPath)
-        if deps.navigate then deps.navigate(screen, kind) end
         local key = screenKey(screen)
         local t = now()
         -- The lobby is adopted by whoever pushed it, by adoptLobby and by the
@@ -1044,7 +1036,8 @@ function M.new(deps)
         local again = adopted[key] ~= nil
         adopted[key] = t
         backScreen = key
-        bindEscape()
+        if not again then self.refreshLocale(screen, kind) end
+        if deps.navigate then deps.navigate(screen, kind) end
         if again then return end
         self.layout(screen, kind)
         self.applyFonts(screen, kind)

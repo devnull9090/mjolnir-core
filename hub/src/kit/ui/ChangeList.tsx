@@ -14,38 +14,49 @@
  * wrapper lives in ReleaseChangesPanel.tsx.
  */
 import type { DeclaredChanges, ReleaseChanges } from "../types";
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
-}
+import { english, type HubText } from "./text";
 
 /** One-line scope summary: "8 field edits across 3 tags · 2 textures". */
-export function changesSummary(changes: DeclaredChanges): string {
-  const fields = changes.tags.reduce((n, t) => n + t.fields.length, 0);
+export function changesSummary(changes: DeclaredChanges, text: HubText = english): string {
+  const { t, plural } = text;
+  const fields = changes.tags.reduce((n, tag) => n + tag.fields.length, 0);
   const parts: string[] = [];
   if (fields > 0) {
-    parts.push(`${plural(fields, "field edit")} across ${plural(changes.tags.length, "tag")}`);
+    parts.push(t("kit.changes.across", "{edits} across {tags}", {
+      edits: plural("kit.changes.fields", fields, "{count} field edit", "{count} field edits"),
+      tags: plural("kit.changes.tags", changes.tags.length, "{count} tag", "{count} tags"),
+    }));
   }
-  if (changes.textures.length > 0) parts.push(plural(changes.textures.length, "texture"));
-  if (changes.scripts.length > 0) parts.push(plural(changes.scripts.length, "script"));
-  return parts.join(" · ") || "no declared edits";
+  if (changes.textures.length > 0) {
+    parts.push(plural("kit.changes.textures", changes.textures.length, "{count} texture", "{count} textures"));
+  }
+  if (changes.scripts.length > 0) {
+    parts.push(plural("kit.changes.scripts", changes.scripts.length, "{count} script", "{count} scripts"));
+  }
+  return parts.join(" · ") || t("kit.changes.none", "no declared edits");
 }
 
 export function ChangeList({
   data,
-  emptyText = "This release was exported before mods declared their changes, so there is no change list to show. The archive was still scanned: it holds only inert game data.",
+  emptyText,
+  text = english,
 }: {
   data: ReleaseChanges;
   emptyText?: string;
+  text?: HubText;
 }) {
+  const { t, plural, rich } = text;
   const { changes, chunk_count } = data;
+  const chunks = plural("kit.changes.chunks", chunk_count, "{count} game-data chunk", "{count} game-data chunks");
 
   if (!changes) {
     return (
       <div className="text-sm text-[var(--mj-text-dim)]">
-        <p>{emptyText}</p>
+        <p>{emptyText ?? t("kit.changes.legacy", "This release was exported before mods declared their changes, so there is no change list to show. The archive was still scanned: it holds only inert game data.")}</p>
         <p className="mt-1">
-          It overrides <span className="text-[var(--mj-text-muted)]">{plural(chunk_count, "game-data chunk")}</span>.
+          {rich("kit.changes.overrides", "It overrides {chunks}.", {
+            chunks: <span className="text-[var(--mj-text-muted)]">{chunks}</span>,
+          })}
         </p>
       </div>
     );
@@ -58,30 +69,30 @@ export function ChangeList({
   return (
     <div className="space-y-2">
       <p className="text-sm text-[var(--mj-text-muted)] mb-3">
-        {changesSummary(changes)}
+        {changesSummary(changes, text)}
         <span className="text-[var(--mj-text-dim)]">
           {" "}
-          · overrides {plural(chunk_count, "game-data chunk")}
+          · {t("kit.changes.replaces", "overrides {chunks}", { chunks })}
         </span>
       </p>
 
-      {changes.tags.map((t) => (
+      {changes.tags.map((tag) => (
         <details
-          key={`${t.group}/${t.tag}`}
+          key={`${tag.group}/${tag.tag}`}
           open={openByDefault}
           className="group rounded-lg border border-[var(--mj-border)]"
         >
           <summary className="flex items-center gap-2 min-w-0 px-3 py-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
             <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-[var(--mj-surface-hover)] text-[var(--mj-text-dim)]">
-              {t.group}
+              {tag.group}
             </span>
             {/* The path's tail is the tag's identity; the full path lives in
                 the expanded body, where it has room to wrap. */}
-            <span className="font-mono text-xs text-[var(--mj-text)] truncate" title={t.tag}>
-              {t.tag.split("/").pop()}
+            <span className="font-mono text-xs text-[var(--mj-text)] truncate" title={tag.tag}>
+              {tag.tag.split("/").pop()}
             </span>
             <span className="ml-auto shrink-0 text-[11px] text-[var(--mj-text-dim)]">
-              {plural(t.fields.length, "edit")}
+              {plural("kit.changes.edits", tag.fields.length, "{count} edit", "{count} edits")}
             </span>
             <svg
               viewBox="0 0 16 16"
@@ -93,10 +104,10 @@ export function ChangeList({
           </summary>
           <div className="px-3 pb-3">
             <p className="font-mono text-[11px] text-[var(--mj-text-dim)] break-all mb-2">
-              {t.tag}
+              {tag.tag}
             </p>
             <ul className="space-y-1 text-xs">
-              {t.fields.map((f, i) => (
+              {tag.fields.map((f, i) => (
                 <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
                   <span className="font-mono text-[var(--mj-text-muted)] break-all min-w-0">
                     {f.field}
@@ -123,7 +134,7 @@ export function ChangeList({
       {changes.textures.length > 0 && (
         <div className="rounded-lg border border-[var(--mj-border)] p-3">
           <p className="text-[10px] font-bold uppercase text-[var(--mj-text-dim)] mb-2">
-            Replaced textures
+            {t("kit.changes.replaced_textures", "Replaced textures")}
           </p>
           <ul className="space-y-0.5">
             {changes.textures.map((tx) => (
@@ -138,7 +149,7 @@ export function ChangeList({
       {changes.scripts.length > 0 && (
         <div className="rounded-lg border border-[var(--mj-border)] p-3">
           <p className="text-[10px] font-bold uppercase text-[var(--mj-text-dim)] mb-2">
-            Replaced scripts
+            {t("kit.changes.replaced_scripts", "Replaced scripts")}
           </p>
           <ul className="space-y-0.5">
             {changes.scripts.map((s) => (
@@ -154,9 +165,7 @@ export function ChangeList({
       )}
 
       <p className="text-[11px] text-[var(--mj-text-dim)]">
-        Declared by the author&apos;s tag editor at export and stored when the archive was
-        scanned. The scan verifies the archive holds only inert game data; the chunk count is
-        measured from the uploaded containers themselves.
+        {t("kit.changes.disclosure", "Declared by the author's tag editor at export and stored when the archive was scanned. The scan verifies the archive holds only inert game data; the chunk count is measured from the uploaded containers themselves.")}
       </p>
     </div>
   );

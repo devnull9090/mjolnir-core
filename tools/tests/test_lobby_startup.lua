@@ -32,13 +32,15 @@ local helpers = setmetatable({ IsValid = function() return true end,
 local Modes = dofile("mods/MJOLNIRLobby/Scripts/modes.lua")
 Modes.writeChoice = function(_, code, id) writes.match_variant = code .. " " .. id end
 local modules = {
+    Locale = { english = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english,
+        install = function() return dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english() end },
     ui = UI,
     splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
     modes = Modes,
     presence = { init = function() end, registerModes = function() end },
     class_lifetime = { new = function() return function() end end },
     ui_polish = { new = function() return {} end },
-    player_card = { new = function() return { armRightClick = function() end } end },
+    player_card = { new = function() return {} end },
     gametype = { new = function() return {} end },
     postgame = { new = function() return {} end },
     games = {
@@ -99,6 +101,33 @@ for _, name in ipairs(shareNeeds) do
 end
 for _, name in ipairs({ "lobbyNote", "findNote", "show", "join", "getLobby", "getFind", "setText", "setShown" }) do
     eq(type(shareDeps[name]), "function", "share.lua's " .. name)
+end
+
+-- The tile layout omits the description labels. A missing UE4SS member
+-- can be a truthy placeholder. A swallowed error still counts as a call.
+do
+    local callsToInvalid, conversions = 0, 0
+    local missing = setmetatable({ IsValid = function() return false end }, {
+        __index = function() callsToInvalid = callsToInvalid + 1; error("missing widget") end,
+    })
+    env.FText = function(value) conversions = conversions + 1; return value end
+    shareDeps.setText(nil, "absent")
+    shareDeps.setShown(nil, false)
+    shareDeps.setText(missing, "description")
+    shareDeps.setShown(missing, true)
+    eq(callsToInvalid, 0, "never look up a setter on a missing widget")
+    eq(conversions, 0, "no text constructed for missing labels")
+    local label = { IsValid = function() return true end }
+    function label:SetText(value) self.text = value end
+    function label:SetVisibility(value) self.visibility = value end
+    shareDeps.setText(label, "ready")
+    shareDeps.setShown(label, true)
+    eq(label.text, "ready", "valid label still updates")
+    eq(label.visibility, 0, "valid widget still shows")
+    shareDeps.setText(label, nil)
+    shareDeps.setShown(label, false)
+    eq(label.text, "", "clear valid label")
+    eq(label.visibility, 1, "valid widget still hides")
 end
 local function upvalue(fn, name, replace)
     for i=1,100 do

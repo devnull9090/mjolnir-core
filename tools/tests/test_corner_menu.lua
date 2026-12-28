@@ -27,6 +27,7 @@ for _, bad in ipairs({
     eq(provider.register(table.unpack(bad)), false)
 end
 eq(provider.register("Maps.open", string.rep("é", 24)), true)
+eq(provider.register("Maps.open", "AJUSTES DE GRÁFICOS", "settings"), true)
 eq(provider.register("Maps.open", "MAP SELECT", "solo"), true)
 eq(#panel.list(), 1)
 eq(panel.available(), false)
@@ -62,17 +63,9 @@ shared = {}
 provider.register("Maps.open", "MAP SELECT", "solo")
 provider.register("Example.configure", "COLOURS", "settings")
 
-local hotkey, busy, pad, paired, stock, down, blocked, theater = nil, false, false, false, false, false, false, true
+local key, busy, pad, paired, stock, down, blocked, theater = nil, false, false, false, false, false, false, true
 local opened, conflicts, requests = 0, 0, 0
 local ticks, logs, effects = {}, {}, { sounds = true, motion = true }
-Key, ModifierKey = { M = "M" }, { CONTROL = "CTRL" }
-function IsKeyBindRegistered() return busy end
-function RegisterKeyBind(key, mods, fn)
-    eq(key, "M")
-    eq(mods[1], "CTRL")
-    hotkey = fn
-end
-function ExecuteInGameThread(fn) fn() end
 function ExecuteInGameThreadWithDelay(_, fn) ticks[#ticks + 1] = fn end
 local function step()
     local jobs = ticks
@@ -82,6 +75,16 @@ end
 local menu, view, built = {}, nil, 0
 local options = { enabled = true, keyboard = false, vertical = false }
 local ui = {
+    navigation = {
+        shortcut = function(letter) eq(letter, "M"); return not busy end,
+        press = function(id, active)
+            if not active then return end
+            eq(id, menu, "sample only the live main menu")
+            local pending = key
+            key = nil
+            return pending
+        end,
+    },
     valid = function(obj) return obj ~= nil and not obj.invalid end,
     addressOf = function(obj) return obj end,
     shadersCompiling = function() return blocked end,
@@ -123,6 +126,8 @@ end
 eq(Corner.lastMultiplayer({ variant = "ctf", code = "COA", title = "", modeTitle = " CTF ", endedAt = 1 }, 10),
     "LAST MULTIPLAYER\nCOA   /   CTF")
 eq(Corner.lastMultiplayer({ variant = "ctf", title = "Test", modeTitle = "\255", endedAt = 1 }, 10), nil)
+eq(Corner.lastMultiplayer({ variant = "ctf", title = "Río\tÁmbar", modeTitle = "CTF", endedAt = 1 }, 10),
+    "LAST MULTIPLAYER\nRío Ámbar   /   CTF")
 eq(Corner.lastMultiplayer({ variant = "ctf", title = string.rep("é", 40), modeTitle = "CTF", endedAt = 1 }, 10),
     "LAST MULTIPLAYER\n" .. string.rep("é", 31) .. "…   /   CTF")
 local env = {
@@ -169,7 +174,7 @@ c.sync(menu, true)
 eq(built, 0, "leave shader progress unobstructed")
 eq(reads, 0)
 eq(panel.visible(), false)
-hotkey()
+eq(#ticks, 0, "no shortcuts during shader compilation")
 eq(built, 0, "locked")
 c.sync(menu, false)
 eq(view.visible, true)
@@ -241,7 +246,9 @@ eq(view.selected, nil, "restore mode")
 down = false
 step()
 menu.mode = "Multiplayer"
-hotkey()
+key = "corner"
+step()
+eq(view.selected, "split", "Ctrl+M opens the panel on the game thread")
 press("split")
 press("remove")
 eq(menu.mode, "Multiplayer")
@@ -310,11 +317,13 @@ c.sync(menu, false)
 c.sync(menu, false)
 eq(built, 3, "no repeated construction on unsupported menu")
 eq(panel.visible(), false)
-busy, hotkey, pad = true, nil, false
+busy, pad = true, false
 menu = {}
 c = Corner.new(ui, fake, panel, env)
 c.sync(menu, false)
-eq(hotkey, nil)
+key = "corner"
+step()
+eq(view.selected, nil, "another mod owns Ctrl+M")
 eq(entry("fold").value, "-", "no unbound shortcut advertised")
 
 -- The fallback Multiplayer isn't always represented in the game's button group.

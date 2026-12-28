@@ -1,6 +1,8 @@
 -- Focus order for WBP_MJOLNIRArmory, in the form MJOLNIRLobby's
 -- navigation.lua reads (menu_actions.lua is the same for its own screens).
 -- An event is the button's own name.
+local L = rawget(_G, "MJOLNIRLocale")
+    or dofile((debug.getinfo(1, "S").source:match("^@(.*[\\/])") or "") .. "Locale.lua").english()
 local pages = {}
 local page, section
 
@@ -96,17 +98,32 @@ main.keys = {
 -- What ends something held: it arrives whatever is open by then.
 main.releases = { TurnStop = true, TurnDrop = true }
 
-local BACK, SELECT = { "ESC", "BACK" }, { "ENTER", "SELECT" }
-local KEYBOARD = { SELECT, BACK, { "PGUP / PGDN", "TAB" }, { "DRAG", "TURN" }, { "WHEEL", "ZOOM" } }
-local PAD = { { "A", "SELECT" }, { "B", "BACK" }, { "LB / RB", "TAB" }, { "LT / RT", "TURN" }, { "RS", "ZOOM" }, { "Y", "HUB SEARCH" } }
-local PANEL_KEYBOARD = { SELECT, { "ESC", "CANCEL" } }
-local PANEL_PAD = { { "A", "SELECT" }, { "B", "CANCEL" }, { "Y", "TYPE" } }
-main.hints = function(pad) return pad and PAD or KEYBOARD end
-main.hintCount = 6
-for _, name in ipairs({ "name", "share", "confirm" }) do
-    pages[name].hints = function(pad) return pad and PANEL_PAD or PANEL_KEYBOARD end
-    pages[name].hintCount = 6
+-- Navigation only needs new hint tables when the language changes.
+local function localizeHints()
+    local selectAction = L("armory.hint.select", "SELECT")
+    local back, cancel = L("armory.hint.back", "BACK"), L("armory.hint.cancel", "CANCEL")
+    local tab, turn, zoom = L("armory.hint.tab", "TAB"), L("armory.hint.turn", "TURN"), L("armory.hint.zoom", "ZOOM")
+    local keyboard = { { "ENTER", selectAction }, { "ESC", back }, { "PGUP / PGDN", tab },
+        { L("armory.hint.drag", "DRAG"), turn }, { L("armory.hint.wheel", "WHEEL"), zoom } }
+    local pad = { { "A", selectAction }, { "B", back }, { "LB / RB", tab }, { "LT / RT", turn }, { "RS", zoom },
+        { "Y", L("armory.hint.search", "HUB SEARCH") } }
+    local panelKeyboard = { { "ENTER", selectAction }, { "ESC", cancel } }
+    local panelPad = { { "A", selectAction }, { "B", cancel }, { "Y", L("armory.hint.type", "TYPE") } }
+    local last
+    local function hints(list)
+        if last ~= list and main.hintsChanged then main.hintsChanged() end
+        last = list
+        return list
+    end
+    main.hints = function(gamepad) return hints(gamepad and pad or keyboard) end
+    main.hintCount = 6
+    for _, name in ipairs({ "name", "share", "confirm" }) do
+        pages[name].hints = function(gamepad) return hints(gamepad and panelPad or panelKeyboard) end
+        pages[name].hintCount = 6
+    end
 end
+localizeHints()
+L.onChange(localizeHints)
 
 --- The first of `keys` that can be reached now.
 local function first(pick, keys)

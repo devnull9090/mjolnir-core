@@ -123,6 +123,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             SetColorAndOpacity = function(self, v) self.tint = v end,
             SetRenderOpacity = function(self, v) self.opacity = v end,
             SetRenderTranslation = function(self, v) self.translation = v end,
+            ForceLayoutPrepass = function(self)
+                self.measures = (rawget(self, "measures") or 0) + 1
+            end,
+            GetDesiredSize = function(self) return { X = rawget(self, "desiredWidth") or 0, Y = rawget(self, "desiredHeight") or 0 } end,
             SetRenderScale = function(self, v) self.scale = v end,
             SetRenderTransformPivot = function(self, v) self.pivot = v end,
             SetAnchorsInViewport = function(self, v) self.bounds = v end,
@@ -243,7 +247,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 end
             end
             if path:match("bots%.lua$") then bots = module end
-            if path:match("ModSettings%.lua$") and ui.pve then
+            if path:match("MJOLNIRCore/Scripts/ModSettings%.lua$") then
+                module.load = function(_, defaults) return defaults end
+            elseif path:match("ModSettings%.lua$") and ui.pve then
                 module.load = function(id, defaults)
                     eq(id, "MJOLNIRHud")
                     eq(defaults.pve_feed, "off")
@@ -338,6 +344,12 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            if path:find("Default__KismetInternationalizationLibrary", 1, true) then
+                return { IsValid = function() return true end, GetCurrentLanguage = function()
+                    ui.languageReads = (ui.languageReads or 0) + 1
+                    return ui.language or "en"
+                end }
+            end
             local native = game and game.object(path)
             if native then return native end
             if ui.podium and path:find("ReceiveTick", 1, true) then return { IsValid = function() return true end } end
@@ -537,6 +549,42 @@ for layout = 0, 1 do
     eq(h.board.Name0.text, "Player 2"); eq(h.board.Marker0.text, "P2")
     h.incident("round_over", -1, -1, 0)
     assert(h.written():find("\tP2\n", 1, true)); assert(h.written():find("\tP1\n", 1, true))
+    assert(not h.written():find("\nguest\t", 1, true), "a real player name cannot become a synthetic label")
+    assert(h.written():find("\noutcome\tplayer\tPlayer 2\n", 1, true))
+end
+do
+    local ui = { split = true, layout = 0, names = { "Bravo", "123" }, indices = { 0, -1 },
+        language = "es-419", localSeat = 0, roster = { seats = { [0] = { here = true, user = 0 }, [5] = { here = true, user = 1 } } } }
+    local es = runHUD("slayer", false, nil, nil, nil, ui)
+    es.feed.RespawnLabel.desiredWidth = 2800
+    es.guest.Callout.desiredWidth = 3600
+    for i = 0, 6 do es.guest["FeedEdge" .. i].desiredWidth = 2240 end
+    es.burst({ { "multikill_x2", 5, 0, 0 }, { "Kill", 5, 0, 0 }, { "death", 5, 0, 0 } })
+    eq(es.board.Name0.text, "Jugador 2")
+    eq(es.board.Marker0.text, "P2")
+    eq(es.guest.CalloutTitle.text, "DOBLE BAJA")
+    eq(es.feed.RespawnLabel.text, "REAPARECIENDO")
+    eq(es.feed.RespawnLabel.scale.X, 0.5, "1.6x split countdown fits in 2240")
+    assert(es.guest.Callout.scale.X * 3600 <= 2240.01, "even the first frame of the medal fits")
+    eq(es.guest.FeedEdge0.scale.X, 0.5, "a long line clears the middle")
+    local measures = es.guest.FeedEdge0.measures
+    es.poll(0.1)
+    eq(es.guest.FeedEdge0.measures, measures, "the row slides without remeasuring it")
+    eq(es.guest.Callout.measures, 1)
+    es.incident("round_over", -1, -1, 0)
+    eq(es.board.Title.text, "GANA JUGADOR 2")
+    es.feed.ScoreTargetLabel.text, es.guest.ScoreTargetLabel.text = "A", "A"
+    local written = es.written()
+    es.guest.Watermark.desiredWidth = 3000
+    ui.language = "en"
+    es.poll(2.1)
+    eq(es.board.Title.text, "PLAYER 2 WINS")
+    eq(es.feed.ScoreTargetLabel.text, "TO")
+    eq(es.guest.ScoreTargetLabel.text, "TO")
+    eq(es.guest.Watermark.scale.X, 0.8)
+    eq(es.written(), written, "switching language never rewrites results")
+    assert(es.written():find("\noutcome\tplayer\tPlayer 2\t2\n", 1, true), "the seat label stays local")
+    assert(es.written():find("\tP2\nguest\t2\n", 1, true), "the lobby knows this name was generated")
 end
 print("Multiplayer UI: split-screen geometry, seats, scoring, medals, respawns and standings")
 
@@ -805,6 +853,71 @@ eq(#ffa.commands, 1); eq(ffa.commands[1], "servertravel /Game/Levels/UI/Frontend
 for _ = 1, 3 do ffa.poll() end
 eq(#ffa.commands, 1) -- once
 
+-- Two PCs can draw the same game differently. The match id and the
+-- legacy first line must keep working on older lobbies on either PC.
+do
+    local spanish = runHUD("slayer", false, nil, nil, nil, { language = "es-MX" })
+    eq(spanish.board.Title.text, "ASESINO")
+    eq(spanish.board.Subtitle.text, "DANGER CANYON   /   25 BAJAS PARA GANAR")
+    eq(spanish.board.PlayerCount.text, "3 JUGADORES")
+    eq(spanish.feed.ScoreLeftLabel.text, "TÚ")
+    eq(spanish.feed.ScoreRightLabel.text, "LÍDER")
+    spanish.incident("death", -1, 1, 0)
+    eq(spanish.feed.RespawnLabel.text, "REAPARECIENDO")
+    spanish.incident("respawn_tick", 1, -1, 0)
+    eq(spanish.feed.RespawnLabel.text, "REAPARICIÓN EN")
+    spanish.incident("player_spawn", 1, -1, 0)
+    spanish.incident("Kill", 1, 2, 0)
+    spanish.incident("round_over", -1, -1, 0)
+    eq(spanish.board.Title.text, "GANA BRAVO")
+    eq(spanish.board.Subtitle.text, "ASESINO   /   DANGER CANYON")
+    eq(spanish.board.BoardHint.text, "VOLVIENDO A LA SALA")
+    local result = spanish.written()
+    assert(result:find("^match\tDCN\tslayer\tDanger Canyon\tSLAYER\tBRAVO WINS\t1000\t%x+\noutcome\tplayer\tBravo\n"), result)
+    eq(spanish.shared["MJOLNIR.postgame"], result:match("^[^\n]+"))
+
+    local flags = runHUD("ctf", false, nil, nil, nil, { language = "es-419" })
+    eq(flags.board.Title.text, "CAPTURAR LA BANDERA")
+    eq(flags.board.ScoreH.text, "CAPTURAS")
+    flags.teams[1] = "Blue"
+    flags.incident("player_spawn", 1, -1, 0)
+    eq(flags.board.Name1.text, "EQUIPO AZUL  /  1 JUGADOR")
+    eq(flags.feed.ScoreRightLabel.text, "AZUL / TÚ")
+    flags.incident("flag_scored", 1, -1, 0)
+    flags.incident("round_over", -1, -1, 0)
+    eq(flags.board.Title.text, "GANA EL EQUIPO AZUL")
+    assert(flags.written():find("\noutcome\tteam\tBlue\n", 1, true))
+end
+
+-- A native settings change while the scoreboard is held. Populate the
+-- cooked labels that the mock widget normally leaves empty.
+do
+    local ui = { language = "en" }
+    local h = runHUD("slayer", false, nil, nil, nil, ui)
+    h.board.AssistsH.text, h.feed.ScoreTargetLabel.text = "ASSISTS", "TO"
+    local reads = ui.languageReads
+    ui.language = "es-CO"
+    for _ = 1, 16 do h.poll(0.05) end
+    eq(ui.languageReads, reads, "no language lookup per frame or per tick")
+    eq(h.board.Title.text, "SLAYER")
+    h.poll(1.3)
+    eq(ui.languageReads, reads + 1)
+    eq(h.board.Title.text, "ASESINO")
+    eq(h.board.AssistsH.text, "ASIST.")
+    eq(h.board.PlayerCount.text, "3 JUGADORES")
+    eq(h.feed.ScoreTargetLabel.text, "A")
+    eq(h.feed.ScoreLeftLabel.text, "TÚ")
+    h.incident("death", -1, 1, 0)
+    eq(h.feed.RespawnLabel.text, "REAPARECIENDO")
+    ui.language = "en-US"
+    h.poll(1.1)
+    eq(h.feed.RespawnLabel.text, "RESPAWNING")
+    eq(h.board.Title.text, "SLAYER")
+    eq(h.board.AssistsH.text, "ASSISTS")
+    eq(h.feed.ScoreTargetLabel.text, "TO")
+    eq(h.feed.ScoreLeftLabel.text, "YOU")
+end
+
 -- Hub accounts (docs/player_identity.md): MJOLNIRLobby's roster puts the
 -- hub name in place of the in-game one on the board and in the winner, and
 -- the results carry the account for the post-game screen's reports.
@@ -952,6 +1065,30 @@ local joined = feedRow(joins, "Alpha", "joined the game")
 assert(joins.feed["FeedGlyph" .. joined].brush.path:find("T_MJHud_Joined", 1, true), "the joined glyph")
 assert(hubResults:find("\nplayer\tBravo\t2\t2\t0\t%-\t1\t0000%-b\tbravo_hub\t3\n"), hubResults)
 assert(hubResults:find("\nplayer\tAlpha\t0\t0\t0\t%-\t0\t%-\t%-\t0\n"), hubResults)
+
+-- The same incident ids select localized messages and medal names,
+-- while glyphs, team ids, player names and the results file stay intact.
+do
+    local es = runHUD("slayer", false, nil, nil, nil, { language = "es" })
+    es.burst({ { "multikill_x2", 1, 0, 0 }, { "Kill", 1, 0, 0 } })
+    assert(feedHas(es, "Bravo", "Doble baja"))
+    eq(es.feed.CalloutTitle.text, "DOBLE BAJA")
+    es.incident("suicide", -1, 0, 0)
+    assert(feedHas(es, "Alpha", "se suicidó"))
+    es.incident("player_booted_player", 1, 2, 0)
+    assert(feedHas(es, "Charlie", "fue expulsado"))
+    es.incident("round_over", -1, -1, 0)
+    assert(es.written():find("multikill_x2=1", 1, true))
+
+    local flag = runHUD("ctf", false, nil, nil, nil, { language = "es-419" })
+    flag.incident("flag_scored", 1, -1, 0)
+    assert(feedHas(flag, "Bravo", "capturó la bandera roja"))
+    flag.incident("flag_scored", -1, -1, 1)
+    assert(feedHas(flag, "Equipo rojo", "capturó la bandera azul"))
+    local stalker = runHUD("stalker", false, nil, nil, nil, { language = "es-419" })
+    stalker.incident("new_juggernaut", 2, -1, 1)
+    assert(feedHas(stalker, "Charlie", "es el Acechador"))
+end
 
 -- The kill feed's rows (Scripts/feed.lua, docs/multiplayer_hud.md). The local
 -- player here is Bravo (index 1).
@@ -2510,6 +2647,19 @@ old.incident("death", -1, 1, 0)
 eq(old.feed.Respawn.text, "Respawning")
 old.incident("respawn_tick", 1, -1, 0)
 eq(old.feed.Respawn.text, "Respawn in 3")
+do
+    local es = runHUD("slayer", false, nil, nil, nil, { language = "es-419", textFeed = true })
+    es.incident("Kill", 2, 0, 0, { damage = DT .. "SniperRifle" })
+    eq(es.feed.Line5.text, "Charlie  [Rifle de francotirador]  Alpha")
+    es.incident("Kill", 1, 2, 0, { damage = DT .. "FlameThrower" })
+    eq(es.feed.Line5.text, "Bravo  [Lanzallamas]  Charlie")
+    es.incident("Kill", 0, 1, 0, { damage = DT .. "CustomLaser" })
+    eq(es.feed.Line5.text, "Alpha  [Custom Laser]  Bravo", "unknown map-specific weapon")
+    es.incident("death", -1, 1, 0)
+    eq(es.feed.Respawn.text, "Reapareciendo")
+    es.incident("respawn_tick", 1, -1, 0)
+    eq(es.feed.Respawn.text, "Reaparición en 3")
+end
 print("Multiplayer UI: an older UI container gets a text feed")
 
 -- The medal callout's queue (Scripts/anim.lua), stepped as the frame does:
@@ -3134,6 +3284,57 @@ local function chatWidget(h)
     return h.widgets[3]
 end
 do
+    local ui = { language = "en" }
+    local h = runHUD("team_slayer", false, nil, nil, nil, ui)
+    for _ = 1, 4 do h.poll() end
+    local w = chatWidget(h)
+    eq(w.visibility, 1, "the held scoreboard covers the chat area")
+    ui.language = "es-MX"
+    h.poll(2.1)
+    h.hold(false)
+    eq(w.visibility, 4)
+    assert(w.ChatText9.text:find("para el chat general", 1, true), "the current language when the hint returns")
+    h.hold(true)
+    eq(w.visibility, 1)
+    h.binds.T()
+    eq(w.visibility, 4, "a covered panel is visible before it takes keyboard focus")
+    h.poll(0.1)
+    eq(w.ChatRules.visibility, 0)
+    eq(w.visibility, 4, "holding Tab must not hide an active agreement")
+end
+do
+    local ui = { language = "en" }
+    local h = runHUD("slayer", false, nil, nil, nil, ui)
+    for _ = 1, 4 do h.poll() end -- allow chat to mount after the scoreboard
+    h.binds.T()
+    local w = chatWidget(h)
+    eq(w.ChatRules.visibility, 0)
+    w.ChatRules.desiredWidth, w.ChatRules.desiredHeight = 1176, 2688
+    w.ChatRulesActions.desiredWidth = 2160
+    w.ChatHint.desiredWidth, w.ChatLineBox9.desiredWidth = 1832, 1744
+    ui.language = "es-419"
+    h.poll(2.1)
+    eq(w.ChatRules.visibility, 0)
+    assert(w.ChatRulesBody.text:find("se registra", 1, true))
+    eq(w.ChatRules.scale.X, 0.5, "a tall translated agreement stays within the screen")
+    eq(w.ChatRulesActions.scale.X, 0.5)
+    eq(w.ChatLineBox9.scale.X, 0.5, "a wide translated line fits inside the message border")
+    assert(not h.file("^chat_rules%.txt$"))
+    h.binds.RETURN()
+    eq(w.ChatChannel.text, "TODOS")
+    eq(w.ChatHint.scale.X, 0.5)
+    w.ChatHint.desiredWidth = 720
+    w.ChatInput.text = "Ánimo {name}"
+    ui.language = "en"
+    h.poll(2.1)
+    eq(w.ChatChannel.text, "ALL")
+    assert(w.ChatHint.text:find("SEND", 1, true))
+    eq(w.ChatHint.scale.X, 1)
+    eq(w.ChatInput.text, "Ánimo {name}", "do not touch the player's draft")
+    eq(w.ChatInputBar.visibility, 4)
+end
+
+do
     local raw = "𝘼" .. string.rep("猫", 21) .. " ツ"
     local h = runHUD("slayer", false, nil, "lobby-1", "Charlie\t0000-c\t" .. raw .. "\t0\n")
     for _ = 1, 4 do h.poll() end
@@ -3303,12 +3504,18 @@ local cmdHost = runHUD("slayer", false, nil, "lobby-1")
 for _ = 1, 4 do cmdHost.poll() end
 local hw = chatWidget(cmdHost)
 agreeFirst(cmdHost, cmdHost.binds.T)
+hw.ChatSugLine0.desiredWidth = 1768
 hw.ChatInput.text = "/k"
 cmdHost.poll()
+eq(hw.ChatSugLine0.scale.X, 0.5)
+cmdHost.poll()
+eq(hw.ChatSugLine0.measures, 1, "unchanged suggestions are not measured every frame")
+hw.ChatSugLine0.desiredWidth = 120
 eq(hw.ChatSugName0.text, "/kick <player>"); eq(hw.ChatSuggest.visibility, 4)
 cmdHost.binds.TAB()
 eq(hw.ChatInput.text, "/kick ")
 cmdHost.poll()
+eq(hw.ChatSugLine0.scale.X, 1, "a shorter completion restores the ordinary size")
 cmdHost.wait(0.3)
 cmdHost.binds.TAB()
 eq(hw.ChatInput.text, "/kick Alpha")
@@ -3419,6 +3626,28 @@ do
     end
     local function shot(victim, modifier)
         return { victim = victim, damage = DT .. "SniperRifle", modifier = modifier or 1 }
+    end
+
+    -- Spanish summaries use the same /pve commands, body identities and
+    -- saved family names, even for grouped kills and incoming damage.
+    do
+        local es = runHUD("slayer", false, nil, nil, nil, { pve = "grouped", language = "es-419" })
+        for _ = 1, 4 do es.poll() end
+        es.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 4)))
+        es.raise("Kill", 1, -1, 0, shot(ai("FloodElite", 5)))
+        es.poll(0.1)
+        assert(feedHas(es, "Tú", "Élite Flood x2"))
+        eq(command(es, "", true), "Más frecuentes  Élite Flood x2  /  Rifle de francotirador x2")
+        es.incident("death", -1, 1, 0, { attacker = ai("SentinelAggressor", 11), damage = DT .. "SentinelBeam" })
+        assert(feedHas(es, "Centinela", "Tú"))
+        eq(command(es, ""), "Última muerte por IA  Centinela con Rayo Centinela")
+        assert(command(es, " check"):find("Sin cuerpo confirmado", 1, true))
+        assert(command(es, " save"):find("MJOLNIRHud\\pve_check.json", 1, true))
+        local record = assert(es.file("pve_check%.json"))
+        local saved = assert(dofile("mods/MJOLNIRHud/Scripts/ModSettings.lua").parseJson(record))
+        eq(saved.role, "host"); eq(saved.families[1].unit, "Flood Elite")
+        eq(saved.families[1].kills, 2); eq(saved.deaths, 1)
+        assert(not record:find("Élite", 1, true))
     end
 
     -- Each replay records a separate match. Verify its real ID before
@@ -3891,9 +4120,11 @@ do
         h.hooks["/Script/Engine.PlayerController:ServerExecRPC"]({ get = function() return h.remote end },
             { get = function() return { ToString = function() return text end } end })
     end
-    local function ended(client)
+    local function ended(client, ui)
         local set = stage()
-        local h = runHUD("team_slayer", client, nil, nil, "Bravo\t0000-b\t𝐁ravo Hub\t0\n", { podium = set })
+        ui = ui or {}
+        ui.podium = set
+        local h = runHUD("team_slayer", client, nil, nil, "Bravo\t0000-b\t𝐁ravo Hub\t0\n", ui)
         h.hold(false)
         h.teams[0], h.teams[1], h.teams[2] = "Red", "Blue", "Blue"
         for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
@@ -3918,6 +4149,20 @@ do
         h.hold(true) h.poll(0.1)
         eq(h.board.visibility, 3, "the scoreboard is on Tab, HUD or not")
         return h, set.did, podium
+    end
+    do
+        local ui = {}
+        local h, did, podium = ended(false, ui)
+        podium.FooterRow.desiredWidth = 2000
+        ui.language = "es-419"
+        h.poll(2.1)
+        eq(podium.Title.text, "VICTORIA DEL EQUIPO AZUL")
+        eq(podium.Name1.text, "Bravo Hub")
+        eq(podium.Tag1.text, "1 BAJA   0 MUERTES")
+        eq(podium.FooterRow.scale.X, 0.5)
+        eq(podium.FooterRow.pivot.X, 0)
+        eq(podium.Votes.text, "1 / 2")
+        eq(table.concat(did, " "), "build cut", "keep the running camera and votes")
     end
     local host, did, podium = ended(false)
     local function sent() return host.remote.clock[#host.remote.clock] end

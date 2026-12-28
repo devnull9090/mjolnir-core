@@ -20,6 +20,11 @@
 -- screenshot) for the menus, and each map's screenshot on disk in
 -- MJOLNIRMaps\_covers, read into a texture when a screen shows it.
 
+-- The launcher's replay helper also loads this file in its own Lua state.
+-- It has no Lobby bootstrap, Core dependency or repository working directory.
+local L = rawget(_G, "MJOLNIRLocale") or function(_, english, args)
+    return (english:gsub("{([%w_]+)}", args or {}))
+end
 local MapLive = {}
 
 local Json, Games, log, nativeDir, loaderNative, mapsDir, worldContext
@@ -67,7 +72,7 @@ end
 
 local function call(dll, name)
     local fn = package and package.loadlib and package.loadlib(dll, name)
-    if not fn then return false, "the native half is not installed" end
+    if not fn then return false, L("lobby.download.native", "the native half is not installed") end
     local ok, err = pcall(fn)
     if not ok then return false, tostring(err) end
     return true
@@ -88,11 +93,13 @@ local function exchange(export, request_file, reply_file, request)
         local ok, reply = pcall(mapCall, export, request)
         if ok and type(reply) == "string" then return reply end
     end
-    if not writeFile(loaderNative .. request_file, request) then return nil, "cannot write the request" end
+    if not writeFile(loaderNative .. request_file, request) then
+        return nil, L("lobby.download.request", "cannot write the request")
+    end
     os.remove(loaderNative .. reply_file)
     local ok, err = call(dll, export)
     if not ok then return nil, err end
-    return readFile(loaderNative .. reply_file) or "error no reply"
+    return readFile(loaderNative .. reply_file) or ("error " .. L("lobby.download.no_reply", "no reply"))
 end
 
 local function valid(o)
@@ -162,7 +169,7 @@ function MapLive.info(code, done)
         elseif m then
             done(m)
         elseif status == 404 then
-            done(nil, "The hub has no map " .. code .. ", so it cannot be downloaded.")
+            done(nil, L("lobby.download.not_found", "The hub has no map {code}, so it cannot be downloaded.", { code = code }))
         else
             done(nil, Games.explain(status, data))
         end
@@ -261,11 +268,13 @@ end
 function MapLive.register(code)
     if registered[code] then return true, "present" end
     local dt, da = StaticFindObject(SCENARIOS), StaticFindObject(CAMPAIGN)
-    if not (valid(dt) and valid(da)) then return false, "the campaign tables are not loaded" end
+    if not (valid(dt) and valid(da)) then
+        return false, L("lobby.download.tables", "the campaign tables are not loaded")
+    end
     local okA, request = pcall(function()
         return string.format("%x %x %s %s\n", dt:GetAddress(), da:GetAddress(), code, TEMPLATE)
     end)
-    if not okA then return false, "cannot write the scenario request" end
+    if not okA then return false, L("lobby.download.scenario", "cannot write the scenario request") end
     local answer, err = exchange("mjolnir_scenario_add", "scenario_request.txt", "scenario_reply.txt", request)
     if not answer then return false, err end
     local reply = answer:gsub("%s+$", "")
@@ -303,11 +312,11 @@ end
 --- start (mjolnir_scenario_place). The index, or nil and why.
 function MapLive.place(code, index)
     local da = StaticFindObject(CAMPAIGN)
-    if not valid(da) then return nil, "the campaign is not loaded" end
+    if not valid(da) then return nil, L("lobby.download.campaign", "the campaign is not loaded") end
     local okA, request = pcall(function()
         return string.format("%x %s%s\n", da:GetAddress(), code, index and (" " .. tostring(math.floor(index))) or "")
     end)
-    if not okA then return nil, "cannot write the place request" end
+    if not okA then return nil, L("lobby.download.place", "cannot write the place request") end
     local answer, err = exchange("mjolnir_scenario_place", "place_request.txt", "place_reply.txt", request)
     if not answer then return nil, err end
     local reply = answer:gsub("%s+$", "")
@@ -445,6 +454,117 @@ end
 -- Installing
 -------------------------------------------------------------------------------
 
+-- Only translate the known replies from mjolnir_map_registry. Paths,
+-- error details and any new diagnostics stay verbatim.
+local function registryFailure(text)
+    if text == "out of memory" then return L("lobby.join.memory", "out of memory") end
+    if text == "not a map code" then return L("lobby.download.invalid_code", "not a map code") end
+    if text == "this game build is not one MJOLNIR knows" then
+        return L("lobby.download.build", "this game build is not one MJOLNIR knows")
+    end
+    if text == "this game build is not one MJOLNIR knows; maps cannot be mounted live" then
+        return L("lobby.download.build_live", "this game build is not one MJOLNIR knows; maps cannot be mounted live")
+    end
+    if text == "the frontend levels subsystem is not up" then
+        return L("lobby.download.registry_wait", "the frontend levels subsystem is not up")
+    end
+    if text == "the frontend levels subsystem did not take the row" then
+        return L("lobby.download.registry_rejected", "the frontend levels subsystem did not take the row")
+    end
+    local pak = text:match("^the engine refused (.+)$")
+    if pak then return L("lobby.download.refused", "the engine refused {file}", { file = pak }) end
+    local fn = text:match("^(%a+Pak) is not bound$")
+    if fn == "MountPak" or fn == "UnmountPak" then
+        return L("lobby.download.unbound", "{functionName} is not bound", { functionName = fn })
+    end
+    local file = text:match("^no (%a+_request%.txt)$")
+    if file == "mount_request.txt" or file == "unmount_request.txt" or file == "scenario_request.txt" then
+        return L("lobby.download.no_file", "no {file}", { file = file })
+    end
+    return text
+end
+
+-- The launcher writes plain text in map_install_progress.json. Resolve these
+-- messages at display time, leaving the progress data and logs unchanged.
+function MapLive.errorText(reason)
+    local text = tostring(reason)
+    if text == "another map is still installing" then
+        return L("lobby.download.busy", "another map is still installing")
+    end
+    if text == "the MJOLNIR launcher is too old to install maps in game; update it and open it once" then
+        return L("lobby.download.launcher_old",
+            "the MJOLNIR launcher is too old to install maps in game; update it and open it once")
+    end
+    if text == "could not start the MJOLNIR launcher" then
+        return L("lobby.download.launcher_failed", "could not start the MJOLNIR launcher")
+    end
+    if text == "That release is not published" then
+        return L("lobby.download.not_published", "That release is not published")
+    end
+    if text == "This mod has no published releases" then
+        return L("lobby.download.no_release", "This mod has no published releases")
+    end
+    local status = text:match("^Download failed: (%d%d%d.*)$")
+    if status then return L("lobby.download.http", "Download failed: {status}", { status = status }) end
+    local code, detail = text:match("^The hub has no map ([A-Z0-9][A-Z0-9][A-Z0-9])(.*)$")
+    if code and (detail == "" or detail:sub(1, 2) == ": ") then
+        return L("lobby.download.no_map", "The hub has no map {code}", { code = code }) .. detail
+    end
+    code = text:match("^([A-Z0-9][A-Z0-9][A-Z0-9]) did not install$")
+    if code then return L("lobby.download.install_incomplete", "{code} did not install", { code = code }) end
+    local name = text:match("^(.+) must be installed or updated from the launcher, then restart the game%.$")
+    if name then
+        return L("lobby.download.use_launcher",
+            "{name} must be installed or updated from the launcher, then restart the game.", { name = name })
+    end
+    local mod, features, version = text:match("^(.+) needs a newer MJOLNIR launcher %(it uses (.+); this is launcher (.-)%)%. Update the launcher, then try again%.$")
+    if mod then
+        return L("lobby.download.upgrade_launcher",
+            "{mod} needs a newer MJOLNIR launcher (it uses {features}; this is launcher {version}). Update the launcher, then try again.",
+            { mod = mod, features = features, version = version })
+    end
+    name, code = text:match("^(.+) already uses the map code ([A-Z0-9][A-Z0-9][A-Z0-9])%. Uninstall it first%.$")
+    if name then
+        return L("lobby.download.code_taken", "{name} already uses the map code {code}. Uninstall it first.",
+            { name = name, code = code })
+    end
+    name, detail = text:match("^(.+) needs (.+) enabled%. Install that version in the launcher and restart the game%.$")
+    if name then
+        return L("lobby.download.require",
+            "{name} needs {dependency} enabled. Install that version in the launcher and restart the game.",
+            { name = name, dependency = detail })
+    end
+    name, detail = text:match("^(.+) needs (.+), but no published release matches$")
+    if name then
+        return L("lobby.download.dependency_missing", "{name} needs {dependency}, but no published release matches",
+            { name = name, dependency = detail })
+    end
+
+    -- hub.rs appends RELAUNCH only after the files have been installed.
+    local restart = "Quit the game and start it again from the MJOLNIR launcher; the map will be ready."
+    if text:sub(-#restart - 1) == " " .. restart then
+        local prefix = text:sub(1, -#restart - 2)
+        local help = L("lobby.download.restart_ready",
+            "Quit the game and start it again from the MJOLNIR launcher; the map will be ready.")
+        name, detail = prefix:match("^(.+) is installed, but (.+) needs its assets restored first%.$")
+        if name then
+            return L("lobby.download.assets", "{name} is installed, but {dependency} needs its assets restored first.",
+                { name = name, dependency = detail }) .. " " .. help
+        end
+        name, detail = prefix:match("^(.+) is installed, but (.+) already has files in the game%.$")
+        if name then
+            return L("lobby.download.conflict", "{name} is installed, but {dependency} already has files in the game.",
+                { name = name, dependency = detail }) .. " " .. help
+        end
+        name, detail = prefix:match("^(.+) is installed, but cannot load while the game is running: (.+)$")
+        if name then
+            return L("lobby.download.live_failed", "{name} is installed, but cannot load while the game is running: {error}",
+                { name = name, error = detail }) .. " " .. help
+        end
+    end
+    return registryFailure(text)
+end
+
 --- The install in flight: { code, event } (the last event), or nil.
 function MapLive.current()
     return job and { code = job.code, event = job.event } or nil
@@ -510,7 +630,7 @@ local function poll()
     end
     if ok and type(p) == "table" then
         if p.stage == "done" then
-            emit({ stage = "installing", message = "Loading the map" })
+            emit({ stage = "installing", message = L("lobby.download.loading", "Loading the map") })
             local function list(t)
                 local out = {}
                 for _, path in ipairs(type(t) == "table" and t or {}) do
@@ -525,8 +645,9 @@ local function poll()
             if #old > 0 then
                 local out, whyOut = MapLive.unmount(old)
                 if not out then
-                    return finish({ stage = "error", message = "The update installed, but the old release could not be " ..
-                        "unloaded now (" .. tostring(whyOut) .. "). It will be there after a restart." })
+                    return finish({ stage = "error", message = L("lobby.download.unload",
+                        "The update installed, but the old release could not be unloaded now ({error}). It will be there after a restart.",
+                        { error = registryFailure(tostring(whyOut)) }) })
                 end
                 pcall(function()
                     StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):CollectGarbage()
@@ -536,17 +657,20 @@ local function poll()
             local paks = list(p.mount)
             local mounted, why = MapLive.mount(paks)
             if not mounted then
-                return finish({ stage = "error", message = "The map installed, but could not be loaded now (" ..
-                    tostring(why) .. "). It will be there after a restart." })
+                return finish({ stage = "error", message = L("lobby.download.load",
+                    "The map installed, but could not be loaded now ({error}). It will be there after a restart.",
+                    { error = registryFailure(tostring(why)) }) })
             end
             local reg, whyReg = MapLive.register(job.code)
             if not reg then
-                return finish({ stage = "error", message = "The map installed, but could not be registered now (" ..
-                    tostring(whyReg) .. "). It will be there after a restart." })
+                return finish({ stage = "error", message = L("lobby.download.register",
+                    "The map installed, but could not be registered now ({error}). It will be there after a restart.",
+                    { error = registryFailure(tostring(whyReg)) }) })
             end
             return finish({ stage = "ready", version = p.version, release = p.release_id, updated = #old > 0 })
         elseif p.stage == "error" then
-            return finish({ stage = "error", message = tostring(p.message or "the install failed") })
+            return finish({ stage = "error", message = tostring(p.message
+                or L("lobby.download.failed", "the install failed")) })
         elseif p.stage == "download" then
             -- The hub streams the archive without a length; its listing has one.
             local listing = catalog.byCode[job.code]
@@ -571,12 +695,15 @@ local function poll()
             -- an outcome there is the next poll's to act on.
             local last = readFile(nativeDir .. "map_install_progress.json") or ""
             if not (last:find('"stage":"done"', 1, true) or last:find('"stage":"error"', 1, true)) then
-                return finish({ stage = "error", message = "The MJOLNIR launcher stopped (exit " .. code .. ")." })
+                return finish({ stage = "error", message = L("lobby.download.exit",
+                    "The MJOLNIR launcher stopped (exit {code}).",
+                    { code = code }) })
             end
         end
     end
     if os.time() - (job.heard or job.started) > STALL_SECONDS then
-        return finish({ stage = "error", message = "No word from the MJOLNIR launcher for two minutes." })
+        return finish({ stage = "error", message = L("lobby.download.timeout",
+            "No word from the MJOLNIR launcher for two minutes.") })
     end
     ExecuteInGameThreadWithDelay(POLL_MS, poll)
 end
@@ -588,23 +715,28 @@ end
 --- installing joins it. Returns false and why when it cannot start.
 function MapLive.install(code, onEvent, release)
     if job then
-        if job.code ~= code then return false, "Another map (" .. job.code .. ") is downloading." end
+        if job.code ~= code then
+            return false, L("lobby.download.other", "Another map ({code}) is downloading.", { code = job.code })
+        end
         if release and job.release ~= release then
-            return false, "Another release of " .. code .. " is downloading."
+            return false, L("lobby.download.release", "Another release of {code} is downloading.", { code = code })
         end
         job.listeners[#job.listeners + 1] = onEvent
         if job.event then pcall(onEvent, job.event) end
         return true
     end
-    if release and not release:match("^[%x%-]+$") then return false, "not a release id" end
+    if release and not release:match("^[%x%-]+$") then
+        return false, L("lobby.download.bad_release", "not a release id")
+    end
     local request = code .. (release and (" " .. release) or "")
     os.remove(nativeDir .. "map_install_reply.txt")
     local route = Games.put("map_install_request.txt", request, "map_install_reply.txt")
-    if not route then return false, "cannot write the request" end
+    if not route then return false, L("lobby.download.request", "cannot write the request") end
     os.remove(nativeDir .. "map_install_progress.json")
     local ok, err = call(nativeDir .. "mjolnir_lobby.dll", "mjolnir_map_install")
     if not ok then return false, err end
-    local reply = (Games.reply("map_install_reply.txt", route) or "error no reply"):gsub("%s+$", "")
+    local reply = (Games.reply("map_install_reply.txt", route)
+        or ("error " .. L("lobby.download.no_reply", "no reply"))):gsub("%s+$", "")
     if not reply:match("^ok") then return false, (reply:gsub("^error ", "")) end
     job = { code = code, release = release, listeners = { onEvent }, started = os.time(), heard = os.time(),
         event = { stage = "start" } }

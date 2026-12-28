@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Folder, Info, LifeBuoy, Play } from "lucide-react";
+import { Folder, Info, Languages, LifeBuoy, Play } from "lucide-react";
 import { ErrorNote } from "@mjolnir/hub-kit";
 import Sections from "./Sections";
 import inter from "@fontsource-variable/inter/LICENSE?raw";
@@ -10,6 +10,8 @@ import lucide from "../../node_modules/lucide-react/LICENSE?raw";
 import GameLocation from "./GameLocation";
 import CrashReports from "./CrashReports";
 import LaunchMethod from "./LaunchMethod";
+import { verificationError, verificationFiles } from "../launch/errors";
+import { languages, plural, rich, setLanguage, t, useLanguageChoice } from "../i18n";
 
 interface LauncherSettings {
   show_ue4ss_console: boolean;
@@ -29,9 +31,9 @@ interface BuildInfo {
 
 /** How the install path was arrived at, for the info table. */
 const SOURCE_LABEL: Record<string, string> = {
-  manual: "Set manually",
+  get manual() { return t("shell.settings.manual", "Set manually"); },
   env: "MJOLNIR_GAME_DIR",
-  auto: "Detected",
+  get auto() { return t("shell.settings.detected", "Detected"); },
   none: "—",
 };
 
@@ -42,10 +44,37 @@ interface VerifyResult {
   missing: string[];
 }
 
-type Tab = "launch" | "install" | "support" | "about";
+export type SettingsTab = "launch" | "install" | "support" | "about";
 
-export default function Settings({ onModsChanged }: { onModsChanged: () => Promise<void> }) {
-  const [tab, setTab] = useState<Tab>("launch");
+function LanguageSetting() {
+  const value = useLanguageChoice();
+  const [unsaved, setUnsaved] = useState(false);
+  return (
+    <div className="setting-list mb-4">
+      <div className="setting-row flex-wrap">
+        <div className="flex-1 min-w-48">
+          <label htmlFor="launcher-language" className="inline-flex items-center gap-2">
+            <Languages size={16} aria-hidden />
+            {t("shell.language", "Launcher language")}
+          </label>
+          <small>{t("shell.language_help", "Changes the launcher immediately. In-game text follows Halo by default.")}</small>
+          {unsaved && <small role="status">{t("shell.language_unsaved", "Could not save this choice. It applies until you close the launcher.")}</small>}
+        </div>
+        <select id="launcher-language" className="field" value={value}
+          onChange={event => setUnsaved(!setLanguage(event.currentTarget.value))}>
+          <option value="auto">{t("shell.automatic", "Use system language")}</option>
+          {Object.entries(languages).map(([id, name]) => <option value={id} key={id} lang={id}>{name}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+export default function Settings({ tab, onTab, onModsChanged }: {
+  tab: SettingsTab;
+  onTab: (next: SettingsTab) => void;
+  onModsChanged: () => Promise<void>;
+}) {
   const [settings, setSettings] = useState<LauncherSettings>({
     show_ue4ss_console: false,
     skip_intro: true,
@@ -66,6 +95,9 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
   // Uninstall state
   const [confirmUninstall, setConfirmUninstall] = useState(false);
   const [uninstalling, setUninstalling] = useState(false);
+  useEffect(() => {
+    if (tab !== "install") setConfirmUninstall(false);
+  }, [tab]);
 
   const loadData = useCallback(async () => {
     try {
@@ -161,33 +193,34 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
   return (
     <div className="settings-page">
       <div className="view-top">
-        <h1 className="page-title">Launcher settings</h1>
+        <h1 className="page-title">{t("shell.settings.title", "Launcher settings")}</h1>
         {buildInfo && <span className="text-xs text-text-secondary">MJOLNIR v{buildInfo.launcher_version}</span>}
       </div>
-      <Sections<Tab>
-        label="Launcher settings" value={tab}
-        onSelect={(next) => { setTab(next); setConfirmUninstall(false); }}
+      <Sections<SettingsTab>
+        label={t("shell.settings.title", "Launcher settings")} value={tab}
+        onSelect={(next) => { onTab(next); setConfirmUninstall(false); }}
         options={[
-          { id: "launch", label: "Launch", icon: Play },
-          { id: "install", label: "Installation", icon: Folder },
-          { id: "support", label: "Support", icon: LifeBuoy },
-          { id: "about", label: "About", icon: Info },
+          { id: "launch", label: t("shell.settings.launch", "Launch"), icon: Play },
+          { id: "install", label: t("shell.settings.install", "Installation"), icon: Folder },
+          { id: "support", label: t("shell.settings.support", "Support"), icon: LifeBuoy },
+          { id: "about", label: t("shell.settings.about", "About"), icon: Info },
         ]}
       />
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {consoleError && <ErrorNote>{consoleError}</ErrorNote>}
+      {error && <ErrorNote>{verificationError(error)}</ErrorNote>}
+      {consoleError && <ErrorNote>{verificationError(consoleError)}</ErrorNote>}
 
       <section hidden={tab !== "launch"}>
-        <LaunchMethod shown={tab === "launch"} onInstallation={() => setTab("install")} onChanged={() => { void loadData(); void onModsChanged(); }} />
+        <LanguageSetting />
+        <LaunchMethod shown={tab === "launch"} onInstallation={() => onTab("install")} onChanged={() => { void loadData(); void onModsChanged(); }} />
         <div className="setting-list">
           <div className="setting-row">
-            <div>Skip intro videos<small>Open the main menu directly. This setting saves immediately.</small></div>
-            <button role="switch" aria-checked={settings.skip_intro} aria-label="Skip intro videos"
+            <div>{t("shell.settings.skip", "Skip intro videos")}<small>{t("shell.settings.skip_info", "Open the main menu directly. This setting saves immediately.")}</small></div>
+            <button role="switch" aria-checked={settings.skip_intro} aria-label={t("shell.settings.skip", "Skip intro videos")}
               onClick={handleIntroToggle} disabled={consoleSaving || !buildInfo} className="switch shrink-0" />
           </div>
           <div className="setting-row">
-            <div>Keep shaders between launches<small>Stop CU5 from rebuilding every shader each time it starts. Applies from the next start of the game, including from Steam.</small></div>
-            <button role="switch" aria-checked={settings.keep_shader_cache} aria-label="Keep shaders between launches"
+            <div>{t("shell.settings.keep", "Keep shaders between launches")}<small>{t("shell.settings.keep_info", "Stop CU5 from rebuilding every shader each time it starts. Applies from the next start of the game, including from Steam.")}</small></div>
+            <button role="switch" aria-checked={settings.keep_shader_cache} aria-label={t("shell.settings.keep", "Keep shaders between launches")}
               onClick={handleShaderCacheToggle} disabled={consoleSaving || !buildInfo} className="switch shrink-0" />
           </div>
         </div>
@@ -206,10 +239,10 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
             <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
             </svg>
-            Installation Management
+            {t("shell.settings.manage", "Installation Management")}
           </h3>
 
-          <div className="flex items-center gap-3 mb-4">
+          <div className="flex flex-wrap items-center gap-3 mb-4">
             {/* Verify button */}
             <button
               onClick={handleVerify}
@@ -219,12 +252,12 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
                 disabled:opacity-50 transition-all duration-150 cursor-pointer"
             >
               {verifying ? (
-                <span className="flex items-center gap-2">
+                <span className="flex flex-wrap items-center gap-2">
                   <span className="w-3 h-3 border-2 border-accent-blue border-t-transparent rounded-full animate-spin" />
-                  Verifying…
+                  {t("shell.settings.verifying", "Verifying…")}
                 </span>
               ) : (
-                "🔍 Verify Installation"
+                t("shell.settings.verify", "🔍 Verify Installation")
               )}
             </button>
 
@@ -236,25 +269,25 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
                   text-text-secondary hover:text-accent-red hover:border-accent-red/40
                   transition-all duration-150 cursor-pointer"
               >
-                🗑 Uninstall Mods
+                {t("shell.settings.uninstall", "🗑 Uninstall Mods")}
               </button>
             ) : (
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-accent-red font-medium">Are you sure?</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-accent-red font-medium">{t("shell.settings.confirm", "Are you sure?")}</span>
                 <button
                   onClick={handleUninstall}
                   disabled={uninstalling}
                   className="px-3 py-1.5 rounded-lg text-xs font-bold bg-accent-red text-white
                     hover:brightness-110 disabled:opacity-50 transition-all duration-150 cursor-pointer"
                 >
-                  {uninstalling ? "Removing…" : "Yes, Uninstall"}
+                  {uninstalling ? t("shell.settings.removing", "Removing…") : t("shell.settings.yes_uninstall", "Yes, Uninstall")}
                 </button>
                 <button
                   onClick={() => setConfirmUninstall(false)}
                   className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-hover text-text-secondary
                     hover:text-text-primary transition-all duration-150 cursor-pointer"
                 >
-                  Cancel
+                  {t("shell.settings.cancel", "Cancel")}
                 </button>
               </div>
             )}
@@ -276,7 +309,7 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                     </svg>
                     <span className="font-semibold text-accent-green">
-                      All {verifyResult.passed} files verified
+                      {plural("shell.settings.passed", verifyResult.passed, "{count} file verified", "All {count} files verified")}
                     </span>
                   </>
                 ) : (
@@ -285,20 +318,21 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" />
                     </svg>
                     <span className="font-semibold text-accent-red">
-                      {verifyResult.failed.length + verifyResult.missing.length} issue(s) found
+                      {plural("shell.settings.issues", verifyResult.failed.length + verifyResult.missing.length,
+                        "{count} issue found", "{count} issues found")}
                     </span>
                   </>
                 )}
               </div>
 
               <p className="text-xs text-text-secondary mb-1">
-                Checked: {verifyResult.checked} · Passed: {verifyResult.passed}
+                {t("shell.settings.checked", "Checked: {checked} · Passed: {passed}", { checked: verifyResult.checked, passed: verifyResult.passed })}
               </p>
 
               {verifyResult.missing.length > 0 && (
                 <div className="mt-2">
-                  <p className="text-xs font-medium text-accent-red mb-1">Missing files:</p>
-                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
+                  <p className="text-xs font-medium text-accent-red mb-1">{t("shell.settings.missing_files", "Missing files:")}</p>
+                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono break-all">
                     {verifyResult.missing.map((f) => (
                       <li key={f}>• {f}</li>
                     ))}
@@ -308,10 +342,10 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
 
               {verifyResult.failed.length > 0 && (
                 <div className="mt-2">
-                  <p className="text-xs font-medium text-accent-red mb-1">Checksum mismatch:</p>
-                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
+                  <p className="text-xs font-medium text-accent-red mb-1">{t("shell.settings.checksum", "Checksum mismatch:")}</p>
+                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono break-all">
                     {verifyResult.failed.map((f) => (
-                      <li key={f}>• {f}</li>
+                      <li key={f}>• {verificationFiles(f)}</li>
                     ))}
                   </ul>
                 </div>
@@ -321,7 +355,7 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
 
           {verifyError && (
             <div className="rounded-xl border border-accent-red/30 bg-accent-red/8 p-3 text-sm">
-              <p className="text-accent-red font-medium text-xs">{verifyError}</p>
+              <p role="alert" className="text-accent-red font-medium text-xs break-words">{verificationError(verifyError)}</p>
             </div>
           )}
         </section>
@@ -330,10 +364,10 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
       <section hidden={tab !== "support"}>
         <div className="setting-list mb-6">
           <div className="setting-row">
-            <div>Show UE4SS console
-              <small>Open the log beside the game next launch. A copy is always saved to <code>ue4ss/UE4SS.log</code>.</small>
+            <div>{t("shell.settings.console", "Show UE4SS console")}
+              <small>{rich("shell.settings.log", "Open the log beside the game next launch. A copy is always saved to {path}.", { path: <code>ue4ss/UE4SS.log</code> })}</small>
             </div>
-            <button role="switch" aria-checked={settings.show_ue4ss_console} aria-label="Show UE4SS console"
+            <button role="switch" aria-checked={settings.show_ue4ss_console} aria-label={t("shell.settings.console", "Show UE4SS console")}
               onClick={handleConsoleToggle} disabled={consoleSaving || !buildInfo} className="switch shrink-0" />
           </div>
         </div>
@@ -346,29 +380,29 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
           <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          Build &amp; System Info
+          {t("shell.settings.system", "Build & System Info")}
         </h3>
 
         {buildInfo ? (
           <div className="rounded-xl border border-border-subtle bg-surface-card overflow-hidden">
-            <InfoRow label="Launcher Version" value={`v${buildInfo.launcher_version}`} highlight />
+            <InfoRow label={t("shell.settings.version", "Launcher Version")} value={`v${buildInfo.launcher_version}`} highlight />
             <InfoRow
-              label="Game Detected"
-              value={buildInfo.game_found ? "Yes" : "No"}
+              label={t("shell.settings.detected_game", "Game Detected")}
+              value={buildInfo.game_found ? t("shell.settings.yes", "Yes") : t("shell.settings.no", "No")}
               valueClass={buildInfo.game_found ? "text-accent-green" : "text-accent-red"}
             />
-            <InfoRow label="Install Path" value={buildInfo.install_path ?? "—"} mono />
+            <InfoRow label={t("shell.settings.path", "Install Path")} value={buildInfo.install_path ?? "—"} mono />
             <InfoRow
-              label="Install Path From"
+              label={t("shell.settings.from", "Install Path From")}
               value={SOURCE_LABEL[buildInfo.install_source] ?? buildInfo.install_source}
             />
             <InfoRow
-              label="UE4SS Status"
-              value={buildInfo.ue4ss_installed ? "Installed" : "Not Installed"}
+              label={t("shell.settings.ue4ss", "UE4SS Status")}
+              value={buildInfo.ue4ss_installed ? t("shell.settings.installed", "Installed") : t("shell.settings.not_installed", "Not Installed")}
               valueClass={buildInfo.ue4ss_installed ? "text-accent-green" : "text-text-secondary"}
             />
-            <InfoRow label="Mods Directory" value={buildInfo.mods_path ?? "—"} mono />
-            <InfoRow label="Mods Loaded" value={String(buildInfo.mods_count)} last />
+            <InfoRow label={t("shell.settings.directory", "Mods Directory")} value={buildInfo.mods_path ?? "—"} mono />
+            <InfoRow label={t("shell.settings.loaded", "Mods Loaded")} value={String(buildInfo.mods_count)} last />
           </div>
         ) : (
           <div className="flex items-center justify-center h-24">
@@ -376,7 +410,7 @@ export default function Settings({ onModsChanged }: { onModsChanged: () => Promi
           </div>
         )}
         <details className="mt-5 text-sm text-text-secondary">
-          <summary className="cursor-pointer">Font and icon licenses</summary>
+          <summary className="cursor-pointer">{t("shell.settings.licenses", "Font and icon licenses")}</summary>
           {[["Inter", inter], ["Michroma", michroma], ["Lucide", lucide]].map(([name, text]) => (
             <div key={name} className="mt-4">
               <h3 className="font-semibold text-text-primary">{name}</h3>

@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { formatBytes, plural, rich, t } from "../i18n";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ActionButton, ErrorNote, Spinner, formatBytes, useHub } from "@mjolnir/hub-kit";
+import { errorText, isSignedOut } from "../crash/crashes";
+import { ActionButton, ErrorNote, Spinner, useHub } from "@mjolnir/hub-kit";
 
 /**
  * "Send developer logs" (docs/log_reports.md, #499): zips the game's MJOLNIR
@@ -49,8 +51,6 @@ type Phase =
   | { kind: "done"; sent: Sent }
   | { kind: "error"; message: string; preview: Preview | null };
 
-const SIGNED_OUT = "signed_out:";
-
 /** The player's clock: the mods' logs are local time with no date or zone. */
 function clock() {
   const now = new Date();
@@ -78,7 +78,7 @@ function clock() {
 function shortName(name: string): string {
   const file = name.slice(name.lastIndexOf("/") + 1);
   const crash = name.match(/^crash-reports\/UECC-[A-Za-z]+-([0-9A-Fa-f]{8})/);
-  if (crash) return `${file} · crash ${crash[1]}`;
+  if (crash) return t("diagnostics.crash_file", "{file} · crash {id}", { file, id: crash[1] });
   const mod = name.match(/^ue4ss\/Mods\/([^/]+)\//);
   return mod ? `${mod[1]} · ${file}` : file;
 }
@@ -87,10 +87,12 @@ function Bar({ label, done, total, active }: { label: string; done: number; tota
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
   return (
     <div className="space-y-1">
-      <div className="flex justify-between text-xs">
+      <div className="flex flex-wrap justify-between gap-1 text-xs">
         <span className={active ? "text-text-primary" : "text-text-secondary"}>{label}</span>
         <span className="tabular-nums text-text-secondary">
-          {total > 0 ? `${formatBytes(done)} of ${formatBytes(total)} · ${pct}%` : active ? "starting…" : ""}
+          {total > 0 ? t("diagnostics.logs_progress", "{sent} of {total} · {percent}%", {
+            sent: formatBytes(done), total: formatBytes(total), percent: pct,
+          }) : active ? t("diagnostics.starting", "starting…") : ""}
         </span>
       </div>
       <div
@@ -109,6 +111,7 @@ function Bar({ label, done, total, active }: { label: string; done: number; tota
 
 export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
   const { user, signIn } = useHub();
+  const pairingUser = useRef<typeof user>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [note, setNote] = useState("");
   const [showFiles, setShowFiles] = useState(false);
@@ -123,6 +126,15 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
   };
 
   useEffect(load, []);
+
+  // A successful pairing refreshes the account, even for the same user.
+  // Show the consent screen again with the draft intact. Never resend logs.
+  useEffect(() => {
+    if (user && pairingUser.current && user !== pairingUser.current) {
+      pairingUser.current = null;
+      load();
+    }
+  }, [user]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -145,7 +157,8 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
   // Escape closes, except while sending: the upload would carry on unseen.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !sending) onClose();
+      // A nested pairing dialog handles Escape itself. Keep the log draft open.
+      if (e.key === "Escape" && !sending && !document.querySelector("dialog[open]")) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -166,7 +179,7 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
         return (
           <p className="flex items-center gap-2 text-sm text-text-secondary">
             <Spinner className="w-4 h-4" />
-            Finding your logs…
+            {t("diagnostics.finding", "Finding your logs…")}
           </p>
         );
 
@@ -177,38 +190,37 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
         return (
           <>
             <p className="text-sm text-text-secondary">
-              Your game's MJOLNIR logs help the developers find out why a game dropped, crashed or misbehaved. They
-              go to the hub under your account{user ? ` (@${user.username})` : ""}, where only hub admins can read
-              them. They are kept for 90 days.
+              {t("diagnostics.logs_review", "Your game's MJOLNIR logs help the developers find out why a game dropped, crashed or misbehaved. They go to the hub under your account{username}, where only hub admins can read them. They are kept for 90 days.", {
+                username: user ? ` (@${user.username})` : "",
+              })}
             </p>
             <ul className="text-sm text-text-secondary list-disc pl-5 space-y-1">
-              <li>What your game's mods wrote: joins and disconnects, matches, map loads, hitches.</li>
+              <li>{t("diagnostics.logs_events", "What your game's mods wrote: joins and disconnects, matches, map loads, hitches.")}</li>
               <li>
-                Your Steam or Xbox ID and lobby IDs, and the names of players you played with, as the logs record
-                them.
+                {t("diagnostics.logs_ids", "Your Steam or Xbox ID and lobby IDs, and the names of players you played with, as the logs record them.")}
               </li>
-              <li>Your Windows user name is taken out of file paths before anything leaves this PC.</li>
+              <li>{t("diagnostics.logs_redacted", "Your Windows user name is taken out of file paths before anything leaves this PC.")}</li>
             </ul>
 
             {empty ? (
               <ErrorNote>
                 {preview.game_found
-                  ? "No MJOLNIR logs found yet. Play a match first, then send them."
-                  : "The game's folder was not found. Set it in Settings, then try again."}
+                  ? t("diagnostics.logs_play", "No MJOLNIR logs found yet. Play a match first, then send them.")
+                  : t("diagnostics.logs_folder", "The game's folder was not found. Set it in Settings, then try again.")}
               </ErrorNote>
             ) : (
               <div className="rounded-lg border border-border-subtle">
                 <button
                   onClick={() => setShowFiles((s) => !s)}
-                  className="w-full flex items-center justify-between px-3 py-2 text-sm text-text-secondary hover:text-text-primary cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 text-left px-3 py-2 text-sm text-text-secondary hover:text-text-primary cursor-pointer"
                   aria-expanded={showFiles}
                 >
                   <span>
-                    {preview.files.length} file{preview.files.length === 1 ? "" : "s"} · {formatBytes(preview.sent)}
-                    <span className="text-text-secondary/70"> (zips to about a tenth)</span>
+                    {plural("diagnostics.logs_file_count", preview.files.length, "{count} file · {size}", "{count} files · {size}", { size: formatBytes(preview.sent) })}
+                    {" "}<span className="text-text-secondary/70">{t("diagnostics.logs_zip", "(zips to about a tenth)")}</span>
                   </span>
                   <span aria-hidden className="text-xs">
-                    {showFiles ? "Hide" : "Show"}
+                    {showFiles ? t("diagnostics.hide_files", "Hide") : t("diagnostics.show", "Show")}
                   </span>
                 </button>
                 {showFiles && (
@@ -217,7 +229,7 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
                       <li key={f.name} className="flex justify-between gap-3" title={f.name}>
                         <span className="truncate text-text-primary/90">{shortName(f.name)}</span>
                         <span className="tabular-nums text-text-secondary shrink-0">
-                          {f.sent < f.size ? `last ${formatBytes(f.sent)} of ${formatBytes(f.size)}` : formatBytes(f.size)}
+                          {f.sent < f.size ? t("diagnostics.logs_tail", "last {sent} of {size}", { sent: formatBytes(f.sent), size: formatBytes(f.size) }) : formatBytes(f.size)}
                         </span>
                       </li>
                     ))}
@@ -227,37 +239,37 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
             )}
 
             <label className="block space-y-1">
-              <span className="text-xs text-text-secondary">What happened, and roughly when? (optional)</span>
+              <span className="text-xs text-text-secondary">{t("diagnostics.logs_note", "What happened, and roughly when? (optional)")}</span>
               <textarea
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 disabled={sending}
                 maxLength={2000}
                 rows={3}
-                placeholder="Everyone dropped to a black screen at about 5:54 PM in Hang 'Em High."
+                placeholder={t("diagnostics.logs_example", "Everyone dropped to a black screen at about 5:54 PM in Hang 'Em High.")}
                 className="w-full resize-none rounded-lg border border-border-subtle bg-surface-card px-3 py-2 text-sm text-text-primary placeholder:text-text-secondary/60 focus:outline-none focus:border-mjolnir-gold/60 disabled:opacity-60"
               />
             </label>
 
             {sending && (
               <div className="space-y-3">
-                <Bar label="Zipping" done={zipping?.done ?? 0} total={zipping?.total ?? 0} active={!uploading} />
-                <Bar label="Uploading" done={uploading?.done ?? 0} total={uploading?.total ?? 0} active={!!uploading} />
+                <Bar label={t("diagnostics.zip", "Zipping")} done={zipping?.done ?? 0} total={zipping?.total ?? 0} active={!uploading} />
+                <Bar label={t("diagnostics.upload", "Uploading")} done={uploading?.done ?? 0} total={uploading?.total ?? 0} active={!!uploading} />
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-1">
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
               <ActionButton tone="neutral" size="sm" onClick={onClose} disabled={sending}>
-                Cancel
+                {t("diagnostics.cancel", "Cancel")}
               </ActionButton>
               <ActionButton size="sm" onClick={() => send(preview)} disabled={sending || empty}>
                 {sending ? (
                   <>
                     <Spinner className="w-3 h-3" />
-                    Sending…
+                    {t("diagnostics.sending", "Sending…")}
                   </>
                 ) : (
-                  "Send logs"
+                  t("diagnostics.logs_send", "Send logs")
                 )}
               </ActionButton>
             </div>
@@ -268,38 +280,38 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
       case "done":
         return (
           <>
-            <p className="text-sm text-text-primary">Sent. Thank you!</p>
+            <p className="text-sm text-text-primary">{t("diagnostics.logs_sent", "Sent. Thank you!")}</p>
             <p className="text-sm text-text-secondary">
-              {phase.sent.files} file{phase.sent.files === 1 ? "" : "s"}, {formatBytes(phase.sent.bundle_bytes)} zipped.
-              The developers can see them now. If someone asked you for these, you can tell them this reference:{" "}
-              <span className="font-mono text-text-primary select-all">{phase.sent.report_id.slice(0, 8)}</span>
+              {plural("diagnostics.logs_summary", phase.sent.files, "{count} file, {size} zipped.", "{count} files, {size} zipped.", { size: formatBytes(phase.sent.bundle_bytes) })}{" "}
+              {rich("diagnostics.logs_reference", "The developers can see them now. If someone asked you for these, you can tell them this reference: {reference}", {
+                reference: <span className="font-mono text-text-primary select-all">{phase.sent.report_id.slice(0, 8)}</span>,
+              })}
             </p>
             <div className="flex justify-end pt-1">
               <ActionButton size="sm" onClick={onClose}>
-                Close
+                {t("diagnostics.close", "Close")}
               </ActionButton>
             </div>
           </>
         );
 
       case "error": {
-        const signedOut = phase.message.startsWith(SIGNED_OUT);
-        const message = signedOut ? phase.message.slice(SIGNED_OUT.length).trim() : phase.message;
+        const signedOut = isSignedOut(phase.message);
         const { preview } = phase;
         return (
           <>
-            <ErrorNote>{message}</ErrorNote>
-            <div className="flex justify-end gap-2 pt-1">
+            <ErrorNote>{errorText(phase.message)}</ErrorNote>
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
               <ActionButton tone="neutral" size="sm" onClick={onClose}>
-                Close
+                {t("diagnostics.close", "Close")}
               </ActionButton>
               {signedOut ? (
-                <ActionButton size="sm" onClick={signIn}>
-                  Sign in to the Hub
+                <ActionButton size="sm" onClick={() => { pairingUser.current = user; signIn(); }}>
+                  {t("diagnostics.sign_in", "Sign in to the Hub")}
                 </ActionButton>
               ) : (
                 <ActionButton size="sm" onClick={() => (preview ? send(preview) : load())}>
-                  Try again
+                  {t("diagnostics.retry", "Try again")}
                 </ActionButton>
               )}
             </div>
@@ -315,13 +327,13 @@ export default function DevLogsDialog({ onClose }: { onClose: () => void }) {
       className="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-6"
       role="dialog"
       aria-modal="true"
-      aria-label="Send developer logs"
+      aria-label={t("diagnostics.logs_title", "Send developer logs")}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget && !sending) onClose();
       }}
     >
-      <div className="launcher-view w-full max-w-lg max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface-secondary p-6 space-y-4">
-        <h2 className="text-lg font-bold">Send developer logs</h2>
+      <div className="launcher-view w-full max-w-lg max-h-full overflow-y-auto break-words rounded-xl border border-border-subtle bg-surface-secondary p-6 space-y-4">
+        <h2 className="text-lg font-bold">{t("diagnostics.logs_title", "Send developer logs")}</h2>
         {body()}
       </div>
     </div>,

@@ -6,6 +6,8 @@
  * is about this machine. The catalogue side (browsing, ratings, comments)
  * goes through the shared HubClient instead.
  */
+import { t } from "../i18n";
+import { verificationError } from "../launch/errors";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -90,13 +92,34 @@ export interface Library {
   run: (key: string, command: string, args?: Record<string, unknown>) => Promise<boolean>;
 }
 
+// Keep command failures in their original form until render. The same
+// profile error may stay visible while the display language changes.
+function libraryError(message: string): string {
+  switch (message) {
+    case "Profile names are 1-40 characters":
+      return t("mods.installed.profile_length", "Profile names are 1-40 characters");
+    case "A profile with that name exists":
+      return t("mods.installed.profile_exists", "A profile with that name exists");
+    case "No such profile":
+      return t("mods.installed.profile_missing", "No such profile");
+    case "Cannot delete the last profile":
+      return t("mods.installed.profile_last", "Cannot delete the last profile");
+    case "Active profile missing":
+      return t("mods.installed.profile_active_missing", "Active profile missing");
+    case "Not in this profile":
+      return t("mods.installed.profile_excluded", "Not in this profile");
+    default:
+      return verificationError(message);
+  }
+}
+
 export function useHubLibrary(): Library {
   const [state, setState] = useState<HubState | null>(null);
   const [updates, setUpdates] = useState<UpdateInfo[]>([]);
   const [verified, setVerified] = useState<Record<string, VerifiedMod>>({});
   const [conflicts, setConflicts] = useState<ConflictPair[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { reason: string } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -107,7 +130,7 @@ export function useHubLibrary(): Library {
     } catch (e) {
       // Without this the view would render an empty library next to a
       // banner announcing updates for mods it claims not to have.
-      setError(`Cannot read the installed mods: ${e}`);
+      setError({ reason: String(e) });
       return;
     }
 
@@ -160,7 +183,9 @@ export function useHubLibrary(): Library {
     verified,
     conflicts,
     busy,
-    error,
+    error: error === null ? null : typeof error === "string"
+      ? libraryError(error)
+      : t("mods.read_error", "Cannot read the installed mods: {reason}", { reason: libraryError(error.reason) }),
     clearError: () => setError(null),
     refresh,
     checkUpdates,
@@ -194,6 +219,18 @@ export function isNewerVersion(candidate: string, installed: string): boolean {
   return a.tag > b.tag;
 }
 
+// Localize the launcher's gaps_note from hub.rs. File names, versions,
+// and any unrecognized messages stay exactly as supplied by the backend.
+export function mapRepairNotice(source: string): string {
+  const note = /^This install is missing (.+), so the map plays without its grass or decals\. Downloading v(.+) again puts them back\.$/.exec(source);
+  if (!note) return source;
+  const rest = /^(.+) and (\d+) more$/.exec(note[1]);
+  const files = rest
+    ? t("mods.map.more_files", "{files} and {count} more", { files: rest[1], count: rest[2] })
+    : note[1];
+  return t("mods.map.repair", "This install is missing {files}, so the map plays without its grass or decals. Downloading v{version} again puts them back.", { files, version: note[2] });
+}
+
 /** Conflicts touching one mod, resolved from release ids to slugs. */
 export function conflictsFor(
   slug: string,
@@ -205,7 +242,7 @@ export function conflictsFor(
   return conflicts
     .filter((p) => toSlug.get(p.a) === slug || toSlug.get(p.b) === slug)
     .map((p) => ({
-      other: (toSlug.get(p.a) === slug ? toSlug.get(p.b) : toSlug.get(p.a)) ?? "another mod",
+      other: (toSlug.get(p.a) === slug ? toSlug.get(p.b) : toSlug.get(p.a)) ?? t("mods.another_mod", "another mod"),
       chunks: p.shared_chunks,
     }));
 }

@@ -102,4 +102,133 @@ eq(playParsed.total_ticks, 5273, "total_ticks parsed")
 eq(playParsed.play_state, "playing", "play_state parsed")
 eq(playParsed.last_replay_url, "https://mjolnircore.com/replays/rep-42", "last_replay_url parsed")
 
+-- The translated HUD receives native identifiers unchanged.
+local core = "mods/MJOLNIRCore"
+local locale = dofile(core .. "/Scripts/Locale.lua").load(core, "es-419")
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local function script(name)
+    local file = assert(loadfile("mods/MJOLNIRTheater/Scripts/" .. name .. ".lua", "t", env))
+    if setfenv then setfenv(file, env) end
+    return file()
+end
+local es = script("hud")
+local replay = es.parseStatusJson(json)
+eq(replay.upload_state, "uploaded")
+eq(replay.recent_bookmarks[2].label, "Double Kill")
+eq(es.cameraLabel(replay.camera_mode), "ORBITAL")
+local attached, size, state = es.tierSummary(replay)
+assert(attached:find("ADJUNTA") and size == select(2, Hud.tierSummary(replay)) and state:find("SUBIDA"))
+assert(es.buildFallbackLine(replay, 5100):find("[REPETICIONES] ORBITAL", 1, true))
+eq(select(3, es.tierSummary({ last_decision = "auto_upload", upload_state = "uploading" })), "SUBIENDO")
+eq(select(3, es.tierSummary({ upload_state = "local_only:too_large" })), "GUARDADA EN BLAMDATA\\AUTOSAVE")
+assert(es.shareFailure("open_failed"):find("ABRIR LA REPETICIÓN"))
+assert(es.shareFailure("invalid_archive"):find("NO VÁLIDO"))
+assert(es.shareFailure("put_413"):find("HTTP 413"))
+assert(es.shareFailure("post_0"):find("ERROR DE CONEXIÓN"))
+assert(es.shareFailure("other_error"):find("OTHER_ERROR"))
+
+-- Exercise the overlay and dispatcher together. Captions and filenames
+-- containing format tokens must survive display and the two-press confirmation.
+local function yes() return true end
+local function noop() end
+local function identity(s) return s end
+local panel = setmetatable({ IsValid = yes, AddToViewport = noop, SetVisibility = noop }, {
+    __index = function(self, name)
+        local block = {
+            IsValid = yes, SetText = function(field, value) field.text = value end, SetVisibility = noop,
+            ForceLayoutPrepass = function(field) field.passes = (field.passes or 0) + 1 end,
+            GetDesiredSize = function(field) return { X = field.width or 120, Y = field.height or 50 } end,
+            SetRenderTransformPivot = function(field, pivot) field.pivot = pivot end,
+            SetRenderScale = function(field, scale) field.scale = scale end,
+            SetBrushColor = noop, SetColorAndOpacity = noop, SetWidthOverride = noop, Slot = { SetPosition = noop },
+        }
+        self[name] = block
+        return block
+    end,
+})
+env.FName, env.FText = identity, identity
+env.StaticFindObject = function()
+    return {
+        MakeSoftClassPath = noop, Conv_SoftClassPathToSoftClassRef = noop,
+        LoadClassAsset_Blocking = function() return { IsValid = yes } end,
+        Create = function() return panel end,
+    }
+end
+es.init({ pc = function() return { IsValid = yes } end })
+panel.ControlBar.width, panel.Toast.width = 3000, 4800
+panel.ScrubPanel.height = 300
+panel.TheaterBadgeCard.width, panel.ReplayStatusCard.width = 2360, 2360
+local film = "Ñandú %1 {count}.film"
+local path = "D:\\Films\\" .. film
+local caption = "Mi jugada %1 {film}"
+local playing = {
+    film_name = film, playback_active = true, play_state = "playing", tick = 60, total_ticks = 600,
+    bookmarks = 1, recent_bookmarks = { { kind = "medal", label = caption, tick = 50 } },
+    live_camera_mode = 0, speed = 1.5,
+}
+assert(es.render(playing, 600, true, false))
+eq(panel.TheaterTitle.text, "REPETICIONES")
+eq(panel.FilmMeta.text, film .. "  |  1 MOMENTO DESTACADO")
+eq(panel.FilmSubtitle.text, "REPRODUCIENDO  •  1.50x  •  CÁMARA: SEGUIMIENTO")
+eq(panel.Control3Act.text, "PAUSAR")
+eq(panel.Control3Key.text, "P / ESPACIO")
+eq(panel.BookmarkNow.text, caption)
+eq(panel.TheaterBadgeCard.scale.X, 0.5)
+eq(panel.TheaterBadgeCard.pivot.X, 0)
+eq(panel.ReplayStatusCard.scale.X, 0.5)
+eq(panel.ReplayStatusCard.pivot.X, 1)
+eq(panel.ControlBar.scale.X, 0.8)
+eq(panel.ControlBar.scale.Y, 0.8)
+eq(panel.ScrubPanel.scale.Y, 0.5)
+eq(panel.ScrubPanel.pivot.Y, 1)
+assert(es.render(playing, 600, true, false))
+eq(panel.ControlBar.passes, 1, "unchanged controls are measured only once")
+eq(panel.ScrubPanel.passes, 1)
+playing.tick = 70
+assert(es.render(playing, 600, true, false))
+eq(panel.ControlBar.passes, 1)
+eq(panel.TheaterBadgeCard.passes, 1)
+eq(panel.ScrubPanel.passes, 2, "only the timeline changed")
+panel.ControlBar.width, panel.ScrubPanel.height = 1800, 110
+local noLabel = es.parseStatusJson([[{"recent_bookmarks":[{"kind":"medal","tick":60}]}]])
+playing.recent_bookmarks, playing.play_state = noLabel.recent_bookmarks, "idle"
+assert(es.render(playing, 600, true, false))
+eq(panel.BookmarkNow.text, "MOMENTO DESTACADO")
+eq(panel.PlayState.text, "REPRODUCIENDO")
+playing.recent_bookmarks[1].label, playing.play_state = "Highlight", "playing"
+assert(es.render(playing, 600, true, false))
+eq(panel.BookmarkNow.text, "Highlight", "an actual caption must never be translated as the fallback")
+playing.bookmarks, playing.paused = 2, true
+playing.recent_bookmarks[2] = { kind = "medal", label = "double_kill", tick = 60 }
+assert(es.render(playing, 600, true, true))
+eq(panel.PlayState.text, "EN PAUSA")
+eq(panel.Control3Act.text, "REANUDAR")
+eq(panel.Control5Key.text, "VISTA + X")
+eq(panel.Control5Act.text, "COMPARTIR")
+eq(panel.ControlBar.scale.X, 1, "shorter gamepad hints restore the normal size")
+eq(panel.ScrubPanel.scale.Y, 1)
+eq(panel.BookmarkNow.text, "DOBLE BAJA")
+eq(playing.recent_bookmarks[2].label, "double_kill")
+eq(panel.FilmMeta.text, film .. "  |  2 MOMENTOS DESTACADOS")
+local sent = {}
+local playback = script("playback_controls").new({
+    state = {}, hud = es, film = function() return path end,
+    send = function(command) sent[#sent + 1] = command end,
+})
+playback.update(playing)
+playback.press("share", true, 10)
+eq(#sent, 0)
+assert(panel.ToastText.text:find("VISTA + X", 1, true))
+assert(panel.ToastText.text:find("PÚBLICA") and panel.ToastText.text:find("NOMBRES E ID"))
+eq(panel.Toast.scale.X, 0.5, "the entire public-sharing warning fits on screen")
+panel.Toast.width = 420
+playback.press("share", true, 11)
+eq(panel.Toast.scale.X, 1)
+eq(sent[1], 'share_playing "' .. path .. '"')
+assert(panel.ToastText.text:find("COMPARTIENDO"))
+playback.press("camera", true, 12)
+eq(sent[2], "camera 1")
+eq(panel.ToastText.text, "CÁMARA  ORBITAL")
+
 print("test_theater_hud: all assertions passed")

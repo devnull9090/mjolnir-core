@@ -20,7 +20,8 @@ import {
   type ModType,
 } from "@mjolnir/hub-kit";
 
-import type { Library } from "../../hub/library";
+import { categoryName, t } from "../../i18n";
+import { mapRepairNotice, type Library } from "../../hub/library";
 
 const CATEGORIES = [
   "all",
@@ -33,12 +34,6 @@ const CATEGORIES = [
   "multiplayer",
 ];
 
-const SORTS: { key: ModSort; label: string }[] = [
-  { key: "newest", label: "Newest" },
-  { key: "downloads", label: "Downloads" },
-  { key: "rating", label: "Top rated" },
-];
-
 export function ModBrowser({
   library,
   onSelect,
@@ -46,6 +41,12 @@ export function ModBrowser({
   library: Library;
   onSelect: (slug: string) => void;
 }) {
+  const sorts: { key: ModSort; label: string }[] = [
+    { key: "newest", label: t("mods.sort.newest", "Newest") },
+    { key: "downloads", label: t("mods.sort.downloads", "Downloads") },
+    { key: "rating", label: t("mods.sort.rating", "Top rated") },
+  ];
+
   const { client } = useHub();
   const [mods, setMods] = useState<Mod[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -58,8 +59,8 @@ export function ModBrowser({
 
   // One request per pause in typing, not one per keystroke.
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(query.trim()), 250);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setDebounced(query.trim()), 250);
+    return () => clearTimeout(timer);
   }, [query]);
 
   const filters = useMemo(
@@ -113,8 +114,8 @@ export function ModBrowser({
   const action = (mod: Mod) => {
     if (mod.type !== "content") {
       return (
-        <Badge tone="blue" title="Code mods install from the signed set, on the Code mods tab.">
-          Code mods tab
+        <Badge tone="blue" title={t("mods.browser.tab_title", "Code mods install from the signed set, on the Code mods tab.")}>
+          {t("mods.browser.tab", "Code mods tab")}
         </Badge>
       );
     }
@@ -130,12 +131,12 @@ export function ModBrowser({
           disabled={!!library.busy}
         >
           {busy ? <Spinner className="w-3.5 h-3.5" /> : null}
-          {busy ? "Installing…" : "Install"}
+          {busy ? t("mods.installing", "Installing…") : t("mods.install", "Install")}
         </ActionButton>
       );
     }
     return (
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {update && (
           <ActionButton
             onClick={() =>
@@ -145,9 +146,9 @@ export function ModBrowser({
               })
             }
             disabled={!!library.busy}
-            title={update.repair ?? `Update to v${update.latest_version}`}
+            title={update.repair ? mapRepairNotice(update.repair) : t("mods.browser.update", "Update to v{version}", { version: update.latest_version })}
           >
-            {busy ? "Updating…" : update.repair ? "Repair" : `Update → ${update.latest_version}`}
+            {busy ? t("mods.updating", "Updating…") : update.repair ? t("mods.repair", "Repair") : t("mods.update_version", "Update → {version}", { version: update.latest_version })}
           </ActionButton>
         )}
         <ActionButton
@@ -161,11 +162,11 @@ export function ModBrowser({
           disabled={!!library.busy || !entry}
           title={
             entry
-              ? "Enabled mods are written into the game's Paks directory"
-              : "Installed, but not in this profile"
+              ? t("mods.browser.enabled_title", "Enabled mods are written into the game's Paks directory")
+              : t("mods.browser.profile", "Installed, but not in this profile")
           }
         >
-          {entry?.enabled ? "Enabled" : "Disabled"}
+          {entry?.enabled ? t("mods.enabled", "Enabled") : t("mods.disabled", "Disabled")}
         </ActionButton>
       </div>
     );
@@ -178,14 +179,15 @@ export function ModBrowser({
           <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary" />
           <input
             type="search"
+            aria-label={t("mods.browser.search_label", "Search the hub")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search the hub…"
+            placeholder={t("mods.browser.search", "Search the hub…")}
             className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-surface-secondary border border-border-subtle focus:border-mjolnir-gold/60 focus:outline-none"
           />
         </div>
-        <div className="flex items-center gap-1 text-xs">
-          {SORTS.map((s) => (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          {sorts.map((s) => (
             <button
               key={s.key}
               onClick={() => setSort(s.key)}
@@ -212,14 +214,14 @@ export function ModBrowser({
                 : "border-border-subtle text-text-secondary hover:text-text-primary"
             }`}
           >
-            {c}
+            {categoryName(c)}
           </button>
         ))}
       </div>
 
       {offline && (
         <ErrorNote>
-          Could not reach the hub ({offline}). Installed mods keep working offline.
+          {t("mods.browser.offline", "Could not reach the hub ({offline}). Installed mods keep working offline.", { offline })}
         </ErrorNote>
       )}
 
@@ -232,8 +234,8 @@ export function ModBrowser({
             action={action(mod)}
             badges={
               installedSlugs.has(mod.slug) ? (
-                <Badge tone="green" title="Installed on this machine">
-                  installed
+                <Badge tone="green" title={t("mods.browser.installed_title", "Installed on this machine")}>
+                  {t("mods.browser.installed", "installed")}
                 </Badge>
               ) : null
             }
@@ -243,15 +245,15 @@ export function ModBrowser({
 
       {loading && (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner /> Loading…
+          <Spinner /> {t("mods.loading", "Loading…")}
         </p>
       )}
       {!loading && mods.length === 0 && !offline && (
-        <p className="text-sm text-text-secondary">Nothing published matches that.</p>
+        <p className="text-sm text-text-secondary">{t("mods.browser.none", "Nothing published matches that.")}</p>
       )}
       {cursor && !loading && (
         <ActionButton tone="neutral" onClick={() => void load(true, cursor)}>
-          Load more
+          {t("mods.load_more", "Load more")}
         </ActionButton>
       )}
     </div>

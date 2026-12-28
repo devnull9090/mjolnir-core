@@ -82,7 +82,6 @@ local fakeFonts = {
 local p = Polish.new({
     clock = function() return t end,
     noFrameHook = true,
-    noKeyBind = true,
     loadAsset = function(path) return fakeFonts[path] end,
     playSound = function(cue, path)
         played[#played + 1] = { cue = cue, path = path }
@@ -166,7 +165,6 @@ local fakeCtx = { IsValid = function() return true end }
 local nativePolish = Polish.new({
     clock = function() return t end,
     noFrameHook = true,
-    noKeyBind = true,
     playerController = function() return fakeCtx end,
     loadAsset = function(path)
         return {
@@ -280,7 +278,6 @@ local cues, clock2, jobs = {}, 100.0, {}
 local q = Polish.new({
     valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
     clock = function() return clock2 end,
-    noKeyBind = true,
     loadAsset = function(path) return fakeFonts[path] end,
     playSound = function(cue) cues[#cues + 1] = cue return true end,
     schedule = function(ms, fn) jobs[#jobs + 1] = { ms = ms, fn = fn } end,
@@ -333,7 +330,12 @@ results.Winner = fakeWidget(46)
 results.Summary = fakeWidget(24)
 function results.Winner:SetAutoWrapText(on) self.wrap = on end
 function results.Winner:SetTextOverflowPolicy(policy) self.overflow = policy end
-for i = 0, 2 do results["PodName" .. i] = fakeWidget(25) end
+for i = 0, 2 do
+    results["PodName" .. i] = fakeWidget(25)
+    local stats = fakeWidget(17)
+    function stats:SetAutoWrapText(on) self.wrap = on end
+    results["PodLine" .. i] = stats
+end
 for i = 0, 17 do results["Name" .. i] = fakeWidget(24) end
 for i = 0, 3 do
     results["Best" .. i .. "Name"] = fakeWidget(17)
@@ -345,6 +347,8 @@ for i = 0, 3 do
     results["LegendSize" .. i], results["Legend" .. i] = box, label
 end
 q.adopt(results, "/Game/MJOLNIR/UI/WBP_MJOLNIRPostGame.WBP_MJOLNIRPostGame_C")
+check(results.PodLine0.wrap and results.PodLine1.wrap and results.PodLine2.wrap,
+    "a longer translation or a large score can use two lines on any podium card")
 check(results.PagesSize.height == nil and results.PagesSize.minHeight == 608,
     "wrapped medal captions can grow the frame below the bests")
 check(results.Winner.clip == Polish.CLIP_TO_BOUNDS and results.Winner.wrap == false and results.Winner.overflow == 3,
@@ -446,7 +450,6 @@ local e = Polish.new({
     valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
     clock = function() return clock2 end,
     noFrameHook = true,
-    noKeyBind = true,
     loadAsset = function() return nil end,
     playSound = function(cue) escCues[#escCues + 1] = cue return true end,
 })
@@ -459,26 +462,20 @@ local before = #escCues
 clock2 = clock2 + 30
 check(e.onEscapeKey() == false and #escCues == before, "Escape after BACK closed the screen plays nothing")
 
--- An inline dialog uses the same binding without consuming the parent cue.
-local boundEscape, nested = nil, true
+-- Dismissing an inline dialog does not consume the parent cue.
 local inline = Polish.new({
     clock = function() return clock2 end,
     noFrameHook = true,
-    registerKeyBind = function(_, _, cb) boundEscape = cb end,
-    escape = function() return nested end,
     loadAsset = function() return nil end,
     playSound = function(cue) escCues[#escCues + 1] = cue return true end,
 })
 left.bIsActive = true
 inline.adopt(left, LOBBY_PATH)
 before = #escCues
-boundEscape()
-check(#escCues == before, "panel waits for validated dismissal before playing a cue")
 inline.onEvent(left, "pcard_dismiss", "lobby")
 check(#escCues == before + 1 and escCues[#escCues] == "Back", "one card dismissal cue")
-nested = false
 clock2 = clock2 + 1
-boundEscape()
+inline.onEscapeKey()
 check(#escCues == before + 2 and escCues[#escCues] == "Back", "parent Escape remains armed")
 
 -- MJOLNIRArmory's screen, whose events are its buttons' names.

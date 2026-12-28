@@ -1,5 +1,6 @@
 -- Map transfers in the lobby. A client reports only its own transfer.
 -- Host → guests is a display-only snapshot, independent of the start gate.
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Progress = { STALE_AFTER = 5 }
 local ACTIVE = { start = true, download = true, installing = true }
 
@@ -80,16 +81,16 @@ function Progress.remaining(seconds)
     if not seconds then return "" end
     local h, m, s = math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60
     local time = h > 0 and string.format("%d:%02d:%02d", h, m, s) or string.format("%d:%02d", m, s)
-    return "   /   " .. time .. " LEFT"
+    return "   /   " .. L("lobby.download.left", "{time} LEFT", { time = time })
 end
 
 function Progress.label(st)
     local prefix = st.code .. "  /  "
-    if st.stage == "installing" then return prefix .. "INSTALLING" end
-    if st.stage == "start" then return prefix .. "STARTING DOWNLOAD" end
+    if st.stage == "installing" then return prefix .. L("lobby.download.installing", "INSTALLING") end
+    if st.stage == "start" then return prefix .. L("lobby.download.starting", "STARTING DOWNLOAD") end
     local value = st.pct and ("  " .. st.pct .. "%") or ""
-    if st.stale then return prefix .. "WAITING" .. value end
-    return prefix .. "DOWNLOADING" .. value .. Progress.remaining(st.eta)
+    if st.stale then return prefix .. L("lobby.download.waiting", "WAITING") .. value end
+    return prefix .. L("lobby.download.downloading", "DOWNLOADING") .. value .. Progress.remaining(st.eta)
 end
 
 -- Wrap only the non-interactive content. The original button, controller

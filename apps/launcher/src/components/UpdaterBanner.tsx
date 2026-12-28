@@ -1,3 +1,4 @@
+import { rich, t } from "../i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { check, Update } from "@tauri-apps/plugin-updater";
 
@@ -190,9 +191,11 @@ export default function UpdaterBanner({ updater, onOpenUpdates }: UpdaterBannerP
   return (
     <div className="notice">
       <div className="flex items-center gap-3">
-        <span className="w-2 h-2 rounded-full bg-mjolnir-gold animate-pulse" />
-        <span className="text-xs text-text-primary font-medium">
-          Launcher update <strong className="text-mjolnir-gold">v{update.version}</strong>
+        <span className="w-2 h-2 shrink-0 rounded-full bg-mjolnir-gold animate-pulse" />
+        <span className="text-xs text-text-primary font-medium min-w-0 break-words">
+          {rich("updates.launcher_update", "Launcher update {version}", {
+            version: <strong className="text-mjolnir-gold">v{update.version}</strong>,
+          })}
         </span>
         {status === "downloading" && totalBytes > 0 && (
           <span className="text-xs text-text-secondary">
@@ -201,44 +204,45 @@ export default function UpdaterBanner({ updater, onOpenUpdates }: UpdaterBannerP
         )}
       </div>
 
-      <div className="flex items-center gap-2 pl-5">
+      <div className="flex flex-wrap items-center gap-2 pl-5">
         {status === "available" && (
           <>
             <button
               onClick={() => void handleInstall().catch(console.error)}
               className="px-3 py-1 rounded bg-mjolnir-gold text-surface-primary text-xs font-bold hover:brightness-110 transition-all cursor-pointer"
             >
-              Update Now
+              {t("updates.now", "Update Now")}
             </button>
             {onOpenUpdates && (
               <button
                 onClick={onOpenUpdates}
                 className="px-2 py-1 rounded text-xs text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-all cursor-pointer"
               >
-                All updates
+                {t("updates.all_updates", "All updates")}
               </button>
             )}
             <button
               onClick={dismiss}
               className="px-2 py-1 rounded text-xs text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-all cursor-pointer"
-              title="Dismiss"
+              title={t("updates.dismiss", "Dismiss")}
+              aria-label={t("updates.dismiss", "Dismiss")}
             >
               ✕
             </button>
           </>
         )}
         {status === "downloading" && (
-          <span className="text-xs text-mjolnir-gold font-semibold">Downloading...</span>
+          <span className="text-xs text-mjolnir-gold font-semibold">{t("updates.download_active", "Downloading...")}</span>
         )}
         {status === "done" && (
-          <span className="text-xs text-accent-green font-semibold">Restarting launcher...</span>
+          <span className="text-xs text-accent-green font-semibold">{t("updates.restarting", "Restarting launcher...")}</span>
         )}
         {status === "error" && (
           <button
             onClick={() => void handleInstall().catch(console.error)}
             className="text-xs text-red-400 font-semibold hover:text-red-300 cursor-pointer"
           >
-            Retry Update
+            {t("updates.retry_update", "Retry Update")}
           </button>
         )}
       </div>
