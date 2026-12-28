@@ -111,6 +111,7 @@ local Games = permissive()
 Games.isPublic = function() return false end
 Games.status = function() return "" end
 local modules = {
+    Locale = { install = function() return dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english() end },
     ui = UI, net = Net, maplive = MapLive, modes = Modes, games = Games,
     splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
     split_menu = function() return permissive() end,

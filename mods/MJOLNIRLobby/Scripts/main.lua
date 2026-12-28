@@ -34,6 +34,7 @@ local function modDirectory()
 end
 
 local MOD_DIR = modDirectory()
+local L = dofile(MOD_DIR .. "\\Scripts\\Locale.lua").install(MOD_DIR)
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
 local UI = dofile(MOD_DIR .. "\\Scripts\\ui.lua")
 UI.playerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
@@ -2947,7 +2948,7 @@ local function drawSettings()
     local s = Tweak.screen
     if not alive(s) then return end
     local gameType = Game.mode and Game.mode.name or ""
-    setText(s.ModeLine, gameType ~= "" and (gameType .. "   /   THESE RULES APPLY TO THE NEXT GAME") or "")
+    setText(s.ModeLine, gameType ~= "" and L("lobby.settings.next", "{mode}   /   THESE RULES APPLY TO THE NEXT GAME", { mode = gameType }) or "")
     for i = 0, SETTINGS_PAGES - 1 do
         local name = Settings.PAGES[i + 1]
         setShown(s["Page" .. i], name ~= nil)
@@ -2980,8 +2981,8 @@ local function drawSettings()
     setText(s.HelpValue, focus and Settings.text(focus) or "")
     setText(s.HelpText, focus and focus.help or "")
     local changed = #Settings.changes(Game.mode and Game.mode.id)
-    setText(s.Status, changed == 0 and "STANDARD RULES" or (changed .. " SETTING" .. (changed == 1 and "" or "S")
-        .. " CHANGED   /   RESET PUTS THEM BACK"))
+    setText(s.Status, changed == 0 and L("lobby.settings.standard", "STANDARD RULES")
+        or L.plural("lobby.settings.changed", changed, "{count} SETTING CHANGED   /   RESET PUTS THEM BACK", "{count} SETTINGS CHANGED   /   RESET PUTS THEM BACK"))
 end
 
 local function saveSettings()
@@ -5194,6 +5195,7 @@ local function watchMainMenu()
                 pcall(Live.logPings)
                 return
             end
+            L.refresh()
             -- Retried until they are in: without them the lobby shows but
             -- does nothing. Both return at once when already done.
             pcall(watchNewLobbies)
@@ -6020,6 +6022,13 @@ local AUTO = {
 }
 
 local function initialize()
+    -- The engine's display language is queried on the game thread. Both
+    -- tables were built before that thread was available at startup.
+    L.onChange(function()
+        MODES.localize()
+        Settings.localize()
+    end)
+    L.refresh()
     UI.init(MOD_DIR)
     -- With an older Core or Lobby DLL, keep the shipped mouse actions
     -- and the original split lobby fallback during the update.
