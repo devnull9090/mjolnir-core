@@ -370,6 +370,7 @@ local function spawnPart(world, mesh, mid)
     return actor
 end
 
+local SPLIT_SCALE = 0.8
 local function build(pc)
     local library = object("/Script/UMG.Default__WidgetBlueprintLibrary")
     local w = library:Create(pc, object("/Script/UMG.UserWidget"), pc)
@@ -385,7 +386,7 @@ local function build(pc)
     if box then
         x, y = box.x + x * box.width, box.y + y * box.height
         w:SetOwningPlayer(pc)
-        w:SetRenderScale({ X = 0.8, Y = 0.8 })
+        w:SetRenderScale({ X = SPLIT_SCALE, Y = SPLIT_SCALE })
     end
     w:SetAnchorsInViewport({ Minimum = { X = x, Y = y }, Maximum = { X = x, Y = y } })
     w:SetAlignmentInViewport({ X = 0.5, Y = 0 })
@@ -417,7 +418,7 @@ function Hill.field(name)
     --- when it cannot be made, so the caller keeps the distance in its line.
     function self.mark(pc, spot, holder, icon, words, now)
         if not Hill.Waypoint then return false end
-        self.marker = self.marker or Hill.Waypoint.new(Hill.log, Hill.bounds and Hill.bounds(pc))
+        self.marker = self.marker or Hill.Waypoint.new(Hill.log, Hill.bounds and Hill.bounds(pc), Hill.fit)
         local colours = COLOURS[holder] or COLOURS.empty
         return self.marker.point(pc, spot, colours.para, icon, words, holder == "contested", now)
     end
@@ -648,15 +649,23 @@ function Hill.field(name)
             self.widget, self.text = build(pc)
             self.line = nil
         end
+        if Hill.fit then
+            local box = Hill.bounds and Hill.bounds(pc)
+            local width = Hill.fit.viewport(pc, box)
+            self.budget = width and width / (box and SPLIT_SCALE or 1)
+        end
     end
 
     --- Show `line` under the score.
     function self.say(line)
         if line ~= self.line then
-            self.line = line
+            self.line, self.fitted = line, nil
             self.text:SetText(FText(line))
         end
         self.widget:SetVisibility(VISIBLE_NO_HIT_TEST)
+        if self.budget and self.fitted ~= self.budget then
+            if Hill.fit.group(self.text, self.budget, 0.5, 0.5) then self.fitted = self.budget end
+        end
     end
 
     --- The controller's world, or nil once everything is hidden for want of one.

@@ -148,4 +148,23 @@ eq(Fit.viewport(pc, { width = 0.5 }), 1440)
 pixels = 1280
 eq(Fit.viewport(pc, { width = 0.5 }), 1152)
 
+-- The objective line is centered in one player's half of the screen.
+local Hill = dofile("mods/MJOLNIRHud/Scripts/hill.lua")
+Hill.fit, Hill.bounds = Fit, function() return { width = 0.5 } end
+FText = function(s) return s end
+local line = Hill.field("example")
+line.widget = { IsValid = valid, SetVisibility = function() end }
+line.text = block(22, "")
+function line.text:SetText(value) self.value = value end
+local caption = string.rep("CAPTURANDO ", 10)
+line.ensureLine(pc)
+line.say(caption)
+eq(line.text.width * line.text.scale.X * 0.8 <= 1152.001, true)
+line.say(caption)
+eq(line.text.calls, 1)
+pixels = 2560
+line.ensureLine(pc)
+line.say(caption)
+eq(line.text.scale.X, 1)
+
 print(("HUD text budgets, shrink, clipping and restoration: %d checks passed"):format(checks))

@@ -99,8 +99,6 @@ MedalBook.native = dofile(MOD_DIR .. "\\Scripts\\native_medals.lua").new({
 })
 -- The parts of the game's own HUD that our matches use as Firefight does.
 local GameHud = { place = dofile(MOD_DIR .. "\\Scripts\\map_line.lua") }
-local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
-    package and package.loadlib, Log)
 
 --- The match log must never break the HUD: a failure in it is logged, and
 --- the feed, the board and the end of the match go on.
@@ -146,6 +144,9 @@ local ScoreStrip = {
         Right = { R = 1, G = 0.80, B = 0.35, A = 1 },
     },
 }
+
+local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
+    package and package.loadlib, Log, { fit = ScoreStrip.fit })
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -248,6 +249,7 @@ local VoiceIO = {
 }
 local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
     onHud = Split.remember,
+    fit = ScoreStrip.fit,
     Hill = dofile(MOD_DIR .. "\\Scripts\\hill.lua"),
     Waypoint = dofile(MOD_DIR .. "\\Scripts\\waypoint.lua"),
     Race = dofile(MOD_DIR .. "\\Scripts\\race.lua"),
@@ -2534,8 +2536,11 @@ local BOARD_FONT_ROLES = {
 
 function ScoreStrip.bind(widget)
     L.bind(widget, "feed")
-    setText(widget.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
-    ScoreStrip.fit.group(widget.Watermark, 2400, 0.5, 1)
+    local line = widget.Watermark
+    if line and line:IsValid() then
+        setText(line, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+        ScoreStrip.fit.group(line, 2400, 0.5, 1)
+    end
 end
 
 local function ensureWidgets()
@@ -3395,7 +3400,7 @@ do
     local nativeDir = (MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native"
     local pump = package.loadlib(nativeDir .. "\\mjolnir_lobby.dll", "mjolnir_warfare_map_pump")
     Tactical = TacticalMap.new({
-        now=now, log=Log, createWidget=createWidget,
+        now=now, log=Log, createWidget=createWidget, fit=ScoreStrip.fit,
         gamepad=function() return Chat.controls and Chat.controls.pad end,
         displayName=PlayerText.display,
         match=function() return Match end,
@@ -3411,7 +3416,9 @@ do
     -- whenever a site changes hands. Every client reads its own snapshot, so
     -- nothing is relayed.
     local Hill = dofile(MOD_DIR .. "\\Scripts\\hill.lua")
-    local tiles = dofile(MOD_DIR .. "\\Scripts\\warfare_zones.lua").new({ createWidget = createWidget, inside = Hill.on })
+    local tiles = dofile(MOD_DIR .. "\\Scripts\\warfare_zones.lua").new({
+        createWidget = createWidget, inside = Hill.on, fit = ScoreStrip.fit,
+    })
     function WarfareSites.tick(pc)
         local w = Match and Match.warfare
         local at
