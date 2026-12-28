@@ -67,7 +67,7 @@ end
 -- Every flag actor since the mod started: the watch outlives a match, and an
 -- actor of an old world fails its check and goes.
 local actors, watching = {}, false
-local watchingFP, newFP = false, false
+local watchingFP, fpRevision = false, 0
 
 -- Keep the game's own weapon icon material, tint and layout. Watch the HUD
 -- as it is created. Finding all weapon widgets mid-pickup cost 25 ms on CU5.
@@ -159,7 +159,7 @@ local function add(actor)
     local address = actor:GetAddress()
     -- The carrier's first-person copy stands at their camera: never a place.
     local fp = name:find(FP_CLASS, 1, true) ~= nil
-    if fp then newFP = true end
+    if fp then fpRevision = fpRevision + 1 end
     for _, known in ipairs(actors) do
         if known.address == address then
             known.actor, known.fp = actor, fp
@@ -316,9 +316,12 @@ end
 -- Bind on the first local frame after pickup. The normal HUD update
 -- handles late components, movement changes, drops and pooled reuse.
 local function onPickup(grip, now, pc)
-    if grip and (newFP or grip.pending) then
-        local spawned = newFP
-        newFP = false
+    if not grip then return end
+    -- A notification can precede attachment. Let both seats check their
+    -- own pawn once, regardless of which controller draws first.
+    local spawned = (grip.fpRevision or 0) ~= fpRevision
+    if spawned or grip.pending then
+        grip.fpRevision = fpRevision
         grip.tick(now, pc, actors, spawned)
     end
 end

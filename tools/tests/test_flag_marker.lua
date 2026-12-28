@@ -527,6 +527,31 @@ eq(stops,1,"hiding CTF markers does not remove the hands")
 ctf.hide()
 eq(stops,2,"CTF teardown releases the hands")
 
+-- A new first-person actor may belong to either local controller. Neither
+-- seat can consume the other seat's first frame, even on a pooled pickup.
+do
+    local seen = { 0, 0 }
+    local function seat(i)
+        return Ball.new(Hill, { neutral = "flag" }, {
+            tick = function(_, _, _, spawned)
+                assert(spawned)
+                seen[i] = seen[i] + 1
+            end,
+        })
+    end
+    local a, b = seat(1), seat(2)
+    notify(fp)
+    a.frame(pc, clock)
+    b.frame(pc, clock)
+    b.frame(pc, clock + 0.01)
+    notify(fp)
+    b.frame(pc, clock + 0.02)
+    a.frame(pc, clock + 0.02)
+    a.frame(pc, clock + 0.03)
+    eq(seen[1], 2, "one check per pickup on the primary view")
+    eq(seen[2], 2, "one check per pickup on the guest view")
+end
+
 -- One mesh class and one object class for every update above, for each of the
 -- two loads of the module (flags, then the ball): a lookup a flag every 0.2 s
 -- cost about 20 ms a second in a match.

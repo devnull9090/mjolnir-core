@@ -225,7 +225,12 @@ function Markers.new(deps)
             view.juggernaut = deps.Juggernaut.new(deps.Hill, match.mode.holder)
             view.juggernaut.screenOnly, view.juggernaut.it = true, match.juggernaut.it
         elseif match.flags and not view.flags then
-            view.flags = deps.FlagMark.new(deps.Hill, objectiveSides(match), nil, guestCarrier)
+            -- First-person arms belong to the local pawn. A shared objective
+            -- can be carried by either seat, independent of the other view.
+            if match.mode.neutral and deps.OddballGrip and deps.FlagPose then
+                view.grip = deps.OddballGrip.new(deps.log, deps.FlagPose)
+            end
+            view.flags = deps.FlagMark.new(deps.Hill, objectiveSides(match), view.grip, guestCarrier)
         elseif match.ball and not view.ball then
             view.ball = deps.FlagMark.ball(deps.Hill, nil, guestCarrier)
         end

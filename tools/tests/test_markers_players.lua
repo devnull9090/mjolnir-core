@@ -133,7 +133,7 @@ end
 
 -- Both views use the same neutral rules, with no Assault swap timer.
 for _, neutral in ipairs({ "flag", "bomb" }) do
-    local views, reads = {}, 0
+    local views, grips, reads = {}, {}, 0
     local marks = dofile("mods/MJOLNIRHud/Scripts/markers.lua").new({
         Hill = dofile("mods/MJOLNIRHud/Scripts/hill.lua"),
         readLevel = function()
@@ -141,7 +141,10 @@ for _, neutral in ipairs({ "flag", "bomb" }) do
             return '{"ctf":{"assault_red":[[3,0,0,2]],"assault_blue":[[4,0,0,2]],'
                 .. '"neutral_flag_red":[[5,0,0,1]],"neutral_flag_blue":[[6,0,0,1]]}}'
         end,
-        FlagMark = { new = function(_, side)
+        FlagPose = {},
+        OddballGrip = { new = function() return {} end },
+        FlagMark = { new = function(_, side, grip)
+            grips[#views + 1] = grip
             views[#views + 1] = side
             return { tick = function() end }
         end },
@@ -150,6 +153,9 @@ for _, neutral in ipairs({ "flag", "bomb" }) do
         players={ [0]={team="Red"}, [1]={team="Blue"} }, second={index=1} }
     for i = 1, 3 do marks.tick(round, i, {}, false, 0, "TST", {}) end
     eq(#views, 2, "two neutral markers")
+    assert(grips[1] and grips[2] and grips[1] ~= grips[2], "two independent local grips")
+    eq(grips[1].team, "Red", "primary carrier's gloves")
+    eq(grips[2].team, "Blue", "guest carrier's gloves")
     eq(reads, 1, "neutral site information read once")
     eq(views[1].posts, views[2].posts, "shared parsed posts")
     for _, side in ipairs(views) do
