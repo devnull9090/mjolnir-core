@@ -22,6 +22,7 @@
 -- network only through the launcher, which already holds the signed sets'
 -- keys: this game gains no client of its own.
 
+local defaultLanguage = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Outdated = {}
 
 local RECHECK_SECONDS = 600   -- a result this old is asked for again
@@ -88,8 +89,9 @@ local KIND_NOTE = { core = "MJOLNIR core", code = "mod", content = "hub" }
 
 --- One line for an out-of-date item.
 function Outdated.itemLine(o)
+    local L = defaultLanguage
     local name = tostring(o.name or o.id or "?")
-    if o.repair then return name .. "   (FILES MISSING)" end
+    if o.repair then return L("menu.missing_files", "{mod}   (FILES MISSING)", { mod = name }) end
     local note = KIND_NOTE[o.kind]
     local label = note and note ~= name and (name .. " (" .. note .. ")") or name
     local from = type(o.installed) == "string" and o.installed or "?"
@@ -98,20 +100,21 @@ end
 
 --- The screen's title and description for a result's findings.
 function Outdated.describe(found)
+    local L = defaultLanguage
     local lines = {}
     local n = #found.items
     if n > 0 then
-        lines[#lines + 1] = "Your MJOLNIR install is out of date. Multiplayer games need everyone on the same versions."
+        lines[#lines + 1] = L("menu.old_install", "Your MJOLNIR install is out of date. Multiplayer games need everyone on the same versions.")
         lines[#lines + 1] = ""
         for i = 1, math.min(n, SHOWN_ITEMS) do lines[#lines + 1] = Outdated.itemLine(found.items[i]) end
-        if n > SHOWN_ITEMS then lines[#lines + 1] = string.format("and %d more", n - SHOWN_ITEMS) end
+        if n > SHOWN_ITEMS then lines[#lines + 1] = L("menu.more", "and {count} more", { count = n - SHOWN_ITEMS }) end
     end
     local u = #found.unsupported
     if u > 0 then
         if #lines > 0 then lines[#lines + 1] = "" end
-        lines[#lines + 1] = string.format(
-            "You have %d single-player mod%s active. Restart Halo through the launcher and set these mods aside for multiplayer. They return when you close Halo.",
-            u, u == 1 and "" or "s")
+        lines[#lines + 1] = L.plural("menu.unsupported", u,
+            "You have {count} single-player mod active. Restart Halo through the launcher and set these mods aside for multiplayer. They return when you close Halo.",
+            "You have {count} single-player mods active. Restart Halo through the launcher and set these mods aside for multiplayer. They return when you close Halo.")
         for i = 1, math.min(u, 3) do
             local entry = found.unsupported[i]
             if type(entry) == "table" and type(entry.name) == "string" then
@@ -126,12 +129,13 @@ function Outdated.describe(found)
             end
         end
     elseif found.failed then
-        lines[#lines + 1] = "Your game files could not be verified. Repair your install and restart Halo to play multiplayer."
+        lines[#lines + 1] = L("menu.invalid_files", "Your game files could not be verified. Repair your install and restart Halo to play multiplayer.")
     end
     lines[#lines + 1] = ""
-    lines[#lines + 1] = (n > 0 and "UPDATE AND RESTART" or "OPEN LAUNCHER AND RESTART")
-        .. " closes the game, lets the MJOLNIR launcher fix it, and starts it again."
-    local title = u > 0 and "UNSUPPORTED MULTIPLAYER MODS" or (found.failed and "CHECK GAME FILES" or "UPDATE AVAILABLE")
+    lines[#lines + 1] = L("menu.repair_action",
+        "{action} closes the game, lets the MJOLNIR launcher fix it, and starts it again.",
+        { action = n > 0 and L("menu.update", "UPDATE AND RESTART") or L("menu.open_launcher", "OPEN LAUNCHER AND RESTART") })
+    local title = u > 0 and L("menu.unsupported_title", "UNSUPPORTED MULTIPLAYER MODS") or (found.failed and L("menu.check_files", "CHECK GAME FILES") or L("menu.update_available", "UPDATE AVAILABLE"))
     return title, table.concat(lines, "\n")
 end
 
@@ -151,6 +155,7 @@ local function quitGame()
 end
 
 local function show(found, automatic)
+    local L = defaultLanguage
     local title, text = Outdated.describe(found)
     -- The main menu briefly activates before the post-game lobby. Do not
     -- push an acknowledged solo warning underneath it. Explicit multiplayer
@@ -161,29 +166,30 @@ local function show(found, automatic)
     local rec
     rec = UI.push({
         title = title,
-        subtitle = blocked and "RESTART HALO FOR MULTIPLAYER" or "MJOLNIR",
+        subtitle = blocked and L("menu.restart", "RESTART HALO FOR MULTIPLAYER") or "MJOLNIR",
         description = text,
         buttons = {
             {
-                label = #found.items > 0 and "UPDATE AND RESTART" or "OPEN LAUNCHER AND RESTART",
+                label = #found.items > 0 and L("menu.update", "UPDATE AND RESTART") or L("menu.open_launcher", "OPEN LAUNCHER AND RESTART"),
                 description = text,
                 onClick = function()
                     if updating or (inFrontend and not inFrontend()) then return end
                     local ok, why = askLauncher("update")
                     if not ok then
                         log("update: " .. tostring(why))
-                        if rec then UI.describe(rec, "Could not open the MJOLNIR launcher: " .. tostring(why)
-                            .. "\n\nOpen it yourself and update there.") end
+                        if rec then UI.describe(rec, L("menu.launcher_error",
+                            "Could not open the MJOLNIR launcher: {reason}\n\nOpen it yourself and update there.",
+                            { reason = why })) end
                         return
                     end
                     updating = true
                     log("update: the launcher is open; quitting so it can update")
-                    if rec then UI.describe(rec, "Opening the MJOLNIR launcher. The game closes in a moment, and starts again once the update is done.") end
+                    if rec then UI.describe(rec, L("menu.opening_launcher", "Opening the MJOLNIR launcher. The game closes in a moment, and starts again once the update is done.")) end
                     ExecuteInGameThreadWithDelay(QUIT_DELAY_MS, quitGame)
                 end,
             },
             {
-                label = blocked and "KEEP PLAYING SOLO" or "NOT NOW",
+                label = blocked and L("menu.solo", "KEEP PLAYING SOLO") or L("ui.not_now", "NOT NOW"),
                 description = text,
                 onClick = function()
                     if #found.unsupported > 0 and #found.items == 0 then state.soloWarning = text end
@@ -356,48 +362,52 @@ function Outdated.verdictHasMods(v)
     return type(v) == "string" and v:match("^mods:%d+$") ~= nil
 end
 
-function Outdated.modsLine(n)
-    return string.format(
-        "You have %s single-player mod%s active. Restart Halo from the MJOLNIR launcher and set them aside for multiplayer.",
-        n, tostring(n) == "1" and "" or "s")
+function Outdated.modsLine(n, locale)
+    local L = locale or defaultLanguage
+    return L.plural("menu.mods_line", n,
+        "You have {count} single-player mod active. Restart Halo from the MJOLNIR launcher and set them aside for multiplayer.",
+        "You have {count} single-player mods active. Restart Halo from the MJOLNIR launcher and set them aside for multiplayer.")
 end
 
 --- Reason for an immediate rejection, addressed to the player being sent
 --- back. Silence and a check in progress have a limited grace period below.
-function Outdated.rejection(v, host)
+function Outdated.rejection(v, host, locale)
+    local L = locale or defaultLanguage
     if v == CLEAN or v == "unchecked" then return nil end
     if Outdated.verdictHasMods(v) then
-        if host then return "The host has single-player mods active. Ask them to restart Halo for multiplayer." end
-        return Outdated.modsLine(v:match("%d+"))
+        if host then return L("menu.host_single", "The host has single-player mods active. Ask them to restart Halo for multiplayer.") end
+        return Outdated.modsLine(v:match("%d+"), L)
     end
     if v == "failed" then
-        return host and "The host could not verify their multiplayer mods."
-            or "MJOLNIR could not verify your multiplayer mods. Repair your install in the launcher and restart Halo."
+        return host and L("menu.host_failed", "The host could not verify their multiplayer mods.")
+            or L("menu.mods_failed", "MJOLNIR could not verify your multiplayer mods. Repair your install in the launcher and restart Halo.")
     end
-    return host and "The host needs to update MJOLNIR Launcher and Lobby for multiplayer."
-        or "Update MJOLNIR Launcher and Lobby and restart Halo for multiplayer."
+    return host and L("menu.host_update", "The host needs to update MJOLNIR Launcher and Lobby for multiplayer.")
+        or L("menu.client_update", "Update MJOLNIR Launcher and Lobby and restart Halo for multiplayer.")
 end
 
 --- The heartbeat is every 20 seconds. Never start a network match on a
 --- missing, stale or pending report, even while allowing time for a reply.
 --- Returns ready, and optionally a reason to send the player back now.
-function Outdated.peerStatus(report, firstSeen, now, host)
+function Outdated.peerStatus(report, firstSeen, now, host, locale)
+    local L = locale or defaultLanguage
     if not report or now - report.at > 90 then
         if now - (report and report.at or firstSeen) <= 90 then return false end
-        return false, host and "The host did not confirm their multiplayer mods."
-            or "Your multiplayer check stopped responding. Restart Halo from the MJOLNIR launcher."
+        return false, host and L("menu.host_unverified", "The host did not confirm their multiplayer mods.")
+            or L("menu.verification_stopped", "Your multiplayer check stopped responding. Restart Halo from the MJOLNIR launcher.")
     end
     if report.verdict == CLEAN then return true end
     if report.verdict == "unchecked" and now - firstSeen > 240 then
-        return false, host and "The host could not verify their multiplayer mods."
-            or "Your multiplayer check timed out. Restart Halo from the MJOLNIR launcher."
+        return false, host and L("menu.host_failed", "The host could not verify their multiplayer mods.")
+            or L("menu.verification_timeout", "Your multiplayer check timed out. Restart Halo from the MJOLNIR launcher.")
     end
-    return false, Outdated.rejection(report.verdict, host)
+    return false, Outdated.rejection(report.verdict, host, L)
 end
 
 --- Why this game may not join or list a multiplayer game now, or nil when
 --- it may. The menu check also runs for external invites.
 function Outdated.mpBlock()
+    local L = defaultLanguage
     observeContent()
     local v = Outdated.verdict()
     if v == CLEAN then return nil end
@@ -423,10 +433,10 @@ function Outdated.mpBlock()
             state.asked = now
         else
             log("update check: " .. tostring(why))
-            return "MJOLNIR could not check your game folder for mods. Start Halo from the MJOLNIR launcher."
+            return L("menu.mods_unavailable", "MJOLNIR could not check your game folder for mods. Start Halo from the MJOLNIR launcher.")
         end
     end
-    return "Verifying multiplayer files. The first check can take a few minutes."
+    return L("menu.verifying", "Verifying multiplayer files. The first check can take a few minutes.")
 end
 
 --- deps: { json, ui, log, nativeDir, games, inFrontend }.

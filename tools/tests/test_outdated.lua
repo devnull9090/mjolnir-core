@@ -296,4 +296,22 @@ generation = nil
 assert(not failed.checking(), "a broken watcher is a failure rather than a pending check")
 assert(failed.mpBlock() and failed.verdict()=="failed", "missing watcher cannot approve a guest")
 
+-- Render the same verdict for both peers. A legacy recipient still gets
+-- the original English even when the sender runs the game in Spanish.
+local locale = dofile("mods/MJOLNIRCore/Scripts/Locale.lua")
+local es = locale.load("mods/MJOLNIRCore", "es-419")
+local old = _G.MJOLNIRLocale
+_G.MJOLNIRLocale = es
+local localCheck = dofile("mods/MJOLNIRLobby/Scripts/outdated.lua")
+_G.MJOLNIRLocale = old
+eq(localCheck.rejection("mods:1", false, locale.english()), Outdated.rejection("mods:1"))
+assert(localCheck.rejection("mods:1"):find("1 mod de un solo jugador activo"))
+assert(Outdated.rejection("mods:2", false, es):find("2 mods de un solo jugador activos"))
+assert(localCheck.rejection("failed", true):find("anfitrión"))
+local _, reason = Outdated.peerStatus(nil, 2, 100, true, es)
+eq(reason, "El anfitrión no confirmó sus mods de multijugador.")
+local esTitle, esText = localCheck.describe({ items = { { name = "Mod ñ", repair = true } }, unsupported = {} })
+eq(esTitle, "ACTUALIZACIÓN DISPONIBLE")
+assert(esText:find("Mod ñ   (FALTAN ARCHIVOS)", 1, true))
+
 print("test_outdated: ok")

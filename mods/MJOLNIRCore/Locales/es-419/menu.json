@@ -1,0 +1,34 @@
+{
+  "menu.check_files": "VERIFICAR ARCHIVOS",
+  "menu.client_update": "Actualiza MJOLNIR Launcher y Lobby y reinicia Halo para jugar en multijugador.",
+  "menu.host_failed": "El anfitrión no pudo verificar sus mods de multijugador.",
+  "menu.host_single": "El anfitrión tiene mods de un solo jugador activos. Pídele que reinicie Halo en modo multijugador.",
+  "menu.host_unverified": "El anfitrión no confirmó sus mods de multijugador.",
+  "menu.host_update": "El anfitrión debe actualizar MJOLNIR Launcher y Lobby para jugar en multijugador.",
+  "menu.invalid_files": "No se pudieron verificar los archivos del juego. Repara la instalación y reinicia Halo para jugar en multijugador.",
+  "menu.launcher_error": "No se pudo abrir el iniciador de MJOLNIR: {reason}\n\nÁbrelo manualmente y actualiza desde ahí.",
+  "menu.missing_files": "{mod}   (FALTAN ARCHIVOS)",
+  "menu.mods_failed": "MJOLNIR no pudo verificar tus mods de multijugador. Repara la instalación en el iniciador y reinicia Halo.",
+  "menu.mods_line": {
+    "one": "Tienes {count} mod de un solo jugador activo. Reinicia Halo desde el iniciador de MJOLNIR y desactívalo para multijugador.",
+    "other": "Tienes {count} mods de un solo jugador activos. Reinicia Halo desde el iniciador de MJOLNIR y desactívalos para multijugador."
+  },
+  "menu.mods_unavailable": "MJOLNIR no pudo buscar mods en la carpeta del juego. Abre Halo desde el iniciador de MJOLNIR.",
+  "menu.more": "y {count} más",
+  "menu.old_install": "Tu instalación de MJOLNIR está desactualizada. Todos deben tener las mismas versiones para jugar en multijugador.",
+  "menu.open_launcher": "ABRIR INICIADOR Y REINICIAR",
+  "menu.opening_launcher": "Abriendo el iniciador de MJOLNIR. El juego se cerrará en un momento y se reiniciará al terminar la actualización.",
+  "menu.repair_action": "Al elegir {action}, el juego se cerrará y el iniciador de MJOLNIR reparará la instalación y volverá a abrirlo.",
+  "menu.restart": "REINICIA HALO PARA JUGAR EN MULTIJUGADOR",
+  "menu.solo": "SEGUIR JUGANDO EN SOLITARIO",
+  "menu.unsupported": {
+    "one": "Tienes {count} mod de un solo jugador activo. Reinicia Halo desde el iniciador y desactívalo para multijugador. Volverá a activarse cuando cierres Halo.",
+    "other": "Tienes {count} mods de un solo jugador activos. Reinicia Halo desde el iniciador y desactívalos para multijugador. Volverán a activarse cuando cierres Halo."
+  },
+  "menu.unsupported_title": "MODS INCOMPATIBLES CON MULTIJUGADOR",
+  "menu.update": "ACTUALIZAR Y REINICIAR",
+  "menu.update_available": "ACTUALIZACIÓN DISPONIBLE",
+  "menu.verification_stopped": "La verificación de multijugador dejó de responder. Reinicia Halo desde el iniciador de MJOLNIR.",
+  "menu.verification_timeout": "Se agotó el tiempo de verificación de multijugador. Reinicia Halo desde el iniciador de MJOLNIR.",
+  "menu.verifying": "Verificando los archivos de multijugador. La primera verificación puede tardar unos minutos."
+}
