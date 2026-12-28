@@ -60,5 +60,53 @@
   "play.match.winner": "Ganador",
   "play.match.abandoned": "Terminó antes de tiempo",
   "play.match.draw": "Empate",
-  "play.match.host": "Anfitrión: {host}"
+  "play.match.host": "Anfitrión: {host}",
+  "play.options.restored": {
+    "one": "Se restauró {count} elemento.",
+    "other": "Se restauraron {count} elementos."
+  },
+  "play.options.kept": {
+    "one": "Se conservó {count} copia de seguridad porque el archivo ya existe.",
+    "other": "Se conservaron {count} copias de seguridad porque los archivos ya existen."
+  },
+  "play.options.moved": {
+    "one": "Se movió {count} elemento fuera de la carpeta del juego.",
+    "other": "Se movieron {count} elementos fuera de la carpeta del juego."
+  },
+  "play.options.close": "Error: Cierra el juego antes de mover los mods.",
+  "play.options.attention": "Revisa los mods",
+  "play.options.protected": "Juego protegido",
+  "play.options.paused": "Scripts en pausa",
+  "play.options.modded": "Jugar con mods",
+  "play.options.title": "Opciones de juego",
+  "play.options.blocked": "No puedes iniciar desde la tienda mientras haya archivos de mods en la carpeta del juego. Apártalos para usar Easy Anti-Cheat.",
+  "play.options.clear": "Al elegir Iniciar juego, el juego se abre desde la tienda con Easy Anti-Cheat. No se encontraron archivos de mods activos en la carpeta del juego.",
+  "play.options.scripts": "UE4SS está en pausa. Actívalo en Mis mods para usar el multijugador y los mods de scripts. Aparta todos los mods antes de usar el juego protegido.",
+  "play.options.method": "Método de inicio",
+  "play.options.moving": "Moviendo archivos…",
+  "play.restore": "Restaurar mods",
+  "play.options.aside": "Apartar mods para el juego protegido",
+  "play.options.direct": "Al elegir Iniciar juego, Easy Anti-Cheat se desactiva ({flag}) para las salas de MJOLNIR. Aparta tus mods para jugar Tiroteo y otros modos protegidos.",
+  "play.options.set_aside": {
+    "one": "Se apartó {total} elemento. Restáuralo para jugar en salas de MJOLNIR.",
+    "other": "Se apartaron {total} elementos. Restáuralos para jugar en salas de MJOLNIR."
+  },
+  "play.notice.failed": {
+    "one": "Error: No se pudo restaurar {count} elemento. {reason}",
+    "other": "Error: No se pudieron restaurar {count} elementos. {reason}"
+  },
+  "play.notice.aside": "Mods apartados para el juego protegido",
+  "play.notice.paused": "UE4SS está en pausa",
+  "play.notice.restore": "Restaura tus archivos para volver al multijugador de MJOLNIR. Si los dejas apartados, puedes seguir jugando en modos protegidos.",
+  "play.notice.enable": "Activa UE4SS para cargar el multijugador, el HUD y tus otros mods de scripts.",
+  "play.notice.working": "Procesando…",
+  "play.notice.action": "Activar UE4SS",
+  "play.options.restore_failed": {
+    "one": "No se pudo restaurar {count} elemento. {reason}",
+    "other": "No se pudieron restaurar {count} elementos. {reason}"
+  },
+  "play.options.move_failed": {
+    "one": "No se pudo mover {count} elemento. {reason}",
+    "other": "No se pudieron mover {count} elementos. {reason}"
+  }
 }
