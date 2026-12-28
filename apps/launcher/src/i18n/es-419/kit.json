@@ -10,8 +10,52 @@
   "kit.card.map_code": "Código del mapa",
   "kit.card.no_summary": "Sin resumen.",
   "kit.card.nsfw": "adultos",
+  "kit.changes.across": "{edits} en {tags}",
+  "kit.changes.chunks": {
+    "one": "{count} bloque de datos del juego",
+    "other": "{count} bloques de datos del juego"
+  },
+  "kit.changes.disclosure": "El editor de etiquetas del autor declaró estos cambios al exportar el archivo. El análisis los guardó y verificó que el archivo solo contiene datos del juego sin código ejecutable. Los bloques se cuentan directamente en los contenedores subidos.",
+  "kit.changes.edits": {
+    "one": "{count} cambio",
+    "other": "{count} cambios"
+  },
+  "kit.changes.fields": {
+    "one": "{count} cambio de campo",
+    "other": "{count} cambios de campos"
+  },
+  "kit.changes.legacy": "Esta versión se exportó antes de que los mods declararan sus cambios, por lo que no hay una lista disponible. El análisis del archivo confirmó que solo contiene datos del juego sin código ejecutable.",
+  "kit.changes.none": "sin cambios declarados",
+  "kit.changes.overrides": "Reemplaza {chunks}.",
+  "kit.changes.replaced_scripts": "Scripts reemplazados",
+  "kit.changes.replaced_textures": "Texturas reemplazadas",
+  "kit.changes.replaces": "reemplaza {chunks}",
+  "kit.changes.scripts": {
+    "one": "{count} script",
+    "other": "{count} scripts"
+  },
+  "kit.changes.tags": {
+    "one": "{count} etiqueta",
+    "other": "{count} etiquetas"
+  },
+  "kit.changes.textures": {
+    "one": "{count} textura",
+    "other": "{count} texturas"
+  },
   "kit.close": "Cerrar",
+  "kit.comments.add": "Agregar un comentario…",
+  "kit.comments.delete": "Eliminar",
+  "kit.comments.deleted": "Se eliminó este comentario.",
+  "kit.comments.login": "{signIn} para participar en la conversación.",
+  "kit.comments.post": "Publicar",
+  "kit.comments.removed": "[eliminado]",
+  "kit.comments.reply": "Responder",
+  "kit.comments.reply_to": "Responder a {author}…",
+  "kit.comments.slow": "Estás publicando demasiado rápido. Vuelve a intentarlo en unos momentos.",
+  "kit.comments.title": "Comentarios ({count})",
+  "kit.comments.unknown": "desconocido",
   "kit.loading": "Cargando",
+  "kit.loading_text": "Cargando…",
   "kit.news.added": "Novedades",
   "kit.news.aria": "Novedades de {product} {version}",
   "kit.news.changed": "Cambios",
@@ -33,11 +77,54 @@
   "kit.pair.request": "Solicitando un código al Hub…",
   "kit.pair.title": "Iniciar sesión en el Hub",
   "kit.pair.wait": "Esperando aprobación…",
+  "kit.rating.choose": "Elige una calificación primero",
+  "kit.rating.comment": "Qué funcionó, qué falló, con qué combina bien…",
+  "kit.rating.count": {
+    "one": "{count} calificación",
+    "other": "{count} calificaciones"
+  },
+  "kit.rating.failed": "No se guardó tu calificación. Vuelve a iniciar sesión.",
+  "kit.rating.login": "Inicia sesión para calificar este mod",
+  "kit.rating.mine": "Tu calificación: {score}★. Haz clic para cambiarla.",
   "kit.rating.none": "Sin calificaciones",
+  "kit.rating.post": "Publicar reseña",
+  "kit.rating.rate": "Califica este mod",
+  "kit.rating.score": "{score} de 5",
   "kit.rating.stars": {
     "one": "{count} estrella",
     "other": "{count} estrellas"
   },
+  "kit.rating.write": "Escribir una reseña →",
+  "kit.release.author": "firmada por el autor",
+  "kit.release.author_title": "Firmada por el autor. Al publicar la versión, se verificó el contenido del archivo con la clave {key}…",
+  "kit.release.downloads": {
+    "one": "{count} descarga",
+    "other": "{count} descargas"
+  },
+  "kit.release.empty": "No hay versiones publicadas.",
+  "kit.release.installed": "instalada",
+  "kit.release.publisher": "publicada por {name}",
+  "kit.release.revoked": "clave revocada",
+  "kit.release.revoked_title": "El autor firmó esta versión, pero después se revocó la clave de firma.",
+  "kit.release.signature": "Tiene una firma Ed25519 sobre su huella digital.",
+  "kit.release.signed": "firmada",
+  "kit.report.broken": "No funciona o cierra el juego",
+  "kit.report.hint": "Cuéntanos qué viste y cuándo para facilitar la revisión.",
+  "kit.report.impersonation": "Suplantación de identidad",
+  "kit.report.link": "Enlace peligroso",
+  "kit.report.login": "Inicia sesión para reportar",
+  "kit.report.nsfw": "Contenido para adultos sin aviso",
+  "kit.report.offensive": "Contenido ofensivo o para adultos",
+  "kit.report.other": "Otro motivo",
+  "kit.report.question": "¿Cuál es el problema?",
+  "kit.report.reason": "Motivo",
+  "kit.report.send": "Enviar reporte",
+  "kit.report.spam": "Spam",
+  "kit.report.stolen": "Contenido robado",
+  "kit.report.thanks": "Gracias por tu reporte. Un moderador lo revisará.",
+  "kit.report.title": "Reportar",
+  "kit.report.unsafe": "Malicioso o peligroso",
   "kit.retry": "Reintentar",
-  "kit.select": "Seleccionar…"
+  "kit.select": "Seleccionar…",
+  "kit.sign_in": "Inicia sesión"
 }

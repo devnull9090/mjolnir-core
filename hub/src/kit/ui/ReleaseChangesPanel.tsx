@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 
 import type { ReleaseChanges } from "../types";
 import { ChangeList } from "./ChangeList";
-import { useHub } from "./context";
+import { useHub, useHubText } from "./context";
 import { Spinner } from "./primitives";
 
 /** A fetch outcome remembers which release it was for, so switching
@@ -17,6 +17,8 @@ type Fetched = { id: string; data: ReleaseChanges | null; error: string | null }
 
 export function ReleaseChangesPanel({ releaseId }: { releaseId: string }) {
   const { client } = useHub();
+  const text = useHubText();
+  const { t } = text;
   const [fetched, setFetched] = useState<Fetched | null>(null);
 
   useEffect(() => {
@@ -43,9 +45,9 @@ export function ReleaseChangesPanel({ releaseId }: { releaseId: string }) {
   if (!current?.data) {
     return (
       <p className="flex items-center gap-2 text-sm text-[var(--mj-text-dim)]">
-        <Spinner /> Loading…
+        <Spinner /> {t("kit.loading_text", "Loading…")}
       </p>
     );
   }
-  return <ChangeList data={current.data} />;
+  return <ChangeList data={current.data} text={text} />;
 }
