@@ -27,16 +27,36 @@ local function cut(name)
     return name
 end
 
+-- Remember only the address and style for each seat. The game can replace
+-- its HUD on respawn or overwrite the map title with a named location.
+local centered = {}
+
 --- Once a second in a match, for each local player's controller. The game's
 --- own widget makes the capitals, fits the text to the line and gives it the
 --- HUD's colour. A new HUD (a respawn can bring one) starts with an empty line.
-function MapLine.fill(pc, name)
+function MapLine.fill(pc, name, seat)
+    seat = seat or 1
     pcall(function()
         local hud = pc.MyHUD
         local main = valid(hud) and hud.HudUserWidgetMain
         local tracker = valid(main) and main.MotionTracker
         if not (valid(tracker) and valid(tracker.LocationText)) then return end
-        if tracker.LocationText:GetText():ToString() == "" then tracker:SetLocationName(FText(cut(name))) end
+        local label = tracker.LocationText
+        local text = label:GetText():ToString()
+        local prior = centered[seat]
+        if prior and prior.address ~= label:GetAddress() then
+            prior, centered[seat] = nil, nil
+        end
+        if text == "" then
+            local title = cut(name)
+            tracker:SetLocationName(FText(title))
+            centered[seat] = { address = label:GetAddress(), title = title,
+                alignment = prior and prior.alignment or label.Justification }
+            label:SetJustification(1)
+        elseif prior and text ~= prior.title then
+            label:SetJustification(prior.alignment)
+            centered[seat] = nil
+        end
     end)
 end
 

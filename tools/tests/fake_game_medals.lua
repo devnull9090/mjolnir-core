@@ -206,6 +206,10 @@ function Game.new(opts)
         main.DeathRecapHost.GetChildrenCount = use(function() return up() and 1 or 0 end)
         main.MotionTracker = part("WBP_MotionTracker", 4)
         main.MotionTracker.LocationText = textBlock("")
+        local location = main.MotionTracker.LocationText
+        location.Justification = 2
+        function location:GetAddress() return self end
+        function location:SetJustification(mode) self.Justification = mode end
         main.MotionTracker.SetLocationName = use(function(self, v)
             g.placed = g.placed + 1
             self.LocationText.text = v

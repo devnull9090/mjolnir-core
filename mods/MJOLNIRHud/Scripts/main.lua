@@ -3008,7 +3008,7 @@ local function tick()
         refreshNames()
         -- The map's name under the game's motion tracker, in each player's HUD.
         local place = Match.title ~= "" and Match.title or Match.code
-        for _, owner in ipairs({ pc, guest }) do GameHud.place.fill(owner, place) end
+        for seat, owner in ipairs({ pc, guest }) do GameHud.place.fill(owner, place, seat) end
         boardDirty = true
         Steps.mark("names")
     end

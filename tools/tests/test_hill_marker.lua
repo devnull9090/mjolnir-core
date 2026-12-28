@@ -167,6 +167,7 @@ local function scene(available, failCreate)
     _G.StaticConstructObject = function()
         local t = object()
         t.SetColorAndOpacity, t.SetShadowOffset, t.SetShadowColorAndOpacity = noop, noop, noop
+        function t:SetJustification(mode) self.justification = mode end
         function t:SetText(value) self.text = value end
         return t
     end
@@ -216,6 +217,7 @@ eq(m.mid.params.FieldState.R, 1, "contested reaches boundary shader")
 eq(m.beaconMid.params.FieldState.R, 1, "contested reaches beacon shader")
 eq(m.mid.params.PlasmaBrightness, nil, "dedicated shader owns its animated brightness")
 eq(m.text.text, "HILL CONTESTED", "HUD remains consistent with contested state")
+eq(m.text.justification, 1, "the text stays centered when the objective changes width")
 eq(m.parts[1].StaticMeshComponent.collision, 0, "boundary never blocks gameplay")
 local actorsBefore = #s.actors
 local oldField, oldBeacon = m.mid, m.beaconMid
