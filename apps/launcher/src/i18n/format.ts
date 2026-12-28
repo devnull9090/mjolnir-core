@@ -89,5 +89,7 @@ export function timeAgo(iso: string, now = Date.now()) {
   if (hours < 24) return formatter.format(-hours, "hour");
   const days = Math.round(hours / 24);
   if (days < 30) return formatter.format(-days, "day");
-  return new Date(then).toLocaleDateString(locale);
+  // Keep the Hub's calendar date for older entries, including date-only
+  // values. Midnight UTC can be the previous day on a player's machine.
+  return new Date(then).toLocaleDateString(locale, { timeZone: "UTC" });
 }
