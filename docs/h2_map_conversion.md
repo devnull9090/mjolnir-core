@@ -488,6 +488,16 @@ units and axes, so every later step reads them unchanged:
   a quarter, half and three quarters of the way through. Existing maps
   without that input keep a linear fade. Cook the shared masters and
   regenerate the map's material parameters to pick up the curve.
+- **Open seas** (#668). The BSP water block at `0x214` has 0xAC-byte
+  records. A sea needs both a resolved open-water shader and a valid
+  projection. Gemini has a field of view and height but no shader.
+  Beaver Creek's pool has a shader and zero field of view.
+  `manifest.json` records `open_seas` on the relevant BSP, with heights
+  in Halo world units, field of view in radians and the shoreline input.
+  Zanzibar (−3), Relic (−5) and Uplift (−3.2) use a separate
+  `water_edge_blend` pass. Headlong (3.7) projects a bitmap over the
+  harbour. A full-width plane there would reach dry rooms. The converter
+  records these inputs without adding a surface or changing fog or shots.
 - **Planar fog.** A BSP's fog plane (Ascension's cloud deck, Lockout's
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
@@ -1616,10 +1626,11 @@ and the level takes the map's name.
   beach's shells and driftwood: docs/remaster_asset_inventory.md. The pack
   cooks into the map's landscape container, so the map needs it in the
   editor project and a credit when published.
-- **Zanzibar** (`ZAN`, chunk 1002, `"biome": "coast"`). A Fluid Flux coast
-  at the fog plane's height, since the conversion has no water surface;
-  sea life on the bed, sea campion, small palms at the walls' feet and
-  the beach bushes as young palms. Its ground shaders list grass before
+- **Zanzibar** (`ZAN`, chunk 1002, `"biome": "coast"`). A fresh configured
+  remaster sets the existing Fluid Flux coast to the tagged sea height
+  of −914.4 cm, 11.4 cm below the old setting. The coast has sea life on
+  the bed, sea campion, small palms at the walls' feet and the beach
+  bushes as young palms. Its ground shaders list grass before
   sand, the reverse of CE: the bake and the mesh ground slots turn that
   over (docs/remaster_asset_inventory.md).
 - **Containment** (`CNT`, chunk 1003, landscape `LCN`, `"biome": "snow"`,
@@ -1691,6 +1702,12 @@ and the level takes the map's name.
 Use `--conversion` with an existing recipe for ASC, CNT, COA or ZAN.
 It keeps the authored terrain, lighting, foliage density and vehicle
 adjustments while taking gameplay, doors and props from the new conversion.
+
+For a configured Fluid Flux coast, re-stage the map and rebuild from a
+fresh conversion to apply the tagged height before ground capture. This
+requires one BSP with one sea, a separate shoreline mask and no coordinate
+shift. Other recipes keep their existing settings. Packing checks that
+the assembled level uses the height selected for the capture.
 
 Use the same prepared UE 5.5 project for both cooks. Build the current CLI
 and release examples, set `HCE_GAME`, `HCE_PAKS` and `MCC_TAGS` (HCEEK),
