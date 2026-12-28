@@ -1378,12 +1378,12 @@ read 7.80 ms.
 
 ## Effects
 
-109 effects stand on the objects of the 25 maps (the object's attachments,
-+0x94): lift steam, waterfall spray, drips, the teleporters' motes, fire,
-sparks and light volumes. Staging writes each one's place to
-`placement.json` (`vfx_descriptors`, `world_placed`), and
-tools/level/vfx_niagara_map.py puts one of the game's own Niagara systems
-there. No published level has any yet.
+The 25 multiplayer maps have 109 placed effect attachments (object +0x94).
+Staging lists them in `placement.json` under `vfx_descriptors`, marked
+`world_placed`. Of these, 28 on eight maps match one of the game's own
+Niagara systems. The published levels already list those 28 in
+`niagara_fx`. Rebuilding from fresh staging corrects 12 positions on
+four maps.
 
 An effect (`effe`) holds its locations at +0x0C, its events at +0x14 (0x38),
 an event's particle systems at +0x30 (0x38: the particle, emitters +0x30)
@@ -1399,6 +1399,26 @@ spelled `MGS2`, in capitals.
 | `NS_CE_Waterfall` | pale blended sprites thrown out, growing, falling back | 10: Sanctuary's falls 6, Ivory Tower's fountains 2, the feet of Warlock's streams 2 |
 | `NS_CE_Steam` | the same, not falling | 16: `hvac_steam` 10, Warlock's `air_jet` 4, `steam_slow_small` 2 |
 | `NS_CE_Sparks` | small additive sprites, thrown fast, falling | 2: Relic's and Elongation's `spark_iceblue`, in their blue |
+
+The emitter that selects the system also supplies its position and aim.
+Its particle system's location index (+0x08) counts every slot in the
+effect's location list, including empty ones. A named marker can occur
+more than once on the object. Each instance carries the emitter offset
+(+0x9C, world units) and direction (+0xA8, yaw and pitch in radians)
+through the marker, its node and the placed object. The offset is applied
+before the emitter turns. `up` and `gravity` start at the object origin
+and point vertically in world space. `root` can use the object transform
+when there is no explicit root marker. An unresolved location keeps a
+null system in staging.
+
+All ten `hvac_steam` effects start at `direction_up` and tilt ten degrees
+from vertical. Foundation's four vents are 0.30 world units above the
+object origin. The six on Headlong, Ivory Tower and Tombstone sit about
+0.016 world units above it. Headlong's two attachments say `direction_in`,
+but the particle systems use the same marker as the lift's upward push.
+Ivory Tower's two fountains also move 0.10 world units along the marker's
+negative Y axis. These corrections change only emitter transforms in
+`level.json`. Lift physics and the Niagara assets stay the same.
 
 The rest get a null and are not drawn, since none of the systems is near
 them: 28 teleporters' motes, 11 drips, Warlock's 2 streams, 11 lifts and
