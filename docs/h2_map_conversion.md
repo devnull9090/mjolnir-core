@@ -1156,6 +1156,16 @@ units and axes, so every later step reads them unchanged:
   A loop's distance bounds come from its `lsnd` (most loop samples
   carry none) unless the sound scenery overrides them. Detail sounds at
   an emitter use their own playback or class distances when present.
+  Background details pick a position around the camera when they
+  play. Ascension's thunder starts with its background at 25–35 world
+  units. Relic's gulls vary by up to 200 cents either way and can be
+  up to 24 dB quieter. A set change starts a new set's timers. The
+  converter skips a detail when its whole interval falls on the
+  silent side of its distance ramp, including a reversed ramp.
+  Of 140 background details on the 25 multiplayer maps, 90 use
+  directional mono, 15 have a position but keep their stereo mix, 28
+  play at the listener and seven are silent. Rebuild the sound
+  manifest and level together. The recordings are unchanged.
   The stage follows the two class table references in the globals.
   Classic ambient and machinery sounds use their own class gains of
   -4 and -9 dB. The class also caps how many instances of one tag can
@@ -1526,12 +1536,10 @@ hard, then breaks and lets players through, as in Halo 2.
   (`pakchunk981-MJOLNIRH2-Windows`) installed: without it the level
   loader finds no parent for the plasma's slots ("parent material not
   found").
-- The loops' detail sounds (Ascension's thunder and wind gusts) play at
-  random periods but centred, without Halo 2's random direction. Twelve
-  packs published before they were read (Beaver Creek, Burial Mounds,
-  Backwash, Colossus, Desolation, Elongation, Gemini, Relic, Sanctuary,
-  Terminal, Uplift, Warlock) carry none, and no cluster zones either, so
-  all their background loops play everywhere until they are rebuilt.
+- Older levels without `listener` on their background details keep
+  centred playback and a random first wait. A positioned detail samples
+  the inverse-distance gain at launch. As the player moves, Unreal
+  updates only the linear part of the fade.
 - On maps other than Lockout, CTF sides and vehicle teams come from the
   nearer CTF flag and vehicle game types from Halo 2's; Lockout and
   Ascension have been started, Ascension only by a test camera.

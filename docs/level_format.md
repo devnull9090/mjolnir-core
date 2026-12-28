@@ -565,6 +565,17 @@ unit levels and a one-second fade. Background entries with the same
 `voice` share one component at their common `peak` gain. Each entry
 keeps its own `source` for the mixer and its own `gain` in that set.
 
+Halo 2 background one-shots in `environment.sounds.details` can carry
+a `listener` object. Its `immediate` flag skips the first `period` wait
+when the background set starts. Optional `pitch_cents` gives two
+endpoints and `gain_range_db` gives a signed adjustment from zero.
+Choose each independently on every play. For a positioned sound,
+`distance` gives two radii in centimetres around the camera. The
+`yaw` and `elevation` pairs are world angles in Unreal axes, in radians.
+`inner` and `outer` are the two radii of the fade in centimetres.
+`stereo` keeps the recorded channel mix. An entry without `distance`
+plays in 2D. A placed emitter instead has `pos` and its own range.
+
 ### `decor`
 
 `mesh` is a full UE object path: `/Engine/BasicShapes/*`, any shipped `SM_` package
