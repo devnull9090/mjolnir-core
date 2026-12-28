@@ -1169,11 +1169,27 @@ print("Multiplayer UI: the kill feed's rows, glyphs, medals, callouts and score 
 -- Hub avatars beside the names, as on the scoreboard: Charlie has a hub
 -- account with a cached picture, Alpha none.
 local faces = runHUD("slayer", false, nil, nil, "Charlie\t0000-c\tCharlie Hub\t0\n")
+-- Start with the padding left by a previous capture in the same row.
+for i = 0, 6 do faces.feed["FeedTail" .. i].Slot:SetPadding({ Left = 20 }) end
 faces.incident("Kill", 2, 0, 0, { damage = DT .. "Shotgun" })
 r = feedRow(faces, "Charlie Hub", "Alpha")
 eq(faces.feed["FeedLeadAvatar" .. r .. "Box"].visibility, 3)
 assert(faces.feed["FeedLeadAvatar" .. r].brush.file:find("av_0000%-c%.png$"), "Charlie's avatar")
 eq(faces.feed["FeedTailAvatar" .. r .. "Box"].visibility, 1) -- Alpha has none
+eq(faces.feed["FeedTail" .. r].Slot.padding.Left, 8, "normal gap after weapon")
+-- A capture has no intervening weapon or victim portrait. The gap must be
+-- visible even at half canvas size, with the account and picture intact.
+for _, event in ipairs({
+    { "en", "captured the Red flag" },
+    { "es-419", "capturó la bandera roja" },
+}) do
+    local flags = runHUD("ctf", false, nil, nil, "Charlie\t0000-c\tCharlie Hub\t0\n", { language = event[1] })
+    flags.incident("flag_scored", 2, -1, 0)
+    local row = assert(feedRow(flags, "Charlie Hub", event[2]))
+    eq(flags.feed["FeedLeadAvatar" .. row .. "Box"].visibility, 3)
+    assert(flags.feed["FeedLeadAvatar" .. row].brush.file:find("av_0000%-c%.png$"))
+    eq(flags.feed["FeedTail" .. row].Slot.padding.Left, 20, "gap before the localized action")
+end
 print("Multiplayer UI: hub avatars in the feed")
 
 -- The compact score strip uses the same local cache, including on a lead
@@ -2440,15 +2456,19 @@ do
     local h, game = match()
     eq(game.place(), "DANGER CANYON"); eq(game.placed, 1, "written once")
     local line = game.main.MotionTracker.LocationText
+    eq(line.Justification, 1, "map title centered under motion tracker")
     line.text = "Hangar Floor 2"
     for _ = 1, 3 do h.poll() end
     eq(game.place(), "HANGAR FLOOR 2"); eq(game.placed, 1)
+    eq(line.Justification, 2, "authored location has its original alignment")
     line.text = ""
     h.poll()
     eq(game.place(), "DANGER CANYON", "after that place")
+    eq(line.Justification, 1)
     game.newHud()
     h.poll()
     eq(game.place(), "DANGER CANYON", "on a new HUD")
+    eq(game.main.MotionTracker.LocationText.Justification, 1)
     -- The game's own missions keep the line to themselves.
     h.setWorld("World /Game/Levels/Halo1/Solo/A10/A10.A10")
     game.newHud()

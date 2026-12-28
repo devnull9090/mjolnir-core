@@ -319,7 +319,15 @@ function Feed.paint(w, i, e, Icons, t)
     call(modBox, "SetVisibility", hasMod and SHOWN or COLLAPSED)
 
     avatarOn(w, "FeedTailAvatar", i, e.tail and e.tailAvatar)
-    text(w["FeedTail" .. i], e.tail, e.tailColor)
+    local tail = w["FeedTail" .. i]
+    -- With no icon between the two text blocks, leave a word space even
+    -- at 720p. Restore the normal icon gap when the row is reused.
+    local ok, valid = call(tail, "IsValid")
+    if ok and valid and e.tail then
+        local adjacent = e.lead and not (width or hasMod or e.tailAvatar)
+        call(tail.Slot, "SetPadding", { Left = adjacent and 20 or 8, Top = 0, Right = 0, Bottom = 0 })
+    end
+    text(tail, e.tail, e.tailColor)
     text(w["FeedNote" .. i], e.note, e.noteColor)
 end
 

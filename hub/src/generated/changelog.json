@@ -75,13 +75,15 @@
       "title": "Return safely after a rejected fireteam join",
       "date": "2026-12-28",
       "summary": "If a multiplayer mod check fails while you join a fireteam, you now return to the main menu with instructions for fixing the problem.",
-      "body": "### Fixed\n\n- Joining a fireteam with missing, changed or unsupported mods could crash Halo or leave you stuck in the host’s fireteam. After you dismiss Halo’s disconnect message, MJOLNIR explains what to fix before you try again.\n- The fireteam panel could show a four-player limit after a rejected join. It now shows the current limit when you return to the menu.",
+      "body": "### Fixed\n\n- Joining a fireteam with missing, changed or unsupported mods could crash Halo or leave you stuck in the host’s fireteam. After you dismiss Halo’s disconnect message, MJOLNIR explains what to fix before you try again.\n- The fireteam panel could show a four-player limit after a rejected join. It now shows the current limit when you return to the menu.\n- Objective text stays centered under the shield bar as the wording changes, and the map name sits under the center of the motion tracker.\n- The event feed leaves a clear space between a player’s name and actions such as “captured the Red flag” or “capturó la bandera roja”.",
       "sections": [
         {
           "heading": "Fixed",
           "items": [
             "Joining a fireteam with missing, changed or unsupported mods could crash Halo or leave you stuck in the host’s fireteam. After you dismiss Halo’s disconnect message, MJOLNIR explains what to fix before you try again.",
-            "The fireteam panel could show a four-player limit after a rejected join. It now shows the current limit when you return to the menu."
+            "The fireteam panel could show a four-player limit after a rejected join. It now shows the current limit when you return to the menu.",
+            "Objective text stays centered under the shield bar as the wording changes, and the map name sits under the center of the motion tracker.",
+            "The event feed leaves a clear space between a player’s name and actions such as “captured the Red flag” or “capturó la bandera roja”."
           ]
         }
       ],

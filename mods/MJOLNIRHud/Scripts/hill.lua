@@ -377,6 +377,9 @@ local function build(pc)
     local tree = w.WidgetTree
     local t = StaticConstructObject(object("/Script/UMG.TextBlock"), tree, FName("MJOLNIRHillText"))
     tree.RootWidget = t
+    -- The viewport centers the box. Center the text inside it too, since a
+    -- role or countdown can change width while the box stays the same size.
+    t:SetJustification(1)
     t:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 })
     t:SetShadowOffset({ X = 1.5, Y = 1.5 })
     t:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.9 })
