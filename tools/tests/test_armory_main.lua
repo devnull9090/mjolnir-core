@@ -7,7 +7,9 @@ local PENDING = "MJOLNIRLobby\\native\\pending_look.txt"
 
 local realOpen, realDofile, realRemove, realPrint, realTime, realClock =
     io.open, dofile, os.remove, print, os.time, os.clock
+local priorLocale = rawget(_G, "MJOLNIRLocale")
 local function restore()
+    _G.MJOLNIRLocale = priorLocale
     io.open, os.remove, _G.print, os.time, os.clock, _G.dofile = realOpen, realRemove, realPrint, realTime, realClock, realDofile
 end
 
@@ -178,6 +180,33 @@ do
     dyed.pass(200000) eq(dyed.painted, nil, "that set is not theirs yet")
     dyed.g.owned[P .. "Black"] = true dyed.pass(65000) ok(dyed.painted, "colored, minutes later")
     dyed.painted = nil dyed.pass(130000) eq(dyed.painted, nil, "once")
+end
+
+-- Locale detection belongs on the game thread, each time the player
+-- opens the screen. Its menu registration remains compatible with older lobbies.
+do
+    local language = "es-MX"
+    local session = make({ before = function(_, game)
+        game.objects["/Script/Engine.Default__KismetInternationalizationLibrary"] =
+            F.object("Internationalization", { GetCurrentLanguage = function() return language end })
+    end })
+    eq(session.label, "ARMORY")
+    session.menu.asked = true
+    session.pass(200)
+    local locale = _G.MJOLNIRLocale
+    eq(locale.language, "es-419")
+    local pages = dofile(F.SCRIPTS .. "pages.lua")
+    eq(pages.armory.hints(false)[1][2], "SELECCIONAR")
+    eq(pages.armory.hints(true)[3][2], "PESTAÑA")
+    eq(pages.confirm.hints(true)[2][2], "CANCELAR")
+    session.command("", { "close" })
+    session.pass(1)
+    language = "en"
+    session.command("", { "open" })
+    session.pass(1)
+    eq(locale.language, "en")
+    eq(pages.armory.hints(false)[1][2], "SELECT")
+    restore()
 end
 
 -- The panel's row opens it; the event hook is made once.

@@ -13,6 +13,7 @@ local function widgets()
         if type(key) ~= "string" or not key:find("^%u") or key == "Flat" then return nil end
         local c = F.object(key, { text = "" })
         function c:SetText(v) self.text = v.s end
+        function c:SetHintText(v) self.hint = v.s end
         function c:GetText() return F.name(self.text) end
         function c:SetVisibility(v) self.vis = v end
         function c:SetBrushFromSoftTexture(v) self.image = v end
@@ -402,4 +403,26 @@ do
 end
 -- Closed while the tables are being read.
 t = make({ closed = true }) t.screen.open(t.w) t.screen.close() t.g.run() eq(#t.g.sets, 0) eq(t.stage.up, false)
+-- Local labels never replace typed text, game-owned names or armor ids.
+do
+    local original = rawget(_G, "MJOLNIRLocale")
+    _G.MJOLNIRLocale = dofile(F.SCRIPTS .. "Locale.lua").load("mods/MJOLNIRCore", "es-419")
+    local es = make()
+    local ui = es.w
+    eq(ui.Title.text, "ARMERÍA")
+    eq(ui.TabWeaponsText.text, "ARMAS")
+    eq(ui.ListTitle.text, "ARMADURAS")
+    eq(ui.NameBox.hint, "NOMBRE DEL ESTILO")
+    eq(ui.NameBox.text, "")
+    eq(ui.SearchBox.hint, "BUSCAR ESTILOS")
+    eq(ui.ConfirmYesText.text, "SÍ")
+    eq(es.stage.set.tag, A .. "Mkiv_001")
+    ok(es.lit("Menus/Mkiv_001"), "the game's own item name")
+    es.press("TabLooks")
+    eq(ui.ListTitle.text, "MIS ESTILOS")
+    eq(ui.ListEmpty.text, "Aquí verás los estilos que guardes.")
+    es.screen.close()
+    _G.MJOLNIRLocale = original
+end
+
 F.done("armory screen")

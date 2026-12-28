@@ -5,6 +5,8 @@
 -- Nothing is equipped before EQUIP or APPLY LOOK. Choosing a piece changes a
 -- draft, and the preview shows all of it, locked pieces too. Only what
 -- ownership.resolve() leaves of it can be equipped or shared.
+local L = rawget(_G, "MJOLNIRLocale")
+    or dofile((debug.getinfo(1, "S").source:match("^@(.*[\\/])") or "") .. "Locale.lua").english()
 local Screen = {}
 
 Screen.CELLS = 24
@@ -13,7 +15,13 @@ Screen.SWATCHES = 24
 Screen.OFF = 0.3
 local TABS = { TabArmor = "armor", TabHelmet = "helmet", TabWeapons = "weapons", TabLooks = "looks", TabHub = "hub" }
 local TAB_ORDER = { "TabArmor", "TabHelmet", "TabWeapons", "TabLooks", "TabHub" }
-local TITLE = { armor = "ARMOR SETS", helmet = "HELMETS", weapons = "SKINS", looks = "MY LOOKS", hub = "LOOKS" }
+local TITLE = {
+    armor = function() return L("armory.list.armor", "ARMOR SETS") end,
+    helmet = function() return L("armory.list.helmet", "HELMETS") end,
+    weapons = function() return L("armory.list.weapons", "SKINS") end,
+    looks = function() return L("armory.tab.looks", "MY LOOKS") end,
+    hub = function() return L("armory.list.hub", "LOOKS") end,
+}
 local VISIBLE, COLLAPSED, HIDDEN, INERT = 0, 1, 2, 3   -- ESlateVisibility
 local PLAIN = { R = 1, G = 1, B = 1, A = 1 }
 local CLEAR = "/Game/MJOLNIR/UI/Armory/T_MJArmory_Clear.T_MJArmory_Clear"
@@ -77,6 +85,51 @@ function Screen.new(deps)
         if drawn[key .. ".text"] == value then return end
         local w = part(key)
         if w and pcall(function() w:SetText(FText(value)) end) then drawn[key .. ".text"] = value end
+    end
+
+    -- Update the cooked captions once per opening. Input hints are
+    -- separate from the text, including names entered by the player.
+    local function hint(key, value)
+        local w = part(key)
+        if w then pcall(function() w:SetHintText(FText(value)) end) end
+    end
+
+    local function captions()
+        put("Title", L("armory.title", "ARMORY"))
+        put("Subtitle", L("armory.subtitle", "YOUR SPARTAN  /  MJOLNIR"))
+        put("TabArmorText", L("armory.tab.armor", "ARMOR"))
+        put("TabHelmetText", L("armory.tab.helmet", "HELMET"))
+        put("TabWeaponsText", L("armory.tab.weapons", "WEAPONS"))
+        put("TabLooksText", L("armory.tab.looks", "MY LOOKS"))
+        put("TabHubText", L("armory.tab.hub", "HUB"))
+        put("SortNewText", L("armory.sort.new", "NEWEST"))
+        put("SortLikedText", L("armory.sort.liked", "LIKED"))
+        put("PagePrevText", L("armory.previous", "PREVIOUS"))
+        put("PageNextText", L("armory.next", "NEXT"))
+        put("NameTitle", L("armory.name.title", "NAME THIS LOOK"))
+        put("NameOkText", L("armory.save", "SAVE"))
+        put("NameCancelText", L("armory.cancel", "CANCEL"))
+        put("ApplyLookText", L("armory.apply", "APPLY LOOK"))
+        put("SaveLookText", L("armory.save_look", "SAVE LOOK"))
+        put("ShareLookText", L("armory.share", "SHARE"))
+        put("DeleteLookText", L("armory.delete", "DELETE"))
+        put("HueName", L("armory.color.hue", "HUE"))
+        put("SatName", L("armory.color.saturation", "SATURATION"))
+        put("LightName", L("armory.color.brightness", "BRIGHTNESS"))
+        put("HexName", L("armory.color.code", "COLOR CODE"))
+        put("SharePanelTitle", L("armory.share.title", "SHARE THIS LOOK ON THE HUB"))
+        put("ShareNameTitle", L("armory.share.name", "NAME"))
+        put("ShareWhoTitle", L("armory.share.who", "WHO CAN FIND IT"))
+        put("SharePublicText", L("armory.share.public", "EVERYONE"))
+        put("ShareUnlistedText", L("armory.share.unlisted", "ONLY WITH THE LINK"))
+        put("SharePostText", L("armory.share", "SHARE"))
+        put("ConfirmPanelTitle", L("armory.confirm.title", "ARE YOU SURE?"))
+        put("ConfirmYesText", L("armory.yes", "YES"))
+        put("ConfirmNoText", L("armory.no", "NO"))
+        hint("SearchBox", L("armory.search", "SEARCH LOOKS"))
+        local name = L("armory.name.hint", "LOOK NAME")
+        hint("NameBox", name)
+        hint("ShareName", name)
     end
 
     local function show(key, how)
@@ -271,7 +324,7 @@ function Screen.new(deps)
         if tab == "helmet" then
             entries = setEntries(true)
             local set = catalog.item(v.set)
-            table.insert(entries, 1, { own = true, name = "SET'S OWN", image = set and set.image,
+            table.insert(entries, 1, { own = true, name = L("armory.helmet.original", "SET'S OWN"), image = set and set.image,
                 locked = set ~= nil and not usable(stateOf(set)) })
         elseif tab == "weapons" then
             local object = currentWeapon()
@@ -356,7 +409,7 @@ function Screen.new(deps)
     local function drawCustom(open)
         show("CustomPanel", open and VISIBLE or COLLAPSED)
         if not open then return end
-        put("ColorName", "CUSTOM")
+        put("ColorName", L("armory.color.custom", "CUSTOM"))
         for i, key in ipairs({ "HueBar", "SatBar", "LightBar" }) do
             local bar, at = part(key), v.hsv[i]
             if bar and v.bars[key] ~= at then
@@ -377,7 +430,7 @@ function Screen.new(deps)
         show("ColorPanel", many and VISIBLE or COLLAPSED)
         if not many then return drawCustom(false) end
         local own = customizes(colors)
-        put("ColorTitle", v.tab == "helmet" and "HELMET COLOR" or "ARMOR COLOR")
+        put("ColorTitle", v.tab == "helmet" and L("armory.color.helmet", "HELMET COLOR") or L("armory.color.armor", "ARMOR COLOR"))
         put("ColorName", "")
         for i = 0, Screen.SWATCHES - 1 do
             local c, key = colors[i + 1], "Swatch" .. i
@@ -450,7 +503,7 @@ function Screen.new(deps)
             end
         end
         local object = currentWeapon()
-        put("ListTitle", TITLE[v.tab])
+        put("ListTitle", TITLE[v.tab]())
         show("WeaponBar", v.tab == "weapons" and VISIBLE or COLLAPSED)
         put("WeaponName", object and object.name or "")
         show("HubBar", v.tab == "hub" and VISIBLE or COLLAPSED)
@@ -462,10 +515,15 @@ function Screen.new(deps)
         show("PagePrev", before and VISIBLE or HIDDEN)
         show("PageNext", after and VISIBLE or HIDDEN)
         local number = remote and #v.hub.cursors + 1 or v.page
-        put("PageText", remote and (before or after) and "PAGE " .. number or not remote and count > 1
-            and "PAGE " .. number .. " OF " .. count or "")
-        local empty = #v.entries == 0 and (v.tab == "looks" and "Looks you save are listed here."
-            or remote and (v.hub.note or "No looks found.") or "Nothing to show.")
+        local page = ""
+        if remote and (before or after) then
+            page = L("armory.page", "PAGE {page}", { page = number })
+        elseif not remote and count > 1 then
+            page = L("armory.pages", "PAGE {page} OF {total}", { page = number, total = count })
+        end
+        put("PageText", page)
+        local empty = #v.entries == 0 and (v.tab == "looks" and L("armory.list.saved", "Looks you save are listed here.")
+            or remote and (v.hub.note or L("armory.list.none", "No looks found.")) or L("armory.list.empty", "Nothing to show."))
         put("ListEmpty", empty or "")
         show("ListEmpty", empty and INERT or COLLAPSED)
         changed()
@@ -495,7 +553,7 @@ function Screen.new(deps)
         show("Equip", usable(kind) and VISIBLE or COLLAPSED)
         local source = kind == "lent" and item and ownership.source(item) or kind
         show("GetItem", (source == "earn" or source == "buy") and VISIBLE or COLLAPSED)
-        put("GetItemText", "UNLOCK INFO")
+        put("GetItemText", L("armory.unlock", "UNLOCK INFO"))
         local look = kind == "look"
         show("ApplyLook", look and VISIBLE or COLLAPSED)
         local mine = v.tab ~= "looks" and v.tab ~= "hub"
@@ -655,7 +713,7 @@ function Screen.new(deps)
         local h = v.hub
         h.serial = h.serial + 1
         local mine, opened = h.serial, epoch
-        h.looks, h.next, h.note, h.chosen, h.loaded = {}, nil, "Loading...", nil, true
+        h.looks, h.next, h.note, h.chosen, h.loaded = {}, nil, L("armory.list.loading_hub", "Loading..."), nil, true
         if v.tab == "hub" then draw(false) end
         hub.list({ q = h.query, sort = h.sort, cursor = cursor }, function(looks, more)
             if opened ~= epoch or mine ~= h.serial then return end
@@ -697,7 +755,7 @@ function Screen.new(deps)
             view()
         end
         if not quiet then
-            h.looks, h.next, h.cursors, h.note, h.chosen, h.loaded = {}, nil, {}, "Opening the look...", nil, true
+            h.looks, h.next, h.cursors, h.note, h.chosen, h.loaded = {}, nil, {}, L("armory.list.opening", "Opening the look..."), nil, true
             draw(false)
         end
         hub.open(key, function(look, why)
@@ -1218,6 +1276,7 @@ function Screen.new(deps)
     function self.open(screen, key)
         epoch = epoch + 1
         widget, parts, drawn, states = screen, {}, {}, {}
+        captions()
         v = { tab = "armor", page = 1, entries = {}, shown = {}, worn = {}, weapons = {}, weaponObjects = {},
             weapon = 1, key = key, bars = {}, hsv = { 0, 0, 0.5 },
             hub = { looks = {}, cursors = {}, sort = "newest", query = "", serial = 0 } }
@@ -1227,14 +1286,14 @@ function Screen.new(deps)
         show("CustomPanel", COLLAPSED)
         drawButtons(nil)
         for _, button in ipairs({ "SaveLook", "ShareLook", "PagePrev", "PageNext" }) do show(button, HIDDEN) end
-        put("ListEmpty", "Reading the game's armor and skins...")
+        put("ListEmpty", L("armory.list.loading", "Reading the game's armor and skins..."))
         show("ListEmpty", INERT)
         store.load()
         local function read()
             if opened ~= epoch then return end
             if not catalog.step() then return engine.after(16, read) end
             if not catalog.ready then
-                put("ListEmpty", "The game's armor list could not be read.")
+                put("ListEmpty", L("armory.list.failed", "The game's armor list could not be read."))
                 return
             end
             start()

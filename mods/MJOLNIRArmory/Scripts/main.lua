@@ -23,6 +23,7 @@ local PENDING_TTL = 600         -- seconds a look from the launcher waits
 local function log(text) print("[MJOLNIR Armory] " .. tostring(text) .. "\n") end
 
 local folder = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*[\\/])") or ""
+local L = dofile(folder .. "Locale.lua").install(folder:gsub("[\\/][Ss]cripts[\\/]$", ""))
 local parts = dofile(folder .. "armory_api.lua").parts(log)
 local engine, paths = parts.engine, parts.paths
 local valid = engine.valid
@@ -176,6 +177,9 @@ local function open(key)
         if key then try("look", view.openLook, key) end
         return true
     end
+    -- Look up the game language on the game thread, including a
+    -- subsequent opening after changing it in the game's own settings.
+    L.refresh()
     local layout, class = engine.layout(), engine.loadClass(CLASS)
     if not layout then return false, "no menu to open it on" end
     class = class and retain(CLASS, class)
