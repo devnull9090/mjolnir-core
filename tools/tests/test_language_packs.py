@@ -54,7 +54,11 @@ class LanguagePacks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             path = folder / "mod.json"
-            path.write_bytes(catalog.MANIFEST.read_bytes())
+            manifest = catalog.read(catalog.MANIFEST)
+            language = next(f for f in manifest["settings"] if f["key"] == "language")
+            # Simulate a fresh project, even after contributors add more packs.
+            language["options"] = language["options"][:2]
+            catalog.write(path, manifest)
 
             def run(*args):
                 with patch.object(sys, "argv", ["catalog.py", *args]), contextlib.redirect_stdout(io.StringIO()):
@@ -63,7 +67,7 @@ class LanguagePacks(unittest.TestCase):
             with patch.object(catalog, "MANIFEST", path), patch.object(catalog, "LOCALES", folder / "Locales"):
                 run("export", str(folder / "en"))
                 catalog.check_pack(folder / "en", reference)
-                catalog.export(catalog.LOCALES / "es-419", reference)
+                run("init", "es-419", "Español (Latinoamérica)")
                 run("init", "fr", "Français")
                 run("check")
                 self.assertIn("Français", path.read_text(encoding="utf-8"))

@@ -8,6 +8,7 @@
     "locales": "node scripts/locales.mjs",
     "build": "node scripts/locales.mjs check && tsc && vite build",
     "preview": "vite preview",
+    "test:locales": "node --test scripts/locales.test.mjs",
     "test:ui": "node scripts/locales.mjs check && tsc -p tsconfig.tests.json && playwright test",
     "tauri": "tauri"
   },

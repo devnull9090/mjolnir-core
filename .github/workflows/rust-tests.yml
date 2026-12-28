@@ -139,6 +139,7 @@ jobs:
       - name: Build launcher frontend
         run: |
           pnpm install --frozen-lockfile
+          pnpm test:locales
           pnpm build
         working-directory: apps/launcher
       - name: Test link routing and duplicate launch protection
