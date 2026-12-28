@@ -35,7 +35,7 @@ for _, mode in ipairs(Modes) do
     assert(mode.engine and mode.name and mode.description and mode.slot, mode.id .. ": incomplete row")
     assert(mode.slot <= 7, mode.id .. ": past the eight insertion point copies")
 end
-eq(#Modes, 17, "17 variants")
+eq(#Modes, 19, "19 variants")
 eq(Modes.byId("crazy_king").name, "CRAZY KING", "byId")
 eq(Modes.byId("nope"), nil, "unknown id")
 eq(Modes.slot("rally"), 6, "the Race family's slot")
@@ -52,7 +52,7 @@ local tiles = Modes.engines(Modes)
 eq(#tiles, 6, "six tiles: the cooked screens have no more")
 eq(ids(tiles), "slayer ctf oddball koth race forge", "tile order")
 eq(ids(tiles[1].variants), "slayer team_slayer", "Slayer's variants")
-eq(ids(tiles[2].variants), "ctf assault", "CTF's variants")
+eq(ids(tiles[2].variants), "ctf assault neutral_flag neutral_bomb", "CTF's variants")
 eq(ids(tiles[3].variants), "oddball team_oddball juggernaut stalker reverse_tag", "Oddball's variants")
 eq(ids(tiles[4].variants), "koth crazy_king team_koth", "King's variants")
 eq(ids(tiles[5].variants), "race team_race rally team_rally", "Race's variants")
@@ -76,6 +76,12 @@ eq(ids(offered("koth")), "koth crazy_king team_koth", "King brings its family")
 eq(ids(offered("oddball")), "oddball team_oddball", "Oddball brings Team Oddball")
 eq(ids(offered("race")), "race team_race rally team_rally", "Race brings its family")
 eq(ids(offered("ctf")), "ctf assault", "CTF brings Assault")
+eq(ids(offered("ctf", "neutral_flag")), "ctf assault neutral_flag", "explicit flag support only")
+eq(ids(offered("ctf", "neutral_bomb")), "ctf assault neutral_bomb", "explicit bomb support only")
+for _, id in ipairs({ "neutral_flag", "neutral_bomb" }) do
+    eq(Modes.slot(id), 1, id .. " uses team spawns")
+    eq(Modes.byId(id).needs, nil, id .. " only uses the shared object tag")
+end
 -- On a Slayer-only map the Oddball tile holds the variants that only spawn.
 local slayerOnly = Modes.engines(offered("slayer"))
 eq(ids(slayerOnly), "slayer oddball", "tiles on a Slayer-only map")
@@ -149,6 +155,30 @@ do
     local function have() return true end
     local function lack() return false end
     local exact = VariantSettings.exactVariant
+    eq(exact("TRF\tneutral_flag\n", "TRF", 1, have), "neutral_flag", "neutral flag on the CTF slot")
+    eq(exact("IVT\tneutral_bomb\n", "IVT", 1, have), "neutral_bomb", "neutral bomb on the CTF slot")
+    eq(exact("IVT\tneutral_bomb\n", "IVT", 1, lack), nil, "no neutral rules file")
+    local goal = { { 0, 40, 7, 305 } }
+    local ctf = { assault_red = goal, assault_blue = goal }
+    local current = { modes = { "ctf", "neutral_flag", "neutral_bomb" }, ctf = ctf }
+    for _, mode in ipairs({ "neutral_flag", "neutral_bomb" }) do
+        local travel = exact("IVT\t" .. mode .. "\n", "IVT", 1, have)
+        local stale, note = VariantSettings.forLevel(travel, { modes = { "ctf" } })
+        eq(stale, "ctf", "old level with a stale exact choice")
+        assert(note:find(mode, 1, true))
+        eq(VariantSettings.forLevel(mode, current), "ctf", "Assault markers alone cannot launch " .. mode)
+        eq(VariantSettings.forLevel(mode, {}), "slayer", "no flag stands or objectives")
+        ctf[mode] = { pos = { 0, 1, 2 } }
+        local goals = mode == "neutral_flag" and mode or "assault"
+        ctf[goals .. "_blue"] = nil
+        ctf[goals .. "_red"] = goal
+        eq(VariantSettings.forLevel(mode, current), "ctf", "missing the second goal")
+        ctf[goals .. "_blue"] = goal
+        eq(VariantSettings.forLevel(travel, current), mode, "travel on a baked level")
+        eq(VariantSettings.forLevel(mode, { modes = { "ctf" }, ctf = ctf }), "ctf", "no explicit support")
+    end
+    eq(VariantSettings.forLevel("assault", {}), "assault", "shipped Assault keeps its own stand fallback")
+    eq(VariantSettings.forLevel("future", {}), "future", "additional modes still work")
     eq(exact("BGL\tcrazy_king\n", "BGL", 3, have), "crazy_king", "the file beats the slot's engine")
     eq(exact("BGL\tcrazy_king\r\n", "bgl", 3, have), "crazy_king", "any case, any line ending")
     eq(exact("BGL\tcrazy_king\n", "BGL", nil, have), "crazy_king", "a URL with no slot")
@@ -187,6 +217,7 @@ local probes = {
     { type = "warthog", team = "red", label = "oddball", default = 8 },
 }
 local SETS = { slayer = "slayer", team_slayer = "slayer", ctf = "ctf", assault = "ctf", koth = "king", crazy_king = "king",
+    neutral_flag = "ctf", neutral_bomb = "ctf",
     team_koth = "king", oddball = "oddball", team_oddball = "oddball", juggernaut = "oddball",
     stalker = "oddball", reverse_tag = "oddball",
     race = "slayer", team_race = "slayer", rally = "slayer", team_rally = "slayer" }
@@ -208,7 +239,7 @@ local function startEvent(mode)
     return "slayer_start"
 end
 local EXPECTED = { slayer = "slayer_start", team_slayer = "slayer_start", ctf = "ctf_game_start",
-    assault = "ctf_game_start",
+    assault = "ctf_game_start", neutral_flag = "ctf_game_start", neutral_bomb = "assault_game_start",
     oddball = "ball_game_start", team_oddball = "ball_game_start", juggernaut = "juggernaut_game_start",
     stalker = "juggernaut_game_start", reverse_tag = "juggernaut_game_start",
     koth = "koth_game_start", crazy_king = "koth_game_start", team_koth = "koth_game_start",

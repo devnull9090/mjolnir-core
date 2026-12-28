@@ -82,6 +82,10 @@ function Settings.localize()
             help = L("lobby.settings.help.ctf", "The first team to capture the enemy flag this many times wins.") },
         assault = { label = L("lobby.settings.captures", "CAPTURES TO WIN"), values = { 1, 3, 5, 10, 15 }, default = 3,
             help = L("lobby.settings.help.assault", "The first team to capture the flag this many times wins.") },
+        neutral_flag = { label = L("lobby.settings.captures", "CAPTURES TO WIN"), values = { 1, 3, 5, 10, 15 }, default = 3,
+            help = L("lobby.settings.help.neutral_flag", "Take the shared flag to your return post this many times to win.") },
+        neutral_bomb = { label = L("lobby.settings.plants", "PLANTS TO WIN"), values = { 1, 3, 5, 10, 15 }, default = 3,
+            help = L("lobby.settings.help.neutral_bomb", "Deliver the shared objective to an enemy bomb site this many times to win.") },
     }
 
     -- Starting weapons: the values of the variant's primary and secondary weapon

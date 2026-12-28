@@ -1,6 +1,7 @@
 {
   "hud.control": "CONTROL",
   "hud.captures": "CAPTURAS",
+  "hud.plants": "BOMBAS",
   "hud.flags": "BANDERAS",
   "hud.laps": "VUELTAS",
   "hud.score": "PUNTOS",
@@ -15,6 +16,10 @@
   "hud.goal.captures": {
     "one": "{count} CAPTURA PARA GANAR",
     "other": "{count} CAPTURAS PARA GANAR"
+  },
+  "hud.goal.plants": {
+    "one": "{count} BOMBA PARA GANAR",
+    "other": "{count} BOMBAS PARA GANAR"
   },
   "hud.goal.seconds": {
     "one": "{count} SEGUNDO PARA GANAR",
@@ -71,6 +76,10 @@
     "one": "{count} CAPTURA",
     "other": "{count} CAPTURAS"
   },
+  "hud.tally.plants": {
+    "one": "{count} BOMBA",
+    "other": "{count} BOMBAS"
+  },
   "hud.tally.seconds": {
     "one": "{count} SEGUNDO",
     "other": "{count} SEGUNDOS"
@@ -98,6 +107,8 @@
   "hud.feed.reverse_tag": "la trae",
   "hud.feed.red_flag": "capturó la bandera roja",
   "hud.feed.blue_flag": "capturó la bandera azul",
+  "hud.feed.neutral_flag": "capturó la bandera neutral",
+  "hud.feed.neutral_bomb": "entregó la bomba neutral",
   "hud.feed.betrayal": "TRAICIÓN",
   "hud.feed.suicide": "se suicidó",
   "hud.feed.personal": "Tú",
@@ -162,6 +173,8 @@
   "hud.flag.attack": "ATACA",
   "hud.flag.swap": "CAMBIO DE LADO EN {time}",
   "hud.flag.pickup": "RECOGER BANDERA",
+  "hud.bomb.pickup": "RECOGER BOMBA",
+  "hud.flag.return": "REGRESA {distance}",
   "hud.flag.plant": "COLOCAR {distance}",
   "hud.damage.known_guardians": "Guardianes",
   "hud.damage.scripting": "Evento del mapa",

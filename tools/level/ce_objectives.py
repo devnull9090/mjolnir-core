@@ -613,14 +613,19 @@ def apply(level, race=True):
         refresh_pad(game, o)
         if o.get("set", {}).get(LABEL) == HEALTH_LABEL:
             o["set"]["multiplayer data.owner team"] = MARKER_TEAM
-    added, modes = objective_objects(level.get("markers") or [], hill_flags_for(game),
-                                     halo2=str(game).lower() in ("halo2", "halo2_mcc"))
+    halo2 = str(game).lower() in ("halo2", "halo2_mcc")
+    added, modes = objective_objects(level.get("markers") or [], hill_flags_for(game), halo2=halo2)
     if not race:
         added = [o for o in added if o["set"][LABEL] != RACE_LABEL]
         modes = [m for m in modes if m != "race"]
     objects.extend(added)
-    level["modes"] = [m for m in level.get("modes", ["slayer"]) if m not in ("koth", "oddball", "race")] + modes
-    write_hills(level, added, str(game).lower() in ("halo2", "halo2_mcc"))
+    # Fresh conversions and neutral upgrades both put the authored neutral
+    # modes after King, Oddball and Race. Keep only those already present.
+    current = level.get("modes", ["slayer"])
+    neutral = H2_NEUTRAL_MODES if halo2 else ()
+    keep = [m for m in current if m not in ("koth", "oddball", "race", *neutral)]
+    level["modes"] = keep + modes + [m for m in current if m in neutral]
+    write_hills(level, added, halo2)
     level.pop("race_flags", None)
     if "race" in modes:
         level["race_flags"] = race_list(added)

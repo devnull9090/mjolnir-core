@@ -199,6 +199,32 @@ Verified (audit).
 
 ### 1.5 CTF
 
+#### Halo 2 neutral variants
+
+On a map with shared pickups, choose **Neutral Flag** or **Neutral Bomb**
+under Capture the Flag. Both teams can pick up the same objective. Take
+the flag to your own return post or carry the bomb into an enemy plant
+site. The carrier's marker points to the nearest valid goal. Either
+delivery scores one point immediately. The default target is three.
+
+Both modes use a flag with a silver field and gold compass. The bomb
+uses that flag as a stand-in. A delivery earns the Bomb Planted medal.
+There is no timed side swap, arming or defusing. A dropped objective
+stays in play for 30 seconds unless it crosses the map's return plane.
+Either team can pick it back up during that time.
+
+The release build draws the neutral cloth. For a local source install
+run `node scripts/neutral-cloth.mjs mods/MJOLNIRLevelLoader/neutral_cloth.png`
+with Node 22. Without the PNG the cloth is plain white.
+
+`mjolnir megalo write --mode neutral-flag` and `--mode neutral-bomb`
+produce the rules. The files use the names `neutral_flag.mglo` and
+`neutral_bomb.mglo`. They share the CTF insertion point and vehicle
+and pickup sets. The map must [supply the hidden markers](level_format.md#markers)
+and advertise the corresponding mode.
+
+#### Two-team flag rules
+
 `Variant::ctf` (`crates/blam-megalo/src/ctf.rs:139-422`), as released: 4,471
 bytes, 23 conditions, 67 actions, 22 triggers. Verified.
 

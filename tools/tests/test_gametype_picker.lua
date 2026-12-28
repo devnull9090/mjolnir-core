@@ -268,7 +268,7 @@ end
 eq(s.Mode2Format.text, "ODDBALL  /  TEAM ODDBALL", "Oddball is only Oddball's own")
 eq(s.Mode3Format.text, "JUGGERNAUT  /  STALKER  /  REVERSE TAG", "the hunted modes have a family")
 eq(s.Mode4Format.text, "KING  /  CRAZY KING  /  TEAM KING", "a family names its variants")
-eq(s.Mode1Format.text, "CTF  /  ASSAULT", "Capture the Flag names its variants too")
+eq(s.Mode1Format.text, "CTF  /  ASSAULT  /  NEUTRAL FLAG  /  NEUTRAL BOMB", "all four CTF variants")
 eq(s.Mode6Format.text, "SANDBOX", "a family of one gives its format")
 eq(s.Mode0Current.text, "CURRENT", "the current family is marked")
 eq(s.VariantBlock.visibility, 0, "Slayer's variants show at once")
@@ -278,6 +278,12 @@ eq(s.Variant1Label.text, "TEAM SLAYER", "second variant")
 eq(s.Variant1Line.text, "TEAMS", "and says it is teams")
 eq(s.Variant2.visibility, 1, "no third button")
 eq(s.SelectLabel.text, "SELECT SLAYER", "SELECT says what it will start")
+
+h.event("mode:1")
+eq(s.Variant2Label.text, "NEUTRAL FLAG", "shared flag selection")
+eq(s.Variant3Label.text, "NEUTRAL BOMB", "shared bomb selection")
+h.event("variant:3")
+eq(s.SelectLabel.text, "SELECT NEUTRAL BOMB", "neutral variant can be selected")
 
 -- Team King in two clicks, and a repeat click on the family changes nothing.
 h.event("mode:4")

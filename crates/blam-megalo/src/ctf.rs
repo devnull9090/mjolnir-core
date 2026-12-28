@@ -47,6 +47,7 @@ use crate::variant::{
 /// Incident indices (`globals\incident\game_incident`, first in
 /// `globals\incident_properties`).
 pub mod incident {
+    pub const BOMB_PLANTED: u16 = 84;
     pub const CTF_GAME_START: u16 = 108;
     pub const FLAG_GRABBED: u16 = 110;
     pub const FLAG_DROPPED: u16 = 112;
@@ -85,7 +86,7 @@ const STAND: u8 = object::global(1);
 const HOME_FLAG: u8 = object::global(2);
 const FLAG: u8 = object::global(3);
 const CARRIER: u8 = player::global(0);
-// Assault only. Stands remain the fallback on every older map.
+// Assault and neutral variants. Ordinary Assault can fall back to stands.
 const PICKUP: u8 = object::global(4);
 const GOAL: u8 = object::global(5);
 const ALTERNATE: u8 = object::global(6);
@@ -223,8 +224,106 @@ fn assault_target(b: &mut Builder) -> Vec<Item> {
     select
 }
 
+/// Halo 2's single, shared pickup. A flag goes home to the carrier's side.
+/// A bomb goes to the other side, using Assault's immediate scoring rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Neutral {
+    Flag,
+    Bomb,
+}
+
+impl Neutral {
+    fn pickup(self) -> i16 {
+        match self {
+            Self::Flag => 116,
+            Self::Bomb => 117,
+        }
+    }
+
+    /// (marker order, scoring team, object slot). These modes have no
+    /// home flag or attacking team's pickup, so reuse those globals.
+    fn posts(self) -> &'static [(i16, i8, u8)] {
+        match self {
+            Self::Flag => &[(118, 0, GOAL), (119, 1, ALTERNATE)],
+            Self::Bomb => &[
+                (112, 1, GOAL),
+                (113, 0, ALTERNATE),
+                (114, 1, HOME_FLAG),
+                (115, 0, PICKUP),
+            ],
+        }
+    }
+
+    /// Resolve the optional second posts once per new objective, never in
+    /// the carrier loop. A missing post cannot turn a stand into a goal.
+    fn find_posts(self, b: &mut Builder, label: u8) -> Vec<Item> {
+        let mut items = Vec::new();
+        for &(order, _, slot) in self.posts() {
+            items.push(set(obj(slot), obj(object::NONE)));
+            let find = b.sub(
+                TriggerKind::EachObjectWithLabel(label),
+                vec![
+                    eq(
+                        Var::Number(Number::SpawnSequence(object::CURRENT)),
+                        constant(order),
+                    ),
+                    set(obj(slot), obj(object::CURRENT)),
+                ],
+            );
+            items.push(Item::Do(Action::CallTrigger(find)));
+        }
+        items
+    }
+
+    /// Select at most one goal before changing the score, even if the
+    /// carrier is inside two overlapping volumes.
+    fn select_post(self, b: &mut Builder) -> Vec<Item> {
+        let mut items = vec![set(obj(TARGET), obj(object::NONE))];
+        for &(_, side, slot) in self.posts() {
+            let test = b.sub(
+                TriggerKind::Do,
+                vec![
+                    eq(
+                        Var::Team(Team::PlayerOwner(CARRIER)),
+                        Var::Team(Team::Ref(team::team(side))),
+                    ),
+                    compare(obj(slot), obj(object::NONE), Compare::NotEqual),
+                    Item::If(ConditionKind::InBoundary {
+                        object: Object::PlayerBiped(CARRIER),
+                        shape: Object::Ref(slot),
+                    }),
+                    set(obj(TARGET), obj(slot)),
+                    // CTF's HUD and announcer both encode an awarded point
+                    // as the team *conceding* it. Keep the object neutral.
+                    set(flag_number(TEAM_INDEX), constant(1 - i16::from(side))),
+                ],
+            );
+            items.push(Item::Do(Action::CallTrigger(test)));
+        }
+        items.push(compare(obj(TARGET), obj(object::NONE), Compare::NotEqual));
+        items
+    }
+}
+
 impl Variant {
     pub fn ctf(c: Ctf) -> Variant {
+        Self::flag_rules(c, None)
+    }
+
+    /// Neutral variants share the red object's installed tag. There is no
+    /// defender, timed side swap, second flag, or team recovery on touch.
+    pub fn neutral(c: Ctf, mode: Neutral) -> Variant {
+        Self::flag_rules(
+            Ctf {
+                blue_flag_type: None,
+                assault: None,
+                ..c
+            },
+            Some(mode),
+        )
+    }
+
+    fn flag_rules(c: Ctf, neutral: Option<Neutral>) -> Variant {
         assert!(
             c.assault.is_none() || c.blue_flag_type.is_some(),
             "Assault tells the defender's stand by the flag type it makes"
@@ -237,7 +336,11 @@ impl Variant {
             vars: Variables {
                 global_numbers: if c.assault.is_some() { 3 } else { 0 },
                 global_players: 1,
-                global_objects: if c.assault.is_some() { 8 } else { 4 },
+                global_objects: if c.assault.is_some() || neutral.is_some() {
+                    8
+                } else {
+                    4
+                },
                 object_numbers: 4,
                 object_objects: 1,
                 ..Variables::default()
@@ -280,23 +383,27 @@ impl Variant {
         // the carrier stands in it and its own flag is home, score. In Assault
         // the attackers have no flag to keep home.
         let mut score = marker(c.debug, 104);
-        score.push(eq(
-            Var::Team(Team::ObjectOwner(object::CURRENT)),
-            Var::Team(Team::PlayerOwner(CARRIER)),
-        ));
-        score.extend(marker(c.debug, 105));
-        let target = if c.assault.is_some() {
-            score.extend(assault_target(&mut b));
-            TARGET
+        if let Some(mode) = neutral {
+            score.extend(mode.select_post(&mut b));
         } else {
-            object::CURRENT
-        };
-        score.push(Item::If(ConditionKind::InBoundary {
-            object: Object::PlayerBiped(CARRIER),
-            shape: Object::Ref(target),
-        }));
+            score.push(eq(
+                Var::Team(Team::ObjectOwner(object::CURRENT)),
+                Var::Team(Team::PlayerOwner(CARRIER)),
+            ));
+            score.extend(marker(c.debug, 105));
+            let target = if c.assault.is_some() {
+                score.extend(assault_target(&mut b));
+                TARGET
+            } else {
+                object::CURRENT
+            };
+            score.push(Item::If(ConditionKind::InBoundary {
+                object: Object::PlayerBiped(CARRIER),
+                shape: Object::Ref(target),
+            }));
+        }
         score.extend(marker(c.debug, 106));
-        if c.assault.is_none() {
+        if c.assault.is_none() && neutral.is_none() {
             score.push(set(obj(HOME_FLAG), link(object::CURRENT)));
             score.push(eq(
                 Var::Number(Number::ObjectNumber {
@@ -314,7 +421,13 @@ impl Variant {
                 value: Number::Constant(1),
             }),
             Item::Do(Action::SendIncident {
-                incident: incident::FLAG_SCORED,
+                // Keep the conceding team in the value for both score
+                // announcements. The game's medal depends on the incident.
+                incident: if neutral == Some(Neutral::Bomb) {
+                    incident::BOMB_PLANTED
+                } else {
+                    incident::FLAG_SCORED
+                },
                 cause: Subject::Player(Player(CARRIER)),
                 effect: Subject::Team(flag_team),
                 value: Some(flag_team_index()),
@@ -322,7 +435,14 @@ impl Variant {
         ]);
         reset_flag(&mut score);
         score.extend(swap.map(|s| Item::Do(Action::CallTrigger(s))));
-        let score = b.sub(TriggerKind::EachObjectWithLabel(STANDS), score);
+        let score = b.sub(
+            if neutral.is_some() {
+                TriggerKind::Do
+            } else {
+                TriggerKind::EachObjectWithLabel(STANDS)
+            },
+            score,
+        );
 
         // The flag has just been picked up.
         let grab = b.sub(
@@ -405,7 +525,9 @@ impl Variant {
             }),
         ];
         reset_flag(&mut recover);
-        let recover = b.sub(TriggerKind::EachPlayer, recover);
+        let recover = neutral
+            .is_none()
+            .then(|| b.sub(TriggerKind::EachPlayer, recover));
 
         let mut away = vec![
             eq(flag_number(AWAY), constant(1)),
@@ -416,12 +538,12 @@ impl Variant {
             }),
         ];
         // Keep --single-flag's legacy script byte-identical.
-        if c.blue_flag_type.is_some() {
+        if c.blue_flag_type.is_some() || neutral.is_some() {
             let label = b.label("ctf_spawn_none");
             away.push(crate::objectives::fall_reset(&mut b, label, FLAG, flag_number(COUNTDOWN)));
         }
         away.push(Item::Do(Action::CallTrigger(timeout)));
-        away.push(Item::Do(Action::CallTrigger(recover)));
+        away.extend(recover.map(|t| Item::Do(Action::CallTrigger(t))));
         let away = b.sub(TriggerKind::Do, away);
 
         let loose = b.sub(
@@ -434,22 +556,32 @@ impl Variant {
         );
 
         // A new flag's team index: 0 unless blue.
-        let team_index = b.sub(
-            TriggerKind::Do,
-            vec![
-                eq(
-                    Var::Team(Team::ObjectOwner(NEW_FLAG)),
-                    Var::Team(Team::Ref(team::team(1))),
-                ),
-                set(
-                    Var::Number(Number::ObjectNumber {
-                        object: NEW_FLAG,
-                        index: TEAM_INDEX,
-                    }),
-                    constant(1),
-                ),
-            ],
-        );
+        let team_index = if neutral.is_some() {
+            set(
+                Var::Number(Number::ObjectNumber {
+                    object: NEW_FLAG,
+                    index: TEAM_INDEX,
+                }),
+                constant(i16::from(team::NEUTRAL)),
+            )
+        } else {
+            Item::Do(Action::CallTrigger(b.sub(
+                TriggerKind::Do,
+                vec![
+                    eq(
+                        Var::Team(Team::ObjectOwner(NEW_FLAG)),
+                        Var::Team(Team::Ref(team::team(1))),
+                    ),
+                    set(
+                        Var::Number(Number::ObjectNumber {
+                            object: NEW_FLAG,
+                            index: TEAM_INDEX,
+                        }),
+                        constant(1),
+                    ),
+                ],
+            )))
+        };
 
         // The spawn points take their CTF teams (they are placed neutral, for
         // every other game type): at init, which runs before the round's
@@ -508,11 +640,19 @@ impl Variant {
             set(link(NEW_FLAG), obj(owner)),
             set(
                 Var::Team(Team::ObjectOwner(NEW_FLAG)),
-                Var::Team(Team::ObjectOwner(owner)),
+                Var::Team(if neutral.is_some() {
+                    Team::Ref(team::NEUTRAL)
+                } else {
+                    Team::ObjectOwner(owner)
+                }),
             ),
             Item::Do(Action::SetPickupPermissions {
                 object: Object::Ref(NEW_FLAG),
-                who: PlayerSet::Enemies,
+                who: if neutral.is_some() {
+                    PlayerSet::Everyone
+                } else {
+                    PlayerSet::Enemies
+                },
             }),
             Item::Do(Action::SetWeaponPickupPriority {
                 object: Object::Ref(NEW_FLAG),
@@ -526,15 +666,28 @@ impl Variant {
                 object: Object::Ref(NEW_FLAG),
                 icon: ICON_FLAG,
             }),
-            Item::Do(Action::CallTrigger(team_index)),
+            team_index,
         ];
         let mut stand = vec![eq(link(object::CURRENT), obj(object::NONE))];
-        match c.blue_flag_type {
-            None => {
+        let mut stands = STANDS;
+        match (neutral, c.blue_flag_type) {
+            (Some(mode), _) => {
+                stands = b.label("ctf_spawn_none");
+                stand.push(eq(
+                    Var::Number(Number::SpawnSequence(object::CURRENT)),
+                    constant(mode.pickup()),
+                ));
+                stand.push(eq(obj(NEW_FLAG), obj(object::NONE)));
+                stand.push(create(c.flag_type));
+                stand.push(compare(obj(NEW_FLAG), obj(object::NONE), Compare::NotEqual));
+                stand.extend(setup);
+                stand.extend(mode.find_posts(&mut b, stands));
+            }
+            (None, None) => {
                 stand.push(create(c.flag_type));
                 stand.extend(setup);
             }
-            Some(blue_type) => {
+            (None, Some(blue_type)) => {
                 // The red type on a red stand, the blue type on a blue one,
                 // each a subroutine of its own. A subroutine sees the
                 // caller's current object, the stand: the call action saves
@@ -568,7 +721,7 @@ impl Variant {
                 ]);
             }
         }
-        b.trigger(TriggerKind::EachObjectWithLabel(STANDS), ATTR_NORMAL, stand);
+        b.trigger(TriggerKind::EachObjectWithLabel(stands), ATTR_NORMAL, stand);
 
         // Every tick: each flag, carried or loose.
         b.trigger(
@@ -695,11 +848,101 @@ mod tests {
         }
     }
 
+    fn shared(mode: Neutral) -> Variant {
+        Variant::neutral(Ctf {
+            flag_type: 18,
+            blue_flag_type: Some(20),
+            score_to_win: 3,
+            reset_ticks: 1800,
+            assault: None,
+            debug: false,
+        }, mode)
+    }
+
+    #[test]
+    fn neutral_objective_is_shared_without_a_defender_or_a_stand_fallback() {
+        for (mode, pickup) in [(Neutral::Flag, 116), (Neutral::Bomb, 117)] {
+            let rules = shared(mode);
+            let bytes = rules.write().unwrap();
+            let v = Variant::read(&bytes).unwrap();
+            assert_eq!(v, rules);
+            check_ranges(&v);
+            assert!(bytes.len() < 0x5000);
+            assert!(v.teams);
+            assert_eq!(v.vars.global_numbers, 0);
+            assert_eq!(v.object_types, [18]);
+            let makers: Vec<_> = (0..v.triggers.len() as u16).filter(|&i| {
+                actions(&v, i).iter().any(|op| matches!(op, Action::CreateObject { .. }))
+            }).collect();
+            assert_eq!(makers.len(), 1);
+            let i = makers[0];
+            let TriggerKind::EachObjectWithLabel(label) = v.triggers[i as usize].kind else { panic!("pickup") };
+            assert_eq!(v.strings[v.filters[label as usize].label as usize], "ctf_spawn_none");
+            assert!(conditions(&v, i).iter().any(|c| c.action_offset == 0 && c.kind == ConditionKind::Compare {
+                a: Var::Number(Number::SpawnSequence(object::CURRENT)),
+                b: constant(pickup), op: Compare::Equal,
+            }));
+            assert!(actions(&v, i).contains(&Action::SetPickupPermissions {
+                object: Object::Ref(NEW_FLAG), who: PlayerSet::Everyone,
+            }));
+            assert!(actions(&v, i).contains(&Action::ModifyVariable {
+                a: Var::Team(Team::ObjectOwner(NEW_FLAG)),
+                b: Var::Team(Team::Ref(team::NEUTRAL)), op: Op::Set,
+            }));
+            assert!(!v.actions.iter().any(|a| matches!(a, Action::SendIncident {
+                incident: incident::FLAG_RECOVERED, ..
+            })));
+            assert!(!v.triggers.iter().any(|t| t.kind == TriggerKind::EachObjectWithLabel(STANDS)));
+        }
+    }
+
+    #[test]
+    fn neutral_capture_checks_home_for_a_flag_and_enemy_posts_for_a_bomb() {
+        for (mode, expected) in [
+            (Neutral::Flag, vec![(118, 0), (119, 1)]),
+            (Neutral::Bomb, vec![(112, 1), (113, 0), (114, 1), (115, 0)]),
+        ] {
+            let v = shared(mode);
+            let mut actual = Vec::new();
+            for i in 0..v.triggers.len() as u16 {
+                let guard = conditions(&v, i);
+                let [side, exists, inside] = guard else { continue };
+                let ConditionKind::InBoundary {
+                    object: Object::PlayerBiped(CARRIER), shape: Object::Ref(slot),
+                } = inside.kind else { continue };
+                let ConditionKind::Compare { a: Var::Team(Team::PlayerOwner(CARRIER)),
+                    b: Var::Team(Team::Ref(team)), op: Compare::Equal } = side.kind else { panic!("carrier") };
+                assert_eq!(exists.kind, ConditionKind::Compare {
+                    a: obj(slot), b: obj(object::NONE), op: Compare::NotEqual,
+                });
+                assert!(actions(&v, i).contains(&Action::ModifyVariable {
+                    a: flag_number(TEAM_INDEX), b: constant(1 - i16::from(team)), op: Op::Set,
+                }));
+                let lookup = (0..v.triggers.len() as u16).find(|&t| actions(&v, t) == [
+                    Action::ModifyVariable { a: obj(slot), b: obj(object::CURRENT), op: Op::Set },
+                ]).unwrap();
+                let ConditionKind::Compare { a: Var::Number(Number::SpawnSequence(object::CURRENT)),
+                    b: Var::Number(Number::Constant(order)), op: Compare::Equal } = conditions(&v, lookup)[0].kind
+                    else { panic!("post order") };
+                actual.push((order, team));
+            }
+            assert_eq!(actual, expected);
+            assert_eq!(v.actions.iter().filter(|a| matches!(a, Action::ModifyScore { .. })).count(), 1);
+            let scores: Vec<_> = v.actions.iter().filter_map(|a| match a {
+                Action::SendIncident { incident: id @ (84 | 116), .. } => Some(*id),
+                _ => None,
+            }).collect();
+            assert_eq!(scores, [if mode == Neutral::Bomb { 84 } else { 116 }]);
+        }
+    }
+
     #[test]
     fn only_the_marked_box_expires_a_loose_objective_before_its_reset_check() {
         for (v, flag) in [
             (ctf(Some(20), false), true),
             (assault(), true),
+            (shared(Neutral::Flag), true),
+            (shared(Neutral::Bomb), true),
             (Variant::oddball(120, 18, 60, 1800), false),
             (Variant::team_oddball(120, 18, 60, 1800), false),
         ] {

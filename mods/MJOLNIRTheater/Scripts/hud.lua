@@ -456,6 +456,8 @@ local function bookmarkText(slot)
         if id == "killtacular" then return L.upper(L.medal("multikill_x5", "Killtacular")) end
     elseif slot.kind == "objective" and id == "flag_scored" then
         return L.upper(L.medal("flag_scored", "Flag Scored"))
+    elseif slot.kind == "objective" and id == "bomb_planted" then
+        return L.upper(L.medal("bomb_planted", "Bomb Planted"))
     elseif slot.kind == "kill" and id == "kill" then
         return L("playback.mark.kill", "KILL")
     elseif slot.kind == "round" then

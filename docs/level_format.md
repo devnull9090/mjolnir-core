@@ -653,6 +653,18 @@ plant sites as `[x, y, z, radius]` in Unreal centimetres. The simulation
 reads the cylinders in the scenario. The original flag stands remain
 in place for ordinary CTF and for maps without these fields.
 
+Halo 2 maps can explicitly list `neutral_flag` and `neutral_bomb` in
+`modes`. CTF by itself does not enable either variant. The hidden
+`ctf_spawn_none` markers use order 116 for the shared flag and 117 for
+the shared bomb. The matching `ctf.neutral_flag` and `ctf.neutral_bomb`
+objects store `pos` in centimetres and `yaw` in degrees for the loader.
+Orders 118 and 119 are the red and blue flag returns, each a sphere of
+radius 304.8 cm. The HUD uses `ctf.neutral_flag_red` and
+`ctf.neutral_flag_blue` in the same array format as the Assault goals.
+The neutral bomb uses the opposing team's existing Assault cylinders and
+HUD coordinates. Keep all these markers on unused team 7 with spawn flag
+`0x4`. They must never serve as player starts.
+
 A Halo 2 scenario with a nonzero `spawn_zones.objective_reset_z` places
 two invisible boxes below that height. Both use spawn order 101 and
 `hide unless megalo required` on an unused team. CTF and Assault use

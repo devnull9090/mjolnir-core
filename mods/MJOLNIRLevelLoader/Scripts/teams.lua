@@ -38,7 +38,9 @@ local Teams = {}
 
 --- The game types played by teams (MJOLNIRLobby's modes.lua with `teams`).
 Teams.TEAM_GAMES = { ctf = true, assault = true, team_slayer = true, team_koth = true, team_oddball = true,
-    team_race = true, team_rally = true }
+    team_race = true, team_rally = true, neutral_flag = true, neutral_bomb = true }
+
+local NEUTRAL = { neutral_flag = true, neutral_bomb = true }
 
 --- A flag lying within this of its own team's stand is at home, and is drawn
 --- exactly on the stand: the flag object settles a little off it and turned
@@ -96,7 +98,13 @@ end
 --- An Assault objective still wears the defender's colour, even when
 --- the map puts its home at the attacking team's pickup.
 function Teams.standsForMode(ctf, mode)
-    if string.lower(tostring(mode)) == "assault" and type(ctf.assault_stands) == "table" then
+    mode = string.lower(tostring(mode))
+    if NEUTRAL[mode] then
+        local home = ctf[mode]
+        if type(home) ~= "table" then return nil end
+        return { home }
+    end
+    if mode == "assault" and type(ctf.assault_stands) == "table" then
         return ctf.assault_stands
     end
     return ctf.stands
@@ -112,7 +120,7 @@ function Teams.homeStand(stands, team, at, radius)
     local reach = (radius or Teams.PIN_CM) ^ 2
     for _, s in ipairs(stands) do
         local p = type(s) == "table" and s.pos
-        if type(p) == "table" and Teams.standTeam(s.team) == team then
+        if type(p) == "table" and (Teams.standTeam(s.team) == team or (s.team == nil and team == "neutral")) then
             local dx, dy, dz = x - p[1], y - p[2], z - p[3]
             if dx * dx + dy * dy + dz * dz <= reach then return s end
         end
@@ -345,7 +353,7 @@ function Teams.ctfLevel()
     local ctf = type(level) == "table" and level.ctf
     if type(ctf) ~= "table" or type(ctf.flag) ~= "table" then return nil end
     local variant = string.lower(tostring(env.variant()))
-    if variant ~= "ctf" and variant ~= "assault" then return nil end
+    if variant ~= "ctf" and variant ~= "assault" and not NEUTRAL[variant] then return nil end
     return ctf
 end
 
@@ -414,11 +422,20 @@ local WAVE = { idle = 0.32, idle_rate = 3.2, run = 0.6, run_rate = 9.0, fast = 7
 --- loop only watches for one near that moves, every `gpu_rest` ms.
 local CLOTH_MS = { moving = 33, rest = 66, unseen = 100, gpu_rest = 200, none = 1000 }
 
+-- White enamel on a neutral pole. Also a fallback for a source install
+-- without the packaged compass cloth (scripts/neutral-cloth.mjs).
+local WHITE = "/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"
+
 --- The cloth's material spec for `team`, or nil with neither texture, and
 --- whether it is the GPU-waved master.
-local function clothMaterial(team)
+function Teams.clothMaterial(team)
     local base = string.format(CLOTH.cooked, team, team)
-    if not env.resolveMesh(base) then
+    if team == "neutral" then
+        local file = env.modDir and env.modDir .. "\\neutral_cloth.png"
+        local f = file and io.open(file, "rb")
+        base = f and file or WHITE
+        if f then f:close() end
+    elseif not env.resolveMesh(base) then
         base = string.format(CLOTH.textures, team)
         local f = env.modDir and io.open(env.modDir .. "\\" .. base, "rb")
         if not f then return nil end
@@ -528,7 +545,7 @@ end
 --- recolour the one already there. Returns the strips, or nil without the
 --- texture (said once).
 local function attachCloth(world, entry, comp, team)
-    local material, gpu = clothMaterial(team)
+    local material, gpu = Teams.clothMaterial(team)
     if not material then
         sayOnce("nocloth", "CTF: no " .. string.format(CLOTH.textures, team)
             .. " in the loader's folder: flags have no cloth (tools/level/ce_flag_cloth.py)")
@@ -751,6 +768,12 @@ local POLE_LIT = "/Game/MJOLNIR/CETrial/M_CE_PropLit.M_CE_PropLit"
 local POLE_ATLAS = "/Game/MJOLNIR/CE/CTF/T_flag.T_flag"
 function Teams.flagMaterials(flag, team)
     local list = type(flag.materials) == "table" and flag.materials[team]
+    if team == "neutral" and not list and type(flag.materials) == "table" then
+        local red = flag.materials.red
+        if type(red) == "table" and type(red[1]) == "table" then
+            list = { { parent = red[1].parent, textures = { Base = WHITE }, scalars = red[1].scalars }, red[2], red[3] }
+        end
+    end
     if flag.mesh ~= "/Game/MJOLNIR/CTF/SM_CE_Flag.SM_CE_Flag" or type(list) ~= "table"
         or #list ~= 3 then return list end
     for i = 2, 3 do
@@ -865,6 +888,8 @@ end
 --- a world flag's model variant; for the flag in first person, the enemy of
 --- the local player's team.
 local function flagTeamOf(entry)
+    local mode = string.lower(tostring(env.variant()))
+    if NEUTRAL[mode] then return "neutral", mode end
     if entry.fp then
         local pawn = env.getPawn()
         local own = pawn and pawnTeam(pawn)
@@ -1057,8 +1082,11 @@ function Teams.onIncident(name, value)
         roundReset()
         return
     end
+    if name == "bomb_planted" and env and env.variant and env.variant() == "neutral_bomb" then
+        name = "flag_scored"
+    end
     if not name:find("^flag_") or not Teams.ctfLevel() then return end
-    local team = NUMBERED[value]
+    local team = NEUTRAL[string.lower(tostring(env.variant()))] and "neutral" or NUMBERED[value]
     if team and name == "flag_grabbed" then
         Flags.away[team] = true
         local home = Flags.homes[team]

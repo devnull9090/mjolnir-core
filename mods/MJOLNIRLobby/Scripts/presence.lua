@@ -2,6 +2,7 @@
 -- MJOLNIRHud publishes a fresh, session-bound snapshot of its own Lua state.
 local Presence = {}
 local MODES = { slayer = "Slayer", team_slayer = "Team Slayer", ctf = "Capture the Flag", assault = "Assault",
+    neutral_flag = "Neutral Flag", neutral_bomb = "Neutral Bomb",
     koth = "King", crazy_king = "Crazy King", team_koth = "Team King",
     oddball = "Oddball", team_oddball = "Team Oddball", juggernaut = "Juggernaut",
     stalker = "Stalker", reverse_tag = "Reverse Tag",

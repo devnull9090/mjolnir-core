@@ -323,6 +323,8 @@
   "lobby.max.update": "Falló PFLobbyPostUpdate ({code}).",
   "lobby.max.write": "no se pudo guardar lobby_max.txt",
   "lobby.mode.assault": "Los atacantes llevan el objetivo al punto marcado. Los equipos cambian de lado cuando se anota o se acaba el tiempo.",
+  "lobby.mode.neutral_flag": "Lleva la bandera neutral al punto de entrega de tu equipo.",
+  "lobby.mode.neutral_bomb": "Lleva la bomba neutral a una zona de colocación enemiga. Anotas en cuanto llegas.",
   "lobby.mode.crazy_king": "Controla la colina para sumar puntos. La colina cambia de lugar cada minuto.",
   "lobby.mode.ctf": "Lleva la bandera enemiga a tu base.",
   "lobby.mode.forge": "Conviértete en Monitor para tomar, mover, duplicar y eliminar objetos del mapa.",
@@ -389,6 +391,7 @@
   "lobby.settings.bot_type": "TIPO DE BOT",
   "lobby.settings.bots": "BOTS",
   "lobby.settings.captures": "CAPTURAS PARA GANAR",
+  "lobby.settings.plants": "BOMBAS PARA GANAR",
   "lobby.settings.changed": {
     "one": "{count} AJUSTE MODIFICADO   /   PULSA RESTABLECER PARA DESHACERLO",
     "other": "{count} AJUSTES MODIFICADOS   /   PULSA RESTABLECER PARA DESHACERLOS"
@@ -398,6 +401,8 @@
   "lobby.settings.generic": "GENÉRICO",
   "lobby.settings.grenades": "GRANADAS EN EL MAPA",
   "lobby.settings.help.assault": "Gana el primer equipo que capture la bandera esta cantidad de veces.",
+  "lobby.settings.help.neutral_flag": "Lleva la bandera neutral al punto de entrega de tu equipo esta cantidad de veces para ganar.",
+  "lobby.settings.help.neutral_bomb": "Lleva la bomba neutral a una zona de colocación enemiga esta cantidad de veces para ganar.",
   "lobby.settings.help.bot_level": "Puntería de los bots según la dificultad, como en la campaña.",
   "lobby.settings.help.bot_type": "Elige el tipo de bot. MIXTO alterna entre todos los tipos.",
   "lobby.settings.help.bots": "Jugadores de IA que se unen en mapas compatibles. No ocupan los lugares de los jugadores.",

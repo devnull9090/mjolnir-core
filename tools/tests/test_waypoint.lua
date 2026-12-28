@@ -199,14 +199,19 @@ marker.hide()
 -- The texture and the older text fallback take different colour types.
 local function exercisePointer(hasArt)
     local parts = {}
+    local screenX, widgetScale
     local function noop() end
     local function valid() return true end
     FName, FText = tostring, tostring
     local lib = {
         IsValid = valid,
         Create = function()
+            screenX, widgetScale = nil, 1
             return { WidgetTree = {}, IsValid = valid, AddToViewport = noop, SetDesiredSizeInViewport = noop,
-                SetAlignmentInViewport = noop, SetPositionInViewport = noop, SetVisibility = noop, SetRenderOpacity = noop }
+                SetAlignmentInViewport = noop, SetVisibility = noop, SetRenderOpacity = noop,
+                SetOwningPlayer = noop, SetRenderTransformPivot = noop,
+                SetRenderScale = function(_, scale) widgetScale = scale.X end,
+                SetPositionInViewport = function(_, pos) screenX = pos.X end }
         end,
         MakeSoftObjectPath = function(_, path) return path end,
         Conv_SoftObjPathToSoftObjRef = function(_, path) return path end,
@@ -284,6 +289,25 @@ local function exercisePointer(hasArt)
     words.desired = 100
     assert(flag.point(controller, { x = 0, y = 1000, z = 0 }, { 1, 1, 1 }, "Ctf", "10 M", false, 6))
     near(words.RenderScale.X, 1, "a shorter label recovers its ordinary size")
+
+    -- Measure the actual line under the badge, including the split widget's
+    -- scale. The right seat starts halfway across the full viewport.
+    for _, bounds in ipairs({ false, { x = 0.5, y = 0, width = 0.5, height = 1 },
+                              { x = 0, y = 0.5, width = 1, height = 0.5 } }) do
+        local mark = dofile("mods/MJOLNIRHud/Scripts/waypoint.lua").new(error, bounds, fit)
+        local left, width = bounds and bounds.x * 1920 or 0, bounds and bounds.width * 1920 or 1920
+        assert(mark.point(controller, { x = 100, y = 0, z = 0 }, { 1, 1, 1 }, "Ctf", "1 M", false, 0))
+        local caption = parts.MJOLNIRWaypointWords
+        for _, y in ipairs({ -9000, 9000 }) do
+            local line = y < 0 and "RETURN 123 M ABOVE" or "REGRESA 123 M ARRIBA"
+            caption.desired = y < 0 and 580 or 752
+            assert(mark.point(controller, { x = 3000, y = y, z = 0 }, { 1, 1, 1 }, "Ctf", line, false, 1))
+            mark.frame(controller, 1)
+            local half = caption.desired * caption.RenderScale.X * widgetScale * (1080 / 2160) / 2
+            assert(y < 0 and screenX < left + width / 4 or y > 0 and screenX > left + 3 * width / 4)
+            assert(screenX - half >= left and screenX + half <= left + width, line .. " crosses its viewport")
+        end
+    end
 end
 exercisePointer(true)
 exercisePointer(false)

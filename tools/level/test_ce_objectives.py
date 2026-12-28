@@ -169,6 +169,14 @@ class AssaultRebake(unittest.TestCase):
             del ctf[k]
         self.assertEqual(new, assault)
 
+    def test_neutral_upgrade_keeps_existing_objective_modes_in_order_on_rebake(self):
+        self.add_neutral()
+        self.old["markers"] = [corner(0, 0), corner(1000, 0), corner(0, 1000), ball(8)]
+        co.apply(self.old)
+        upgraded = ao.with_assault_points(self.old, self.root, neutral=True)
+        self.assertEqual(upgraded["modes"], ["slayer", "ctf", "koth", "oddball", "neutral_flag", "neutral_bomb"])
+        self.assertEqual(co.settle(upgraded), (upgraded, False))
+
     def test_neutral_modes_require_their_own_origin_and_matching_goals(self):
         self.add_neutral()
         for i, field, value, disabled in [

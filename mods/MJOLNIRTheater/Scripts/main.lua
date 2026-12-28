@@ -93,6 +93,7 @@ local BOOKMARK_INCIDENTS = {
     overkill = "medal",
     killtacular = "medal",
     flag_scored = "objective",
+    bomb_planted = "objective",
     round_over = "round",
     game_over = "round",
 }

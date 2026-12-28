@@ -4259,6 +4259,7 @@ end
 function Report.scoreHeading(variant)
     local heading = (MODES.byId(variant) or {}).scoreHeading
     if heading == "CAPTURES" then return L("post.score.captures", "CAPTURES") end
+    if heading == "PLANTS" then return L("post.score.plants", "PLANTS") end
     if heading == "LAPS" then return L("post.score.laps", "LAPS") end
     if heading == "FLAGS" then return L("post.score.flags", "FLAGS") end
     if heading == "CONTROL" then return L("post.score.control", "CONTROL") end

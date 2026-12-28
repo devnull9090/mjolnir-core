@@ -36,6 +36,7 @@ local PRESET_TYPE = { [2] = "warthog", [3] = "ghost", [4] = "scorpion", [5] = "r
 -- Juggernaut, Stalker and Reverse Tag are CE's Oddball engine. Race has no bit
 -- in our data and takes Slayer's set.
 local MODE_BIT = { slayer = 0, team_slayer = 0, ctf = 1, assault = 1, king = 2, koth = 2, crazy_king = 2, team_koth = 2,
+    neutral_flag = 1, neutral_bomb = 1,
     oddball = 3, team_oddball = 3, juggernaut = 3, stalker = 3, reverse_tag = 3, race = 0, team_race = 0, rally = 0, team_rally = 0 }
 -- Owner team on the placements (gen_ce_level.py CE_OWNER_TEAMS): red 0, blue 1.
 local TEAM_INDEX = { red = 0, blue = 1 }
@@ -129,7 +130,7 @@ end
 -- none: its CTF-only starts keep the `ctf_spawn_<team>` labels the CTF and
 -- Assault variants already filter on.
 local MODE_FAMILY = { slayer = "slayer", team_slayer = "slayer", forge = "slayer",
-    ctf = "ctf", assault = "ctf",
+    ctf = "ctf", assault = "ctf", neutral_flag = "ctf", neutral_bomb = "ctf",
     king = "king", koth = "king", crazy_king = "king", team_koth = "king",
     oddball = "oddball", team_oddball = "oddball", stalker = "oddball", reverse_tag = "oddball",
     juggernaut = "oddball",
