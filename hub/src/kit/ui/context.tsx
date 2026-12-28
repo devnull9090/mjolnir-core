@@ -19,9 +19,11 @@ import {
 
 import { HubClient } from "../client";
 import type { User } from "../types";
+import { english, type HubText } from "./text";
 
 export interface HubContextValue {
   client: HubClient;
+  text?: HubText;
   /** null while loading is indistinguishable from signed out on purpose: a
    *  component should render its signed-out state until proven otherwise. */
   user: User | null;
@@ -61,6 +63,8 @@ export interface HubProviderProps {
   profileHref?: (userId: string) => string | null;
   /** How this app opens a profile in place; wins over `profileHref`. */
   openProfile?: (userId: string) => void;
+  /** Optional host translations. The website and standalone widgets use English. */
+  text?: HubText;
   /** Skips the initial /auth/me call for surfaces that never write. */
   anonymous?: boolean;
 }
@@ -73,6 +77,7 @@ export function HubProvider({
   onOpenUrl,
   profileHref,
   openProfile,
+  text,
   anonymous = false,
 }: HubProviderProps) {
   const [user, setUser] = useState<User | null>(null);
@@ -100,6 +105,7 @@ export function HubProvider({
   const value = useMemo<HubContextValue>(
     () => ({
       client,
+      text,
       user,
       ready,
       refreshUser,
@@ -127,10 +133,15 @@ export function HubProvider({
           });
       },
     }),
-    [client, user, ready, refreshUser, openUrl, profileHref, openProfile, onSignIn, onSignOut],
+    [client, text, user, ready, refreshUser, openUrl, profileHref, openProfile, onSignIn, onSignOut],
   );
 
   return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
+}
+
+/** Widgets such as WhatsNew are also used without a HubProvider. */
+export function useHubText(): HubText {
+  return useContext(HubContext)?.text ?? english;
 }
 
 export function useHub(): HubContextValue {
