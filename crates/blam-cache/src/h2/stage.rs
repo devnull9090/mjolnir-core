@@ -165,8 +165,51 @@ fn spawn_type(v: i16) -> String {
     }
 }
 
-/// Two independent lists of cylinders. A zero height inherits the scenario
-/// height on that side, then the multiplayer default (three world units).
+/// Scenario overrides for influences centred on live players, vehicles and
+/// objectives. Keep source order and the numeric type even for unknown roles.
+/// These have no fixed position and never enter the static spawn scores.
+fn spawn_overrides(data: Struct<'_>) -> Vec<Value> {
+    let rows = data.block(0x48, 0x10);
+    // Reject a truncated table before iterating a potentially corrupt count.
+    let Some(last) = rows.count.checked_sub(1).and_then(|i| rows.get(i)) else {
+        return Vec::new();
+    };
+    let h = &data.file.header;
+    if last.at + 0x10 > h.index_offset as usize + h.index_size as usize + h.meta_size as usize {
+        return Vec::new();
+    }
+    rows.iter()
+        .filter_map(|row| {
+            let (inner, outer, weight) = (row.f32(4), row.f32(8), row.f32(12));
+            if ![inner, outer, weight].iter().all(|v| v.is_finite()) || inner < 0.0 || outer < inner {
+                return None;
+            }
+            let id = row.i16(0);
+            let role = match id {
+                0 => "Opponent",
+                1 => "Teammate",
+                2 => "OpponentVehicle",
+                3 => "TeamVehicle",
+                4 => "VacantVehicle",
+                5 => "OddballAttraction",
+                6 => "OddballAvoidance",
+                7 => "HillAttraction",
+                8 => "HillAvoidance",
+                9 => "PreviousRaceCheckpoint",
+                10 => "TeammateDeath",
+                11 => "OwnedTerritory",
+                _ => "Unknown",
+            };
+            Some(json!({
+                "type": role, "h2_type": id, "inner": inner, "outer": outer, "weight": weight,
+            }))
+        })
+        .collect()
+}
+
+/// Two independent lists of static cylinders. A zero height inherits the
+/// scenario height on that side, then the multiplayer default (three world
+/// units). Dynamic metadata keeps only explicit scenario overrides.
 fn spawn_zones(root: Struct<'_>) -> Option<Value> {
     let data = root.block(0x318, 0x60).get(0)?;
     let height = |local: f32, default: f32| {
@@ -192,6 +235,19 @@ fn spawn_zones(root: Struct<'_>) -> Option<Value> {
     let mut value = json!({ "respawn": zones(0x50), "initial": zones(0x58) });
     if reset.is_finite() && reset != 0.0 {
         value["objective_reset_z"] = json!(reset);
+    }
+    let mut dynamic = serde_json::Map::new();
+    for (side, v) in [("lower", data.f32(0)), ("upper", data.f32(4))] {
+        if v.is_finite() && v != 0.0 {
+            dynamic.insert(side.into(), json!(v));
+        }
+    }
+    let overrides = spawn_overrides(data);
+    if !overrides.is_empty() {
+        dynamic.insert("overrides".into(), Value::Array(overrides));
+    }
+    if !dynamic.is_empty() {
+        value["dynamic"] = Value::Object(dynamic);
     }
     Some(value)
 }
@@ -2646,6 +2702,109 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
 mod tests {
     use super::*;
     use crate::h2::CacheFile;
+
+    #[test]
+    fn dynamic_spawn_overrides_ignore_padding_and_keep_unknown_roles_in_order() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (_, root) = map.tag(b"scnr", "test", 0x320);
+        let data = map.block(root + 0x318, 1, 0x60);
+        map.u32s(data, &[0.0f32, 1.5, -12.0].map(f32::to_bits));
+        let at = map.block(data + 0x48, 3, 0x10);
+        for (i, (kind, values)) in [
+            (0xABCD_0001, [1.0f32, 4.0, 0.25]),
+            (0xFFFF, [0.0, 0.0, 0.0]),
+            (1, [2.0, 3.0, -0.5]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            map.u32s(at + i * 0x10, &[kind]);
+            map.u32s(at + i * 0x10 + 4, &values.map(f32::to_bits));
+        }
+        let zone = map.block(data + 0x50, 1, 0x30);
+        map.u32s(zone + 0x2C, &[1.0f32.to_bits()]);
+        let cache = map.open();
+        let zones = spawn_zones(cache.scenario().unwrap().root).unwrap();
+        assert_eq!(
+            zones["dynamic"],
+            json!({
+                "upper": 1.5,
+                "overrides": [
+                    {"type": "Teammate", "h2_type": 1, "inner": 1.0, "outer": 4.0, "weight": 0.25},
+                    {"type": "Unknown", "h2_type": -1, "inner": 0.0, "outer": 0.0, "weight": 0.0},
+                    {"type": "Teammate", "h2_type": 1, "inner": 2.0, "outer": 3.0, "weight": -0.5},
+                ],
+            })
+        );
+        assert_eq!(zones["objective_reset_z"], -12.0);
+        assert_eq!(zones["respawn"][0]["lower"], 3.0);
+        assert_eq!(zones["respawn"][0]["upper"], 1.5);
+        assert_eq!(zones["respawn"][0]["weight"], 1.0);
+    }
+
+    #[test]
+    fn dynamic_spawn_overrides_skip_bad_rows_and_truncated_blocks() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (_, root) = map.tag(b"scnr", "test", 0x320);
+        let data = map.block(root + 0x318, 1, 0x60);
+        map.u32s(data, &[f32::NAN.to_bits(), f32::INFINITY.to_bits()]);
+        let rows = [
+            [0.0, 2.0, f32::NAN],
+            [1.0, 0.5, -1.0],
+            [-1.0, 3.0, 1.0],
+            [0.0, f32::INFINITY, 1.0],
+            [4.0, 6.0, -0.75],
+        ];
+        let at = map.block(data + 0x48, rows.len(), 0x10);
+        for (i, values) in rows.into_iter().enumerate() {
+            map.u32s(at + i * 0x10 + 4, &values.map(f32::to_bits));
+        }
+        let mut cache = map.open();
+        let read = |cache: &Cache| spawn_zones(cache.scenario().unwrap().root).unwrap();
+        assert_eq!(
+            read(&cache)["dynamic"],
+            json!({"overrides": [
+                {"type": "Opponent", "h2_type": 0, "inner": 4.0, "outer": 6.0, "weight": -0.75},
+            ]})
+        );
+        for count in [6u32, u32::MAX, 0] {
+            cache.map.data[data + 0x48..data + 0x4C].copy_from_slice(&count.to_le_bytes());
+            assert_eq!(read(&cache), json!({"respawn": [], "initial": []}));
+        }
+    }
+
+    #[test]
+    fn optional_live_h2_dynamic_spawn_overrides() {
+        let Some(dir) = std::env::var_os("MCC_DIR") else {
+            return;
+        };
+        let dir = Path::new(&dir).join("halo2/h2_maps_win64_dx11");
+        for (name, lower, upper, roles) in [
+            ("lockout", Some(3.0), Some(1.0), vec![0, 1]),
+            ("midship", Some(1.0), Some(1.0), vec![0, 1]),
+            ("containment", None, None, vec![0, 4, 3, 1, 5, 7]),
+            ("headlong", None, None, vec![5, 6]),
+            ("warlock", Some(1.0), Some(1.0), vec![0, 1, 11]),
+            ("backwash", Some(10.0), Some(10.0), vec![]),
+            ("ascension", None, None, vec![]),
+        ] {
+            let path = dir.join(format!("{name}.map"));
+            if !path.is_file() {
+                continue;
+            }
+            let cache = Cache::open(&path, None).unwrap();
+            let zones = spawn_zones(cache.scenario().unwrap().root).unwrap();
+            let dynamic = &zones["dynamic"];
+            assert_eq!(dynamic["lower"].as_f64(), lower, "{name}");
+            assert_eq!(dynamic["upper"].as_f64(), upper, "{name}");
+            let has_overrides = lower.is_some() || upper.is_some() || !roles.is_empty();
+            assert_eq!(zones.get("dynamic").is_some(), has_overrides, "{name}");
+            let rows = dynamic["overrides"].as_array();
+            assert_eq!(rows.is_some(), !roles.is_empty(), "{name}");
+            let ids: Vec<_> = rows.into_iter().flatten().map(|row| row["h2_type"].as_i64().unwrap()).collect();
+            assert_eq!(ids, roles, "{name}");
+        }
+    }
 
     #[test]
     fn flight_limits_preserve_source_coordinates_per_bsp() {

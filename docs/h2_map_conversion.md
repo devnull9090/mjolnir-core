@@ -434,6 +434,15 @@ units and axes, so every later step reads them unchanged:
   types and spawn types on each start stay in staging for inspection.
   Earlier staging files without zones keep the nearest-flag assignment.
 
+  In `placement.json`, `spawn_zones.dynamic` records only the scenario's
+  overrides for moving influences. Optional `lower` and `upper` heights apply
+  independently. The optional `overrides` list keeps source order, the
+  numeric `h2_type`, a readable `type` (`Unknown` for unrecognized values),
+  `inner` and `outer` radii and the signed `weight`. All distances use Halo
+  world units. Missing fields inherit multiplayer defaults in Halo 2.
+  Staging these values does not change which starts the converter bakes or
+  which spawn the simulation picks during play.
+
   In CTF and Assault, each team gets up to eight positively scored opening
   points plus ties. Ordinary spawns can serve both sides. The converter
   keeps points within one random roll of the best respawn score and the
