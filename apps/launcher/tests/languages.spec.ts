@@ -47,6 +47,7 @@ test("launcher language follows Windows, can be pinned and returns to automatic"
 });
 
 test("language search works across languages and from other settings tabs", async ({page}) => {
+  await page.setViewportSize({width: 720, height: 480});
   await open(page, "uiLanguage=es-MX");
   await nav(page, "Ajustes del iniciador").click();
   await button(page, "Instalación").click();
@@ -58,6 +59,7 @@ test("language search works across languages and from other settings tabs", asyn
     await expect(page.getByRole("option", {name: /Ajustes del iniciador/})).toBeVisible();
   }
   await search.press("Enter");
+  await expect(page.getByLabel("Idioma del iniciador")).toBeInViewport({ratio: 1});
   await page.getByLabel("Idioma del iniciador").selectOption("en");
   await button(page, "Installation").click();
   await expect(button(page, "🗑 Uninstall Mods")).toBeVisible();
@@ -69,7 +71,14 @@ test("language search works across languages and from other settings tabs", asyn
     await expect(page.getByRole("option", {name: /Launcher settings/})).toBeVisible();
   }
   await english.press("Enter");
-  await expect(page.getByLabel("Launcher language")).toBeVisible();
+  const selector = page.getByLabel("Launcher language");
+  await expect(selector).toBeInViewport({ratio: 1});
+  await page.locator("main").evaluate(main => main.scrollTo(0, main.scrollHeight));
+  await expect(selector).not.toBeInViewport();
+  await page.keyboard.press("Control+k");
+  await english.fill("idioma");
+  await english.press("Enter");
+  await expect(selector).toBeInViewport({ratio: 1});
   expect(await calls(page, "uninstall_modpack")).toEqual([]);
 });
 

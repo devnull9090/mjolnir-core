@@ -185,11 +185,16 @@ function AppBody({
     setOpenProfile(null);
     setOpenMod(slug);
   };
+  const main = useRef<HTMLElement>(null);
   const goTo = (view: View) => {
     setOpenProfile(null);
     setOpenMod(null);
-    // Search for the language selector can start on another settings tab.
-    if (view === "settings") setSettingsTab("launch");
+    // Returning to Settings through search can leave the view key unchanged,
+    // even when the language selector is on another tab or off screen.
+    if (view === "settings") {
+      setSettingsTab("launch");
+      main.current?.scrollTo(0, 0);
+    }
     setActiveView(view);
   };
 
@@ -291,7 +296,6 @@ function AppBody({
     if (viewKey !== "multiplayer") setLook(null);
   }, [viewKey]);
 
-  const main = useRef<HTMLElement>(null);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [viewKey]);
 
   return (
