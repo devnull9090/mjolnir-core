@@ -8,7 +8,7 @@ local PAGE_SIZE = 4
 -- change without playing, and the game's Resume panel belongs to campaign.
 local function caption(value, limit)
     if type(value) ~= "string" then return nil end
-    value = value:gsub("[%c%s]+", " "):match("^%s*(.-)%s*$")
+    value = value:gsub("[%z\1-\32\127]+", " "):match("^ *(.-) *$")
     local length = utf8.len(value)
     if not length or length == 0 then return nil end
     if length > limit then return value:sub(1, utf8.offset(value, limit) - 1) .. "…" end

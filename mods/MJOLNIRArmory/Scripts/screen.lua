@@ -803,7 +803,7 @@ function Screen.new(deps)
 
     local function search(text)
         local h = v.hub
-        text = text:gsub("^%s+", ""):gsub("%s+$", "")
+        text = text:gsub("^[ \t-\r]+", ""):gsub("[ \t-\r]+$", "")
         if text == h.query then return end
         h.query, h.cursors, h.tried = text, {}, false
         -- A link, a dash or a digit: a code rather than a name.

@@ -242,6 +242,8 @@ t.with({ 200, { looks = {} } }) t.press("SortLiked") ok(t.asked[1].path:find("so
 -- Typing waits for a pause; only the last text is sent.
 t.with({ 200, { looks = {} } }) for _, s in ipairs({ "n", "ni", "night" }) do w.SearchBox.text = s t.press("SearchBox:changed") end
 g.run() eq(#t.asked, 1) ok(t.asked[1].path:find("q=night", 1, true)) t.press("SearchBox:committed") g.run() eq(#t.asked, 1, "the same text again")
+t.with({ 200, { looks = {} } }) w.SearchBox.text = "  Águila déjà  " t.press("SearchBox:committed") g.run()
+ok(t.asked[1].path:find("q=%C3%81guila%20d%C3%A9j%C3%A0", 1, true), "encode all UTF-8 bytes of a look query")
 -- A code opens its look at once; letters alone are searched for first.
 t.with({ 200, full(4, "Four", MIXED) }) w.SearchBox.text = "abcd-efg4" t.press("SearchBox:committed") g.run()
 eq(t.asked[1].path, "/looks/ABCDEFG4") eq(w.ItemName.text, "Four") eq(#g.sets, 1)

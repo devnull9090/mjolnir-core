@@ -23,7 +23,7 @@ end
 function Hub.showCode(code) return code:sub(1, 4) .. "-" .. code:sub(5) end
 
 local function encodeQuery(s)
-    return (s:gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", c:byte()) end))
+    return (s:gsub("[^A-Za-z0-9%-_%.~]", function(c) return string.format("%%%02X", c:byte()) end))
 end
 
 local function id(s) return type(s) == "string" and #s <= 40 and s:find("^[%x%-]+$") ~= nil and s or nil end

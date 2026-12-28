@@ -26,7 +26,7 @@ end
 
 local function valid(id, label, section)
     if not validId(id) or (section ~= "menu" and section ~= "settings" and section ~= "solo") then return false end
-    if type(label) ~= "string" or #label > 96 or label:find("%c") or not label:find("%S") then return false end
+    if type(label) ~= "string" or #label > 96 or label:find("[%z\1-\31\127]") or not label:find("[^ ]") then return false end
     local len = utf8.len(label)
     return len ~= nil and len <= 24
 end

@@ -12,6 +12,8 @@
 local Api = { VERSION = 1 }
 
 local HERE = debug.getinfo(1, "S").source
+local L = rawget(_G, "MJOLNIRLocale")
+    or dofile((HERE:match("^@(.*[\\/])") or "") .. "Locale.lua").english()
 
 --- The parts both this API and the screen use. `log` takes one string.
 function Api.parts(log)
@@ -79,8 +81,9 @@ function Api.new(log, parts)
 
     --- A saved look's document by name (any case), or nil.
     function self.find(name)
+        local wanted = L.lower(tostring(name))
         for _, r in ipairs(p.store.load()) do
-            if r.name:lower() == tostring(name):lower() then return r.look end
+            if L.lower(r.name) == wanted then return r.look end
         end
     end
 

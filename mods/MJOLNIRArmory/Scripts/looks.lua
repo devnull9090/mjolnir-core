@@ -121,10 +121,11 @@ end
 --- `max` characters. nil when nothing is left.
 function Looks.cleanName(name, max)
     if type(name) ~= "string" then return nil end
-    name = name:gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    -- Windows %c and %s include UTF-8 continuation bytes used by saved names.
+    name = name:gsub("[%z\1-\31\127]", " "):gsub("^ +", ""):gsub(" +$", "")
     if name == "" or not utf8.len(name) then return nil end
     local over = utf8.offset(name, (max or Looks.MAX_NAME) + 1)
-    if over then name = name:sub(1, over - 1):gsub("%s+$", "") end
+    if over then name = name:sub(1, over - 1):gsub(" +$", "") end
     return name
 end
 

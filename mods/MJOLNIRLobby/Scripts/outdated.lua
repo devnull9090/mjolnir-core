@@ -155,7 +155,7 @@ function Outdated.describe(found)
                 if folder and name == "Extra scripts in " .. folder then
                     name = L("menu.extra_scripts", "Extra scripts in {folder}", { folder = folder })
                 end
-                name = name:gsub("%c", " ")
+                name = name:gsub("[%z\1-\31\127]", " ")
                 if #name > 70 then name = L.clip(name, 67) .. "..." end
                 lines[#lines + 1] = name
             end
