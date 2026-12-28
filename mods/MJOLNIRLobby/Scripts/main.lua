@@ -2521,8 +2521,12 @@ local function showGame(g)
 
     setText(Find.InfoMapValue, mapTitle(g))
     tint(Find.InfoMapValue, ownMap(g) and FIND.white or FIND.red)
-    setText(Find.InfoTypeValue, modeName(g.game_type) .. "   /   " ..
-        (teamsMode(g.game_type) and L("lobby.format.teams", "TEAMS") or L("lobby.format.ffa", "FREE FOR ALL")))
+    -- The details panel has one narrow line. Keep the variant's full name
+    -- when the extra team/FFA hint would extend past the edge of the panel.
+    local mode = modeName(g.game_type)
+    local detail = mode .. "   /   " ..
+        (teamsMode(g.game_type) and L("lobby.format.teams", "TEAMS") or L("lobby.format.ffa", "FREE FOR ALL"))
+    setText(Find.InfoTypeValue, (utf8.len(detail) or #detail) <= 25 and detail or mode)
     local players, max = g.players or 0, g.max_players or 0
     local free = math.max(0, max - players)
     setText(Find.InfoPlayersValue, string.format("%d / %d", players, max)

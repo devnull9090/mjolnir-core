@@ -93,7 +93,7 @@ local function labels(L)
         findgames = {
             Subtitle = L("ui.multiplayer_sub", "MULTIPLAYER  /  MJOLNIR"),
             Title = L("ui.find", "FIND GAMES"),
-            ["FilterTypeCaption HeadTypeLabel InfoTypeLabel"] = L("ui.mode", "GAME TYPE"),
+            ["FilterTypeCaption HeadTypeLabel InfoTypeLabel"] = L("ui.mode_column", "GAME TYPE"),
             ["FilterTypeValue FilterMapValue"] = L("ui.all", "ALL"),
             ["FilterMapCaption HeadMapLabel InfoMapLabel"] = L("ui.map", "MAP"),
             FilterFullLabel = L("ui.hide_full", "HIDE FULL"),
@@ -103,7 +103,8 @@ local function labels(L)
             ["CodeJoinLabel JoinLabel"] = L("ui.join", "JOIN"),
             ListCount = L("ui.public", "PUBLIC GAMES"),
             HeadNameLabel = L("ui.server", "SERVER"),
-            ["HeadPlayersLabel InfoPlayersLabel"] = L("ui.players", "PLAYERS"),
+            HeadPlayersLabel = L("ui.players_column", "PLAYERS"),
+            InfoPlayersLabel = L("ui.players", "PLAYERS"),
             ["HeadPingLabel InfoPingLabel"] = L("ui.ping", "PING"),
             HeadStateLabel = L("ui.status", "STATUS"),
             InfoRegionLabel = L("ui.region", "REGION"),
