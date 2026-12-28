@@ -532,7 +532,7 @@ do
     eq(withMedals.outcomeKind, nil)
     local screen = { IsValid = function() return true end, IsActivated = function() return true end }
     local labels = {}
-    for _, k in ipairs({ "Winner", "Summary", "ScoreH", "Marker0", "VoteTimer", "Vote0Label" }) do
+    for _, k in ipairs({ "Winner", "Summary", "ScoreH", "Marker0", "Name0", "VoteTimer", "Vote0Label" }) do
         screen[k] = { SetText = function(_, text) labels[k] = text end }
     end
     selected = "es-MX"
@@ -555,6 +555,20 @@ do
     post().results = withMedals
     drawPostGame()
     eq(labels.Winner, "DEVNULL", "the old HUD's winner is opaque display text")
+    results = header.header .. "\noutcome\tplayer\tPlayer 2\t2\n"
+        .. "player\t765\t1\t1\t0\t-\t0\t-\tPlayer 2\t0\tP2\nguest\t2\n"
+    post().results = readResults()
+    drawPostGame()
+    eq(labels.Name0, "Jugador 2")
+    eq(labels.Winner, "GANA JUGADOR 2")
+    eq(post().results.players[1].name, "765")
+    eq(post().results.players[1].hubName, "Player 2")
+    results = header.header .. "\noutcome\tplayer\tPlayer 2\n"
+        .. "player\tPlayer 2\t1\t1\t0\t-\t0\t-\t-\t0\tP2\n"
+    post().results = readResults()
+    drawPostGame()
+    eq(labels.Name0, "Player 2", "preserve a real name, even on seat P2")
+    eq(labels.Winner, "GANA PLAYER 2")
     reset()
     selected = "en"
     eq(locale.refresh(), true)

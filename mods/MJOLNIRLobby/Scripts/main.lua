@@ -3836,6 +3836,7 @@ local function readResults(headerOnly)
             -- The unchanged header doubles as the match marker. Newer HUDs
             -- also record the result as data so the reader can translate it.
             r.outcomeKind, r.outcomeValue = f[2], f[3]
+            r.outcomeGuest = f[2] == "player" and f[4] == "2" and 2 or nil
         elseif f[1] == "team" then
             r.teams[#r.teams + 1] = { team = f[2], total = tonumber(f[3]) or 0 }
         elseif f[1] == "player" then
@@ -3847,6 +3848,9 @@ local function readResults(headerOnly)
             local known = p.seat ~= "P2" and not p.userId and Identity.lookup(p.name)
             if known then p.userId, p.hubName, p.reports = known.id, known.name, known.reports end
             r.players[#r.players + 1] = p
+        elseif f[1] == "guest" and f[2] == "2" and #r.players > 0 then
+            local p = r.players[#r.players]
+            if p.seat == "P2" then p.guestNumber = 2 end
         elseif f[1] == "assists" and #r.players > 0 then
             r.players[#r.players].assists = (f[2] or ""):match("^%d+$") or "0"
         elseif f[1] == "medals" and #r.players > 0 then
@@ -3926,7 +3930,7 @@ function Report.medalSummary(r, limit)
     end
     if top and not (you == top and #r.players == 1) then
         lines[#lines + 1] = L("post.medals.most", "MOST MEDALS   {player}  ({count})", {
-            player = L.upper(UI.playerText.display(top.hubName or top.name)), count = top.medalCount,
+            player = L.upper(UI.playerText.display(Report.view.playerName(top))), count = top.medalCount,
         })
     end
     return table.concat(lines, "\n")
@@ -4105,7 +4109,8 @@ local function drawResults()
         for i = 0, RESULT_ROWS - 1 do setShown(s["Row" .. i], false) end
         return
     end
-    setText(s.Winner, UI.playerText.display(L.winner(r.outcomeKind, r.outcomeValue, L.upper(r.winner or ""))))
+    local value = r.outcomeGuest and Report.view.playerName({ guestNumber = r.outcomeGuest }) or r.outcomeValue
+    setText(s.Winner, UI.playerText.display(L.winner(r.outcomeKind, value, L.upper(r.winner or ""))))
     if r.split then
         setText(s.SubTitle, L("post.split.title", "LOCAL SPLIT SCREEN  /  MJOLNIR"))
         setText(s.HintAct0, L("lobby.select", "SELECT"))
@@ -4156,7 +4161,7 @@ local function drawResults()
             local p = item.player
             local tint = item.team and item.team ~= "Unassigned" and TEAM_TINT[item.team] or nil
             local heading = not p and (Report.team(item.team, true) .. "  /  " .. tostring(item.count))
-            setText(s["Name" .. i], p and UI.playerText.display(p.hubName or p.name) or heading)
+            setText(s["Name" .. i], p and UI.playerText.display(Report.view.playerName(p)) or heading)
             -- The hub account's avatar, and a click to report anyone else
             -- with an account (docs/player_identity.md). A screen from an
             -- older UI container has neither.
@@ -4402,7 +4407,7 @@ function Report.draw()
     setShown(panel, rep_ ~= nil)
     if not rep_ then return end
     local p = rep_.player
-    setText(s.ReportName, UI.playerText.display(p.hubName or p.name))
+    setText(s.ReportName, UI.playerText.display(Report.view.playerName(p)))
     local n = tonumber(p.reports or "") or 0
     local seen = p.hubName and p.hubName ~= p.name and
         (L("post.report.alias", "IN GAME AS {name}", { name = L.upper(UI.playerText.display(p.name)) }) .. "   /   ") or ""

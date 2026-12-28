@@ -14,6 +14,7 @@
     "one": "{count} MUERTE",
     "other": "{count} MUERTES"
   },
+  "post.guest": "Jugador {number}",
   "post.kills": {
     "one": "{count} BAJA",
     "other": "{count} BAJAS"

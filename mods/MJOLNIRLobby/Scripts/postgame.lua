@@ -49,6 +49,13 @@ local GREY = { R = 0.46, G = 0.61, B = 0.70, A = 1 }
 local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
 local CYAN = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
 
+-- Only a guest marker from the HUD identifies a generated name. A
+-- player's actual display name may itself be "Player 2" and stays intact.
+function M.playerName(p)
+    if p.guestNumber then return L("post.guest", "Player {number}", { number = p.guestNumber }) end
+    return p.hubName or p.name
+end
+
 --- The numeral a medal shows in place of a glyph: a multi-kill's "x2", a
 --- spree's "5"; nil for the rest.
 function M.mark(name)
@@ -149,7 +156,7 @@ function M.bests(r)
     local more = function(a, b) return a > b end
     local out = {}
     local function add(label, p, text)
-        if p then out[#out + 1] = { label = label, value = text, name = p.hubName or p.name } end
+        if p then out[#out + 1] = { label = label, value = text, name = M.playerName(p) } end
     end
     local p, v = best(function(q) return number(q.kills) > 0 and number(q.kills) or nil end, more)
     add(L("post.bests.kills", "MOST KILLS"), p, tostring(v))
@@ -202,7 +209,7 @@ function M.chart(r)
             local dx, dy = b[1] - a[1], b[2] - a[2]
             segments[k] = { a[1], a[2], math.sqrt(dx * dx + dy * dy), math.deg(math.atan(dy, dx)) }
         end
-        out.series[i] = { name = p.hubName or p.name, final = p.series[n], points = points, segments = segments }
+        out.series[i] = { name = M.playerName(p), final = p.series[n], points = points, segments = segments }
     end
     return out
 end
@@ -243,7 +250,7 @@ end
 --- The view over a screen. deps: setText, setShown, displayName, valid, info (the DLL's
 --- medal info), avatar(image, userId) -> shown, tint(block, colour).
 function M.new(deps)
-    local self = { tab = 0 }
+    local self = { tab = 0, playerName = M.playerName }
     local textures = {}
 
     local function texture(name)
@@ -299,7 +306,7 @@ function M.new(deps)
             if p then
                 local seat = p.seat or (p.you and L("post.you", "YOU"))
                 deps.setText(s["PodPlace" .. k], places[k + 1] .. (seat and "   /   " .. seat or ""))
-                deps.setText(s["PodName" .. k], deps.displayName(p.hubName or p.name))
+                deps.setText(s["PodName" .. k], deps.displayName(M.playerName(p)))
                 deps.setText(s["PodScore" .. k], tostring(p.score or ""))
                 local kills, deaths = tonumber(p.kills) or 0, tonumber(p.deaths) or 0
                 deps.setText(s["PodLine" .. k], L("post.podium.line", "{kills} / {deaths} / {ratio} K/D", {

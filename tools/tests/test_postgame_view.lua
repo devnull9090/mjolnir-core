@@ -242,6 +242,10 @@ eq(r.players[3].medals[1].name, "multikill_x2")
 view.draw(screen, pair)
 eq(screen.MineKicker.text, "MEDALLAS   /   P1   1     P2   3")
 eq(screen.PodPlace0.text, "1.º   /   P2")
+pair.players[1].guestNumber = 2
+view.draw(screen, pair)
+eq(screen.PodName0.text, "Jugador 2")
+eq(pair.players[1].name, "Guest")
 view.draw(screen, { players = { { name = "Uno", score = "1", kills = "1", deaths = "1" } } })
 eq(screen.PodLine0.text, "1 BAJA / 1 MUERTE / 1.00 B/M")
 selected = "en"
