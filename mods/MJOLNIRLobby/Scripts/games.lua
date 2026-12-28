@@ -26,6 +26,9 @@
 -- hub key is the one the MJOLNIR launcher paired, read by the native half;
 -- nothing here sees it.
 
+-- Also loaded by other mods for Games.standalone, outside the lobby's startup.
+local L = rawget(_G, "MJOLNIRLocale") or
+    dofile((debug.getinfo(1, "S").source:sub(2):gsub("[^/\\]+$", "Locale.lua"))).english()
 local Games = {}
 
 --- Where a game's share page lives, for a link made from a code alone.
@@ -123,7 +126,7 @@ end
 --- The viewport setting covers menus. Gameplay has its own per-seat input.
 function Games.splitPad(on)
     local fn = export("mjolnir_split_pad")
-    if not fn then return false, "update the Lobby native module" end
+    if not fn then return false, L("lobby.hub.native_update", "update the Lobby native module") end
     local ok, active, why = pcall(fn, on)
     if not ok then return false, tostring(active) end
     return active == true, why
@@ -303,31 +306,56 @@ end
 local function start(name, seconds, done, id, ...)
     local fn = export("mjolnir_reply_take") and export(name)
     if not fn then
-        done(0, { error = "Update MJOLNIR Lobby to share pictures." })
+        done(0, { error = L("lobby.hub.pictures", "Update MJOLNIR Lobby to share pictures.") })
         return
     end
     local ok, started, why = pcall(fn, ...)
     if ok and started == true then
         await(id, true, seconds, done)
     else
-        done(0, { error = tostring((ok and why) or started or "the lobby module did not answer") })
+        done(0, { error = tostring((ok and why) or started or
+            L("lobby.hub.native_timeout", "the lobby module did not answer")) })
     end
 end
 
 --- What a failed hub call means to a player.
-local function explain(status, data)
-    if status == 0 then return "Cannot reach mjolnircore.com." end
-    if status == 401 then return "Sign in to the MJOLNIR launcher to use public games." end
+local function explain(status, data, unlisted)
+    if status == 0 then return L("lobby.hub.offline", "Cannot reach mjolnircore.com.") end
+    if status == 401 then
+        if unlisted then return L("lobby.hub.code_sign_in", "Sign in to the MJOLNIR launcher to make a join code.") end
+        return L("lobby.hub.sign_in", "Sign in to the MJOLNIR launcher to use public games.")
+    end
     if status == 403 and data and data.error == "matchmaking_banned" then
-        return data.message or "You are banned from matchmaking."
+        -- The Hub sends the moderator's reason as part of a display string.
+        -- Keep that reason (or an unfamiliar server format) verbatim.
+        local message = type(data.message) == "string" and data.message
+        local until_, reason
+        if message then
+            until_, reason = message:match("^Banned from matchmaking until ([%d%-%: ]+ UTC): (.*)$")
+            if until_ then
+                return L("lobby.hub.banned_until", "Banned from matchmaking until {time}: {reason}",
+                    { time = until_, reason = reason })
+            end
+            reason = message:match("^Banned from matchmaking permanently: (.*)$")
+            if reason then
+                return L("lobby.hub.banned_permanent", "Banned from matchmaking permanently: {reason}", { reason = reason })
+            end
+        end
+        return message or L("lobby.hub.banned", "You are banned from matchmaking.")
     end
     if status == 403 then
-        return "Your launcher sign-in is too old for public games: sign out of the launcher and sign in again."
+        if unlisted then
+            return L("lobby.hub.code_expired",
+                "Your launcher sign-in is too old for join codes: sign out of the launcher and sign in again.")
+        end
+        return L("lobby.hub.expired",
+            "Your launcher sign-in is too old for public games: sign out of the launcher and sign in again.")
     end
-    if status == 404 then return "That game is gone." end
-    if status == 409 then return "That game is full." end
-    if status == 429 then return "Too many requests to the hub; try again in a minute." end
-    return (data and (data.message or data.error)) or ("The hub answered " .. tostring(status) .. ".")
+    if status == 404 then return L("lobby.hub.gone", "That game is gone.") end
+    if status == 409 then return L("lobby.hub.full", "That game is full.") end
+    if status == 429 then return L("lobby.hub.limit", "Too many requests to the hub; try again in a minute.") end
+    return (data and (data.message or data.error)) or
+        L("lobby.hub.status", "The hub answered {status}.", { status = status })
 end
 
 --- How the game should be registered with the hub now: "public" (listed in
@@ -613,10 +641,10 @@ end
 --- The current PlayFab lobby's connection string, or nil and why.
 local function connectionString()
     local text = Games.connectionText()
-    if not text then return nil, "the native half is not loaded" end
+    if not text then return nil, L("lobby.hub.native_missing", "the native half is not loaded") end
     local conn = text:match("^ok (%S+)")
     if conn then return conn end
-    return nil, text:match("^none (.-)%s*$") or "no lobby"
+    return nil, text:match("^none (.-)%s*$") or L("lobby.hub.no_lobby", "no lobby")
 end
 
 -------------------------------------------------------------------------------
@@ -637,10 +665,30 @@ Games.notice = notice
 
 --- The listing's status: the lobby's footer, the HOST MENU, and, when it
 --- changes in a match, the host's chat.
-local function setStatus(text)
-    text = text or ""
-    if text ~= Host.status and text ~= "" then notice(text) end
-    Host.status = text
+-- Keep a renderer for persistent status lines, so changing the game's
+-- language updates them without another heartbeat or a second chat line.
+local function rendered(value)
+    if type(value) == "function" then return value() end
+    return value
+end
+
+local function setStatus(value)
+    local text = rendered(value) or ""
+    if text ~= rendered(Host.status) and text ~= "" then notice(text) end
+    Host.status = value or ""
+end
+
+local function privateStatus()
+    return L("lobby.host.private", "PRIVATE: only your fireteam and invited friends can join")
+end
+
+local function listedStatus(unlisted)
+    return unlisted and L("lobby.host.ready", "PRIVATE: join code ready. Only players you give it to can join.")
+        or L("lobby.host.listed", "PUBLIC: listed in FIND GAMES")
+end
+
+local function missingStatus(unlisted)
+    return unlisted and L("lobby.host.no_code", "No join code") or L("lobby.host.not_listed", "Not listed")
 end
 
 --- The listing's id in listing.txt beside this mod, while there is one:
@@ -706,7 +754,6 @@ local function beat()
     local unlisted = want == "unlisted"
     -- What a private host with a join code reads where a public one reads
     -- "listed": the same facts, never the code.
-    local missing = unlisted and "No join code" or "Not listed"
     if not conn then
         -- The game has no online lobby. A match started alone used to play
         -- offline (2026-10-02); Games.hosting keeps a host online now, but a
@@ -717,15 +764,22 @@ local function beat()
         if Host.id then unlist("the game left its online lobby") end
         Host.nextBeat = now + 5
         Host.noLobbySince = Host.noLobbySince or now
-        if info.in_game then
-            setStatus(missing .. ": this match is offline. HOST MENU > RETURN TO LOBBY brings your game back online.")
-        elseif Host.lobbySeen and now - Host.noLobbySince >= LOBBY_LOST_SECONDS then
-            setStatus(missing .. ": your game went offline. Start a match, then HOST MENU > RETURN TO LOBBY"
-                .. " brings it back online (or restart the game).")
-        else
-            setStatus(missing .. " yet: waiting for your game's online lobby...")
-        end
-        Host.shareWhy = "Waiting for your game's online lobby."
+        local offline = Host.lobbySeen and now - Host.noLobbySince >= LOBBY_LOST_SECONDS
+        local inGame = info.in_game
+        setStatus(function()
+            local missing = missingStatus(unlisted)
+            if inGame then
+                return L("lobby.host.offline_match",
+                    "{status}: this match is offline. HOST MENU > RETURN TO LOBBY brings your game back online.",
+                    { status = missing })
+            elseif offline then
+                return L("lobby.host.offline_lobby",
+                    "{status}: your game went offline. Start a match, then HOST MENU > RETURN TO LOBBY brings it back online (or restart the game).",
+                    { status = missing })
+            end
+            return L("lobby.host.wait", "{status} yet: waiting for your game's online lobby...", { status = missing })
+        end)
+        Host.shareWhy = function() return L("lobby.host.waiting", "Waiting for your game's online lobby.") end
         return
     end
     Host.lobbySeen, Host.noLobbySince = true, nil
@@ -736,7 +790,7 @@ local function beat()
     local generation = Host.generation
     if not Host.id then
         hub("POST", "/lobbies", {
-            name = (info.name or "MJOLNIR"):sub(1, 60),
+            name = L.clip(info.name or "MJOLNIR", 60),
             map_code = info.map_code,
             game_type = info.game_type,
             players = players,
@@ -780,30 +834,31 @@ local function beat()
                     Host.id, Host.token, Host.listed = data.id, data.token, want
                     unlist("the hub does not make join codes yet")
                     Host.invite = false
-                    Host.shareWhy = "Join codes are not available yet. Try again later."
+                    Host.shareWhy = function()
+                        return L("lobby.host.no_codes", "Join codes are not available yet. Try again later.")
+                    end
                     keepLobby(wanted() ~= nil)
-                    setStatus("PRIVATE: only your fireteam and invited friends can join")
+                    setStatus(privateStatus)
                     return
                 end
                 Host.id, Host.token, Host.listed = data.id, data.token, want
                 Host.code, Host.link = Session.validCode(data.code), shareLink(data)
                 -- A hub from before codes lists a public game with no link.
-                Host.shareWhy = not Host.link and "Share links are not available yet." or nil
+                Host.shareWhy = not Host.link and function()
+                    return L("lobby.host.no_links", "Share links are not available yet.")
+                end or nil
                 Host.confirmed = os.time()
                 -- listing.txt is what makes MJOLNIRHud report a match to the
                 -- public history: never for a private game.
                 if not unlisted then noteListing(data.id) end
                 Host.nextBeat = os.time() + HEARTBEAT_SECONDS
-                setStatus(unlisted and "PRIVATE: join code ready. Only players you give it to can join."
-                    or "PUBLIC: listed in FIND GAMES")
+                setStatus(function() return listedStatus(unlisted) end)
                 log("games: " .. (unlisted and "join code made for " or "listed ") .. info.map_code .. " " .. info.game_type)
             else
                 Host.nextBeat = os.time() + HEARTBEAT_SECONDS
-                local why = explain(status, data)
-                if unlisted then why = (why:gsub("to use public games", "to make a join code")
-                    :gsub("for public games", "for join codes")) end
+                local function why() return explain(status, data, unlisted) end
                 Host.shareWhy = why
-                setStatus(missing .. ": " .. why)
+                setStatus(function() return missingStatus(unlisted) .. ": " .. why() end)
                 log("games: " .. (unlisted and "join code" or "listing") .. " failed (" .. status .. ")")
             end
         end)
@@ -831,8 +886,7 @@ local function beat()
         Host.confirmed = status == 200 and os.time() or nil
         Host.nextBeat = os.time() + HEARTBEAT_SECONDS
         if status == 200 then
-            setStatus(unlisted and "PRIVATE: join code ready. Only players you give it to can join."
-                or "PUBLIC: listed in FIND GAMES")
+            setStatus(function() return listedStatus(unlisted) end)
         elseif status == 404 then
             -- Swept, or replaced by a registration from another session:
             -- register again, under a new code.
@@ -840,7 +894,11 @@ local function beat()
             noteListing(nil)
             Host.nextBeat = 0
         elseif status ~= 200 then
-            setStatus((unlisted and "Join code not renewed: " or "Listing not updated: ") .. explain(status, data))
+            setStatus(function()
+                local args = { reason = explain(status, data, unlisted) }
+                return unlisted and L("lobby.host.code_failed", "Join code not renewed: {reason}", args)
+                    or L("lobby.host.list_failed", "Listing not updated: {reason}", args)
+            end)
         end
     end)
 end
@@ -877,8 +935,8 @@ end
 
 function Games.isPublic() return Host.public end
 function Games.status()
-    if Games.localOnly and Games.localOnly() then return "LOCAL ONLY: two players on this PC" end
-    return Host.status
+    if Games.localOnly and Games.localOnly() then return L("lobby.host.local", "LOCAL ONLY: two players on this PC") end
+    return rendered(Host.status)
 end
 
 --- Whether the game has an online lobby now (asked afresh). RETURN TO
@@ -943,7 +1001,9 @@ Games.gate = nil
 local function gated()
     if not Games.gate then return nil end
     local ok, why = pcall(Games.gate)
-    if not ok then return "MJOLNIR could not check your game folder for mods: " .. tostring(why) end
+    if not ok then
+        return L("lobby.hub.gate", "MJOLNIR could not check your game folder for mods: {error}", { error = tostring(why) })
+    end
     return why
 end
 
@@ -971,10 +1031,14 @@ function Games.setPublic(on, auto)
     keepLobby(Host.public)
     local inMatch = Host.inMatch and Host.inMatch()
     if Host.public then
-        setStatus(inMatch and "PUBLIC: listing this match in FIND GAMES..." or "PUBLIC: listing...")
+        setStatus(function()
+            return inMatch and L("lobby.host.listing_match", "PUBLIC: listing this match in FIND GAMES...") or
+                L("lobby.host.listing", "PUBLIC: listing...")
+        end)
     else
-        setStatus(inMatch and "PRIVATE: out of FIND GAMES. Everyone here stays; nobody new can join."
-            or "PRIVATE: only your fireteam and invited friends can join")
+        setStatus(inMatch and function()
+            return L("lobby.host.removed", "PRIVATE: out of FIND GAMES. Everyone here stays; nobody new can join.")
+        end or privateStatus)
     end
 end
 
@@ -988,12 +1052,12 @@ function Games.invite(on)
             Host.invite, Host.shareWhy = false, nil
             if Host.id and Host.listed == "unlisted" then unlist("join code withdrawn") end
             keepLobby(wanted() ~= nil)
-            if not Host.public then setStatus("PRIVATE: only your fireteam and invited friends can join") end
+            if not Host.public then setStatus(privateStatus) end
         end
         return true
     end
-    if Host.public then return false, "A public game has a share link, not a join code." end
-    if not Net.isHost() then return false, "Only the host can make a join code." end
+    if Host.public then return false, L("lobby.host.public_link", "A public game has a share link, not a join code.") end
+    if not Net.isHost() then return false, L("lobby.host.host_only", "Only the host can make a join code.") end
     local why = gated()
     if why then
         Host.shareWhy = why
@@ -1003,7 +1067,7 @@ function Games.invite(on)
     Host.invite, Host.shareWhy = true, nil
     Host.nextBeat = 0
     keepLobby(true)
-    setStatus("PRIVATE: making a join code...")
+    setStatus(function() return L("lobby.host.making_code", "PRIVATE: making a join code...") end)
     return true
 end
 
@@ -1029,7 +1093,7 @@ function Games.share()
     if want and Host.id and Host.listed == want and Host.link then
         return { kind = kind, state = "ready", code = Host.code, link = Host.link }
     end
-    if Host.shareWhy then return { kind = kind, state = "failed", why = Host.shareWhy } end
+    if Host.shareWhy then return { kind = kind, state = "failed", why = rendered(Host.shareWhy) } end
     return { kind = kind, state = want and "pending" or "none" }
 end
 
@@ -1082,7 +1146,7 @@ function Games.list(done)
             if data and type(data.lobbies) == "table" then
                 done(data.lobbies)
             else
-                done(nil, "lobbies_sample.json is not a lobby list")
+                done(nil, L("lobby.hub.invalid_sample", "lobbies_sample.json is not a lobby list"))
             end
         end)
         return
@@ -1124,14 +1188,14 @@ end
 --- `unlisted` and `code` besides, or done(nil, why).
 function Games.find(key, done)
     key = Games.parseCode(key)
-    if not key then return done(nil, "That is not a join code.") end
+    if not key then return done(nil, L("lobby.hub.bad_code", "That is not a join code.")) end
     hub("GET", "/lobbies/" .. key, nil, function(status, data)
         if status == 200 and data and type(data.lobby) == "table" and Session.validId(data.lobby.id) then
             done(data.lobby)
         elseif status == 404 then
-            done(nil, "No game has that code. It may have ended.")
+            done(nil, L("lobby.hub.no_game", "No game has that code. It may have ended."))
         elseif status == 429 then
-            done(nil, "Too many wrong codes. Try again in an hour.")
+            done(nil, L("lobby.hub.code_limit", "Too many wrong codes. Try again in an hour."))
         else
             done(nil, explain(status, data))
         end
@@ -1177,11 +1241,11 @@ function Games.join(lobby, done)
         joiningGameType = data.game_type or lobby.game_type
         local route = Games.put("join_request.txt", data.connection_string .. "\n", "join_reply.txt")
         if not route then
-            done(false, "cannot write the join request")
+            done(false, L("lobby.hub.write_join", "cannot write the join request"))
             return
         end
         if not native("mjolnir_join") then
-            done(false, "the native half is not loaded")
+            done(false, L("lobby.hub.native_missing", "the native half is not loaded"))
             return
         end
         local deadline = os.time() + 5
@@ -1195,7 +1259,7 @@ function Games.join(lobby, done)
                     done(false, reply:match("^error (.-)%s*$") or reply)
                 end
             elseif os.time() > deadline then
-                done(false, "the game did not take the join")
+                done(false, L("lobby.hub.join_failed", "the game did not take the join"))
             else
                 ExecuteInGameThreadWithDelay(100, poll)
             end
