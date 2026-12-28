@@ -2271,7 +2271,7 @@ end
 --- Keep the level's sounds at the sliders as they move. One settings read per
 --- category a pass, and a sound is only told when its volume changed.
 local function syncVolumes()
-    if #Current.volumed == 0 then return end
+    if #Current.volumed == 0 and not (Current.details and Current.details.zoned) then return end
     local volumes, changed = {}, {}
     -- Halo 2's background loops belong to BSP clusters (`zones`: bounds and
     -- the set of loops each plays): the set of the zone the camera is in,

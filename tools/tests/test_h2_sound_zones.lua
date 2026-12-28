@@ -112,4 +112,10 @@ sounds.zones = {}
 spawn({})
 update()
 assert(spawned.old.playing and spawned.elsewhere.playing)
+-- A detail can be the only sound in its set. Its first play still needs
+-- the room selection even when no continuous voice was created.
+current.volumed, current.details, current.soundSet = {}, { zoned = true }, nil
+sounds.zones = { { min = { 0, 0, 0 }, max = { 10, 5, 5 }, set = 0 } }
+update()
+assert(current.soundSet == 0)
 print("OK Halo 2 sound zones")

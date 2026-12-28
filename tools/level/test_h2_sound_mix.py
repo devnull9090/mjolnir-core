@@ -1,4 +1,4 @@
-"""Cluster levels, weather alternates and shared recordings on Halo 2 maps."""
+"""Cluster levels, weather alternates and listener-relative sounds on Halo 2 maps."""
 
 import json
 from pathlib import Path
@@ -78,6 +78,48 @@ class MapSounds(unittest.TestCase):
         self.assertEqual(rain["track"], 2)
         self.assertEqual(s["details"][0]["inner"], round(2 * WU_CM, 1))
         self.assertEqual(s["details"][0]["falloff"], round(8 * WU_CM, 1))
+
+    def test_detail_offsets_and_variation_are_for_backgrounds_only(self):
+        sound = self.data["sounds"]["crack"]
+        sound.update(channels=2, pitch_cents=[-500, -1200], gain_range_db=-6)
+        detail = self.data["loops"]["pipe"]["details"][0]
+        detail.update(immediate=True, distance=[0.5, 0.75], yaw=[0.5, 1.5], pitch=[-0.5, 0.25])
+        self.data["loops"]["outside"]["details"] = [detail]
+        background, placed = self.level()["details"]
+        self.assertEqual(background["set"], 0)
+        self.assertEqual(background["period"], [2, 6])
+        self.assertEqual(background["listener"], {
+            "immediate": True, "pitch_cents": [-500, -1200], "gain_range_db": -6,
+            "yaw": [-0.5, -1.5], "elevation": [-0.5, 0.25], "distance": [152.4, 228.6],
+            "inner": 609.6, "outer": 3048, "stereo": True,
+        })
+        self.assertEqual(placed["pos"], [WU_CM, 0, 0])
+        self.assertNotIn("listener", placed)
+        detail.update(distance=[0, 0], immediate=False)
+        sound.update(pitch_cents=[0, 0], gain_range_db=0)
+        self.assertEqual(self.level()["details"][0]["listener"], {"immediate": False})
+        for game in ("halo1_mcc", "halo3_mcc", "haloreach_mcc"):
+            self.data["source"] = game
+            self.assertNotIn("listener", self.level()["details"][0])
+        self.data["source"] = "halo2_mcc"
+        del detail["immediate"]
+        self.assertNotIn("listener", self.level()["details"][0])
+
+    def test_only_omit_an_entirely_inaudible_interval(self):
+        self.data["emitters"] = []
+        sound = self.data["sounds"]["crack"]
+        sound.update(channels=1, pitch_cents=[0, 0], gain_range_db=0)
+        detail = {"sound": "crack", "period": [1, 2], "immediate": False,
+                  "yaw": [-2, 2], "pitch": [-1, 1]}
+        self.data["loops"]["outside"]["details"] = [detail]
+        for near, far, distance, audible in [
+            (0.9, 5, [25, 30], False), (0.9, 5, [5, 8], False), (0.9, 5, [6, 4], True),
+            (50, 30, [25, 30], False), (50, 30, [30, 32], True), (5, 5, [5, 5], False),
+        ]:
+            with self.subTest(near=near, far=far, distance=distance):
+                sound.update(min_distance=near, max_distance=far)
+                detail["distance"] = distance
+                self.assertEqual("details" in self.level(), audible)
 
     def test_a_machine_moves_its_loop_and_details_together(self):
         self.data["loops"]["pipe"]["tracks"] = [{"loop": "wind", "gain": 1}]

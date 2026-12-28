@@ -3621,6 +3621,30 @@ def _resolve_sound_stem(sounds_dir, file):
     return None
 
 
+def h2_background_detail(detail, sound):
+    """Build a one-shot relative to the listener. The authored elevation
+    changes its position. Pitch in cents changes the recording's speed."""
+    distance = detail["distance"]
+    near = max(sound["min_distance"], 0.001)
+    far = sound["max_distance"]
+    # At the outer edge the ramp reaches zero. One tag has the bounds
+    # reversed, so the entire interval *below* that edge is silent.
+    if (near <= far and min(distance) >= far) or (near > far and max(distance) <= far):
+        return None
+    listener = {"immediate": detail["immediate"]}
+    if any(sound["pitch_cents"]):
+        listener["pitch_cents"] = sound["pitch_cents"]
+    if sound["gain_range_db"]:
+        listener["gain_range_db"] = sound["gain_range_db"]
+    if any(distance):
+        # Both games use +X forward and +Z up. Unreal reverses Y.
+        listener.update(distance=[round(v * WU_CM, 2) for v in distance],
+                        yaw=[-v for v in detail["yaw"]], elevation=detail["pitch"],
+                        inner=round(near * WU_CM, 2), outer=round(far * WU_CM, 2),
+                        stereo=sound["channels"] == 2)
+    return listener
+
+
 def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=None):
     """The level's ambient sound, for MJOLNIRLevelLoader: the BSP's background
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
@@ -3679,6 +3703,11 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=Non
                 near, far = snd["min_distance"], snd["max_distance"]
                 bounds = {"inner": round(near * WU_CM, 1),
                           "falloff": round(max(far - near, 0.1) * WU_CM, 1)}
+            elif h2_classes and "pos" not in where and "immediate" in d:
+                listener = h2_background_detail(d, snd)
+                if listener is None:
+                    continue
+                bounds = {"listener": listener}
             out.append({"waves": waves,
                         "gain": round(snd.get("gain", 1.0) * lift, 3),
                         "period": [round(d["period"][0], 2), round(max(d["period"]), 2)],

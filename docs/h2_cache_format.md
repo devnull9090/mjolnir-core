@@ -410,7 +410,8 @@ the `ugh!` (sound gestalt) of the cache file holding the `snd!`: codecs
 1 stereo, 3 quad; compression 0 big-endian PCM, 1 Xbox ADPCM, 3
 little-endian PCM, 4 WMA (the menu music only), 5 Opus), playback 0x08
 (0x38: minimum and maximum distance 0x00 / 0x04 in world units, gain dB
-0x10, random pitch bounds i16 x 2 in cents 0x18), scales 0x10 (0x14:
+0x10, signed random gain adjustment in dB 0x14, random pitch bounds
+i16 x 2 in cents 0x18), scales 0x10 (0x14:
 two f32 gain adjustments in dB at 0x00, two i16 pitch adjustments
 in cents at 0x08), pitch ranges 0x28 (0x0C:
 first permutation i16 0x08, count 0x0A), permutations 0x30 (0x10: name,
@@ -441,7 +442,14 @@ playback gain and the corresponding scale adjustment, all in dB.
 in / out 0x0C / 0x10, in / loop / out / alternate loop / alternate out
 references 0x14 / 0x1C / 0x24 / 0x2C / 0x34, output effect i16 0x3C, 1
 front speakers, 2 rear), detail sounds 0x2C (0x34: sound 0x04, random period
-0x0C, yaw / pitch / distance bounds 0x1C / 0x24 / 0x2C). Sound scenery: scnr
+0x0C, flags 0x18, yaw / pitch / distance bounds 0x1C / 0x24 / 0x2C).
+Flag 0x04 starts a detail as soon as its background starts. Sample the
+two angles in radians and the distance in world units. Only mono sources
+get directional panning. Sample the playback gain adjustment from zero
+to its signed endpoint in dB, and the playback pitch between the two
+cents values, which can be in descending order.
+
+Sound scenery uses the `scnr` block at
 0xD8 (0x50: palette index 0x00, position 0x08, rotation 0x14, distance
 override 0x3C, cone override 0x44), palette 0xE0 (0x28, `ssce` at 0x00). An
 object's attachments (+0x94 on every object tag, 0x18: reference 0x00,
