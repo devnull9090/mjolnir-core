@@ -23,6 +23,7 @@
 -- to the hub (POST /matches/chat). Private matches are recorded too: a
 -- report cites the match id whether the game was listed or not.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Chat = {}
 
 Chat.SAY = "MJOLNIR|say|"
@@ -37,26 +38,23 @@ Chat.MAX_RECORD = 5000
 
 local CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRChat.WBP_MJOLNIRChat_C"
 
---- The chat rules a player agrees to before their first line. Agreeing is
---- remembered beside this mod (chat_rules.txt holds the version agreed to);
---- a new RULES.version asks again.
-local RULES = {
-    version = 1,
-    body = "Everything said in match chat is recorded and logged to your player account. "
-        .. "Public matches post their chat logs to the MJOLNIR hub with the match, and moderators "
-        .. "read the chat when a player is reported.",
-    list = "Keep it civil:\n"
-        .. "  -  No harassment, bullying, threats or hate speech: nothing aimed at anyone's race, ethnicity, "
-        .. "religion, nationality, gender, sexuality or disability.\n"
-        .. "  -  No slurs, sexual content, or graphic or violent content.\n"
-        .. "  -  No spam, flooding, scams or advertising.\n"
-        .. "  -  No one's personal information, your own included.\n"
-        .. "  -  No impersonating other players, hosts or moderators.\n"
-        .. "  -  No cheating, exploits or selling accounts.\n"
-        .. "Trash talk about the game is fine. Taking it out on a person is not.",
-    note = "Breaking the rules can get you reported, kicked by the host, and banned from public matches. "
-        .. "You can leave chat closed. Nothing you don't send is recorded.",
-}
+--- Consent records the policy version, independent of the language in
+--- which it was read. Only a change to that policy asks the player again.
+local RULES_VERSION = 1
+
+local function rulesList()
+    return table.concat({
+        L("chat.rules.intro", "Keep it civil:"),
+        "  -  " .. L("chat.rules.harassment", "No harassment, bullying, threats or hate speech: nothing aimed at anyone's race, ethnicity, religion, nationality, gender, sexuality or disability."),
+        "  -  " .. L("chat.rules.content", "No slurs, sexual content, or graphic or violent content."),
+        "  -  " .. L("chat.rules.spam", "No spam, flooding, scams or advertising."),
+        "  -  " .. L("chat.rules.privacy", "No one's personal information, your own included."),
+        "  -  " .. L("chat.rules.impersonation", "No impersonating other players, hosts or moderators."),
+        "  -  " .. L("chat.rules.cheating", "No cheating, exploits or selling accounts."),
+        L("chat.rules.outro", "Trash talk about the game is fine. Taking it out on a person is not."),
+    }, "\n")
+end
+
 local SHOWN, HIDDEN, COLLAPSED, VISIBLE = 3, 2, 1, 0
 local PASS = 4 -- SelfHitTestInvisible
 local GREY = { R = 0.62, G = 0.74, B = 0.82, A = 1 }
@@ -72,19 +70,7 @@ local ACCENT = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
 function Chat.clean(text)
     if type(text) ~= "string" then return "" end
     text = text:gsub("[%c]", " "):gsub("|", "/"):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s%s+", " ")
-    if #text > Chat.MAX_BYTES then
-        text = text:sub(1, Chat.MAX_BYTES)
-        -- Drop a character cut in half: trailing continuation bytes and the
-        -- lead byte they belong to.
-        local cut = #text
-        while cut > 0 and text:byte(cut) >= 0x80 and text:byte(cut) < 0xC0 do cut = cut - 1 end
-        if cut > 0 and text:byte(cut) >= 0xC0 then
-            local lead = text:byte(cut)
-            local need = lead >= 0xF0 and 4 or lead >= 0xE0 and 3 or 2
-            if #text - cut + 1 < need then text = text:sub(1, cut - 1) end
-        end
-    end
-    return text
+    return L.clip(text, Chat.MAX_BYTES)
 end
 
 function Chat.encodeSay(channel, text)
@@ -246,6 +232,7 @@ local function ensureWidget()
     nextWidgetTry = ctx.now() + 2
     W = ctx.createWidget(CLASS, 42)
     if not W then return nil end
+    L.bind(W, "chat")
     setVisibility(W, PASS)
     local fonts = { NormativePro = ctx.font("NormativePro") or false, Oxanium = ctx.font("Oxanium") or false }
     local function face(block, family, typeface, spacing)
@@ -379,7 +366,7 @@ end
 Chat.close = close
 
 --------------------------------------------------------------------------------
--- The chat rules (RULES)
+-- The chat rules
 --------------------------------------------------------------------------------
 
 local function rulesFile()
@@ -391,7 +378,7 @@ local function agreed()
         local f = io.open(rulesFile(), "rb")
         local text = f and f:read("*a") or ""
         if f then f:close() end
-        rules.agreed = tonumber(text:match("^%s*(%d+)")) == RULES.version
+        rules.agreed = tonumber(text:match("^%s*(%d+)")) == RULES_VERSION
     end
     return rules.agreed
 end
@@ -407,10 +394,11 @@ local function updateHint(w, force)
     if not force and pad == lastHint then return end
     lastHint = pad
     if rules.open then
-        setText(w.ChatRulesKeys, pad and "A  SELECT      B  NOT NOW" or "ENTER  SELECT      ESC  NOT NOW")
+        setText(w.ChatRulesKeys, pad and L("chat.rules.pad", "A  SELECT      B  NOT NOW")
+            or L("chat.rules.keys", "ENTER  SELECT      ESC  NOT NOW"))
     elseif open then
-        setText(w.ChatHint, pad and "D-PAD  MOVE      A  TYPE      RB  SEND      B  CANCEL"
-            or "ENTER  SEND      ESC  CANCEL      /  COMMANDS      TAB  COMPLETE")
+        setText(w.ChatHint, pad and L("chat.hint.pad", "D-PAD  MOVE      A  TYPE      RB  SEND      B  CANCEL")
+            or L("chat.hint.keys", "ENTER  SEND      ESC  CANCEL      /  COMMANDS      TAB  COMPLETE"))
     end
 end
 
@@ -426,7 +414,7 @@ local function agree()
     local channel = rules.channel
     local f = io.open(rulesFile(), "wb")
     if f then
-        f:write(tostring(RULES.version), "\n")
+        f:write(tostring(RULES_VERSION), "\n")
         f:close()
     end
     rules.agreed = true
@@ -457,9 +445,9 @@ end
 local function showRules(w, channel)
     hookRules()
     rules.open, rules.channel = true, channel
-    setText(w.ChatRulesBody, RULES.body)
-    setText(w.ChatRulesList, RULES.list)
-    setText(w.ChatRulesNote, RULES.note)
+    setText(w.ChatRulesBody, L("chat.rules.body", "Everything said in match chat is recorded and logged to your player account. Public matches post their chat logs to the MJOLNIR hub with the match, and moderators read the chat when a player is reported."))
+    setText(w.ChatRulesList, rulesList())
+    setText(w.ChatRulesNote, L("chat.rules.note", "Breaking the rules can get you reported, kicked by the host, and banned from public matches. You can leave chat closed. Nothing you don't send is recorded."))
     setVisibility(w.ChatRules, VISIBLE)
     -- The panel takes the keyboard (Enter selects, Esc declines) and shows
     -- the mouse for its buttons; the viewport ignores both meanwhile.
@@ -480,7 +468,7 @@ openBox = function(channel, key)
     if channel == "team" and not ctx.teams() then channel = "all" end
     open, openedAt, openKey = channel, ctx.now(), key
     pcall(function() w.ChatInput:SetText(FText("")) end)
-    setText(w.ChatChannel, channel == "team" and "TEAM" or "ALL")
+    setText(w.ChatChannel, channel == "team" and L("chat.channel.team", "TEAM") or L("chat.channel.all", "ALL"))
     pcall(function() w.ChatChannel:SetColorAndOpacity({ SpecifiedColor = channel == "team" and ctx.teamColor() or ACCENT, ColorUseRule = 0 }) end)
     setVisibility(w.ChatInputBar, PASS)
     setVisibility(w.ChatHint, SHOWN)
@@ -615,12 +603,10 @@ function Chat.command(text)
     local c = Commands.find(name)
     if ctx.isHost() then
         hostCommand(ctx.localName() or "Host", text, nil)
-    elseif c and c.here then
+    elseif not c or c.here or c.who == "host" then
+        -- Validate unknown and host-only commands through the same localized
+        -- error path as the host. Never forward them or local actions.
         for _, line in ipairs(Commands.run(commandCx(false), { here = false }, text)) do systemLine(line) end
-    elseif c and c.who == "host" then
-        systemLine("/" .. c.name .. " is for the host.")
-    elseif not c then
-        systemLine("Unknown command /" .. tostring(name) .. ". Type /help for the list.")
     else
         local pc = ctx.pc()
         if pc then pcall(function() pc:ServerExecRPC(Commands.PREFIX .. text) end) end
@@ -776,8 +762,14 @@ function Chat.tick(match)
     if not hinted and not match.second then
         hinted = true
         local pad = Chat.controls and Chat.controls.available and Chat.controls.pad
-        local hint = pad and ("View + D-pad Left to chat" .. (ctx.teams() and ", Right for team chat" or ""))
-            or ("Press T to chat" .. (ctx.teams() and ", Y for team chat" or ""))
+        local hint
+        if pad then
+            hint = ctx.teams() and L("chat.start.pad_team", "View + D-pad Left to chat, Right for team chat")
+                or L("chat.start.pad", "View + D-pad Left to chat")
+        else
+            hint = ctx.teams() and L("chat.start.keys_team", "Press T to chat, Y for team chat")
+                or L("chat.start.keys", "Press T to chat")
+        end
         push({ text = hint, color = GREY, system = true })
     end
     ensureWidget()
