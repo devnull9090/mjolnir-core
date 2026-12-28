@@ -27,7 +27,9 @@ function Corner.new(ui, viewClass, api, env)
     local split, opts = ui.split, ui.split.options
     local view, watching, failedMenu, gamepad, lastMultiplayer
     local page, number, folded = "menu", 1, false
-    local items, first, note, locked, shortcut = {}, 1
+    local items, first, note, locked = {}, 1
+    local nav = ui.navigation
+    local shortcut = nav and nav.shortcut("M")
 
     local function active()
         return not locked and view and view:valid() and env.ready(view.menu)
@@ -172,16 +174,35 @@ function Corner.new(ui, viewClass, api, env)
         view:focus(first)
     end
 
+    local function toggle()
+        if view:hasFocus() then return back() end
+        view:remember()
+        folded = false
+        reset()
+        draw()
+        view:focus(first)
+    end
+
     -- CommonUI handles movement and accept. It forgets the selected
     -- main button as soon as focus crosses to another group, and Back
     -- is unbound on this screen. Only sample Back while the corner has
     -- focus. No controller polling under another screen or during play.
+    local function stopWatching()
+        if watching and nav then nav.press(ui.addressOf(view.menu), false) end
+        watching = nil
+        api.host(false)
+    end
+
     local function watch()
         if watching then return end
         local owner, previous, focused = view, nil, false
+        local id = ui.addressOf(owner.menu)
         api.host(true)
         local function sample()
             if not active() then return end
+            local press = nav and nav.press(id, true)
+            if shortcut and press == "corner" then toggle()
+            elseif press == "add" or press == "remove" then ui.splitMenu.press(press) end
             local pad = owner:gamepad()
             if pad ~= gamepad then
                 gamepad = pad
@@ -203,8 +224,7 @@ function Corner.new(ui, viewClass, api, env)
             if watching ~= tick then return end
             local ok, delay = pcall(sample)
             if ok and delay then return ExecuteInGameThreadWithDelay(delay, tick) end
-            watching = nil
-            api.host(false)
+            stopWatching()
             if not ok then ui.log("corner focus: " .. tostring(delay)) end
         end
         watching = tick
@@ -218,8 +238,8 @@ function Corner.new(ui, viewClass, api, env)
         -- Do not construct a panel over it, or leave an existing one active.
         if compiling then
             if not locked then
-                locked, watching = true, nil
-                api.host(false)
+                locked = true
+                stopWatching()
                 if view and view:valid() then view:show(false) end
             end
             return
@@ -227,10 +247,10 @@ function Corner.new(ui, viewClass, api, env)
         if not view or not view:valid() or ui.addressOf(view.menu) ~= ui.addressOf(menu) then
             if failedMenu and ui.valid(failedMenu) and ui.addressOf(menu) == ui.addressOf(failedMenu) then return end
             if view then
+                stopWatching()
                 view:release()
-                api.host(false)
             end
-            watching, view = nil, nil
+            view = nil
             local ok, built = pcall(viewClass.new, ui, menu, activate)
             if not ok then
                 failedMenu = menu
@@ -253,22 +273,6 @@ function Corner.new(ui, viewClass, api, env)
         watch()
     end
 
-    local function toggle()
-        if not active() then return end
-        if view:hasFocus() then return back() end
-        view:remember()
-        folded = false
-        reset()
-        draw()
-        view:focus(first)
-    end
-    local ok, err = pcall(function()
-        local mods = { ModifierKey.CONTROL }
-        if IsKeyBindRegistered and IsKeyBindRegistered(Key.M, mods) then return end
-        RegisterKeyBind(Key.M, mods, function() ExecuteInGameThread(toggle) end)
-        shortcut = true
-    end)
-    if not ok then ui.log("corner shortcut: " .. tostring(err)) end
     return self
 end
 

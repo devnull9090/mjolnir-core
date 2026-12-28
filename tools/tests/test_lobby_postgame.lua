@@ -212,7 +212,7 @@ local function post() return (upvalue(postTick, "Post")) end
 -- stand-in that records what the lobby says on it.
 local lobbyStatus, lobbies, postScreens = nil, 0, 0
 local fakeLobby = { IsValid = function() return true end, IsActivated = function() return true end,
-    Status = { SetText = function(_, t) lobbyStatus = t end } }
+    Status = { IsValid = function() return true end, SetText = function(_, t) lobbyStatus = t end } }
 setUpvalue(hostPostGame, "openLobby", function()
     lobbies = lobbies + 1
     setUpvalue(postTick, "Lobby", fakeLobby)
@@ -346,8 +346,8 @@ do
     eq(postScreens, 1, "the host opens our vote on return")
     local savedStatus, summary, share = Report.readTheaterStatus
     post().screen.ReplayBar = anything("replay")
-    post().screen.ReplaySummary = { SetText = function(_, text) summary = text end }
-    post().screen.ShareReplay = { SetVisibility = function(_, v) share = v end }
+    post().screen.ReplaySummary = { IsValid = function() return true end, SetText = function(_, text) summary = text end }
+    post().screen.ShareReplay = { IsValid = function() return true end, SetVisibility = function(_, v) share = v end }
     local state = { upload_state = "error:open_failed", last_decision = "optional_manual_share", compressed_bytes = 0 }
     Report.readTheaterStatus = function() return state end
     Report.drawReplayBar()
@@ -989,7 +989,18 @@ do
     has(fields[8], "Player%20One:BGL:download:64:38")
     host = false
     Live.peers = {}
+    -- Tile-only UI packs have no description labels. UE4SS can return
+    -- a truthy object for a missing field. Even a caught call is a bug.
+    local invalidCalls, title = 0, nil
+    local absent = setmetatable({ IsValid = function() return false end }, {
+        __index = function() invalidCalls = invalidCalls + 1; error("missing widget") end,
+    })
+    fakeLobby.MapTitle = { IsValid = function() return true end, SetText = function(_, text) title = text end }
+    fakeLobby.MapDescription, fakeLobby.ModeDescription, fakeLobby.MapMeta = absent, absent, absent
+    fakeLobby.MaxPlayersRow, fakeLobby.MaxPlayersUp, fakeLobby.MaxPlayersDown = absent, absent, absent
     handlers.lobby(fields)
+    eq(title, "BLOOD GULCH", "host update still reaches the guest's visible title")
+    eq(invalidCalls, 0, "no missing widget methods during a network lobby refresh")
     eq(slots["FFA:1"].download.eta, 38, "second guest sees the progress")
     fields[8] = nil
     handlers.lobby(fields)

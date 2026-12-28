@@ -77,7 +77,7 @@ end
 
 local t = 10.0
 local isHost = true
-local launched, hubCalls, kicked, banned, openedAnims, rmbCallback = {}, {}, {}, {}, 0, nil
+local launched, hubCalls, kicked, banned, openedAnims = {}, {}, {}, {}, 0
 
 local pc = Card.new({
     playerText = PlayerText,
@@ -94,22 +94,33 @@ local pc = Card.new({
     kick = function(rp, why) kicked[#kicked + 1] = { rp = rp, why = why }; return true end,
     ban = function(p, rp) banned[#banned + 1] = { p = p, rp = rp }; return true end,
     onOpenCard = function() openedAnims = openedAnims + 1 end,
-    registerKeyBind = function(key, mods, fn) rmbCallback = { key = key, fn = fn } end,
 })
 
-check(pc.armRightClick() == true and rmbCallback ~= nil, "arms RMB keybind")
-
-pc.setRoster({
+local roster = {
     ["FFA:0"] = { name = "DevNull", hubName = "devnull", userId = "u-self", reports = 0, group = "FFA", isLocal = true, isHost = true },
     ["FFA:1"] = { name = "SpartanTwo", hubName = "𝙀𝙢𝙞𝙡𝙚", userId = "u-guest", reports = 2, group = "FFA", isLocal = false, isHost = false },
-})
+}
+pc.setRoster(roster)
 check(lobby.FFAPlayerBadge0.text == "HOST", "host row receives HOST badge")
 check(lobby.FFAPlayerBadge1.text == "", "guest row badge empty")
 
 -- Right-click while hovering guest opens PlayerCard and fetches stats
 check(pc.onEvent("roster_hover:FFA:1") == true, "roster_hover consumed")
 check(pc.hoveredSlot() == "FFA:1", "hovered slot recorded")
-rmbCallback.fn()
+pc.setRoster({ ["FFA:1"] = { name = "Other", userId = "u-other" } })
+check(not pc.onRightClick() and #hubCalls == 0, "a reused row cannot open a different player")
+pc.setRoster(roster)
+pc.onEvent("roster_hover:FFA:1")
+pc.setRoster(roster)
+check(pc.hoveredSlot() == "FFA:1", "same player survives a roster redraw")
+t = t + 0.5
+local panel = lobby.PlayerCard
+lobby.PlayerCard = nil
+check(not pc.onRightClick() and not pc.isOpen() and #hubCalls == 0, "older lobby without a card is a no-op")
+lobby.PlayerCard = panel
+t = t + 0.5
+check(pc.onRightClick(), "game-thread right-click handled")
+check(not pc.onRightClick(), "a second press in the debounce window is ignored")
 check(pc.isOpen() and lobby.PlayerCard.vis == 0, "right-click opens PlayerCard")
 check(lobby.PlayerCardName.text == "Emile", "PlayerCard shows hub display name")
 check(lobby.PlayerCardHostActions.vis == 0, "host sees kick/ban row for guest")
@@ -143,6 +154,8 @@ check(#kicked == 1 and kicked[1].rp.name == "SpartanTwo", "kick callback invoked
 
 -- Report transition & submission
 check(pc.onEvent("pcard_report") == true, "pcard_report transitions to report modal")
+t = t + 0.5
+check(not pc.onRightClick() and pc.isOpen(), "right-click never replaces a report")
 check(lobby.PlayerCard.vis == 1 and lobby.Report.vis == 0, "PlayerCard hides and Report opens")
 check(lobby.ReportName.text == "Emile", "report shows the same readable name as the card")
 check(lobby.ReportSend.enabled == false, "send disabled before reason chosen")
@@ -162,11 +175,13 @@ check(pc.onEvent("roster_click:FFA:0") == true, "left-click opens self card")
 check(lobby.PlayerCardHostActions.vis == 1, "host actions hidden for self")
 check(lobby.PlayerCardReport.vis == 1, "report hidden for self")
 
--- Right-clicking outside (unhovered) closes open card
+-- A late hover from the underlying roster must not replace an open card.
 t = t + 0.5
-check(pc.onEvent("roster_unhover:FFA:1") == true, "roster_unhover clears hover")
-rmbCallback.fn()
-check(not pc.isOpen() and lobby.PlayerCard.vis == 1, "right-click away closes PlayerCard")
+pc.onEvent("roster_hover:FFA:1")
+pc.onRightClick()
+check(not pc.isOpen() and lobby.PlayerCard.vis == 1 and not pc.hoveredSlot(), "right-click closes the card and clears hover")
+pc.onEvent("roster_hover:FFA:1")
+check(pc.onEvent("roster_unhover:FFA:1") and not pc.hoveredSlot(), "roster_unhover clears hover")
 
 -- A team game's lobby (#516): JOIN on your own card, MOVE on the host's card
 -- for another player; the backdrop still only closes.
@@ -195,7 +210,6 @@ local teamCard = Card.new({
     joinTeam = function(team) joined[#joined + 1] = team; return true end,
     moveTeam = function(name, team) moved[#moved + 1] = { name = name, team = team }; return true end,
     delay = function(ms, fn) delayed[#delayed + 1] = fn end,
-    noKeyBind = true,
 })
 teamCard.setRoster({
     ["Red:0"] = { name = "DevNull", hubName = "devnull", userId = "u-self", group = "Red", isLocal = true, isHost = true },
@@ -262,7 +276,6 @@ local own = Card.new({
     openArmory = function() opened, cardUp = opened + 1, lobby.PlayerCard.vis == 0 end,
     remotePlayers = function() return { { name = "SpartanTwo" } } end,
     kick = function(rp) kicked[#kicked + 1] = { rp = rp } return true end,
-    noKeyBind = true,
 })
 own.setRoster({
     ["FFA:0"] = { name = "DevNull", userId = "u-self", group = "FFA", isLocal = true, isHost = true },

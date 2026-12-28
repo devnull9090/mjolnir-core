@@ -3,6 +3,97 @@
 #define MJOLNIR_MENU_INPUT_H
 
 #include "../include/mjolnir_pad.h"
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
+
+/* These presses can start and finish between two menu frames. A UE4SS
+   key bind enters the mod's Lua state on its input thread, even when the
+   first thing it does is queue a game-thread call. Instead, remember one
+   menu action on the game's own window thread. Never call Lua from here
+   and always pass the message through to CommonUI. */
+enum { MENU_ENTER = 1, MENU_ESCAPE, MENU_RIGHT_CLICK, MENU_CORNER, MENU_ADD, MENU_REMOVE };
+
+static int menu_action(UINT msg, WPARAM key, LPARAM flags) {
+    if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) {
+        if ((key & (MK_CONTROL | MK_SHIFT)) || (GetKeyState(VK_MENU) & 0x8000)) return 0;
+        return MENU_RIGHT_CLICK;
+    }
+    if (msg != WM_KEYDOWN || (flags & (1L << 30))) return 0; /* auto-repeat */
+    if (GetKeyState(VK_MENU) & 0x8000) return 0;
+    if (GetKeyState(VK_CONTROL) & 0x8000) {
+        if (GetKeyState(VK_SHIFT) & 0x8000) return 0;
+        if (key == 'M') return MENU_CORNER;
+        if (key == 'Y') return MENU_ADD;
+        if (key == 'U') return MENU_REMOVE;
+    } else {
+        if (key == VK_RETURN) return MENU_ENTER;
+        if (key == VK_ESCAPE) return MENU_ESCAPE;
+    }
+    return 0;
+}
+
+/* Only the thread that owns the foreground window may arm or consume
+   its press. A call from any other thread cannot even clear it. */
+static __declspec(thread) struct {
+    HWND window;
+    long long screen;
+    ULONGLONG sampled;
+    int action;
+} menu_press;
+
+static LRESULT CALLBACK menu_message(HWND window, UINT msg, WPARAM key, LPARAM flags, UINT_PTR id, DWORD_PTR data);
+
+static void menu_stop(void) {
+    if (menu_press.window) RemoveWindowSubclass(menu_press.window, menu_message, 0);
+    memset(&menu_press, 0, sizeof menu_press);
+}
+
+static LRESULT CALLBACK menu_message(HWND window, UINT msg, WPARAM key, LPARAM flags, UINT_PTR id, DWORD_PTR data) {
+    (void)id;
+    (void)data;
+    if (window == menu_press.window) {
+        if (msg == WM_KILLFOCUS || msg == WM_NCDESTROY || (msg == WM_ACTIVATEAPP && !key)) {
+            menu_stop();
+        } else {
+            int action = menu_action(msg, key, flags);
+            if (action && window == GetForegroundWindow()) menu_press.action = action;
+        }
+    }
+    return DefSubclassProc(window, msg, key, flags);
+}
+
+/* The screen address is only an identity. A closing screen cannot
+   disarm the one on top. Discard old taps after a stall or focus change. */
+static int menu_read_press(long long screen, int active) {
+    if (!active && screen != menu_press.screen) return 0;
+    HWND window = GetForegroundWindow();
+    if (!window || GetWindowThreadProcessId(window, NULL) != GetCurrentThreadId()) {
+        menu_stop();
+        return 0;
+    }
+    if (window != menu_press.window) {
+        menu_stop();
+        if (!active || !SetWindowSubclass(window, menu_message, 0, 0)) return 0;
+        menu_press.window = window;
+    }
+    ULONGLONG now = GetTickCount64();
+    int action = screen == menu_press.screen && now - menu_press.sampled < 200 ? menu_press.action : 0;
+    menu_press.action = 0;
+    menu_press.sampled = now;
+    menu_press.screen = screen;
+    if (!active) menu_stop();
+    return action;
+}
+
+__declspec(dllexport) int mjolnir_menu_press(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long screen = lc_take_integer(&f, 1, 0);
+    int active = lc_take_bool(&f, 1);
+    lc_push_integer(&f, screen ? menu_read_press(screen, active) : 0);
+    lc_end(&f);
+    return 1;
+}
 
 /* Return the button masks separately. An unplug, Alt+Tab or ownership
    change cancels a pending click instead of completing it. The two unused
