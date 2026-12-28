@@ -5,20 +5,12 @@
 -- bookmarkSlotPositions, parseStatusJson, buildFallbackLine) run cleanly under
 -- standalone LuaJIT (`tools/tests/test_theater_hud.lua`) with zero Unreal types.
 
+local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Hud = {}
 
 Hud.CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRTheater.WBP_MJOLNIRTheater_C"
 Hud.SCRUB_WIDTH = 1120
 Hud.MAX_MARKS = 24
-
-local CAMERA_NAMES = {
-    [3] = "FIRST PERSON",
-    [0] = "FOLLOWING",
-    [1] = "ORBITING",
-    [2] = "FLYING",
-    [5] = "STATIC",
-    [7] = "AUTHORED",
-}
 
 local ACCENT = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
 local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
@@ -33,7 +25,13 @@ function Hud.formatTime(ms)
 end
 
 function Hud.cameraLabel(mode)
-    return CAMERA_NAMES[tonumber(mode)] or "FLYING"
+    mode = tonumber(mode)
+    if mode == 3 then return L("playback.camera.first", "FIRST PERSON") end
+    if mode == 0 then return L("playback.camera.follow", "FOLLOWING") end
+    if mode == 1 then return L("playback.camera.orbit", "ORBITING") end
+    if mode == 5 then return L("playback.camera.static", "STATIC") end
+    if mode == 7 then return L("playback.camera.authored", "AUTHORED") end
+    return L("playback.camera.fly", "FLYING")
 end
 
 function Hud.scrubRatio(tick, totalTicks)
@@ -53,6 +51,38 @@ function Hud.formatBytes(bytes)
     return string.format("%.0f KiB", b / 1024)
 end
 
+-- These are native upload states, never filenames or bookmark captions.
+-- Unknown future errors retain their diagnostic code.
+local function shareError(code)
+    if code == "open_failed" then return L("playback.error.open", "CAN'T OPEN FILM") end
+    if code == "invalid_archive" then return L("playback.error.archive", "INVALID ARCHIVE") end
+    if code == "oom" then return L("playback.error.memory", "OUT OF MEMORY") end
+    if code == "read_failed" then return L("playback.error.read", "CAN'T READ FILM") end
+    if code == "unsupported_recording" then return L("playback.error.format", "UNSUPPORTED RECORDING") end
+    if code == "gzip_failed" then return L("playback.error.compression", "COMPRESSION FAILED") end
+    if code == "sha256_failed" then return L("playback.error.checksum", "CHECKSUM FAILED") end
+    if code == "json_overflow" then return L("playback.error.metadata", "METADATA TOO LARGE") end
+    if code == "thread_failed" then return L("playback.error.thread", "CAN'T START UPLOAD") end
+    local http = code:match("^post_(%d+)$") or code:match("^put_(%d+)$")
+    if http == "0" then return L("playback.error.network", "CONNECTION FAILED") end
+    if http then return "HTTP " .. http end
+    return L.upper(code)
+end
+
+function Hud.shareFailure(code)
+    return L("playback.share.failed", "HUB SHARE FAILED  {reason}", { reason = shareError(code) })
+end
+
+local function uploadLabel(state)
+    local code = state:match("^error:(.+)$")
+    if code then return Hud.shareFailure(code) end
+    if state == "idle" then return L("playback.idle", "IDLE") end
+    if state == "uploading" then return L("playback.uploading", "UPLOADING") end
+    if state == "skipped:no_film_found" then return L("playback.no_film", "NO FILM FOUND") end
+    if state == "skipped:empty" then return L("playback.empty_film", "EMPTY FILM") end
+    return L.upper(state)
+end
+
 function Hud.tierSummary(status)
     status = type(status) == "table" and status or {}
     local dec = status.last_decision or "none"
@@ -61,19 +91,23 @@ function Hud.tierSummary(status)
     local comp = tonumber(status.compressed_bytes) or 0
     local sizeText = comp > 0
         and string.format("%s -> %s gz", Hud.formatBytes(raw > 0 and raw or comp), Hud.formatBytes(comp))
-        or ((status.playback_active or status.play_state == "playing") and "PLAYBACK ACTIVE"
-            or (status.recording and "RECORDING LIVE" or "STANDBY"))
+        or ((status.playback_active or status.play_state == "playing") and L("playback.active", "PLAYBACK ACTIVE")
+            or (status.recording and L("playback.recording", "RECORDING LIVE") or L("playback.standby", "STANDBY")))
 
     if up == "uploaded" or up == "already_uploaded" then
-        return "AUTO-ATTACHED ON HUB", sizeText, "UPLOADED TO MATCH PAGE", GREEN
+        return L("playback.attached", "AUTO-ATTACHED ON HUB"), sizeText,
+            L("playback.uploaded", "UPLOADED TO MATCH PAGE"), GREEN
     elseif up == "ready_for_optional_share" or dec == "optional_manual_share" or dec == "too_short_for_auto" then
-        return "OPTIONAL SHARE (4-24 MIB)", sizeText, "SHARE IN THEATER OR AFTER THE MATCH", GOLD
+        return L("playback.optional", "OPTIONAL SHARE (4-24 MIB)"), sizeText,
+            L("playback.share_where", "SHARE IN THEATER OR AFTER THE MATCH"), GOLD
     elseif up == "local_only:too_large" or dec == "too_large_for_hub" then
-        return "LOCAL ONLY (> 24 MIB)", sizeText, "KEPT IN BLAMDATA\\AUTOSAVE", GREY
+        return L("playback.local_only", "LOCAL ONLY (> 24 MIB)"), sizeText,
+            L("playback.local_path", "KEPT IN {folder}", { folder = "BLAMDATA\\AUTOSAVE" }), GREY
     elseif dec == "auto_upload" then
-        return "AUTO-UPLOAD TIER (<= 4 MIB)", sizeText, string.upper(up), ACCENT
+        return L("playback.auto", "AUTO-UPLOAD TIER (<= 4 MIB)"), sizeText, uploadLabel(up), ACCENT
     end
-    return "SAVED FILM", sizeText, status.film_open and "THEATER ACTIVE" or "IDLE", GREY
+    return L("playback.saved", "SAVED FILM"), sizeText,
+        status.film_open and L("playback.theater_active", "THEATER ACTIVE") or L("playback.idle", "IDLE"), GREY
 end
 
 function Hud.bookmarkSlotPositions(bookmarks, totalTicks, trackWidth)
@@ -209,17 +243,14 @@ function Hud.buildFallbackLine(status, totalTicks)
     local tier, sizeText = Hud.tierSummary(status)
     local liveCam = tonumber(status.live_camera_mode)
     local camMode = (liveCam and liveCam >= 0) and liveCam or status.camera_mode
-    return string.format(
-        "[THEATER] %s | %s | %s | %.2fx | tick %d/%d | %s (%s)",
-        Hud.cameraLabel(camMode),
-        status.paused and "PAUSED" or "PLAY",
-        Hud.formatTime(math.floor(((tonumber(status.tick) or 0) * 1000) / 60)),
-        tonumber(status.speed) or 1.0,
-        tonumber(status.tick) or 0,
-        math.max(tonumber(totalTicks) or 0, tonumber(status.tick) or 0),
-        tier,
-        sizeText
-    )
+    local tick = tonumber(status.tick) or 0
+    return L("playback.fallback", "[THEATER] {camera} | {state} | {time} | {speed}x | tick {tick}/{total} | {tier} ({size})", {
+        camera = Hud.cameraLabel(camMode),
+        state = status.paused and L("playback.paused", "PAUSED") or L("playback.play", "PLAY"),
+        time = Hud.formatTime(math.floor(tick * 1000 / 60)),
+        speed = string.format("%.2f", tonumber(status.speed) or 1.0),
+        tick = tick, total = math.max(tonumber(totalTicks) or 0, tick), tier = tier, size = sizeText,
+    })
 end
 
 local previewOverride = nil
@@ -280,7 +311,7 @@ end
 function Hud.toast(message, seconds)
     toastUntil = os.clock() + (seconds or 2.5)
     if valid(W and W.ToastText) then
-        setText(W.ToastText, string.upper(tostring(message)))
+        setText(W.ToastText, L.upper(tostring(message)))
         setShown(W.Toast, true)
         return true
     elseif ctx and ctx.log then

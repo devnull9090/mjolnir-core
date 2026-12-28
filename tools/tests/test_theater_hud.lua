@@ -102,4 +102,30 @@ eq(playParsed.total_ticks, 5273, "total_ticks parsed")
 eq(playParsed.play_state, "playing", "play_state parsed")
 eq(playParsed.last_replay_url, "https://mjolnircore.com/replays/rep-42", "last_replay_url parsed")
 
+-- The translated HUD receives native identifiers unchanged.
+local core = "mods/MJOLNIRCore"
+local locale = dofile(core .. "/Scripts/Locale.lua").load(core, "es-419")
+local env = setmetatable({ MJOLNIRLocale = locale }, { __index = _G })
+env._G = env
+local function script(name)
+    local file = assert(loadfile("mods/MJOLNIRTheater/Scripts/" .. name .. ".lua", "t", env))
+    if setfenv then setfenv(file, env) end
+    return file()
+end
+local es = script("hud")
+local replay = es.parseStatusJson(json)
+eq(replay.upload_state, "uploaded")
+eq(replay.recent_bookmarks[2].label, "Double Kill")
+eq(es.cameraLabel(replay.camera_mode), "ORBITAL")
+local attached, size, state = es.tierSummary(replay)
+assert(attached:find("ADJUNTA") and size == select(2, Hud.tierSummary(replay)) and state:find("SUBIDA"))
+assert(es.buildFallbackLine(replay, 5100):find("[REPETICIONES] ORBITAL", 1, true))
+eq(select(3, es.tierSummary({ last_decision = "auto_upload", upload_state = "uploading" })), "SUBIENDO")
+eq(select(3, es.tierSummary({ upload_state = "local_only:too_large" })), "GUARDADA EN BLAMDATA\\AUTOSAVE")
+assert(es.shareFailure("open_failed"):find("ABRIR LA REPETICIÓN"))
+assert(es.shareFailure("invalid_archive"):find("NO VÁLIDO"))
+assert(es.shareFailure("put_413"):find("HTTP 413"))
+assert(es.shareFailure("post_0"):find("ERROR DE CONEXIÓN"))
+assert(es.shareFailure("other_error"):find("OTHER_ERROR"))
+
 print("test_theater_hud: all assertions passed")
