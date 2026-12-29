@@ -39,6 +39,36 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.92.0",
+      "tag": "mods-v0.92.0",
+      "title": "See team colors and shield hits more clearly",
+      "date": "2026-12-29",
+      "summary": "Spot teammates by their red or blue shield glow, see when a shield is nearly down, and keep your chosen armor in team games.",
+      "body": "### Added\n\n- A thin red or blue glow shows which team a Spartan is on. Free-for-all keeps the hit effects without the team glow.\n- Shield hits flash gold and grow brighter as the shield weakens. A hit on an overshield flashes turquoise for about a second. Damage, shield strength and recharge timing stay the same.\n\n### Changed\n\n- On the Firefight update, you keep your chosen armor, helmet and weapon skins in team games. Mark V and Mark V Classic take your team's red or blue finish for the match. Your saved colors stay intact.\n- The kill feed, scoreboard, chat and objective markers take less time to update, especially with a full scoreboard or both flags in view.\n- The victory podium loads its character model in the background while you're in the main menu.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "A thin red or blue glow shows which team a Spartan is on. Free-for-all keeps the hit effects without the team glow.",
+            "Shield hits flash gold and grow brighter as the shield weakens. A hit on an overshield flashes turquoise for about a second. Damage, shield strength and recharge timing stay the same."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "On the Firefight update, you keep your chosen armor, helmet and weapon skins in team games. Mark V and Mark V Classic take your team's red or blue finish for the match. Your saved colors stay intact.",
+            "The kill feed, scoreboard, chat and objective markers take less time to update, especially with a full scoreboard or both flags in view.",
+            "The victory podium loads its character model in the background while you're in the main menu."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.92.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.92.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.92.0"
+    },
+    {
       "product": "cli",
       "productName": "MJOLNIR CLI",
       "version": "0.19.0",
