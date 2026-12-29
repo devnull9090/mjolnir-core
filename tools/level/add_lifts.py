@@ -54,7 +54,7 @@ def with_lifts(shipped, placement, transform):
     origin = (level.get("canvas") or {}).get("origin") or [0, 0, 0]
     if any(origin):
         raise ValueError(f"canvas origin {origin}: lifts are relative to it, and no Halo 2 map has one")
-    lifts = h2_lifts(placement, to_ue_from(transform))
+    lifts = h2_lifts(placement, to_ue_from(transform), halo2=True)
     if not lifts:
         return None, []
     body = shipped.rstrip()[:-1].rstrip()
