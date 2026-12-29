@@ -46,6 +46,7 @@ import tempfile
 import numpy as np
 
 from ce_machines import CONTROL_DONOR
+from h2_lift_cycle import lift_cycle
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ce_scripts"))
 import ce_scenario  # noqa: E402
@@ -99,13 +100,16 @@ def node_matrices(door, frame):
     return out
 
 
-def machine_sets(kind, seconds):
+def machine_sets(kind, seconds, *, circuit=False):
     """--set arguments that give a machine tag Halo 2's behaviour (`kind`:
     the staged `h2_door.machine`): a door opens by itself when a unit comes
     within its automatic activation radius and closes after its open time; a
     gear runs its position round by itself; a platform goes where its device
     group sends it (the donor's own type)."""
-    sets = ["--set", f"device.position transition time={1.0 / max(seconds, 0.1):.6f}"]
+    # A multi-step gear has a much smaller compiled rate. Keep the precision
+    # of the original per-step duration over the full circuit.
+    digits = 9 if circuit else 6
+    sets = ["--set", f"device.position transition time={1.0 / max(seconds, 0.1):.{digits}f}"]
     if kind.get("type") == GEAR:
         sets += ["--set", "type=gear"]
     elif kind.get("type") == DOOR:
@@ -361,10 +365,12 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
     parts = moving_parts(door, frames, rests)
     physics = physics_for_parts(door, parts)
+    cycle = lift_cycle(fresh_dir, entry, parts, frames, rests, ce_scenario) if kind.get("type") == GEAR else None
+    seconds = door["seconds"] * len(cycle.nodes) if cycle else door["seconds"]
     for k, (n, bsp) in enumerate(parts):
         rest = rests[n]
         origin = spot(first + k)
-        root = root_frames(frames, n, origin, rest)
+        root = cycle.root(nodes[n]["name"]) if cycle else root_frames(frames, n, origin, rest)
         platform_q = matrix_quat(rest[:3, :3])
         platform_t = (rest[:3, 3] - origin).tolist()
         base = os.path.join(work, f"g{k}")
@@ -425,10 +431,10 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
         # Bounds over the whole motion. The machine tag itself is each
         # placement's (`build`): it names the placement's own actor.
         reach = max(float(np.linalg.norm(quat_matrix(q) @ cn + np.array(t))) for q, t in root for cn in tris)
-        m_sets = [*machine_sets(kind, door["seconds"]), "--set", f"device.object.model=hlmt:{tag}"]
+        m_sets = [*machine_sets(kind, seconds, circuit=bool(cycle)), "--set", f"device.object.model=hlmt:{tag}"]
         built.append({"tag": tag, "node": nodes[n]["name"], "origin": origin.tolist(), "root": root,
                       "containers": [name(g) for g in groups], "m_sets": m_sets, "m_name": name("M"),
-                      "reach": max(reach, 1.0)})
+                      "reach": max(reach, 1.0), "cycle": cycle})
         turn = 2 * np.degrees(np.arccos(min(1.0, abs(root[-1][0][3]))))
         contact = f"{surfaces or 'no'} collision surfaces"
         print(f"  machine {k}: {nodes[n]['name']} slides {[round(v, 3) for v in root[-1][1]]} wu, turns {turn:.0f} deg, "
@@ -541,6 +547,9 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
         # player, and a hidden actor draws nothing), and Halo 2 culls the
         # machine as one object, so its parts appear and go together.
         radius = max(x["reach"] for x in tags)
+        if t.get("cycle"):
+            # Round outwards so the entire return path stays in bounds.
+            radius = np.ceil(radius * 1000) / 1000
         subprocess.run([mjolnir, "new-tag", "--group", "device_machine", "--from", DONOR, "--to", m_tag, *t["m_sets"],
                         "--set", f"device.object.bounding radius={radius:.3f}",
                         "--asset-reference", actor, "--out-dir", out, "--name", m_name],
@@ -589,9 +598,19 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
             objects.append(obj)
     result = {"machines": machines, "control": control, "blam": {"objects": objects, "device_groups": groups}}
     door = entry.get("h2_door") or {}
+    cycle = tags[0].get("cycle") if tags else None
+    if cycle:
+        result["seconds"] = door["seconds"] * len(cycle.nodes)
     if door.get("cues"):
-        result["cues"] = [{"phase": c["phase"], "sound": c["sound"], "node": c.get("node"),
-                           "pos": ue(pos + rz @ c["offset"])} for c in door["cues"]]
+        cues = cycle.cues(door["cues"]) if cycle else door["cues"]
+        result["cues"] = []
+        for c in cues:
+            marker = ue(pos + rz @ c["offset"])
+            cue = {"phase": c["phase"], "sound": c["sound"], "node": c.get("node"), "pos": marker}
+            if "attachment_delta" in c:
+                shift = (rz @ c["attachment_delta"]) * [WU_CM, -WU_CM, WU_CM]
+                cue["attach_pos"] = (marker + shift).round(3).tolist()
+            result["cues"].append(cue)
         result["cyclic"] = (door.get("machine") or {}).get("type") == GEAR
     return result
 
@@ -682,7 +701,7 @@ def main():
         grp = (e.get("h2_device") or {}).get("position_group", -1)
         ctl = next((c for c in controls if grp >= 0 and (c.get("h2_device") or {}).get("position_group") == grp), None)
         pos = [c + d for c, d in zip(e["pos"], delta)]
-        doors.append({"entry": index, "asset": e["asset"], "seconds": e["h2_door"]["seconds"],
+        doors.append({"entry": index, "asset": e["asset"], "seconds": built.get("seconds", e["h2_door"]["seconds"]),
                       "sounds": e["h2_door"].get("sounds") or e["h2_door"].get("h3_sounds") or {},
                       **({"glow_inputs": e["h2_glow_inputs"]} if e.get("h2_glow_inputs") else {}),
                       "press_sound": ((ctl or {}).get("h2_device") or {}).get("press_sound"),

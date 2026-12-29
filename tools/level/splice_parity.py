@@ -352,7 +352,7 @@ def splice_parity(
         "soft_ceilings": gen_ce_level.staged_soft_ceilings(placement, to_ue),
         "flight_limits": gen_ce_level.h2_flight_limits(manifest, to_ue) if game_key in ("halo2", "halo2_mcc") else None,
         "cluster_graph": gen_ce_level.staged_cluster_graph(staging_dir, placement, to_ue),
-        "lifts": gen_ce_level.h2_lifts(placement, to_ue),
+        "lifts": gen_ce_level.h2_lifts(placement, to_ue, halo2=game_key in ("halo2", "halo2_mcc")),
         "niagara_fx": gen_ce_level.staged_niagara_fx(placement, to_ue),
         "zone_sets": gen_ce_level.staged_zone_sets(staging_dir, to_ue, decor=level.get("decor")),
         "cinematics": gen_ce_level.staged_cinematics(staging_dir, delta=resolved_delta, to_ue=to_ue),

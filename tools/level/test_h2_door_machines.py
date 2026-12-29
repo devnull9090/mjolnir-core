@@ -14,6 +14,7 @@ import gen_ce_level
 import h2_door_machines
 import machine_containers
 from h2_door_machines import moving_parts, node_matrices, placement_flags, rest_matrices, root_frames
+from h2_lift_cycle import LiftCycle
 
 
 class RestPoseTests(unittest.TestCase):
@@ -217,6 +218,39 @@ class AnimationCueTests(unittest.TestCase):
         self.assertEqual(gear["cues"], [{"sound": "click", "node": "part", "phase": 0.25,
                                           "pos": [1219.2, -1219.2, 609.6]}])
         self.assertNotIn("cues", plain)
+
+    def test_repeated_lift_cues_keep_their_landing_if_the_carrier_is_missing(self):
+        nodes = ["a", "b", "c", "d"]
+        centers = np.array([[0., 0., z] for z in (0., 1., 2., 3.)])
+        cycle = LiftCycle(nodes, centers, centers[:, None])
+        tags = [dict(tag=n, node=n, origin=[0., i * .05, 0.], root=cycle.root(n), cycle=cycle,
+                     containers=[], m_sets=[], m_name=n, reach=1.2341) for i, n in enumerate(nodes)]
+        cue = dict(sound="click", node="a", phase=.5, offset=[0., 1., .25])
+        door = dict(machine={"type": h2_door_machines.GEAR}, seconds=2.4, cues=[cue])
+        entry = dict(asset="lift", pos=[1., 0., 0.], h2_door=door)
+        with mock.patch.object(h2_door_machines.subprocess, "run") as run:
+            result = h2_door_machines.build("", entry, [], "TST", "", "cli", {"tags": {"lift": tags}})
+        self.assertEqual(len(run.call_args_list), 4)
+        for call in run.call_args_list:
+            self.assertIn("device.object.bounding radius=1.235", call.args[0])
+        self.assertEqual(result["seconds"], 9.6)
+        self.assertEqual([c["phase"] for c in result["cues"]], [.125, .375, .625, .875])
+        self.assertEqual([c["node"] for c in result["cues"]], ["a", "d", "c", "b"])
+        result.update(asset="lift", entry=1, at_cm=[304.8, 0., 0.])
+        with TemporaryDirectory() as tmp, mock.patch.object(gen_ce_level, "event_group", return_value=["click"]):
+            path = Path(tmp, "doors.json")
+            path.write_text(json.dumps([result]), encoding="utf-8")
+            level = {"blam": {"objects": []}}
+            decor = [dict(id=n, mesh=n, door_part=dict(entry=1, node=n)) for n in nodes if n != "b"]
+            gen_ce_level.add_doors(level, decor, path, None, "")
+        cues = level["doors"][0]["cues"]
+        for c in cues:
+            self.assertEqual(c["pos"], [304.8, -304.8, 76.2])
+            self.assertNotIn("attach_pos", c)
+        for c, i in zip(cues, [0, 3, 2]):
+            self.assertEqual(c["machine"]["class"], result["machines"][i]["class"])
+            np.testing.assert_allclose(c["machine"]["offset"], [0, -304.8 + i * 15.24, 76.2 + i * 304.8])
+        self.assertNotIn("machine", cues[-1])
 
 
 class DeviceGroupTests(unittest.TestCase):
