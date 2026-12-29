@@ -112,4 +112,23 @@ near(clamped.axis[1], 0, "negative accel clamped to 0")
 near(clamped.axis[2], 100, "axis speed clamped to 100 wu/s")
 assert(not Lifts.toSim({ origin = { 0, 0, 0 }, forward = { 1, 0, 0 }, bounds = { 0, 0, 0, 0 }, pill = pill.pill, radius = 1 }))
 
+-- An H2 pod's signed axis force and disabled forward pair. The original
+-- format stays non-negative for other games and older Lobby DLLs.
+local pod = {
+    asset = "pod", origin = { 0, 0, 0 }, forward = { 0, 0, 1 }, bounds = { 0, 0, WU, 2 * WU },
+    direction = { 3 * WU, 0 }, axis = { -3 * WU, 5 * WU }, center = { 0, 7 * WU },
+    pill = { { 0, 0, 0 }, { 0, 0, 2 * WU } }, radius = WU / 2, negates_gravity = true,
+}
+local signed = assert(Lifts.toSim(pod, nil, true))
+assert(signed.negates and signed.axis[1] == -3 and signed.axis[2] == 5)
+assert(signed.direction[1] == 0 and signed.direction[2] == 0 and signed.center[1] == 0 and signed.center[2] == 0)
+local v2 = Lifts.serialize({ pod }, nil, nil, true)
+assert(v2:match("^mjolnir%-lifts 2\nh2lift pod 1 "))
+assert(v2:find("0.000000 0.000000 -3.000000 5.000000 0.000000 0.000000 pill ", 1, true))
+local legacy = assert(Lifts.toSim(pod))
+assert(legacy.axis[1] == 0 and legacy.axis[2] == 5 and legacy.direction[1] == 3)
+pod.axis = { -1e9, 1e9 }
+signed = assert(Lifts.toSim(pod, nil, true))
+assert(signed.axis[1] == -1000 and signed.axis[2] == 100)
+
 print("test_lifts: ok")

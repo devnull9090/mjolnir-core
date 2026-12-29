@@ -153,6 +153,35 @@ assert(ns.sync("0xWORLD", level, "GPH", true, nil, nil) == true)
 assert(ns.sync("0xWORLD", level, "GPH", true, nil, nil) == true)
 assert(setCalls == 1) -- uploaded ONCE per world/level
 
+-- Flight limits travel separately, so an old DLL can parse the same
+-- spatial text. A translated zero height is meaningful. Missing bounds
+-- remain nil even in the middle of the argument list.
+local upload
+local flightNs = NativeSpatial.new("native\\", function(_, sym)
+    if sym ~= "mjolnir_spatial_set" then return fakeExports[sym] end
+    return function(text, host, ...)
+        upload = table.pack(...)
+        assert(not host and text == "mjolnir-spatial 1\norigin 10 20 30\nend\n")
+        return true, "mock ok"
+    end
+end, function() end)
+local flight = { game = "halo2", canvas = level.canvas,
+    flight_limits = { floor = 0, ceiling = 3352.8, radius = 12192, center = { 10, -20, 30 } } }
+assert(flightNs.sync("0xPILOT", flight, "TST", false))
+assert(upload.n == 6 and upload[1] == 0 and upload[2] == 3352.8 and upload[3] == 12192)
+assert(upload[4] == 10 and upload[5] == -20 and upload[6] == 30)
+flight.flight_limits = { ceiling = 4572 }
+assert(flightNs.sync("0xNEXT", flight, "TST", false))
+assert(upload.n == 6 and not upload[1] and upload[2] == 4572 and not upload[3] and not upload[6])
+for _, game in ipairs({ "halo1", "halo2a", "halo3", "haloreach" }) do
+    flight.game = game
+    local unrelated = NativeSpatial.serialize(flight)
+    assert(not unrelated.hasAny and not unrelated.flight)
+end
+flight.game = "halo2"
+flight.flight_limits = { radius = 100, center = { 1, 2 }, floor = math.huge }
+assert(not NativeSpatial.serialize(flight).hasAny)
+
 assert(ns.poll() == true and ns.active() == true)
 assert(ns.poll() == true and ns.active() == true) -- unchanged fast path
 assert(pollCalls == 2)

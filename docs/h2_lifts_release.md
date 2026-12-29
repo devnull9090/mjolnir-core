@@ -78,3 +78,17 @@ None of this had been tried when the maps were published.
 Walk into Coagulation's and Headlong's lifts, a Backwash `backwash_lift`, and
 one vent from its bottom. Check that Gemini's and Ascension's pads feel right
 against MCC.
+
+## Follow-up on lift direction (#675)
+
+Relic's tower pod has a sideways acceleration of −3 world units per second
+squared and a speed limit of 5. It pushes the rider away from the vertical
+axis. Its forward pair is (3, 0), so it supplies no upward push. The separate
+gravity cancellation still applies. The level file already stores both pairs.
+
+Level Loader 0.34.0 checks for Lobby 0.58.0's `mjolnir_sim_lifts_v2` export
+before sending signed `h2lift` records. An older DLL gets the original format.
+Forge lifts and the other games keep their existing rules. Only a local
+player on foot receives the push. Test both sides of the axis and a full
+ascent as host and guest. Sideways damping and braking above the speed
+limit are separate changes.

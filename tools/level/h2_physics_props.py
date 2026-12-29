@@ -39,6 +39,7 @@ import sys
 
 from h2_sound_events import event_group, prop_waves
 from physics_prop_tags import blast_args, prop_parts
+from prop_lit import prop_stencils
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WU = 3.048
@@ -253,6 +254,25 @@ def run(*args, **kw):
     return r.stdout
 
 
+def prop_slots(gltf, entry, slots):
+    """Reuse a merged slot even if none of this shader's static placements
+    drew image zero. The loader will replace its image for every spawn."""
+    aliases = {}
+    for mat in gltf.get("materials", []):
+        key = mat["name"].removesuffix("__lmobj")
+        name = key + "__lmobj"
+        stencil = (entry.get("h2_stencils") or {}).get(key)
+        if name not in slots and stencil:
+            name = f"{key}__stencil{stencil['image']}__lmobj"
+            if name not in slots:
+                raise ValueError(f"Missing static stencil slot {name} for {entry['asset']}")
+            aliases[key] = slots[name]["textures"]["Map0"].rsplit(".", 1)[-1]
+        if name not in slots:
+            print(f"    {entry['asset']}: material {name} is not in the spec")
+        mat["name"] = name
+    return aliases
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--conversion", required=True)
@@ -297,18 +317,15 @@ def main():
         print(f"  still: {asset} (jointed: several rigid bodies or constraints)")
 
     specs, jobs, assets = [], [], []
-    names = {m.get("name") for m in json.load(open(os.path.join(conv, "materials.spec.json"), encoding="utf-8"))["materials"]}
+    with open(os.path.join(conv, "materials.spec.json"), encoding="utf-8") as f:
+        slots = {s["name"]: s["material"] for s in json.load(f)["slots"]}
     tags_dir = os.path.join(out, "tags")
     for asset, e in sorted(types.items()):
         leaf = asset.split("\\")[-1]
         mesh_name = f"SM_{code}_{camel(leaf)}"
         # The model, its materials named as the merged scene's object-lit slots.
         g = json.load(open(os.path.join(staging, e["model"]), encoding="utf-8"))
-        for mat in g.get("materials", []):
-            if not mat["name"].endswith("__lmobj"):
-                mat["name"] += "__lmobj"
-            if mat["name"] not in names:
-                print(f"    {leaf}: material {mat['name']} is not in the spec")
+        aliases = prop_slots(g, e, slots)
         for b in g["buffers"]:
             shutil.copyfile(os.path.join(staging, os.path.dirname(e["model"]), b["uri"]), os.path.join(out, leaf + ".bin"))
             b["uri"] = leaf + ".bin"
@@ -337,6 +354,8 @@ def main():
                 "mesh": f"/Game/MJOLNIR/Maps/{code}/{mesh_name}.{mesh_name}",
                 "terrain": os.path.join(out, "terrain.json").replace("\\", "/"),
                 "tags": [f"pakchunk996-MJOLNIRPROP-{leaf}-{p}_P" for p in prop_parts(death)]}
+        if aliases:
+            spec["h2_stencil_aliases"] = aliases
         if e.get("h2_glow_inputs"):
             spec["h2_glow_inputs"] = e["h2_glow_inputs"]
         if death:
@@ -426,16 +445,24 @@ def main():
     terrain = os.path.join(out, "terrain.json")
     if os.path.exists(terrain):
         meshes = {s["mesh"] for s in specs}
-        wanted = set()
+        aliases = {name for s in specs for name in s.get("h2_stencil_aliases", {}).values()}
+        wanted = {}
+        for e in placement["entries"]:
+            if e.get("asset") in types:
+                for _, name, png in prop_stencils(e):
+                    if not os.path.isfile(os.path.join(staging, "textures", png)):
+                        raise ValueError(f"Missing prop stencil texture {png}")
+                    wanted[name] = png
         for t in json.load(open(terrain, encoding="utf-8")):
             if t.get("mesh") in meshes:
                 for mat in t.get("materials") or []:
                     map0 = str((mat.get("textures") or {}).get("Map0", "")) if isinstance(mat, dict) else ""
-                    if "__overlay." in map0:
-                        wanted.add(map0.rsplit("/", 1)[-1].split(".")[0].replace("__overlay", ""))
+                    if "__overlay." in map0 and map0.rsplit(".", 1)[-1] not in aliases:
+                        name = map0.rsplit("/", 1)[-1].split(".")[0].replace("__overlay", "")
+                        wanted.setdefault(name, name[2:] + ".png")
         items = []
-        for name in sorted(wanted):
-            png = os.path.join(staging, "textures", name[2:] + ".png")
+        for name, filename in sorted(wanted.items()):
+            png = os.path.join(staging, "textures", filename)
             if os.path.exists(png):
                 items.append({"file": png, "dest": f"/Game/MJOLNIR/Maps/{code}/Textures", "name": name})
         if items:

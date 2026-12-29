@@ -343,8 +343,19 @@ units and axes, so every later step reads them unchanged:
   in the source map. A positive `radius` also supplies a three-axis `center`.
   Values use Halo world units (`halo_wu`). Zero disables an individual limit,
   so Coagulation has only a ceiling of 15. Ascension has a floor of −5, a
-  ceiling of 11 and a radius of 40. These fields are staging metadata only.
-  The bake and runtime do not yet enforce them.
+  ceiling of 11 and a radius of 40. On single-BSP maps the level generator
+  and parity splice convert those limits to level centimetres. Regenerate
+  the level file from staging that includes these fields. Older level files
+  have no aircraft limits.
+
+  Each pilot's game applies a restoring force to the occupied Banshee
+  outside a height limit or the three-dimensional sphere. The aircraft
+  can pass the boundary and stay beyond it under sustained thrust.
+  Crossing both applies the height
+  response first. Players on foot and ground vehicles are unaffected.
+  The loader log includes `aircraft limits` when the native simulation
+  accepts them. Verify both climb and descent, lateral flight at the radius
+  and a guest pilot observed by the host.
 - **Placements.** Halo 2 spawns every multiplayer pickup and vehicle through
   netgame equipment (item and vehicle collections): each becomes halo2ue's
   `netgame_equipment` or `vehicle` entry naming the collection's item,
@@ -434,6 +445,15 @@ units and axes, so every later step reads them unchanged:
   types and spawn types on each start stay in staging for inspection.
   Earlier staging files without zones keep the nearest-flag assignment.
 
+  In `placement.json`, `spawn_zones.dynamic` records only the scenario's
+  overrides for moving influences. Optional `lower` and `upper` heights apply
+  independently. The optional `overrides` list keeps source order, the
+  numeric `h2_type`, a readable `type` (`Unknown` for unrecognized values),
+  `inner` and `outer` radii and the signed `weight`. All distances use Halo
+  world units. Missing fields inherit multiplayer defaults in Halo 2.
+  Staging these values does not change which starts the converter bakes or
+  which spawn the simulation picks during play.
+
   In CTF and Assault, each team gets up to eight positively scored opening
   points plus ties. Ordinary spawns can serve both sides. The converter
   keeps points within one random roll of the best respawn score and the
@@ -453,27 +473,39 @@ units and axes, so every later step reads them unchanged:
   new spawn sets have different numbers. Check any removed or moved
   starts before supplying their exact old records to `--removed-starts`.
 
-  Props are
-  scenery and crates (`bloc`), staged with their
+  Props are scenery and crates (`bloc`), staged with their
   render and collision models. For fixed props, each collision face picks
   the model material at its index. Staging resolves that material through
   the global palette and writes one `surface_materials` entry for each
   triangle cut from the face. A truck can have metal bodywork, glass
   windows and rubber tires. The merge uses the asset name only for
-  triangles without a material, including older stagings and physics-only
-  props. Rebuild from a new staging to change impact materials.
+  ordinary triangles without a material, including older stagings.
 
-  A prop with no collision model collides in
-  Halo 2 by its physics model's solid shapes alone (the boxes, polyhedra
-  and pills whose material is not a phantom's): Burial Mounds' and
-  Elongation's and Gemini's invisible boxes, Zanzibar's beach bushes. The
-  stage writes those as its collision (`crate::h2::phantom::solid_triangles`,
-  each shape's planes closed into a triangle mesh; a pill as the box round
-  it). The surfaces are in the built level (Elongation gains 96), but
-  no difference has been shown in play: dropped on Elongation's first box
-  a player lands on a real surface 0.2 world units above its top, with or
-  without it. A prop with both keeps its
-  collision model, which is what projectiles hit in Halo 2. Game-type props
+  A prop can block movement and still let shots through. If it has only
+  a physics model (`phmo`), the stage reads the phantom index on each
+  shape (signed byte at +0x1E). A value of −1 means solid even when the
+  material's phantom type is zero. This recovers the two invisible boxes
+  under the wreck on Burial Mounds. The stage closes each box or polyhedron
+  into a triangle mesh and approximates a pill with its enclosing box.
+  It skips single-body scenery in the two smallest size classes, including
+  Zanzibar's beach bushes. This rule applies to scenery alone.
+
+  For these `physics_only` meshes the converter keeps the polygons in
+  the static Havok tree and removes their line-test references. Shots can
+  travel through the eight invisible boxes on Elongation and two on Gemini.
+  When a prop has a collision model and every physics shape points back
+  to a matching phantom, the converter instead keeps that model for line
+  tests alone (`ray_only`). This covers 14 lift and jump pad placements on
+  Ascension, Backwash, Colossus, Desolation and Midship. A mixed model such
+  as Gemini's gravity column keeps ordinary collision.
+
+  Start with a fresh staging to pick up these rules. The merger places
+  the two runs at the end of the scenery, after any replacement geometry.
+  `level collision --own-bsp --receipt <path>` records each separate
+  instance's `collision_mode` and original surface range. Older stagings
+  without these fields keep ordinary collision.
+
+  Game-type props
   (the CTF and territory flag bases) are left out: the level's own CTF
   stands replace them. So is every placement marked as not placed
   automatically (flags +0x04 bit 0): Halo 2 starts the map without the
@@ -504,6 +536,16 @@ units and axes, so every later step reads them unchanged:
   a quarter, half and three quarters of the way through. Existing maps
   without that input keep a linear fade. Cook the shared masters and
   regenerate the map's material parameters to pick up the curve.
+- **Open seas** (#668). The BSP water block at `0x214` has 0xAC-byte
+  records. A sea needs both a resolved open-water shader and a valid
+  projection. Gemini has a field of view and height but no shader.
+  Beaver Creek's pool has a shader and zero field of view.
+  `manifest.json` records `open_seas` on the relevant BSP, with heights
+  in Halo world units, field of view in radians and the shoreline input.
+  Zanzibar (−3), Relic (−5) and Uplift (−3.2) use a separate
+  `water_edge_blend` pass. Headlong (3.7) projects a bitmap over the
+  harbour. A full-width plane there would reach dry rooms. The converter
+  records these inputs without adding a surface or changing fog or shots.
 - **Planar fog.** A BSP's fog plane (Ascension's cloud deck, Lockout's
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
@@ -684,6 +726,21 @@ units and axes, so every later step reads them unchanged:
   its green channel drew the coils green. A prop's `overlay` stencil (the
   crates' MKT1 EMERGENCY FOOD) is drawn as masked paint on the prop: the
   level's darkening copy loses text that brightens.
+
+  **Stencil pictures vary by placement** (#667). When an `overlay` shader
+  selects an image with `random_constant` over the full bitmap range,
+  staging saves all the pictures and records a choice in the placement's
+  `h2_stencils`. A hash of the scenario object's persistent ID stands in for
+  the random value the game chooses at spawn. All labels on the object
+  use the same fraction, scaled to each bitmap's image count. Timed signs
+  and other object inputs keep their existing behavior.
+
+  Re-stage and rebuild the map to pick up the choices. Static props share
+  a material slot per picture. Moving props share the same mesh and crate
+  tag across pictures, with a separate `dress` entry for each look and
+  its spawn positions. On the 25 multiplayer maps, 153 placed objects
+  across eight maps use 185 labels. Two more crates on Turf wait for a
+  script and have no placement in the build.
 
   **A fresh conversion makes the props players can destroy** (#497,
   `tools/level/h2_breakable_props.py`, run by convert_ce_map.sh when it
@@ -1172,6 +1229,16 @@ units and axes, so every later step reads them unchanged:
   A loop's distance bounds come from its `lsnd` (most loop samples
   carry none) unless the sound scenery overrides them. Detail sounds at
   an emitter use their own playback or class distances when present.
+  Background details pick a position around the camera when they
+  play. Ascension's thunder starts with its background at 25–35 world
+  units. Relic's gulls vary by up to 200 cents either way and can be
+  up to 24 dB quieter. A set change starts a new set's timers. The
+  converter skips a detail when its whole interval falls on the
+  silent side of its distance ramp, including a reversed ramp.
+  Of 140 background details on the 25 multiplayer maps, 90 use
+  directional mono, 15 have a position but keep their stereo mix, 28
+  play at the listener and seven are silent. Rebuild the sound
+  manifest and level together. The recordings are unchanged.
   The stage follows the two class table references in the globals.
   Classic ambient and machinery sounds use their own class gains of
   -4 and -9 dB. The class also caps how many instances of one tag can
@@ -1180,26 +1247,61 @@ units and axes, so every later step reads them unchanged:
   gain scale and get a 7 dB ambient lift. Older stages keep their 10 dB
   lift. The final balance still needs a listening comparison with MCC.
 
+  Level Loader 0.34.0 uses Halo 2's distance fade for spatial sounds,
+  including existing packs with both distances. Beyond the inner radius,
+  multiply the linear ramp by the inner radius divided by the distance
+  to the listener. A sound with bounds of 2 and 10 world units plays
+  at one sixth of its full gain at 6 units and falls silent at 10.
+  Unreal evaluates a custom curve as the closest local listener moves.
+  The loader reuses key values for matching profiles. Each sound holds
+  a copy of its curve so the audio engine can finish using it during
+  map changes. A placed detail checks the other local cameras before
+  skipping an out-of-range play in split screen.
+  These changes require no new cook and leave the gain lift alone.
+
+  Rebuild the sound manifest and level to carry directional cones on
+  sound scenery. Eleven spherical placements across four multiplayer
+  maps give both angles and reduce the gain behind the source. Their
+  four detail sounds follow the same cones as their loops. Elongation
+  switches to the outside gain at a right angle. District fades from
+  full gain to a reduction of 1, 3 or 5 dB as the angle increases from
+  90 to 120 degrees. The loader uses Unreal 5.5's cone shape. Its custom
+  curve uses negative inputs for the angle and positive inputs for the
+  distance ramp. Unreal multiplies the two gains.
+
   Prop deaths, doors and their switches use the selected sound's
   distance bounds, pitch and gain, with the same lift as ambient sounds.
   A fusion coil stays at full level for 8 world units and fades to zero
   at 120. A pallet uses 2 and 10. The gate and switch on Zanzibar use
   10 and 50. When a door has an end-of-close sound, the loader plays it
   once as the moving part reaches its closed position. These are spatial
-  sounds at each object. The fade between the two distances is still
-  linear. Rebuild the event groups and update the loader together.
+  sounds at each object. For packs without per-wave settings, rebuild
+  the event groups and update the loader together.
   Remasters must regenerate their physics props and door list too.
 
-  A background loop belongs to BSP clusters. The loader takes the
-  smallest cluster box containing the camera or the nearest one. It
-  fades each track to the room's level, interpolated between the two
+  A background loop belongs to BSP clusters. Where the mix varies, the
+  loader follows the camera through the original collision tree to find
+  the room. Cluster boxes can overlap. On Gemini a start in the hallway
+  falls inside a smaller outdoor box. On Waterworks the old lookup cut
+  the level to 40% at three starts that should play at full volume.
+  The camera check runs once per background mix update (every 500 ms).
+  It uses the nearest box, preferring the smallest in a tie, for older
+  packs and wherever the collision tree returns solid or no room.
+
+  Stage the cache again for `leaf_clusters` in `bsp/clusters_0.json`.
+  This table maps each collision leaf to its cluster even on maps with
+  no planar fog. Regenerate the level with the staged collision, cluster
+  and sound data. The loader uses the resulting `room_bsp` on 23 of the
+  25 multiplayer maps. Ascension and Midship have a single mix.
+
+  The loader fades each track to the room's level, interpolated between the two
   scale bounds in linear amplitude. A room with no background fades
   the loops to silence. Sets sharing a wave at the same pitch use one
   playing component. Unreal stops a loop when a fade reaches zero, so
   the loader starts it again on re-entry. The same restart works with
   older zoned packs. Backwash uses the alternate rain loop in the 12
   weather clusters. Rebuild the pack to include that wave and the new
-  room data. The box test is an approximation near cluster boundaries.
+  room data.
   An attachment scaled
   by an object function (the jump pads' launch loop, `phantom_power`) is
   left out: it sounds only while the object drives it.
@@ -1575,12 +1677,14 @@ hard, then breaks and lets players through, as in Halo 2.
   (`pakchunk981-MJOLNIRH2-Windows`) installed: without it the level
   loader finds no parent for the plasma's slots ("parent material not
   found").
-- The loops' detail sounds (Ascension's thunder and wind gusts) play at
-  random periods but centred, without Halo 2's random direction. Twelve
-  packs published before they were read (Beaver Creek, Burial Mounds,
-  Backwash, Colossus, Desolation, Elongation, Gemini, Relic, Sanctuary,
-  Terminal, Uplift, Warlock) carry none, and no cluster zones either, so
-  all their background loops play everywhere until they are rebuilt.
+- Older levels without `listener` on their background details keep
+  centred playback and a random first wait. Reversed ramps still use
+  the launch gain. If Unreal cannot bind a custom curve, the loader
+  logs the failure and keeps linear playback for subsequent sounds.
+  The 18 cylinder placements still use spherical distance. The converter
+  skips cones on named markers and partial angle overrides. Halo 2
+  ignores direction within 0.001 world unit of the source. Unreal's
+  cone keeps evaluating the angle inside that 3 mm radius.
 - On maps other than Lockout, CTF sides and vehicle teams come from the
   nearer CTF flag and vehicle game types from Halo 2's; Lockout and
   Ascension have been started, Ascension only by a test camera.
@@ -1665,10 +1769,11 @@ and the level takes the map's name.
   beach's shells and driftwood: docs/remaster_asset_inventory.md. The pack
   cooks into the map's landscape container, so the map needs it in the
   editor project and a credit when published.
-- **Zanzibar** (`ZAN`, chunk 1002, `"biome": "coast"`). A Fluid Flux coast
-  at the fog plane's height, since the conversion has no water surface;
-  sea life on the bed, sea campion, small palms at the walls' feet and
-  the beach bushes as young palms. Its ground shaders list grass before
+- **Zanzibar** (`ZAN`, chunk 1002, `"biome": "coast"`). A fresh configured
+  remaster sets the existing Fluid Flux coast to the tagged sea height
+  of −914.4 cm, 11.4 cm below the old setting. The coast has sea life on
+  the bed, sea campion, small palms at the walls' feet and the beach
+  bushes as young palms. Its ground shaders list grass before
   sand, the reverse of CE: the bake and the mesh ground slots turn that
   over (docs/remaster_asset_inventory.md).
 - **Containment** (`CNT`, chunk 1003, landscape `LCN`, `"biome": "snow"`,
@@ -1740,6 +1845,12 @@ and the level takes the map's name.
 Use `--conversion` with an existing recipe for ASC, CNT, COA or ZAN.
 It keeps the authored terrain, lighting, foliage density and vehicle
 adjustments while taking gameplay, doors and props from the new conversion.
+
+For a configured Fluid Flux coast, re-stage the map and rebuild from a
+fresh conversion to apply the tagged height before ground capture. This
+requires one BSP with one sea, a separate shoreline mask and no coordinate
+shift. Other recipes keep their existing settings. Packing checks that
+the assembled level uses the height selected for the capture.
 
 Use the same prepared UE 5.5 project for both cooks. Build the current CLI
 and release examples, set `HCE_GAME`, `HCE_PAKS` and `MCC_TAGS` (HCEEK),

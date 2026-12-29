@@ -17,7 +17,8 @@
 //!   3 48000; encoding 0 mono, 1 stereo; compression 0 big-endian PCM,
 //!   1 Xbox ADPCM, 3 little-endian PCM, 4 WMA, 5 Opus), playback 0x08 (0x38:
 //!   minimum and maximum distance 0x00 and 0x04 in world units, gain dB
-//!   0x10, random pitch bounds i16 x 2 in cents 0x18), pitch ranges 0x28
+//!   0x10, signed random gain range dB 0x14, random pitch bounds i16 x 2
+//!   in cents 0x18), pitch ranges 0x28
 //!   (0x0C: first permutation i16 0x08, count i16 0x0A), permutations 0x30
 //!   (0x10: signed dB byte at 0x04, per language {u32 PCM bytes, i16 first chunk, i16 chunk count}
 //!   at 0x08) and permutation chunks 0x60 (one block per language, 0x10
@@ -46,8 +47,8 @@
 //! - `lsnd` (0x34): distance bounds 0x14, tracks 0x24 (0x58: gain dB 0x08,
 //!   fade in and out 0x0C and 0x10, in / loop / out / alternate loop /
 //!   alternate out references 0x14, 0x1C, 0x24, 0x2C, 0x34), detail sounds
-//!   0x2C (0x34: sound 0x04, random period 0x0C, yaw / pitch / distance
-//!   bounds 0x1C, 0x24, 0x2C).
+//!   0x2C (0x34: sound 0x04, random period 0x0C, flags 0x18, yaw / pitch /
+//!   distance bounds 0x1C, 0x24, 0x2C).
 //!
 //! The research behind the layouts (every Opus decode matched its tag's byte
 //! count, every chunk its file) is in docs/h2_cache_format.md, "Sound".
@@ -291,6 +292,43 @@ fn sound_scale(gestalt: Struct<'_>, index: i8) -> ([f32; 2], f32) {
         .map_or(([0.0; 2], 0.0), |s| ([s.f32(0), s.f32(0x04)], f32::from(s.i16(0x0A))))
 }
 
+/// Keep the endpoints for one-shots. Loops still use the midpoint.
+/// The gain adjustment is sampled between zero and the signed dB value.
+fn playback_variation(playback: Option<Struct<'_>>, scale_pitch: f32) -> ([f32; 2], f32) {
+    let Some(p) = playback else { return ([scale_pitch; 2], 0.0) };
+    let cents = [0x18, 0x1A].map(|off| f32::from(p.i16(off)) + scale_pitch);
+    let db = p.f32(0x14);
+    (cents, if db.is_finite() { db } else { 0.0 })
+}
+
+/// A placement can override both angles and the gain outside the cone.
+/// The mixer receives a packed direction (11/11/10) and 16-bit angles.
+/// Preserve those steps even for a hard cutoff close to a right angle.
+fn scenery_cone(s: Struct<'_>) -> Option<Value> {
+    use std::f32::consts::PI;
+    let (inner, outer, db) = (s.f32(0x44), s.f32(0x48), s.f32(0x4C));
+    let rot = s.vec3(0x14);
+    if s.u32(0x34) != 0 || ![inner, outer, db].into_iter().chain(rot).all(f32::is_finite)
+        || inner <= 0.0 || outer < inner || db >= 0.0
+    {
+        return None;
+    }
+    let angle = |r: f32| (r.min(PI) / (PI / 65535.0)).round_ties_even() * PI / 65535.0;
+    let (inner, outer) = (angle(inner), angle(outer));
+    let [x, y, z] = crate::h2::stage::rotate_euler(rot, [1.0, 0.0, 0.0]);
+    let component = |v: f32, steps: f32| {
+        let n = ((v.clamp(-1.0, 1.0) + 1.0) / (2.0 / steps)).round_ties_even();
+        (2.0 * n - steps) / steps
+    };
+    let forward = [component(x, 2047.0), component(y, 2047.0), component(z, 1023.0)];
+    let length = forward.iter().map(|v| v * v).sum::<f32>().sqrt();
+    Some(json!({
+        "forward": forward.map(|v| v / length),
+        "inner": inner, "outer": if outer - inner < 0.0001 { inner } else { outer },
+        "gain": linear(db.max(-64.0)),
+    }))
+}
+
 /// Apply the signed gain before joining a loop. Adjacent permutations
 /// can have different gains, including within the same pitch range.
 fn adjust_pcm(samples: &mut [i16], gain_db: i8) {
@@ -387,11 +425,9 @@ impl<'c> Sounds<'c> {
             }
         };
         let compression = codec.u8(2);
-        let (mut min, mut max, mut gain_db, mut cents) = (0.0, 0.0, 0.0, 0.0);
-        if let Some(p) = usize::try_from(root.i16(0x06)).ok().and_then(|i| g.block(0x08, 0x38).get(i)) {
-            (min, max, gain_db) = (p.f32(0x00), p.f32(0x04), p.f32(0x10));
-            cents = (p.i16(0x18) as f32 + p.i16(0x1A) as f32) / 2.0;
-        }
+        let playback = usize::try_from(root.i16(0x06)).ok().and_then(|i| g.block(0x08, 0x38).get(i));
+        let (mut min, mut max, gain_db) =
+            playback.map_or((0.0, 0.0, 0.0), |p| (p.f32(0x00), p.f32(0x04), p.f32(0x10)));
         // Resolve each distance independently. Ambient tracks normally
         // use the high gain bound. Cluster overrides need both endpoints.
         let remastered = flags & REMASTERED_ONLY != 0;
@@ -406,7 +442,8 @@ impl<'c> Sounds<'c> {
             }
         }
         let (scale_db, scale_pitch) = sound_scale(g, root.u8(0x0B) as i8);
-        cents += scale_pitch;
+        let (pitch_cents, gain_range_db) = playback_variation(playback, scale_pitch);
+        let cents = (pitch_cents[0] + pitch_cents[1]) / 2.0;
         let class_gain_db = table.map_or(0.0, |c| c.f32(0x24)) + scale_db[1];
         let zero_db = table.map_or(0.0, |c| c.f32(0x20)) + scale_db[0];
         let dat = self.dats.join(if remastered {
@@ -504,6 +541,7 @@ impl<'c> Sounds<'c> {
                 "compression": compression, "class": class,
                 "min_distance": min, "max_distance": max,
                 "gain": linear(gain_db + class_gain_db), "pitch": 2f32.powf(cents / 1200.0),
+                "pitch_cents": pitch_cents, "gain_range_db": gain_range_db,
                 "gain_at_zero": linear(gain_db + zero_db),
                 "class_gain_db": class_gain_db, "max_instances": max_instances,
                 "files": [],
@@ -574,6 +612,7 @@ impl<'c> Sounds<'c> {
             details.push(json!({
                 "sound": follow(d, 0x04, false, true),
                 "period": [d.f32(0x0C), d.f32(0x10)],
+                "immediate": d.u32(0x18) & 4 != 0,
                 "yaw": [d.f32(0x1C), d.f32(0x20)], "pitch": [d.f32(0x24), d.f32(0x28)],
                 "distance": [d.f32(0x2C), d.f32(0x30)],
             }));
@@ -676,9 +715,14 @@ impl<'c> Sounds<'c> {
             let before = self.emitters.len();
             self.object(&ssce, s.vec3(0x08), s.vec3(0x14));
             let (lo, hi) = (s.f32(0x3C), s.f32(0x40));
-            if hi > 0.0 {
-                for e in &mut self.emitters[before..] {
+            let cone = scenery_cone(s);
+            for e in &mut self.emitters[before..] {
+                if hi > 0.0 {
                     e["distance"] = json!([lo, hi]);
+                }
+                // Named markers can have their own orientation.
+                if let Some(c) = cone.as_ref().filter(|_| e["marker"] == "") {
+                    e["cone"] = c.clone();
                 }
             }
         }
@@ -780,6 +824,43 @@ mod tests {
     }
 
     #[test]
+    fn sound_scenery_keeps_cones_independent_of_distance_overrides() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (scenario, root) = map.tag(b"scnr", "map", 0xE8);
+        let (object, ssce) = map.tag(b"ssce", "speaker", 0xA0);
+        let (track, _) = map.tag(b"lsnd", "tone", 0x34);
+        let palette = map.block(root + 0xE0, 1, 0x28);
+        map.tagref(palette, b"ssce", object);
+        let attachment = map.block(ssce + 0x94, 1, 0x18);
+        map.tagref(attachment, b"lsnd", track);
+        let rows = map.block(root + 0xD8, 6, 0x50);
+        for i in 0..6 {
+            let at = rows + i * 0x50;
+            let a = 90f32.to_radians();
+            let outer = [a, 120f32.to_radians(), a, a, f32::NAN, 0.0][i];
+            let db = [-64f32, -3.0, 0.0, -64.0, -5.0, -5.0][i];
+            map.u32s(at + 0x14, &[a.to_bits()]);
+            map.u32s(at + 0x44, &[a.to_bits(), outer.to_bits(), db.to_bits()]);
+        }
+        map.u32s(rows + 0x50 + 0x3C, &[2f32.to_bits(), 8f32.to_bits()]);
+        map.u32s(rows + 3 * 0x50 + 0x34, &[1, 2f32.to_bits()]);
+        let cache = map.open();
+        let mut stage = Sounds::new(&cache, Path::new("."));
+        stage.scenario_scenery(&cache.tag(&cache.map, scenario).unwrap());
+        let placements = &stage.emitters;
+        assert_eq!(placements.len(), 6);
+        assert!(placements[0].get("distance").is_none());
+        let cone = &placements[0]["cone"];
+        assert_eq!(cone["inner"], cone["outer"]);
+        assert!(cone["inner"].as_f64().unwrap() > std::f64::consts::FRAC_PI_2);
+        assert!(cone["forward"][1].as_f64().unwrap() > 0.999);
+        assert_eq!(cone["gain"], json!(linear(-64.0)));
+        assert_eq!(placements[1]["distance"], json!([2.0, 8.0]));
+        assert_eq!(placements[1]["cone"]["gain"], json!(linear(-3.0)));
+        assert!(placements[2..].iter().all(|e| e.get("cone").is_none()));
+    }
+
+    #[test]
     fn background_zones_keep_silence_and_only_use_enabled_scale_fields() {
         let mut map = crate::h2::testmap::TestMap::new();
         let (bsp, root) = map.tag(b"sbsp", "rooms", 0xF0);
@@ -821,6 +902,33 @@ mod tests {
         assert_eq!(sound_scale(gestalt, 2), ([0.0, 0.0], 0.0));
         let (db, cents) = sound_scale(gestalt, 1);
         assert_eq!((db, 2f32.powf(cents / 1200.0)), ([0.0, -3.0], 0.5));
+    }
+
+    #[test]
+    fn details_keep_the_first_play_flag_and_signed_playback_ranges() {
+        let mut map = crate::h2::testmap::TestMap::new();
+        let (id, root) = map.tag(b"lsnd", "wind", 0x34);
+        let rows = map.block(root + 0x2C, 2, 0x34);
+        for (i, flags) in [3, 4].into_iter().enumerate() {
+            let at = rows + i * 0x34;
+            map.tagref(at + 4, b"snd!", u32::MAX);
+            map.u32s(at + 0x14, &[(-9f32).to_bits(), flags, (-0.5f32).to_bits(), 1f32.to_bits()]);
+        }
+        let (ugh, root) = map.tag(b"ugh!", "sounds", 0x68);
+        let row = map.block(root + 8, 1, 0x38);
+        map.put(row + 0x14, &(-6f32).to_le_bytes());
+        map.put(row + 0x18, &(-500i16).to_le_bytes());
+        map.put(row + 0x1A, &(-1200i16).to_le_bytes());
+        let cache = map.open();
+        let mut staged = Sounds::new(&cache, Path::new("."));
+        staged.looping(&cache.tag(&cache.map, id).unwrap());
+        let details = &staged.loops["wind"]["details"];
+        assert_eq!(details[0]["immediate"], false);
+        assert_eq!(details[1]["immediate"], true);
+        assert_eq!(details[1]["yaw"], json!([-0.5, 1.0]));
+        let p = cache.tag(&cache.map, ugh).unwrap().root.block(8, 0x38).get(0);
+        assert_eq!(playback_variation(p, 300.0), ([-200.0, -900.0], -6.0));
+        assert_eq!(playback_variation(None, -100.0), ([-100.0; 2], 0.0));
     }
 
     #[test]

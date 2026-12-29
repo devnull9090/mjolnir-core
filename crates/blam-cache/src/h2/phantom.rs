@@ -14,7 +14,8 @@
 //!   global material, i16 phantom type 0x08), pills 0x58 (0x60), boxes 0x60
 //!   (0xB0), polyhedra 0x70 (0x120), polyhedron plane equations 0x80 (0x10),
 //!   phantoms 0x108 (0x40: u16 shape type 0x18, u16 shape index 0x1A).
-//! - Every shape starts with the same header: name, u16 material 0x04. A
+//! - Every shape starts with the same header: name, u16 material 0x04,
+//!   i8 phantom index 0x1E (-1 for a solid shape). A
 //!   pill: radius 0x38, ends 0x40 and 0x50. A box: half extents 0x40, axes
 //!   0x70 / 0x80 / 0x90 (rows), centre 0xA0. A polyhedron: bounding box
 //!   half extents 0x40 and centre 0x50, its plane count at 0x110; its
@@ -24,7 +25,9 @@
 //!   bit 5 ignores bipeds), marker 0x08 (string id, a render model marker
 //!   whose forward is the push), then pairs of acceleration and maximum
 //!   speed: towards the marker 0x20, towards its axis 0x28, along its
-//!   forward 0x30 (world units per second, and per second squared).
+//!   forward 0x30 (world units per second squared, and per second).
+//!   Negative acceleration pushes away. A zero in either field disables
+//!   that pair, independently of the others.
 //! - mode: marker groups 0x58 (0x0C: name, markers 0x04 of 0x24: translation
 //!   0x04, rotation 0x10 as i, j, k, w).
 //!
@@ -114,10 +117,13 @@ pub fn lifts(cache: &Cache, object: &Tag<'_>) -> Vec<Value> {
     let mut out = Vec::new();
     for phantom in root.block(0x108, 0x40).iter() {
         let Some((shape, material)) = shape(&root, phantom.u16(0x18), phantom.u16(0x1A) as usize) else { continue };
-        let Some(t) = materials.get(material as usize).and_then(|m| types.get(m.i16(0x08).max(0) as usize)) else { continue };
+        let Some(m) = materials.get(material as usize) else { continue };
+        let Ok(index) = usize::try_from(m.i16(0x08)) else { continue }; // -1 is a solid material
+        let Some(t) = types.get(index) else { continue };
         let flags = t.u32(0x00);
         let pairs = [t.f32(0x20), t.f32(0x24), t.f32(0x28), t.f32(0x2C), t.f32(0x30), t.f32(0x34)];
-        if flags & (IGNORES_PLAYERS | IGNORES_BIPEDS) != 0 || pairs.iter().step_by(2).all(|&a| a <= 0.0) {
+        let pushes = pairs.chunks_exact(2).any(|p| p[0].is_finite() && p[0] != 0.0 && p[1].is_finite() && p[1] > 0.0);
+        if flags & (IGNORES_PLAYERS | IGNORES_BIPEDS) != 0 || (!pushes && flags & NEGATES_GRAVITY == 0) {
             continue;
         }
         let name = t.sid(0x08);
@@ -131,6 +137,52 @@ pub fn lifts(cache: &Cache, object: &Tag<'_>) -> Vec<Value> {
         }));
     }
     out
+}
+
+#[cfg(test)]
+mod lift_tests {
+    use super::*;
+    use crate::h2::testmap::TestMap;
+
+    // A single pill in a scenery physics model, with no render marker.
+    fn pill(flags: u32, material_type: i16, pairs: [f32; 6]) -> Vec<Value> {
+        let mut map = TestMap::new();
+        let (datum, object) = map.tag(b"scen", "test", 0x40);
+        let (model, hlmt) = map.tag(b"hlmt", "test", 0x28);
+        let (physics, phmo) = map.tag(b"phmo", "test", 0x110);
+        map.tagref(object + 0x34, b"hlmt", model);
+        map.tagref(hlmt, b"mode", u32::MAX);
+        map.tagref(hlmt + 0x20, b"phmo", physics);
+        let material = map.block(phmo + 0x40, 1, 0x0C);
+        map.put(material + 0x08, &material_type.to_le_bytes());
+        let kind = map.block(phmo + 0x28, 1, 0x68);
+        map.u32s(kind, &[flags]);
+        map.u32s(kind + 0x20, &pairs.map(f32::to_bits));
+        let pill = map.block(phmo + 0x58, 1, 0x60);
+        map.u32s(pill + 0x38, &[1.0f32.to_bits()]);
+        let phantom = map.block(phmo + 0x108, 1, 0x40);
+        map.u32s(phantom + 0x18, &[1]);
+        let cache = map.open();
+        lifts(&cache, &cache.tag(&cache.map, datum).unwrap())
+    }
+
+    #[test]
+    fn signed_pushes_and_inactive_pairs() {
+        let mut pairs = [0., 0., -3., 5., 3., 0.]; // Relic: outward, no forward push
+        let pod = pill(NEGATES_GRAVITY, 0, pairs);
+        assert_eq!(pod.len(), 1);
+        assert_eq!(pod[0]["axis"], json!([-3., 5.]));
+        assert_eq!(pod[0]["direction"], json!([3., 0.]));
+        assert_eq!(pod[0]["negates_gravity"], true);
+        pairs[4] = 0.;
+        assert_eq!(pill(0, 0, pairs).len(), 1); // negative push alone is enough
+        assert!(pill(0, -1, pairs).is_empty()); // ordinary material, not type zero
+        assert!(pill(IGNORES_PLAYERS, 0, pairs).is_empty());
+        assert!(pill(IGNORES_BIPEDS, 0, pairs).is_empty());
+        let inactive = [0., 1., -3., 0., 3., 0.];
+        assert!(pill(0, 0, inactive).is_empty());
+        assert_eq!(pill(NEGATES_GRAVITY, 0, inactive).len(), 1);
+    }
 }
 
 fn cross3(u: [f32; 3], v: [f32; 3]) -> [f32; 3] {
@@ -232,25 +284,71 @@ pub(crate) fn capsule_box_planes(a: [f32; 3], b: [f32; 3], r: f32) -> Vec<[f32; 
     p
 }
 
-/// The solid shapes of a physics model (`phmo`) as triangles, in the
-/// object's space (world units): every box, polyhedron and pill whose
-/// material is not a phantom's. A prop with no collision model collides in
-/// Halo 2 by these alone (Elongation's and Gemini's invisible boxes,
-/// Burial Mounds', Zanzibar's beach bushes); a pill goes in as the box
-/// round it. Shapes sit on their rigid body's node; these props have one.
+/// Primitive type, block offset and stride. The material's phantom *type*
+/// can be zero even on a model without phantoms (Burial Mounds). Each
+/// shape's own index into the phantom list determines whether it is solid.
+const PRIMITIVES: [(u16, usize, usize); 3] = [(1, 0x58, 0x60), (2, 0x60, 0xB0), (4, 0x70, 0x120)];
+
+/// Keep a collision model for shots alone only if *every* primitive can be
+/// accounted for by its phantom. Mixed models like Gemini's gravity column
+/// still have solid parts. Unknown shapes or incomplete lists stay solid.
+pub(super) fn only_phantoms(physics: Tag<'_>) -> bool {
+    let root = physics.root;
+    if physics.group() != super::Group::new(b"phmo")
+        || (physics.entry.size != 0 && physics.entry.size < 0x110)
+        || root.file.data.len().saturating_sub(root.at) < 0x110
+    {
+        return false;
+    }
+    // Spheres, multi-spheres and triangles are outside this reader.
+    if [0x48, 0x50, 0x68].iter().any(|&off| root.u32(off) != 0) {
+        return false;
+    }
+    let phantoms = root.block(0x108, 0x40);
+    if phantoms.count == 0 || phantoms.count > 128 {
+        return false;
+    }
+    let mut count = 0;
+    for (kind, at, stride) in PRIMITIVES {
+        let parts = root.block(at, stride);
+        if parts.count != root.u32(at) as usize || parts.count > phantoms.count {
+            return false;
+        }
+        for i in 0..parts.count {
+            let Some(part) = parts.get(i) else { return false };
+            let Some(phantom) = phantoms.get(part.u8(0x1E) as usize) else { return false };
+            if phantom.u16(0x18) != kind || phantom.u16(0x1A) as usize != i {
+                return false;
+            }
+            count += 1;
+        }
+    }
+    count == phantoms.count
+}
+
+/// Solid boxes, polyhedra and pills of a physics-only prop, in object
+/// space (world units). A pill goes in as the box round it. Shapes sit
+/// on their rigid body's node. These props have one.
 pub fn solid_triangles(cache: &Cache, object: &Tag<'_>) -> Vec<[f32; 3]> {
     let Some(model) = object.root.tagref(0x34).and_then(|r| cache.follow(r)) else { return Vec::new() };
     let Some(phmo) = model.root.tagref(0x20).and_then(|r| cache.follow(r)) else { return Vec::new() };
     let root = phmo.root;
-    let materials = root.block(0x40, 0x0C);
-    let solid = |m: u16| materials.get(m as usize).is_some_and(|m| m.i16(0x08) < 0);
+    // Tiny scenery is omitted from player collision (Zanzibar's bushes).
+    // Crates and multi-body models have separate collision rules.
+    if object.group() == super::Group::new(b"scen") && root.u32(0x38) == 1
+        && root.block(0x38, 0xA0).get(0).is_some_and(|body| body.i16(0x1E) <= 1)
+    {
+        return Vec::new();
+    }
     let mut tris = Vec::new();
-    for (kind, block, size) in [(1u16, 0x58usize, 0x60usize), (2, 0x60, 0xB0), (4, 0x70, 0x120)] {
-        for index in 0..root.block(block, size).count {
-            let Some((shape, material)) = shape(&root, kind, index) else { continue };
-            if !solid(material) {
+    for (kind, block, size) in PRIMITIVES {
+        let parts = root.block(block, size);
+        for index in 0..parts.count {
+            let Some(part) = parts.get(index) else { continue };
+            if part.u8(0x1E) != u8::MAX {
                 continue;
             }
+            let Some((shape, _)) = shape(&root, kind, index) else { continue };
             let planes: Vec<[f32; 4]> = if kind == 1 {
                 // The box round the pill: along its axis, and two across.
                 let (Some(ends), Some(r)) = (shape["pill"].as_array(), shape["radius"].as_f64()) else { continue };
@@ -269,7 +367,60 @@ pub fn solid_triangles(cache: &Cache, object: &Tag<'_>) -> Vec<[f32; 3]> {
 
 #[cfg(test)]
 mod tests {
-    use super::hull;
+    use super::{hull, only_phantoms, solid_triangles};
+    use crate::h2::testmap::TestMap;
+
+    #[test]
+    fn the_shape_controls_collision_even_if_the_material_says_otherwise() {
+        for (group, size, shape_index, material_type, triangles) in [
+            (b"scen", 4, 255, 0, 12), // Solid box, unused material field.
+            (b"scen", 4, 0, 65535, 0), // Phantom box, material lacks a type.
+            (b"scen", 1, 255, 65535, 0), // Tiny scenery has no player body.
+            (b"bloc", 1, 255, 65535, 12), // That rule is specific to scenery.
+        ] {
+            let mut map = TestMap::new();
+            let (id, object) = map.tag(group, "prop", 0x40);
+            let (model_id, model) = map.tag(b"hlmt", "model", 0x28);
+            let (physics_id, p) = map.tag(b"phmo", "physics", 0x110);
+            map.tagref(object + 0x34, b"hlmt", model_id);
+            map.tagref(model + 0x20, b"phmo", physics_id);
+            let body = map.block(p + 0x38, 1, 0xA0);
+            map.u32s(body + 0x1E, &[size]);
+            let mat = map.block(p + 0x40, 1, 0x0C);
+            map.u32s(mat + 8, &[material_type]);
+            let part = map.block(p + 0x60, 1, 0xB0);
+            map.put(part + 0x1E, &[shape_index]);
+            map.u32s(part + 0x40, &[1.0f32.to_bits(); 3]);
+            for i in 0..3 {
+                map.u32s(part + 0x70 + 0x14 * i, &[1.0f32.to_bits()]);
+            }
+            let cache = map.open();
+            let object = cache.tag(&cache.map, id).unwrap();
+            assert_eq!(solid_triangles(&cache, &object).len(), triangles * 3, "{group:?} size {size} index {shape_index}");
+        }
+    }
+
+    #[test]
+    fn a_lift_needs_an_exact_phantom_list_to_lose_its_solid_body() {
+        for (index, kind, other_shapes, expected) in [
+            (1, 2, 0, true), // Two boxes.
+            (255, 2, 0, false), // Second primitive solid.
+            (0, 2, 0, false), // Repeated index.
+            (1, 4, 0, false), // Reference to the wrong kind.
+            (1, 2, 1, false), // Extra sphere.
+        ] {
+            let mut map = TestMap::new();
+            let (id, p) = map.tag(b"phmo", "lift", 0x110);
+            let boxes = map.block(p + 0x60, 2, 0xB0);
+            map.put(boxes + 0xB0 + 0x1E, &[index]);
+            map.block(p + 0x48, other_shapes, 0xA0);
+            let list = map.block(p + 0x108, 2, 0x40);
+            map.u32s(list + 0x18, &[2]);
+            map.u32s(list + 0x40 + 0x18, &[kind | (1 << 16)]);
+            let cache = map.open();
+            assert_eq!(only_phantoms(cache.tag(&cache.map, id).unwrap()), expected);
+        }
+    }
 
     /// A cube's six planes make 12 triangles, every one facing out.
     #[test]

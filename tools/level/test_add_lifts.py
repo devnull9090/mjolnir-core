@@ -23,6 +23,14 @@ class WithLiftsTests(unittest.TestCase):
         new, _ = add_lifts.with_lifts(b'{"name": "x"}', {"lifts": [LIFT]}, TRANSFORM)
         self.assertEqual(json.loads(new)["lifts"][0]["origin"], [304.8, -609.6, 1219.2])
 
+    def test_negative_push_and_zero_limit_reach_the_loader(self):
+        pod = dict(LIFT["phantoms"][0], axis=[-3.0, 5.0], direction=[3.0, 0.0])
+        placement = {"lifts": [dict(LIFT, phantoms=[pod])]}
+        _, lifts = add_lifts.with_lifts(b'{"game": "halo2"}', placement, TRANSFORM)
+        self.assertEqual(lifts[0]["axis"], [-914.4, 1524.0])
+        self.assertEqual(lifts[0]["direction"], [914.4, 0.0])
+        self.assertTrue(lifts[0]["negates_gravity"])
+
     def test_a_map_without_lifts_gets_no_file(self):
         self.assertEqual(add_lifts.with_lifts(b'{"name": "x"}', {}, TRANSFORM), (None, []))
 

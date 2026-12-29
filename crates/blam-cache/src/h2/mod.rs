@@ -26,6 +26,7 @@ pub mod script;
 pub mod sound;
 pub mod stage;
 pub mod variant;
+mod water;
 #[cfg(test)]
 mod testmap;
 

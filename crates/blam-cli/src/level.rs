@@ -317,6 +317,10 @@ pub struct LevelFile {
     /// `staged_soft_ceilings`); opaque to the bake.
     #[serde(default)]
     pub soft_ceilings: Option<serde_json::Value>,
+    /// Halo 2 aircraft floor, ceiling and sphere in level centimetres.
+    /// The loader gives these to the native spatial simulation.
+    #[serde(default)]
+    pub flight_limits: Option<serde_json::Value>,
     /// BSP acoustic cluster / portal / weather-polyhedron graph
     /// (tools/level/gen_ce_level.py `staged_cluster_graph`), which
     /// MJOLNIRLevelLoader's clusters.lua evaluates; opaque to the bake.
@@ -6198,6 +6202,7 @@ mod tests {
                 "kind": "soft_ceiling",
                 "planes": [[0.0, 0.0, 1.0, -9144.0]]
             }],
+            "flight_limits": {"floor": 0.0, "ceiling": 3352.8, "radius": 12192.0, "center": [0, 0, 0]},
             "cluster_graph": {
                 "clusters": [{"index": 0, "bounds_min": [-1000, -1000, -1000], "bounds_max": [1000, 1000, 1000], "reverb_preset": "exterior"}],
                 "portals": []
@@ -6239,6 +6244,7 @@ mod tests {
         );
         assert_eq!(level.kill_volumes.as_ref().unwrap().as_array().unwrap().len(), 1);
         assert_eq!(level.soft_ceilings.as_ref().unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(level.flight_limits.as_ref().unwrap()["floor"], 0.0);
     }
 
     #[test]

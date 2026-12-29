@@ -542,6 +542,11 @@ and the loader's comments beside each are the reference.
   (`halo1` or `halo2`: the map select's game filter), `warfare` (`{protocol, layout_revision}`,
   Pelican Warfare's layout contract), `lifts`, `doors` and `gears` (Halo 2's lifts, part-moving
   machines and turning parts, from `gen_ce_level.py`), `author` and `description`.
+- A Halo 2 level's optional `flight_limits` object gives a Banshee's
+  `floor` and `ceiling` heights and a spherical `radius` with a three-axis
+  `center`. All values are in centimetres relative to the canvas origin.
+  Omit unused limits. A height of zero here is a real boundary because
+  the generator has already translated the source map.
 - Written by `tools/level/upgrade_ce_map.py` for a remastered map, and unknown to
   `level validate` and `level bake`: `landscape` (an Unreal Landscape for the ground), `flux`
   (Fluid Flux over rivers and the sea), `decals` (the game's decal materials), `lights` (CE's
@@ -557,6 +562,18 @@ and the loader's comments beside each are the reference.
   multiplier) and `fade_in` (`false` opts out of the fade-in the loader asks the Blam console
   for).
 
+Halo 2's optional `environment.sounds.room_bsp` selects a zone for the
+local camera when the background mix varies within a single BSP.
+Subtract its `origin` in level-local centimetres, divide by 304.8 and
+negate Y to get the camera in Halo world units. The two lowercase hex
+strings encode little-endian records. Each `nodes` record holds a
+zero-based plane index (u16) and the back and front children (i16 each).
+Each `planes` record holds four floats `nx, ny, nz, d`. Starting at node 1,
+take the front child for `dot(n, camera) >= d` and the back child otherwise.
+A positive child names a one-based node, a negative child names a
+one-based zone by its magnitude and zero falls back to the nearest box.
+The same fallback applies to older levels without the tree.
+
 Halo 2's `environment.sounds.zones` are cluster boxes in level-local
 centimetres (`min`, `max`). Each selects a background `set` or silence
 (`-1`). Optional `levels` gives a linear multiplier for each one-based
@@ -564,6 +581,32 @@ centimetres (`min`, `max`). Each selects a background `set` or silence
 unit levels and a one-second fade. Background entries with the same
 `voice` share one component at their common `peak` gain. Each entry
 keeps its own `source` for the mixer and its own `gain` in that set.
+
+Halo 2 background one-shots in `environment.sounds.details` can carry
+a `listener` object. Its `immediate` flag skips the first `period` wait
+when the background set starts. Optional `pitch_cents` gives two
+endpoints and `gain_range_db` gives a signed adjustment from zero.
+Choose each independently on every play. For a positioned sound,
+`distance` gives two radii in centimetres around the camera. The
+`yaw` and `elevation` pairs are world angles in Unreal axes, in radians.
+`inner` and `outer` are the two radii of the fade in centimetres.
+`stereo` keeps the recorded channel mix. An entry without `distance`
+plays in 2D. A placed emitter instead has `pos` and its own range.
+
+For a Halo 2 spatial sound with positive `inner` and at least 1 cm of
+`falloff`, the outer radius is `inner + falloff`. Inside the inner radius
+the distance multiplier is 1. From there to the outer radius it is
+`(outer - distance) / falloff * inner / distance`. It is zero beyond
+that radius. A positioned background detail supplies `outer` directly.
+Unreal applies both parts of the fade, so the launch gain excludes
+this multiplier. A reversed ramp keeps its launch-time adjustment.
+
+A Halo 2 emitter or placed detail can also have a `cone`. Its `pitch`
+and `yaw` face along the source's forward axis in Unreal degrees.
+`cone.inner` and `cone.outer` are angles in degrees from that axis.
+Multiply the distance gain by 1 inside the cone and by `cone.gain`
+outside it. Interpolate linearly in amplitude between the two angles.
+Equal angles switch directly to the outside gain at the boundary.
 
 ### `decor`
 

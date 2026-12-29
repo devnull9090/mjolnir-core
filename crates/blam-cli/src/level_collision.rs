@@ -302,6 +302,11 @@ pub fn run(a: CollisionArgs) -> Result<()> {
         .bounds()
         .context("the collision BSP has no vertices")?;
     let h2_panes = prepare_glass(&staged.manifest.source_layout, a.whole_glass, &mut staged.collision);
+    let tail = staged.manifest.scenery_surfaces.unwrap_or_default();
+    if tail.physics_only != 0 || tail.ray_only != 0 {
+        anyhow::ensure!(a.own_bsp && staged.manifest.source_layout == "h2_mcc",
+            "separate scenery collision requires a Halo 2 staging and --own-bsp");
+    }
 
     let idx = index::build(&a.src.paks)?;
     let shipped_bsp = |leaf: &str| -> Result<Vec<u8>> {
@@ -346,13 +351,13 @@ pub fn run(a: CollisionArgs) -> Result<()> {
         let mut scenery = Vec::new();
         let source_surfaces = collision.surfaces.len();
         // A map with no scenery can overflow by itself too: an empty tail.
-        let tail = staged.manifest.scenery_surfaces.unwrap_or_default();
-        anyhow::ensure!(tail.surfaces <= source_surfaces, "invalid scenery tail count");
+        let (physics, rays) = blam_sbsp::scenery::take_separate(&mut collision, tail, convert::MAX_SURFACE_KEYS)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         let source_tail_first = source_surfaces - tail.surfaces;
-        if tail.surfaces > 0 || !blam_sbsp::scenery::fits(&collision) {
-            let first = collision.surfaces.len().saturating_sub(tail.surfaces);
+        let ordinary_end = collision.surfaces.len();
+        if ordinary_end > source_tail_first || !blam_sbsp::scenery::fits(&collision) {
             let (c, pieces, placed) =
-                blam_sbsp::scenery::place(collision, first, convert::MAX_SURFACE_KEYS)
+                blam_sbsp::scenery::place(collision, source_tail_first, convert::MAX_SURFACE_KEYS)
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
             collision = c;
             scenery = pieces;
@@ -363,23 +368,37 @@ pub fn run(a: CollisionArgs) -> Result<()> {
                 ),
                 blam_sbsp::scenery::Placed::Pieces(why) => println!(
                     "  scenery  {why}: {} scenery surface(s) of {} object(s) go to {} instance(s) of their own",
-                    tail.surfaces,
+                    ordinary_end - source_tail_first,
                     tail.objects,
                     scenery.len()
                 ),
             }
         }
+        let ordinary = scenery.len();
+        let ray_only = rays.len();
+        if !physics.is_empty() || !rays.is_empty() {
+            println!("  scenery  {} physics-only and {} ray-only surface(s) in separate instances",
+                tail.physics_only, tail.ray_only);
+            scenery.extend(physics);
+            scenery.extend(rays);
+        }
         let mut receipt = if a.receipt.is_some() {
             let counts: Vec<_> = scenery.iter().map(|p| p.surfaces.len()).collect();
-            let ranges = if scenery.is_empty() { vec![] }
-                else { source_tail_ranges(&counts, source_tail_first, source_surfaces)? };
+            let mut ranges = if ordinary == 0 { vec![] }
+                else { source_tail_ranges(&counts[..ordinary], source_tail_first, ordinary_end)? };
+            ranges.extend(source_tail_ranges(&counts[ordinary..], ordinary_end, source_surfaces)?);
             let pieces: Vec<_> = scenery.iter().zip(ranges).enumerate().map(|(index, (p, range))| {
                 let bounds = p.bounds().expect("nonempty collision piece");
-                serde_json::json!({"piece": index, "surfaces": p.surfaces.len(),
+                let mut piece = serde_json::json!({"piece": index, "surfaces": p.surfaces.len(),
                     "source_surface_range": range,
                     "source_kind": if range.is_some() { "standalone_tail" } else { "shed_noncontiguous" },
                     "bounds_wu": {"min": ([0,1,2].map(|i| bounds.min[i]+delta[i])),
-                                   "max": ([0,1,2].map(|i| bounds.max[i]+delta[i]))}})
+                                   "max": ([0,1,2].map(|i| bounds.max[i]+delta[i]))}});
+                if index >= ordinary {
+                    let mode = if index < scenery.len() - ray_only { "physics_only" } else { "ray_only" };
+                    piece["collision_mode"] = mode.into();
+                }
+                piece
             }).collect();
             Some(serde_json::json!({"schema": "mjolnir-collision-pieces-v1",
                 "coordinate_space": "blam_world_units_z_up", "metres_per_wu": 3.048,
@@ -392,10 +411,11 @@ pub fn run(a: CollisionArgs) -> Result<()> {
         } else { None };
         let scenario_bsp = a.bsp_index.unwrap_or(canvas.bsp_index as u8);
         let breakable = should_enable_breakable(&staged.manifest.source_layout, &collision, &scenery);
-        let (mut out, r) = convert::convert_own_with(
+        let (mut out, r) = convert::convert_own_filtered(
             &donor,
             collision,
             scenery,
+            ray_only,
             delta,
             scenario_bsp,
             !materials.is_empty(),

@@ -21,6 +21,8 @@ static int spatial_faulted;
 static int spatial_last_sim_tick = -1;
 static unsigned long long spatial_instance;
 static unsigned long long spatial_last_at;
+static int spatial_flight_faulted;
+static unsigned spatial_flight_logged;
 
 /* Reads simulation state and roster without holding spatial_lock. Returns 1 on
    a new active simulation tick, 0 if idle/paused/duplicate, -1 on SEH fault. */
@@ -116,6 +118,43 @@ static void spatial_apply_actions(const spatial_actions *actions) {
     }
 }
 
+/* A Banshee has one seat. Reuse the tactical map's checked tag and
+   health lookup without starting a game mode or scanning for vehicles.
+   Only a local pilot's direct parent can receive a velocity. */
+static void spatial_apply_flight(const spatial_flight *limits, const roster_snapshot *snap, float dt) {
+    if (!lift_set_velocity || spatial_flight_faulted) return;
+    __try {
+        unsigned char *tls = sim_tls_block();
+        if (!tls) return;
+        for (int i = 0; i < snap->count; i++) {
+            const roster_seat *s = &snap->seats[i];
+            if (!(s->flags & ROSTER_LOCAL) || !(s->flags & ROSTER_SEATED) || !(s->flags & ROSTER_ALIVE)) continue;
+            wmap_object vehicle;
+            if (!warfare_tactical_lookup(tls, s->placed_by, &vehicle)) continue;
+            int aircraft = vehicle.kind == WM_BANSHEE && vehicle.alive && vehicle.parent == WMAP_NONE;
+            float velocity[3], local[3];
+            if (!spatial_flight_velocity(limits, s, aircraft, dt, velocity)) continue;
+            unsigned char *pilot = lift_biped(tls, s->unit);
+            if (!pilot || roster_u32(pilot + 0x14) != s->placed_by || lift_editing(tls, s->index)) continue;
+            unsigned char *body = fd_object(tls, s->placed_by);
+            if (!body) continue;
+            const float *forward = (const float *)(body + 0x50), *up = (const float *)(body + 0x5c);
+            if (!lift_vector_ok(forward, 1.5f) || !lift_vector_ok(up, 1.5f)) continue;
+            lift_unit_frame(velocity, forward, up, local);
+            if (!lift_vector_ok(local, 1000.0f)) continue;
+            lift_set_velocity(s->placed_by, local[0], local[1], local[2]);
+            unsigned mask = 1u << (unsigned)s->index;
+            if (!(spatial_flight_logged & mask)) {
+                spatial_flight_logged |= mask;
+                fireteam_log("spatial: applied aircraft limits to player %d at tick %d", s->index, snap->tick);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        spatial_flight_faulted = 1;
+        fireteam_log("spatial: aircraft limits faulted (%08lx), off until next world", GetExceptionCode());
+    }
+}
+
 static void spatial_tick(void) {
     if (!spatial_on && !spatial_pending && !spatial_clear_req) return;
 
@@ -162,6 +201,8 @@ static void spatial_tick(void) {
     spatial_actions actions;
     memset(&actions, 0, sizeof actions);
     int run_actions = 0;
+    float dt = 0.0f;
+    spatial_flight flight = {0};
 
     AcquireSRWLockExclusive(&spatial_lock);
     if (instance != spatial_instance) {
@@ -170,6 +211,15 @@ static void spatial_tick(void) {
         spatial_state_init(&spatial_live, &spatial_st);
     }
     if (tick != spatial_last_sim_tick) {
+        if (spatial_last_sim_tick < 0) {
+            spatial_flight_faulted = 0;
+            spatial_flight_logged = 0;
+        }
+        /* As with lifts, cover adjacent ticks coalesced by the main loop,
+           without applying a pause's worth of acceleration. */
+        int elapsed = spatial_last_sim_tick < 0 || tick < spatial_last_sim_tick ? 1 : tick - spatial_last_sim_tick;
+        dt = (float)(elapsed > 4 ? 1 : elapsed) / (float)rate;
+        flight = spatial_live.flight;
         spatial_last_sim_tick = tick;
         spatial_step(&spatial_live, &snap, rate, spatial_live_host, &spatial_st, &actions);
         spatial_last_at = GetTickCount64();
@@ -177,10 +227,14 @@ static void spatial_tick(void) {
     }
     ReleaseSRWLockExclusive(&spatial_lock);
 
-    if (run_actions) spatial_apply_actions(&actions);
+    if (run_actions) {
+        if (spatial_has_flight(&flight)) spatial_apply_flight(&flight, &snap, dt);
+        spatial_apply_actions(&actions);
+    }
 }
 
-/* Lua: mjolnir_spatial_set(text, is_host) -> true, summary | nil, err */
+/* Lua: mjolnir_spatial_set(text, is_host [, floor, ceiling, radius, x, y, z])
+   -> true, summary | nil, err */
 __declspec(dllexport) int mjolnir_spatial_set(void *L) {
     lc_frame f;
     if (!lc_begin(&f, L)) return 0;
@@ -219,6 +273,18 @@ __declspec(dllexport) int mjolnir_spatial_set(void *L) {
     if (is_host && (spatial_scratch.has_floor || spatial_scratch.vol_count > 0 || spatial_scratch.ceil_count > 0)) {
         find_hs_evaluate("spatial kills disabled");
     }
+    if (lc_top(&f) == 6) {
+        float limits[6];
+        for (int k = 0; k < 6; k++) limits[k] = (float)lc_take_number(&f, 1, NAN);
+        spatial_set_flight(&spatial_scratch, limits);
+        if (spatial_has_flight(&spatial_scratch.flight)) {
+            lifts_find_setter();
+            if (!lift_set_velocity || !warfare_build()) {
+                memset(&spatial_scratch.flight, 0, sizeof spatial_scratch.flight);
+                fireteam_log("spatial: aircraft limits unavailable for this simulation");
+            }
+        }
+    }
     for (int i = 0; i < spatial_scratch.ceil_count; i++) {
         if (spatial_scratch.ceils[i].kind == SPATIAL_CEIL_PUSH
             || spatial_scratch.ceils[i].kind == SPATIAL_CEIL_SLIP) {
@@ -235,9 +301,10 @@ __declspec(dllexport) int mjolnir_spatial_set(void *L) {
     ReleaseSRWLockExclusive(&spatial_lock);
 
     char summary[160];
-    snprintf(summary, sizeof summary, "%d vols, %d ceils, %d zones, %d seams, %d clusters, %d wpolys",
+    snprintf(summary, sizeof summary, "%d vols, %d ceils, %d zones, %d seams, %d clusters, %d wpolys%s",
              spatial_scratch.vol_count, spatial_scratch.ceil_count, spatial_scratch.zone_count,
-             spatial_scratch.seam_count, spatial_scratch.cluster_count, spatial_scratch.wpoly_count);
+             spatial_scratch.seam_count, spatial_scratch.cluster_count, spatial_scratch.wpoly_count,
+             spatial_has_flight(&spatial_scratch.flight) ? ", aircraft limits" : "");
     fireteam_log("spatial: staged %s (host=%d)", summary, is_host);
     lc_push_bool(&f, 1);
     lc_push_text(&f, summary);

@@ -3,6 +3,25 @@
 package.path = "mods/MJOLNIRLevelLoader/Scripts/?.lua;" .. package.path
 local LevelFiles = require("level_files")
 
+-- Long, unescaped fields can be copied in one slice. Keep decoding escapes
+-- (including escaped quotes) and reporting the byte of malformed input.
+local Json = require("json")
+local packed = string.rep("0123456789abcdef", 30000)
+local doc = Json.decode('{"packed":"' .. packed .. '","empty":"","tail":"ok"}')
+assert(doc.packed == packed and doc.empty == "" and doc.tail == "ok")
+assert(Json.decode([["a\\b\"c\/\t\n\r\b\f\u0041\u03B1"]]) == 'a\\b"c/\t\n\r\b\fAα')
+assert(Json.decode([[{"k\"y":"abc\\","z":"hi"}]])['k"y'] == "abc\\")
+for _, case in ipairs({
+    { [["abc]], "unterminated string at byte 5" },
+    { [["abc\"]], "unterminated string at byte 7" },
+    { [["a\q"]], "bad escape" },
+    { [["\u12QQ"]], "bad" },
+    { [["ok" more]], "trailing garbage at byte 6" },
+}) do
+    local valid, message = pcall(Json.decode, case[1])
+    assert(not valid and message:find(case[2], 1, true), message)
+end
+
 local decodes = 0
 local function decode(raw)
     decodes = decodes + 1

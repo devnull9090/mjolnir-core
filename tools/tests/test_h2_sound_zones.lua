@@ -3,8 +3,10 @@
 local file = assert(io.open("mods/MJOLNIRLevelLoader/Scripts/main.lua"))
 local source = file:read("*a")
 file:close()
+local rooms = dofile("mods/MJOLNIRLevelLoader/Scripts/sound_rooms.lua")
 local cam = { X = 101, Y = 1, Z = 1 }
-local current = { level = { canvas = { origin = { 100, 0, 0 } }, environment = {} },
+local current = { liveWorld = function() return true end,
+                  level = { canvas = { origin = { 100, 0, 0 } }, environment = {} },
                   actors = {}, volumed = {}, movingSounds = {} }
 local sounds = {
     zones = {
@@ -43,6 +45,7 @@ function gs:CreateSound2D(_, wave, volume)
     return comp
 end
 local env = setmetatable({
+    SoundRooms = rooms,
     Current = current, Log = function() end,
     getPlayerController = function()
         return { PlayerCameraManager = { GetCameraLocation = function() return cam end } }
@@ -89,10 +92,57 @@ slider = 1
 update()
 assert(wind.volume == 1 and rain.volume == 0.25 and wind.starts == 3)
 
+-- The BSP can disagree with every box at a portal. Include both the
+-- world's origin and the staged map translation. A point on the plane
+-- takes the front child, and Unreal's +Y is Halo's -Y.
+local function hex(bytes)
+    return (bytes:gsub(".", function(c) return string.format("%02x", c:byte()) end))
+end
+local function node(i, back, front)
+    return hex(string.pack("<I2i2i2", i, back, front))
+end
+local function plane(a, b, c, d)
+    return hex(string.pack("<ffff", a, b, c, d))
+end
+local origin = { 5, 1, 1 }
+local planes = plane(0, 1, 0, 0) .. plane(1, 0, 0, 0)
+sounds.room_bsp = { origin = origin, planes = planes, nodes = node(0, -3, 2) .. node(1, -4, -2) }
+current.volumed, spawned = {}, {}
+spawn({})
+assert(current.roomBsp and current.roomBsp.nodes)
+update()
+assert(current.soundSet == 0 and spawned.wind.target == 0.2 and spawned.rain.target == 0)
+cam.Y = 2
+update()
+assert(current.soundSet == 1 and spawned.wind.target == 0.75)
+cam.X, cam.Y = 104, 1
+update()
+assert(current.soundSet == -1 and not spawned.wind.playing)
+
+-- A fractional plane offset remains in world units. A solid, invalid
+-- edge or cycle must always return to the tightest/nearest box.
+local function query(nodes, p)
+    local tree = rooms.decode({ origin = origin, nodes = nodes, planes = p or planes })
+    return rooms.at(sounds.zones, tree, 5, 1, 1)
+end
+local first = sounds.zones[1]
+assert(query(node(0, -2, -3), plane(0, 1, 0, 0.25)) == sounds.zones[2])
+for _, target in ipairs({ 0, -5, 1, 2 }) do
+    assert(query(node(0, -2, target)) == first)
+end
+assert(query(node(2, -2, -3)) == first)
+assert(query(node(0, -2, -3), plane(0, 1, 0, 0 / 0)) == first)
+assert(query("0000") == first and query("zzzzzzzzzzzz") == first)
+assert(query(node(0, -2, -3), "00") == first)
+local nested = { { min = { 0, 0, 0 }, max = { 50, 50, 50 } }, first }
+assert(rooms.at(nested, nil, 2, 3, 4) == first and rooms.at(nested, nil, 70, 2, 2) == nested[1])
+
+sounds.room_bsp, cam.X = nil, 105
 current.volumed, spawned = {}, {}
 sounds.zones = { { min = { 0, 0, 0 }, max = { 10, 5, 5 }, set = 0 } }
 sounds.background = { { wave = "old", set = 0 }, { wave = "elsewhere", set = 1 } }
 spawn({})
+assert(not current.roomBsp)
 update()
 assert(spawned.old.target == 1 and spawned.old.fade == 1 and spawned.elsewhere.target == 0)
 cam.X = 115
@@ -112,4 +162,43 @@ sounds.zones = {}
 spawn({})
 update()
 assert(spawned.old.playing and spawned.elsewhere.playing)
+-- A detail can be the only sound in its set. Its first play still needs
+-- the room selection even when no continuous voice was created.
+current.volumed, current.details, current.soundSet = {}, { zoned = true }, nil
+sounds.zones = { { min = { 0, 0, 0 }, max = { 10, 5, 5 }, set = 0 } }
+update()
+assert(current.soundSet == 0)
+
+-- Only Halo 2 creates a distance binder. All emitters on this level
+-- use the same binder and a subsequent map cannot inherit it.
+local binders, bound = 0, 0
+env.MOD_DIR = "loader"
+env.dofile = function(path)
+    assert(path == "loader\\Scripts\\sound_distance.lua")
+    return { new = function()
+        binders = binders + 1
+        return function(a, inner, falloff, cone)
+            assert(a.DistanceAlgorithm == 0 and inner == 100 and falloff == 200)
+            bound = bound + 1
+            a.DistanceAlgorithm = 5
+            return true, { Yaw = cone.yaw, Pitch = 0, Roll = 0 }
+        end
+    end }
+end
+env.FName = function(name) return name end
+env.StaticConstructObject = function() return { Attenuation = {} } end
+local algorithms = {}
+function gs:SpawnSoundAtLocation(_, _, _, rotation, _, _, _, att)
+    assert(rotation.Yaw == (current.level.game == "halo2" and 125 or 0))
+    algorithms[#algorithms + 1] = att.Attenuation.DistanceAlgorithm
+    return { IsValid = function() return true end }
+end
+local entry = { pos = { 0, 0, 0 }, wave = "hum", inner = 100, falloff = 200, cone = { yaw = 125 } }
+sounds.background, sounds.emitters = {}, { entry, entry }
+current.level.game = "halo2"
+spawn({})
+current.level.game = "halo3"
+spawn({})
+assert(binders == 1 and bound == 2 and not current.soundDistance)
+assert(table.concat(algorithms) == "5500")
 print("OK Halo 2 sound zones")

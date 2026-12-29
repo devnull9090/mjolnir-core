@@ -41,6 +41,15 @@ function Props.new(d)
     local self = { watched = {}, dressed = {}, pending = {}, since = {}, sweptWorld = nil, logged = {} }
     local MATCH_CM, STRAY_S = 150.0, 3.0
 
+    -- Class watches last for the process. Drop their actors before the
+    -- first death poll in the next world, even if it has no props.
+    local generation = 0
+    function self.reset()
+        generation = generation + 1
+        self.sweptWorld = nil
+        self.dressed, self.pending, self.since = {}, {}, {}
+    end
+
     local function specs()
         local l = d.Current.level and d.Current.level.dress
         return type(l) == "table" and l or {}
@@ -315,8 +324,13 @@ function Props.new(d)
             local class = spec.actor_class
             if class and not self.watched[class] then
                 local ok = pcall(NotifyOnNewObject, class, function(actor)
+                    -- A fresh pool is swept on its first tick. Ignore objects
+                    -- made in between worlds and retries queued before travel.
+                    if not self.sweptWorld then return end
+                    local gen = generation
                     for _, ms in ipairs({ 50, 500, 2000 }) do
                         ExecuteInGameThreadWithDelay(ms, function()
+                            if gen ~= generation then return end
                             local w = d.getWorld()
                             if w and actor:IsValid() then pcall(tryDress, w, actor) end
                         end)
@@ -327,8 +341,8 @@ function Props.new(d)
         end
         local name = d.Current.worldName
         if self.sweptWorld ~= name then
+            self.reset()
             self.sweptWorld = name
-            self.dressed, self.pending, self.since = {}, {}, {}
             local classes, n = {}, 0
             for _, spec in ipairs(specs()) do classes[shortClass(spec.actor_class)] = true end
             for class in pairs(classes) do

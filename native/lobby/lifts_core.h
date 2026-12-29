@@ -22,6 +22,10 @@
  *     lift <name> ... pill <ax ay az> <bx by bz> <radius>
  *     end
  *
+ * Version 2 additionally accepts h2lift in place of lift. Its acceleration
+ * is signed and a zero in either field disables the pair. Ordinary lift
+ * records, including Forge blocks on an H2 map, retain the version 1 rules.
+ *
  * (each `lift` record is one line). The whole file is refused on any line it
  * cannot read, so a half-written file never replaces a good set. */
 #ifndef MJOLNIR_LIFTS_CORE_H
@@ -52,7 +56,7 @@
 enum { LIFT_PLANES = 1, LIFT_PILL = 2 };
 
 typedef struct {
-    int shape, first_plane, planes, negates_gravity;
+    int shape, first_plane, planes, negates_gravity, halo2;
     float pill[2][3], radius;
     float bounds[4];
     float origin[3], forward[3];
@@ -98,14 +102,15 @@ static inline int lift_inside(const lift_set *set, const lift_phantom *lift, con
     return 0;
 }
 
-/* Speed `v` gains towards unit direction `u`, at `acc` up to `max`, over `dt`. */
+/* Negative acceleration reverses the push, including its speed limit. */
 static inline void lift_towards(float v[3], const float u[3], float acc, float max, float dt) {
-    if (!(acc > 0.0f)) return;
-    float along = lift_dot(v, u);
+    if (acc == 0.0f) return;
+    float sign = acc < 0.0f ? -1.0f : 1.0f;
+    float along = sign * lift_dot(v, u);
     if (along >= max) return;
-    float dv = acc * dt;
+    float dv = fabsf(acc) * dt;
     if (dv > max - along) dv = max - along;
-    for (int k = 0; k < 3; k++) v[k] += u[k] * dv;
+    for (int k = 0; k < 3; k++) v[k] += u[k] * (sign * dv);
 }
 
 /* The unit vector along `d` and its length; 0 when it is too short to have one. */
@@ -115,6 +120,16 @@ static inline int lift_heading(const float d[3], float u[3], float *len) {
     for (int k = 0; k < 3; k++) u[k] = d[k] / l;
     *len = l;
     return 1;
+}
+
+/* Slow an inward pull near its target. An outward push has no target
+   to overshoot, so even close to the axis it keeps the authored limit. */
+static inline void lift_radial(float v[3], const float d[3], const float pair[2], float dt) {
+    float u[3], len;
+    if (!lift_heading(d, u, &len)) return;
+    float cap = pair[1];
+    if (pair[0] > 0.0f && cap > len / (2.0f * dt)) cap = len / (2.0f * dt);
+    lift_towards(v, u, pair[0], cap, dt);
 }
 
 /* The velocity a player at `p` moving at `v` has after `dt` seconds in the
@@ -131,28 +146,24 @@ static inline int lift_heading(const float d[3], float u[3], float *len) {
 static inline void lift_push(const lift_phantom *lift, const float p[3], float v[3], float dt, const float *last) {
     const float *o = lift->origin, *f = lift->forward;
     float rel[3] = {p[0] - o[0], p[1] - o[1], p[2] - o[2]};
-    if (last) {
-        float carry = lift_dot(last, f) - (lift->negates_gravity ? 0.0f : LIFT_GRAVITY * dt * f[2]);
-        float along = lift_dot(v, f);
+    /* A disabled forward pair cannot carry a previous vertical velocity.
+       This matters on the way out of a pod whose only push is sideways. */
+    if (last && (!lift->halo2 || lift->direction[0] != 0.0f)) {
+        float sign = lift->direction[0] < 0.0f ? -1.0f : 1.0f;
+        float carry = sign * (lift_dot(last, f) - (lift->negates_gravity ? 0.0f : LIFT_GRAVITY * dt * f[2]));
+        float along = sign * lift_dot(v, f);
         if (carry > 0.0f && along < 0.5f * carry)
-            for (int k = 0; k < 3; k++) v[k] += f[k] * (carry - along);
+            for (int k = 0; k < 3; k++) v[k] += f[k] * (sign * (carry - along));
     }
     lift_towards(v, f, lift->direction[0], lift->direction[1], dt);
-    float u[3], len;
-    if (lift->axis[0] > 0.0f) {
+    if (lift->axis[0] != 0.0f) {
         float along = lift_dot(rel, f);
         float d[3] = {-(rel[0] - f[0] * along), -(rel[1] - f[1] * along), -(rel[2] - f[2] * along)};
-        if (lift_heading(d, u, &len)) {
-            float cap = len / (2.0f * dt);
-            lift_towards(v, u, lift->axis[0], lift->axis[1] < cap ? lift->axis[1] : cap, dt);
-        }
+        lift_radial(v, d, lift->axis, dt);
     }
-    if (lift->center[0] > 0.0f) {
+    if (lift->center[0] != 0.0f) {
         float d[3] = {-rel[0], -rel[1], -rel[2]};
-        if (lift_heading(d, u, &len)) {
-            float cap = len / (2.0f * dt);
-            lift_towards(v, u, lift->center[0], lift->center[1] < cap ? lift->center[1] : cap, dt);
-        }
+        lift_radial(v, d, lift->center, dt);
     }
 }
 
@@ -237,15 +248,22 @@ static inline int lift_name_ok(const char *name) {
 
 /* One `lift` record (tokens after the keyword) into `lift`; the planes that
    follow are read by the caller. */
-static inline int lift_record(char **t, int n, lift_phantom *lift, int *planes) {
+static inline int lift_record(char **t, int n, lift_phantom *lift, int *planes, int halo2) {
     memset(lift, 0, sizeof *lift);
     if (n != 20 && n != 26) return 0;
     if (!lift_name_ok(t[0])) return 0;
     memcpy(lift->name, t[0], strlen(t[0]) + 1);
     if (strcmp(t[1], "0") && strcmp(t[1], "1")) return 0;
     lift->negates_gravity = t[1][0] == '1';
+    lift->halo2 = halo2;
     float values[16];
     if (!lift_numbers(t + 2, values, 16, -LIFT_FAR, LIFT_FAR)) return 0;
+    /* Speeds are magnitudes in both versions. */
+    for (int k = 10; k < 16; k += 2) {
+        if (values[k] < (halo2 ? -1000.0f : 0.0f) || values[k] > 1000.0f) return 0;
+        if (values[k + 1] < 0.0f || values[k + 1] > 100.0f) return 0;
+        if (halo2 && values[k + 1] == 0.0f) values[k] = 0.0f;
+    }
     memcpy(lift->origin, values, sizeof lift->origin);
     memcpy(lift->forward, values + 3, sizeof lift->forward);
     memcpy(lift->bounds, values + 6, sizeof lift->bounds);
@@ -256,9 +274,6 @@ static inline int lift_record(char **t, int n, lift_phantom *lift, int *planes) 
     if (!(length > 0.99f && length < 1.01f)) return 0;
     for (int k = 0; k < 3; k++) lift->forward[k] /= length;
     if (!(lift->bounds[3] > 0.0f)) return 0;
-    /* At most 1000 wu/s^2 and 100 wu/s: H2's strongest pads are a few tens. */
-    for (int k = 10; k < 16; k++)
-        if (values[k] < 0.0f || values[k] > (k % 2 ? 100.0f : 1000.0f)) return 0;
     if (n == 20) {
         float count;
         if (strcmp(t[18], "planes") || !lift_number(t[19], &count, 1.0f, (float)LIFT_MAX_PLANES)
@@ -282,7 +297,7 @@ static inline int lift_record(char **t, int n, lift_phantom *lift, int *planes) 
    undefined: parse into scratch and copy only on success). */
 static inline int lift_parse(char *text, lift_set *out) {
     out->count = out->plane_count = 0;
-    int line_number = 0, planes_due = 0, ended = 0, started = 0;
+    int line_number = 0, planes_due = 0, ended = 0, version = 0;
     lift_phantom *lift = NULL;
     char *line = text;
     while (line && *line) {
@@ -294,20 +309,23 @@ static inline int lift_parse(char *text, lift_set *out) {
         char *t[LIFT_TOKENS];
         int n = lift_split(line, t);
         if (n <= 0 || ended) return line_number;
-        if (!started) {
-            if (n != 2 || strcmp(t[0], "mjolnir-lifts") || strcmp(t[1], "1")) return line_number;
-            started = 1;
+        if (!version) {
+            if (n != 2 || strcmp(t[0], "mjolnir-lifts")) return line_number;
+            if (!strcmp(t[1], "1")) version = 1;
+            else if (!strcmp(t[1], "2")) version = 2;
+            else return line_number;
         } else if (!strcmp(t[0], "plane")) {
             float *plane = out->plane[out->plane_count];
             if (!planes_due || n != 5 || !lift_numbers(t + 1, plane, 4, -LIFT_FAR, LIFT_FAR)) return line_number;
             out->plane_count++;
             lift->planes++;
             planes_due--;
-        } else if (!strcmp(t[0], "lift")) {
+        } else if (!strcmp(t[0], "lift") || (version == 2 && !strcmp(t[0], "h2lift"))) {
             int planes = 0;
             if (planes_due || out->count == LIFT_MAX) return line_number;
             lift = &out->lifts[out->count];
-            if (!lift_record(t + 1, n - 1, lift, &planes) || out->plane_count + planes > LIFT_PLANE_POOL)
+            if (!lift_record(t + 1, n - 1, lift, &planes, !strcmp(t[0], "h2lift"))
+                || out->plane_count + planes > LIFT_PLANE_POOL)
                 return line_number;
             lift->first_plane = out->plane_count;
             lift->planes = 0;

@@ -1715,6 +1715,38 @@ def ce_rotation(yaw, pitch, roll):
     return mul(mul(rx, ry), rz)
 
 
+def h2_flight_limits(manifest, to_ue):
+    """Translate a single Halo 2 BSP's aircraft bounds into level centimetres.
+
+    All MCC multiplayer maps have one BSP. Never apply one BSP's limits to
+    its neighbours. Zero means absent only in the original coordinates.
+    """
+    if not isinstance(manifest, dict) or manifest.get("source") != "halo2_mcc":
+        return None
+    bsps = manifest.get("bsps")
+    if not isinstance(bsps, list) or len(bsps) != 1 or not isinstance(bsps[0], dict):
+        return None
+    bounds = bsps[0].get("flight_limits")
+    if not isinstance(bounds, dict) or bounds.get("units") != "halo_wu":
+        return None
+
+    def valid(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    out = {}
+    for key in ("floor", "ceiling"):
+        height = bounds.get(key)
+        if valid(height) and height != 0:
+            out[key] = to_ue([0, 0, height])[2]
+    if "floor" in out and "ceiling" in out and out["floor"] >= out["ceiling"]:
+        return None
+    radius, center = bounds.get("radius"), bounds.get("center")
+    if (valid(radius) and radius > 0 and isinstance(center, list)
+            and len(center) == 3 and all(valid(v) for v in center)):
+        out.update(radius=round(radius * WU_CM, 1), center=to_ue(center))
+    return out or None
+
+
 def h2_lifts(placement, to_ue):
     """Halo 2's lifts, jump pads and vents (placement.json `lifts`, from
     crate::h2::phantom) in Unreal space for MJOLNIRLevelLoader's lifts.lua:
@@ -2000,6 +2032,63 @@ def _blam_plane_to_ue(plane, to_ue, convention="dot_minus_d_le_0"):
     n_ue = [round(nx, 6), round(-ny, 6), round(nz, 6)]
     d_ue = round(-sum(n_ue[k] * on[k] for k in range(3)), 2)
     return [n_ue[0], n_ue[1], n_ue[2], d_ue]
+
+
+def h2_sound_room_bsp(staging, zoned, zones, origin):
+    """Give each collision leaf its sound zone before packing the level.
+
+    This is the staged 3D tree, before the bake adds scenery collision.
+    Children are signed, one-based indices: node (+), zone (-), or 0 for
+    solid / no zone. Keep the original float32 planes in world units.
+    """
+    if not staging or not zones or len(zoned) != len(zones) or len(zones) > 32767:
+        return None
+    if len({(z["set"], z["fade"], tuple(z["levels"])) for z in zones}) == 1:
+        return None
+    # A second BSP needs a choice of active tree before the point query.
+    by_cluster = {}
+    for i, z in enumerate(zoned, 1):
+        c = z.get("cluster")
+        if z.get("bsp_index") != 0 or type(c) is not int or c < 0 or c in by_cluster:
+            return None
+        by_cluster[c] = i
+    folder = os.path.join(staging, "bsp")
+    graph = _read_optional_json(os.path.join(folder, "clusters_0.json"))
+    leaves = graph.get("leaf_clusters") if isinstance(graph, dict) else None
+    if not isinstance(leaves, list) or not leaves or any(type(c) is not int for c in leaves):
+        return None
+    try:
+        with open(os.path.join(folder, "collision_0.bin"), "rb") as f:
+            n, = struct.unpack("<I", f.read(4))
+            if not 0 < n <= 32767:
+                return None
+            nodes = f.read(12 * n)
+            m, = struct.unpack("<I", f.read(4))
+            if not 0 < m <= 65536:
+                return None
+            planes = f.read(16 * m)
+            count, = struct.unpack("<I", f.read(4))
+    except (OSError, struct.error):
+        return None
+    if count != len(leaves) or not all(math.isfinite(v) for v, in struct.iter_unpack("<f", planes)):
+        return None
+
+    def child(c):
+        if c >= 0:
+            return c + 1 if c < n else 0
+        leaf = c & 0x7fffffff
+        if c == -1 or leaf >= count:
+            return 0
+        return -by_cluster.get(leaves[leaf], 0)
+
+    # Two hex strings avoid creating a Lua table per node and per plane.
+    # Only the current path is unpacked at run time.
+    tree = bytearray()
+    for plane, back, front in struct.iter_unpack("<iii", nodes):
+        if not 0 <= plane < m:
+            return None
+        tree.extend(struct.pack("<Hhh", plane, child(back), child(front)))
+    return {"origin": origin, "nodes": tree.hex(), "planes": planes.hex()}
 
 
 def cluster_sky_override(sky):
@@ -3621,6 +3710,30 @@ def _resolve_sound_stem(sounds_dir, file):
     return None
 
 
+def h2_background_detail(detail, sound):
+    """Build a one-shot relative to the listener. The authored elevation
+    changes its position. Pitch in cents changes the recording's speed."""
+    distance = detail["distance"]
+    near = max(sound["min_distance"], 0.001)
+    far = sound["max_distance"]
+    # At the outer edge the ramp reaches zero. One tag has the bounds
+    # reversed, so the entire interval *below* that edge is silent.
+    if (near <= far and min(distance) >= far) or (near > far and max(distance) <= far):
+        return None
+    listener = {"immediate": detail["immediate"]}
+    if any(sound["pitch_cents"]):
+        listener["pitch_cents"] = sound["pitch_cents"]
+    if sound["gain_range_db"]:
+        listener["gain_range_db"] = sound["gain_range_db"]
+    if any(distance):
+        # Both games use +X forward and +Z up. Unreal reverses Y.
+        listener.update(distance=[round(v * WU_CM, 2) for v in distance],
+                        yaw=[-v for v in detail["yaw"]], elevation=detail["pitch"],
+                        inner=round(near * WU_CM, 2), outer=round(far * WU_CM, 2),
+                        stereo=sound["channels"] == 2)
+    return listener
+
+
 def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=None):
     """The level's ambient sound, for MJOLNIRLevelLoader: the BSP's background
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
@@ -3679,6 +3792,11 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=Non
                 near, far = snd["min_distance"], snd["max_distance"]
                 bounds = {"inner": round(near * WU_CM, 1),
                           "falloff": round(max(far - near, 0.1) * WU_CM, 1)}
+            elif h2_classes and "pos" not in where and "immediate" in d:
+                listener = h2_background_detail(d, snd)
+                if listener is None:
+                    continue
+                bounds = {"listener": listener}
             out.append({"waves": waves,
                         "gain": round(snd.get("gain", 1.0) * lift, 3),
                         "period": [round(d["period"][0], 2), round(max(d["period"]), 2)],
@@ -3828,6 +3946,18 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=Non
                                      "s0": m["s0"], "s1": m["s1"], "period": m["period"],
                                      "position": m["position"]}
             emitters.append(emitter)
+        if manifest.get("source") == "halo2_mcc" and e.get("cone"):
+            # Sound scenery faces along its packed forward vector. Mirror
+            # Y, preserving the precision of even a one-degree transition.
+            c = e["cone"]
+            x, y, z = c["forward"]
+            cone = {"yaw": round(math.degrees(math.atan2(-y, x)), 6),
+                    "pitch": round(math.degrees(math.atan2(z, math.hypot(x, y))), 6),
+                    "inner": min(180.0, round(math.degrees(c["inner"]), 6)),
+                    "outer": min(180.0, round(math.degrees(c["outer"]), 6)),
+                    "gain": c["gain"]}
+            for part in emitters[first_loop:] + details[first_detail:]:
+                part["cone"] = cone
         if moving is not None and manifest.get("source") == "halo2_mcc" and e.get("node"):
             index = e.get("machine_entry")
             # An older placement list may refer to another object here.
@@ -3835,8 +3965,9 @@ def ambient_sounds(sounds_dir, root, to_ue, staging=None, entries=(), moving=Non
                     and entries[index].get("asset") == e.get("attached_to")):
                 moving.setdefault((index, e["node"]), []).extend(
                     emitters[first_loop:] + details[first_detail:])
+    room_bsp = h2_sound_room_bsp(staging, zoned, zones, origin) if h2_classes and has_zones else None
     return {"background": background, "emitters": emitters, **({"details": details} if details else {}),
-            **({"zones": zones} if zones else {})}
+            **({"zones": zones} if zones else {}), **({"room_bsp": room_bsp} if room_bsp else {})}
 
 
 def add_gears(level, decor, gear_actors):
@@ -3983,18 +4114,38 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
 PROP_LIFT = 0.02
 
 
+def apply_static_stencils(decor, paint):
+    """Use the selected source image after moving props leave the merged scene."""
+    from prop_lit import PROP_OVERLAY
+    for item in decor:
+        for i, material in enumerate(item.get("materials") or []):
+            if not isinstance(material, dict):
+                continue
+            textures = material.get("textures") or {}
+            raw = paint.get(textures.get("Map0"))
+            # The paint master samples UV0 directly and has no other stages.
+            if not raw or len(textures) != 1 or (material.get("scalars") or {}).get("StageCount", 1) != 1:
+                continue
+            vectors = material.get("vectors") or {}
+            if vectors.get("Stage0Xform") != [1, 1, 0, 0]:
+                continue
+            if any(any(vectors.get(f"Stage0{axis}Anim") or []) for axis in "UVR"):
+                continue
+            item["materials"][i] = {"parent": PROP_OVERLAY, "textures": {"Map0": raw}}
+
+
 def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta):
     """The props Halo 2's tags let players destroy (h2_breakable_props.py):
     each placement a crate in `blam.objects` (the simulation moves it, and
-    kills it at Halo 2's vitality), and each type a `dress` entry, the look
-    the level loader puts on its crates (props.lua): the prop's mesh, lit by
+    kills it at Halo 2's vitality). A `dress` entry for each look gives
+    the level loader (props.lua) the prop's mesh, lit by
     Unreal where it lies (prop_lit.py), the spots its crates start at, and
     its death look. The prop's mesh is not decor of its own: it was built
     into the map's mesh container in the prop's own space, so its spawn
     transform less the map's move (build_terrain_meshes.py --offset) is
     where it sits on the crate. Its copy in the merged meshes and its
     collision are already gone (convert_ce_map.sh)."""
-    from prop_lit import prop_lit
+    from prop_lit import prop_looks
     with open(props_json, encoding="utf-8") as _fh:
         specs = json.load(_fh)
     offset = [delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8]
@@ -4035,13 +4186,12 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
             continue
         item = by_mesh[spec["mesh"]]
         lift = [0.0, 0.0, -foot * 304.8]
-        source = placement["entries"][spec["placements"][0]] if spec["placements"] else {}
-        dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
-                      "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
-                      "scale": item.get("scale") or 1.0,
-                      "materials": [prop_lit(m, source) if isinstance(m, dict) else m for m in item.get("materials") or []],
-                      "spawns": spawns,
-                      **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
+        entries = [placement["entries"][n] for n in spec["placements"]]
+        for look in prop_looks(entries, spawns, item.get("materials")):
+            dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
+                          "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
+                          "scale": item.get("scale") or 1.0, **look,
+                          **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
     decor[:] = [item for item in decor if item.get("mesh") not in meshes]
     level["blam"]["objects"] += crates
     if dress:
@@ -6113,6 +6263,10 @@ def main():
     lifts = h2_lifts(placement, to_ue)
     if lifts:
         level["lifts"] = lifts
+    if source == "halo2_mcc":
+        limits = h2_flight_limits(_read_optional_json(os.path.join(a.staging, "manifest.json")), to_ue)
+        if limits:
+            level["flight_limits"] = limits
     kill_vols = staged_kill_volumes(placement, to_ue)
     if kill_vols:
         level["kill_volumes"] = kill_vols
@@ -6152,6 +6306,8 @@ def main():
         add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None, machine_flares, moving_sounds)
     if a.physics_props:
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
+    if source == "halo2_mcc" and spec and spec.get("h2_stencil_paint"):
+        apply_static_stencils(decor, spec["h2_stencil_paint"])
     want_lumen = a.lumen or a.render_mode == "ue5"
     want_flux = a.flux_water or a.render_mode == "ue5"
     stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out or source in ("haloreach_mcc", "halo4_mcc", "halo2a_mcc")) else None

@@ -69,6 +69,7 @@ end
 
 local MOD_DIR = modDirectory()
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
+local SoundRooms = dofile(MOD_DIR .. "\\Scripts\\sound_rooms.lua")
 local VariantSettings = dofile(MOD_DIR .. "\\Scripts\\variant_settings.lua")
 local VehicleSets = dofile(MOD_DIR .. "\\Scripts\\vehicle_sets.lua")
 -- CTF flags and team armour in their team's colours (Teams.init in
@@ -400,6 +401,7 @@ local function resetState()
     Current.claimed = {}
     Current.volumed = {}
     Current.soundSet = nil
+    Current.roomBsp = nil
     Current.sunMids = {}
     Current.scalarMids = {}
     Current.sharedMids = {}
@@ -411,9 +413,11 @@ local function resetState()
     -- Machines and gears are found and dressed again in every world: a
     -- second match on the same map has the same world name and new actors,
     -- which the old state took for dressed (bare grid material).
+    if Current.props then Current.props.reset() end
     Current.doors = nil
     Current.gears = nil
     Current.details = nil
+    Current.soundDistance = nil
     Current.dressGen = Current.dressGen + 1
     Current.dressing = false
     Current.dressQueue = nil
@@ -556,6 +560,7 @@ local function clearActors()
     Current.claimed = {}
     Current.volumed = {}
     Current.soundSet = nil
+    Current.roomBsp = nil
     Current.spawned = 0
     Current.failed = 0
 end
@@ -2271,11 +2276,10 @@ end
 --- Keep the level's sounds at the sliders as they move. One settings read per
 --- category a pass, and a sound is only told when its volume changed.
 local function syncVolumes()
-    if #Current.volumed == 0 then return end
+    if #Current.volumed == 0 and not (Current.details and Current.details.zoned) then return end
+    if not Current.liveWorld() then return end
     local volumes, changed = {}, {}
-    -- Halo 2's background loops belong to BSP clusters (`zones`: bounds and
-    -- the set of loops each plays): the set of the zone the camera is in,
-    -- or nearest to, is heard and the others fade out.
+    -- One listener query for all the room's loops and intermittent sounds.
     local env = Current.level and Current.level.environment
     local zones = type(env) == "table" and type(env.sounds) == "table" and env.sounds.zones
     local active, zone
@@ -2285,19 +2289,8 @@ local function syncVolumes()
         end)
         if ok and cam then
             local o = (Current.level.canvas or {}).origin or { 0, 0, 0 }
-            local p = { cam.X - o[1], cam.Y - o[2], cam.Z - o[3] }
-            local best, bestSize = math.huge, math.huge
-            for _, z in ipairs(zones) do
-                local d, size = 0, 1
-                for k = 1, 3 do
-                    local gap = math.max(z.min[k] - p[k], 0, p[k] - z.max[k])
-                    d = d + gap * gap
-                    size = size * math.max(z.max[k] - z.min[k], 1)
-                end
-                if d < best or (d == best and size < bestSize) then
-                    best, bestSize, active, zone = d, size, z.set, z
-                end
-            end
+            zone = SoundRooms.at(zones, Current.roomBsp, cam.X - o[1], cam.Y - o[2], cam.Z - o[3])
+            active = zone and zone.set
         end
     end
     if active and active ~= Current.soundSet then
@@ -2352,13 +2345,16 @@ end
 --- background sound and sound scenery: tools/level/ce_sounds.py), played
 --- through Unreal's own audio engine, which the game runs beside its own.
 --- Background loops are 2D and map-wide (a Halo 2 map's follow the BSP
---- cluster the camera is in, `zones`); emitters are 3D loops that fall off
---- linearly from `inner` to `inner + falloff` centimetres, as CE's distance
---- bounds do, at most `max` of one sound at a time.
+--- cluster the camera is in, `zones`). Emitters fade from `inner` to
+--- `inner + falloff` centimetres, at most `max` of one sound at a time.
+--- Halo 2 also scales the ramp by inner / distance.
 local function spawnSounds(world)
+    Current.soundDistance = Current.level and Current.level.game == "halo2"
+        and dofile(MOD_DIR .. "\\Scripts\\sound_distance.lua").new(Log) or nil
     local env = Current.level and Current.level.environment
     local sounds = type(env) == "table" and env.sounds
     if type(sounds) ~= "table" then return end
+    Current.roomBsp = SoundRooms.decode(sounds.room_bsp)
     local gs = findObject("/Script/Engine.Default__GameplayStatics")
     local attClass = findObject("/Script/Engine.SoundAttenuation")
     local limitClass = findObject("/Script/Engine.SoundConcurrency")
@@ -2438,7 +2434,7 @@ local function spawnSounds(world)
     for i, s in ipairs(type(sounds.emitters) == "table" and sounds.emitters or {}) do
         local wave = type(s.wave) == "string" and resolveMesh(s.wave)
         if wave and type(s.pos) == "table" then
-            local att
+            local att, rotation
             if attClass then
                 pcall(function()
                     att = StaticConstructObject(attClass, world, FName("MJOLNIR_Att_" .. i))
@@ -2449,6 +2445,10 @@ local function spawnSounds(world)
                     a.AttenuationShape = 0           -- sphere
                     a.AttenuationShapeExtents = { X = s.inner or 150.0, Y = 0, Z = 0 }
                     a.FalloffDistance = s.falloff or 600.0
+                    if Current.soundDistance then
+                        local _, facing = Current.soundDistance(a, s.inner, s.falloff, s.cone)
+                        rotation = facing
+                    end
                 end)
             end
             local origin = Current.level.canvas.origin
@@ -2466,7 +2466,7 @@ local function spawnSounds(world)
             local ok, comp = pcall(function()
                 return gs:SpawnSoundAtLocation(world, wave,
                     { X = origin[1] + s.pos[1], Y = origin[2] + s.pos[2], Z = origin[3] + s.pos[3] },
-                    { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume * mix, s.pitch or 1.0, 0.0, att, limit(s), false)
+                    rotation or { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume * mix, s.pitch or 1.0, 0.0, att, limit(s), false)
             end)
             keep("__snd" .. i, ok and comp, s.fade_in, gain, category, volume, nil, tag)
             -- On a machine's moving part (Infinity's beams): moved with it
@@ -3795,12 +3795,16 @@ Effects.FLUX_SURFACE = "/Game/FluidFlux/Surface/Templates/River/BP_FluxSurface_R
 --- A level change is polled, so a callback can run after travel and before
 --- resetState. Read the current world via the viewport, never via a saved
 --- actor. Even IsValid on a freed UE handle can crash outside Lua's pcall.
-function Effects.fluxWorld()
+function Current.liveWorld()
     if not Current.level or not Current.worldAddress then return nil end
     local world = getWorld()
     if world and world:GetAddress() == Current.worldAddress and world:GetFullName() == Current.worldName then
         return world
     end
+end
+
+function Effects.fluxWorld()
+    if Current.level and Current.level.flux then return Current.liveWorld() end
 end
 
 --- The same world can also be cleared and furnished again. Old water work
@@ -6467,7 +6471,7 @@ end
 local function spawnDecor(world)
     local level = Current.level
     Current.world = world
-    Current.worldAddress = level.flux and world:GetAddress() or nil
+    Current.worldAddress = world:GetAddress()
     Current.dressGen = Current.dressGen + 1
     Current.dressing = true
     Current.dressQueue = Dress.queue(function(err) Log("dressing: " .. tostring(err)) end)
@@ -7068,8 +7072,8 @@ local function watch()
     -- (build_ce_materials.py DEVICE_WPO_CODE).
     every(100, "moving sounds", function()
         if #Current.movingSounds == 0 then return end
-        local world = Current.world
-        if not (world and world:IsValid()) then return end
+        local world = Current.liveWorld()
+        if not world then return end
         -- The world's time (as GameplayStatics' GetTimeSeconds), through
         -- the library pulses keep: a StaticFindObject a run cost ~1 ms.
         KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
@@ -7111,8 +7115,8 @@ local function watch()
     every(33, "turning machines", function()
         -- Once the world is dressed: its machines are spawned over frames.
         if #Current.turning == 0 or not Current.furnished then return end
-        local world = Current.world
-        if not (world and world:IsValid()) then return end
+        local world = Current.liveWorld()
+        if not world then return end
         KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         local now = KismetSystem:GetGameTimeInSeconds(world)
         local gs, scans = nil, nil
@@ -7245,6 +7249,7 @@ local function watch()
                             a.AttenuationShape = 0
                             a.AttenuationShapeExtents = { X = e.inner, Y = 0, Z = 0 }
                             a.FalloffDistance = e.falloff
+                            if Current.soundDistance then Current.soundDistance(a, e.inner, e.falloff) end
                             gs:SpawnSoundAtLocation(world, wave, m.at, m.rot, e.gain * gameVolume("ambient"),
                                 1.0, 0.0, att, nil, true)
                         end)
@@ -7330,15 +7335,15 @@ local function watch()
             Current.props = dofile(MOD_DIR .. "\\Scripts\\props.lua").new({
                 eventSound = dofile(MOD_DIR .. "\\Scripts\\event_sound.lua"),
                 Log = Log, resolveMesh = resolveMesh, findObject = findObject, applyMaterials = applyMaterials,
-                hideAllBut = hideAllBut, getWorld = getWorld, Current = Current, gameVolume = gameVolume,
+                hideAllBut = hideAllBut, getWorld = Current.liveWorld, Current = Current, gameVolume = gameVolume,
                 getBlamObjects = Teams.getBlamObjects, MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
             })
         end
-        Current.props.tick()
+        if Current.liveWorld() then Current.props.tick() end
     end)
     -- A destroyed prop turns charred as it dies, not up to 1.5 s later.
     every(250, "prop deaths", function()
-        if Current.props then Current.props.deaths() end
+        if Current.props and Current.liveWorld() then Current.props.deaths() end
     end)
     -- Halo 2 machines that move in parts (doors.lua): moved by the
     -- simulation, drawn by each machine's own actor; the loader only dresses
@@ -7350,7 +7355,7 @@ local function watch()
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
                 eventSound = dofile(MOD_DIR .. "\\Scripts\\event_sound.lua"),
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
-                getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getWorld = Current.liveWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
                 getBlamObjects = Teams.getBlamObjects, spawnDecorItem = spawnDecorItem,
             })
         end
@@ -7358,7 +7363,7 @@ local function watch()
     end
     every(250, "doors", function()
         local dd = doors()
-        if dd then return dd.tick(os.clock()) end
+        if dd and Current.liveWorld() then return dd.tick(os.clock()) end
         return 1500
     end, true)
     -- Halo 2's turning parts worn by their machines' actors (gears.lua):
@@ -7370,7 +7375,7 @@ local function watch()
         if not Current.gears then
             Current.gears = dofile(MOD_DIR .. "\\Scripts\\gears.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
-                getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getWorld = Current.liveWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
                 getBlamObjects = Teams.getBlamObjects,
             })
         end
@@ -7378,7 +7383,7 @@ local function watch()
     end
     every(250, "gears", function()
         local gg = gears()
-        if gg then return gg.tick(os.clock()) end
+        if gg and Current.liveWorld() then return gg.tick(os.clock()) end
         return 1500
     end, true)
     -- Halo 2's detail sounds (details.lua): one-shots at random times, the
@@ -7391,7 +7396,7 @@ local function watch()
         if not Current.details then
             Current.details = dofile(MOD_DIR .. "\\Scripts\\details.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
-                getWorld = getWorld, gameVolume = gameVolume,
+                getWorld = Current.liveWorld, gameVolume = gameVolume,
                 getCamera = function()
                     local ok, cam = pcall(function() return getPlayerController().PlayerCameraManager:GetCameraLocation() end)
                     return ok and cam or nil
@@ -8303,9 +8308,14 @@ local function initialize()
     )
     function Teams.pollSpatial()
         if not (Teams.Spatial and Current.level) then return end
-        local w = getWorld()
-        local okA, addr = pcall(function() return w and w:GetAddress() end)
-        local worldAddr = okA and addr or nil
+        -- Travel can beat the level poll. Never upload the previous
+        -- level's spatial records against a menu or transition world.
+        local w = Current.liveWorld()
+        if not w then
+            Teams.Spatial.sync(nil)
+            return
+        end
+        local worldAddr = Current.worldAddress
         local floorFn = Teams.KillFloor and Teams.KillFloor.floorFor
         local az = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state().activeZone or nil
         if Teams.Spatial.sync(worldAddr, Current.level, Current.scenario, isHostWorld(), floorFn, az) then
@@ -8349,7 +8359,9 @@ local function initialize()
     Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
     Teams.Clusters.init({
         Log = Log,
-        getWorld = getWorld,
+        -- The menu can have a camera before resetState drops the old map's
+        -- cluster graph and reverb pool. Only sample their owning world.
+        getWorld = Current.liveWorld,
         getPlayerController = getPlayerController,
         Current = Current,
         Spatial = Teams.Spatial,
@@ -8358,9 +8370,10 @@ local function initialize()
             return st and st.activeBsps or nil
         end,
         onReverbChange = function(reverb)
-            local w = getWorld()
+            local w = Current.liveWorld()
+            if not w then return end
             local gs = findObject("/Script/Engine.Default__GameplayStatics")
-            if not (w and gs) then return end
+            if not gs then return end
             if not reverb then
                 if Current.reverbActive then
                     pcall(function() gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end)
