@@ -44,6 +44,9 @@ local function shown(body, donor, worn, paint) return text(looks({ [3] = { body,
 -- number that is no armor.
 local DEFAULT = "default default default -"
 eq(text(looks({}).looks.default), DEFAULT)
+eq(text(looks({}).looks.uniform("Red")), "- MKV_Red_001 MKV_Red_001 -")
+eq(text(looks({}).looks.uniform("Blue")), "- MKV_Blue_001 MKV_Blue_001 -")
+eq(text(looks({}).looks.uniform(nil)), DEFAULT)
 eq(shown(nil, nil, false), DEFAULT, "dressed, and chose nothing")
 eq(shown(127, nil, false), DEFAULT)
 for _, number in ipairs({ 76, 88, 128, 255, -1, 1.5, "1" }) do eq(shown(number, nil, false), DEFAULT, "armor " .. tostring(number)) end

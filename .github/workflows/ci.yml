@@ -119,6 +119,8 @@ jobs:
           lua5.4 tools/tests/test_bots_scan.lua
           lua5.4 tools/tests/test_sound_mixer.lua
           lua5.4 tools/tests/test_waypoint.lua
+          lua5.4 tools/tests/test_marker_view.lua
+          lua5.4 tools/tests/test_hud_assets.lua
           lua5.4 tools/tests/test_warfare_hud.lua
           lua5.4 tools/tests/test_warfare_bootstrap.lua
           lua5.4 tools/tests/test_warfare_canopy.lua
@@ -221,8 +223,10 @@ jobs:
           lua5.4 tools/tests/test_random_items.lua
           lua5.4 tools/tests/test_health_packs.lua
 
-      - name: Test team colours (CTF flags and team armour)
-        run: lua5.4 tools/tests/test_teams.lua
+      - name: Test team colours, armour and shield hits
+        run: |
+          lua5.4 tools/tests/test_teams.lua
+          lua5.4 tools/tests/test_shields.lua
 
       - name: Test Forge labels, controls, dispatch, menu, browser, gamepad, shapes, lights and materials
         run: |

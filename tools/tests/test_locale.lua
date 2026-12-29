@@ -71,14 +71,18 @@ eq(Locale.load(core, "unsupported").language, "en")
 
 -- Automatic mode only talks to Unreal on a game-thread refresh. Treat the
 -- UI language separately from audio, Steam and the regional number format.
-local calls, language, changes = 0, "es_MX", 0
+local calls, reads, language, changes = 0, 0, "es_MX", 0
+local generation = 1
 local previous = StaticFindObject
 StaticFindObject = function(path)
     eq(path, "/Script/Engine.Default__KismetInternationalizationLibrary")
     calls = calls + 1
+    local current = generation
     return {
-        IsValid = function() return true end,
+        IsValid = function() return current == generation end,
         GetCurrentLanguage = function()
+            eq(current, generation)
+            reads = reads + 1
             if not language then error("travel") end
             return { ToString = function() return language end }
         end
@@ -104,6 +108,13 @@ eq(changes, 2)
 eq(spanish.refresh(), false)
 eq(spanish.winner("draw"), "EMPATE")
 eq(Locale.load(core, "en").refresh(), false)
-eq(calls, 5)
+eq(reads, 5)
+eq(calls, 1) -- same library, live language on each automatic refresh
+generation = generation + 1
+language = "es"
+eq(auto.refresh(), true)
+eq(calls, 2) -- reacquire a stale library after travel
+eq(reads, 6)
+eq(auto.winner("draw"), "EMPATE")
 StaticFindObject = previous
 print(("Language selection, English fallback and Spanish formatting: %d checks passed"):format(n))

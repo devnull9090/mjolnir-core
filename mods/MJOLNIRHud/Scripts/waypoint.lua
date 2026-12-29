@@ -8,7 +8,7 @@
 --
 -- `point` says what to mark a few times a second. `frame` moves the badge on
 -- every frame, from the camera, so it stays on the spot while the player turns:
--- reading the camera costs about 10 microseconds.
+-- marker_view.lua reads the camera once for all of a local player's markers.
 
 local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Waypoint = {}
@@ -146,13 +146,12 @@ function Waypoint.spaceFlags(red, blue, now)
     if b and b.at == now then blue.offset(bx, by) end
 end
 
--- Engine objects by path, found once and kept (StaticFindObject costs about
--- 1 ms a call); a kept handle is checked before each use.
+-- Resolve engine objects once and check each cached handle before use.
 local found = {}
 local function object(path)
     local o = found[path]
     if o and o:IsValid() then return o end
-    o = StaticFindObject(path)
+    o = (Waypoint.resident or StaticFindObject)(path)
     found[path] = o
     return o
 end
@@ -199,7 +198,7 @@ local function text(canvas, tree, name, x, y, size)
 end
 
 --- `log(text)` reports a marker that cannot be made or has stopped working.
-function Waypoint.new(log, bounds, fit)
+function Waypoint.new(log, bounds, fit, transforms)
     local self = {}
     local widget, badge, icon, words, arrow, arrowImage
     local target, label, colour, iconName, pulse
@@ -384,19 +383,26 @@ function Waypoint.new(log, bounds, fit)
         end
     end
 
-    --- Every frame, from the local player's controller.
-    function self.frame(pc, now)
-        if not target or failed or width == 0 or height == 0 then return end
-        local ok, err = pcall(function()
-            if not alive() then return end
+    local function placeMarker(pc, now)
+        if not alive() then return end
+        if transforms then
+            view = transforms.camera(pc)
+            if not view then return end
+        else
             local camera = pc.PlayerCameraManager
             if not (camera and camera:IsValid()) then return end
             local at, facing = camera:GetCameraLocation(), camera:GetCameraRotation()
             view.x, view.y, view.z = at.X, at.Y, at.Z
             view.pitch, view.yaw, view.fov = facing.Pitch, facing.Yaw, camera:GetFOVAngle()
-            move(now)
-            showWidget(true)
-        end)
+        end
+        move(now)
+        showWidget(true)
+    end
+
+    --- Every frame, from the local player's controller.
+    function self.frame(pc, now)
+        if not target or failed or width == 0 or height == 0 then return end
+        local ok, err = pcall(placeMarker, pc, now)
         if not ok then
             errors = errors + 1
             if errors >= MAX_ERRORS then

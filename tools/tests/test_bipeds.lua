@@ -39,6 +39,7 @@ local Bipeds = dofile("mods/MJOLNIRHud/Scripts/bipeds.lua")
 -- Without UE4SS there is nothing to watch, and nothing to scan.
 eq(Bipeds.arm(), false, "no NotifyOnNewObject, no watch")
 eq(Bipeds.armed(), false, "not armed")
+eq(Bipeds.observe("BP_SkullActor_C", function() end), false, "the caller can use its fallback scan")
 eq(Bipeds.scan("BP_EliteBipedActor_C"), 0, "no FindAllOf, no scan")
 
 local watchedPath, made
@@ -49,12 +50,24 @@ eq(watchedPath, Bipeds.ANCESTOR, "one watch, on the native ancestor")
 assert(logged[1]:find("watching", 1, true), "says so")
 eq(Bipeds.arm(), true, "arming again changes nothing")
 
+local skull = actor(class("BP_SkullActor_C", ancestor))
+local events = 0
+assert(Bipeds.observe("BP_SkullActor_C", function(o)
+    events = events + 1
+    eq(o, skull, "the objective listener receives its own class")
+end))
+assert(not Bipeds.observe("BP_SkullActor_C", function() end), "duplicate listeners cannot replace the first")
+made(skull)
+eq(events, 1, "shared watch saw the flag")
+eq(Bipeds.count(), 0, "objective actors do not enter the biped pool")
+
 -- A map's pools as it loads, a weapon, the class defaults, a derived Blueprint.
 local e1, e2 = actor(eliteClass), actor(eliteClass)
 local s1 = actor(spartanClass)
 local ranger = actor(rangerClass)
 made(e1); made(e2); made(s1); made(ranger)
 made(actor(weaponClass))
+eq(events, 1, "other objects bypass the objective listener")
 made(actor(eliteClass, "Default__BP_EliteBipedActor_C"))
 local function count(set)
     local n = 0

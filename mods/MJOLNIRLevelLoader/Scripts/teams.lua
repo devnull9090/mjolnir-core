@@ -15,16 +15,11 @@
 -- docs/game_modes.md 2.2). The flag in first person is the enemy of the local
 -- player's team: only enemies may pick a flag up.
 --
--- Team armour. In a team game every Spartan wears Mk V Classic, the one
--- armour whose material takes a colour. The native half makes the
--- simulation choose it for everyone (mjolnir_team_armor_on, switched by
--- main.lua as the map starts), and the armour is tinted on the game's own
--- Blueprint events: a biped starting to stand for a player
--- (BP_OnGameplayStart) and each mesh apply (OnRegionsChanged, which the mesh
--- synchronization raises after it has put the meshes and materials on). A
--- Spartan still in another armour (no native switch) is swapped to Mk V here
--- and its plates and helmet hidden. A check every 1.5 s covers a pooled
--- actor reused with no mesh event.
+-- CU5 keeps the player's armour. The two Mark V sets use the game's team
+-- finishes. All sets get a team rim and brief shield hits (shields.lua).
+-- CU4 still needs the native Classic override and the original Lua fallback.
+-- Spawns and mesh changes drive both paths. A check every 1.5 s covers a
+-- pooled actor reused without a mesh event.
 --
 -- Split out of main.lua, whose main chunk is at Lua's 200 locals. Nothing
 -- here touches UE4SS before Teams.init, so tools/tests/test_teams.lua runs
@@ -222,6 +217,7 @@ end
 
 local SKELETAL = { "/Script/Engine.SkeletalMeshComponent" }
 local STATIC = { "/Script/Engine.StaticMeshComponent" }
+local MATERIALS = { "/Script/Engine.Default__KismetMaterialLibrary" }
 local ACTOR_COMPONENT = { "/Script/Engine.ActorComponent" }
 -- The two Blam synchronization components every synced actor has. Their
 -- module is read off the exe's string table (the names lie among
@@ -515,14 +511,15 @@ end
 --- read it), or nil.
 local Clock = { ksl = nil }
 local function gameTime()
-    local world = env.getWorld()
+    local world = env.Current.world or env.getWorld()
     if not (world and world:IsValid()) then return nil end
     local ksl = Clock.ksl
     if not (ksl and ksl:IsValid()) then
         ksl = env.findObject("/Script/Engine.Default__KismetSystemLibrary")
         Clock.ksl = ksl
+        Clock.read = ksl and ksl.GetGameTimeInSeconds
     end
-    return ksl and ksl:GetGameTimeInSeconds(world)
+    return Clock.read and Clock.read(ksl, world)
 end
 
 --- The phase offset that keeps a GPU-waved ripple going on from where it is
@@ -1148,6 +1145,25 @@ local HOOKS = {
     { PAWN_CLASS_PATH .. ":BndEvt__BP_MeteoritePawn_LegsMeshSynchronizationComponent_K2Node_ComponentBoundEvent_0_OnRegionsChanged__DelegateSignature", "pawn" },
 }
 
+-- The Spartan's hit handler supplies the shield damage in the same units
+-- as vitality. Its later Async_ShieldDamage event only has a hit counter.
+local CU5_HOOKS = {
+    { SPARTAN_CLASS_PATH .. ":HandleShieldDamage", "hit" },
+    { SPARTAN_CLASS_PATH .. ":Async_ShieldDepleted", "break" },
+    { SPARTAN_CLASS_PATH .. ":BndEvt__MasteryArmor_CamoChanged", "camo" },
+    { SPARTAN_CLASS_PATH .. ":HandleDeath", "dead" },
+    { SPARTAN_CLASS_PATH .. ":BP_OnGameplayEnd", "end" },
+}
+for _, hook in ipairs(HOOKS) do CU5_HOOKS[#CU5_HOOKS + 1] = hook end
+local shields
+
+local function shieldGame()
+    local level = env and env.Current.level
+    if not (Teams.cu5 and shields and type(level) == "table" and level.multiplayer == true) then return false end
+    local mode = env.variant()
+    return mode ~= nil and mode ~= "forge" and mode ~= "theater"
+end
+
 --- Each mesh component's class names its role, the same whatever armour
 --- the simulation chose, and the role names the Mk V mesh; `armor` roles
 --- also take the team colour. The shields keep their own material (an empty
@@ -1171,10 +1187,7 @@ local PAWN_ROLES = {
     },
     BPC_TranslucentSkeletalMesh_C = { mesh = MKV .. "Mesh/SK_Spartans_MkV_Classic_ShieldLegs.SK_Spartans_MkV_Classic_ShieldLegs" },
 }
---- Every other armour hangs static plates and a helmet on the body (11 to 17
---- plates on the biped, 6 on the arms and 9 on the legs for Chief's
---- default), each in its own coating: Mk V Classic has none, so in a team
---- game any there are hidden.
+--- The static plates and helmet. Only the CU4 Classic fallback hides them.
 local PLATES = { BPC_StaticMesh_C = true, BPC_FP_StaticMesh_C = true, BPC_PAWN_StaticMesh_C = true }
 
 local Armor = {
@@ -1280,6 +1293,89 @@ local function recordTeam(r)
     return teamOf(r.actor)
 end
 
+-- CU5's colour swaps name these slots on the body, plates, arms and legs.
+-- Some special sets share individual plates with Chief. Check the whole
+-- variant first so a custom set never receives a patchwork coating.
+local FINISH = { red = "Red", blue = "Blue" }
+function Teams.teamFinish(variant, team)
+    if not FINISH[team] or type(variant) ~= "string" then return end
+    local v = variant:lower()
+    local slot, dir, name
+    -- A split-screen guest with no appearance reports None even in play.
+    if v == "default" or v == "none" or v:match("^mkv_%a+_001$") then
+        slot, dir, name = "MI_Chief_Armor", "/Game/Characters/Spartans/Default/", "MI_Chief_Armor_"
+    elseif v == "og_001" or v:match("^classic_%a+_001$") then
+        slot, dir, name = "MkV_Classic", MKV, "MI_Spartans_MkV_Classic_ColorTint_"
+    else
+        return
+    end
+    name = name .. FINISH[team]
+    return slot, dir .. "Materials/OG_Color/" .. name .. "." .. name
+end
+
+local function unitOf(r)
+    if r.pawn then return r.actor:GetBlamObjectActor() end
+    return r.actor
+end
+
+local function suit(r)
+    local a = unitOf(r)
+    if a and a:IsValid() then return a.BlamMeshSynchronization:GetVariantName():ToString() end
+end
+
+local function sameObject(a, b)
+    return a and b and a:IsValid() and b:IsValid() and a:GetAddress() == b:GetAddress()
+end
+
+-- A new regions apply may already have replaced our finish. Restore only
+-- our own overrides on parts that still belong to this actor.
+local function undoFinish(r)
+    for _, p in ipairs(r.parts or {}) do
+        local c = p.component
+        if c:IsValid() and sameObject(c:GetOwner(), r.actor) and sameObject(c:GetMaterial(p.index), r.finish) then
+            local old = p.original
+            c:SetMaterial(p.index, old:IsValid() and old:GetFullName() == p.name and old or nil)
+        end
+    end
+    r.parts, r.finish, r.team, r.body, r.variant = nil, nil, nil, nil, nil
+end
+
+local function applyFinish(r, team)
+    undoFinish(r)
+    local variant = suit(r)
+    r.team, r.variant = team, variant
+    local slot, path = Teams.teamFinish(variant, team)
+    if not path then return end
+    local mat = env.resolveMesh(path)
+    if not mat then return end
+    r.finish, r.parts = mat, {}
+    local name = FName(slot)
+    local function paint(c)
+        local idx = c:GetMaterialIndex(name)
+        if idx < 0 then return end
+        local old = c:GetMaterial(idx)
+        if not (old and old:IsValid()) then return end
+        -- During the dissolve the game may already have switched this
+        -- part to its masked material, before the biped flag changes.
+        local original = old:GetFName():ToString()
+        if original:find("_Masked", 1, true) then return end
+        if slot == "MI_Chief_Armor" and original ~= slot and not old:GetFullName():find("/OG_Color/", 1, true) then return end
+        if not r.body then r.body, r.slot = c, idx end
+        if not sameObject(old, mat) then
+            r.parts[#r.parts + 1] = { component = c, index = idx, original = old, name = old:GetFullName() }
+            c:SetMaterial(idx, mat)
+        end
+    end
+    local roles = r.pawn and PAWN_ROLES or BIPED_ROLES
+    for _, c in ipairs(components(r.actor, SKELETAL)) do
+        local cls = classNameOf(c)
+        if roles[cls] and roles[cls].armor and cls ~= "BPC_FP_ShadowSkeletalMesh_C" then paint(c) end
+    end
+    for _, c in ipairs(components(r.actor, STATIC)) do
+        if PLATES[classNameOf(c)] then paint(c) end
+    end
+end
+
 --- Tint a recorded biped or pawn for its team; false while it has none.
 local function tint(r)
     local actor = r.actor
@@ -1287,8 +1383,13 @@ local function tint(r)
     local team = recordTeam(r)
     local color = team and ARMOR[team]
     if not color then
+        undoFinish(r)
         r.team = nil
         return false
+    end
+    if Teams.cu5 then
+        applyFinish(r, team)
+        return r.body ~= nil
     end
     local tinted, swapped, body = dressMeshes(actor, r.pawn and PAWN_ROLES or BIPED_ROLES, color)
     r.team, r.body = tinted > 0 and team or nil, body
@@ -1307,11 +1408,14 @@ local function tint(r)
     return tinted > 0
 end
 
---- Whether a tinted record still wears its tint: its armour mesh is Mk V
---- with an MJOLNIR instance on it (a late mesh apply puts the player's own
---- armour back).
+--- A late mesh apply can put the personal finish back. On CU5, check
+--- the actual named slot. CU4 uses our Classic material instance.
 local function intact(r)
     local body = r.body
+    if Teams.cu5 then
+        return r.variant == suit(r) and (not r.finish or
+            (body and body:IsValid() and sameObject(body:GetMaterial(r.slot), r.finish)))
+    end
     if not (body and body:IsValid()) then return false end
     local ok, good = pcall(function()
         local mesh, mat = meshOf(body), body:GetMaterial(0)
@@ -1392,7 +1496,7 @@ local function record(actor, isPawn)
     if not ok or type(key) ~= "string" or key:find("Default__", 1, true) then return nil end
     local r = Armor.records[key]
     if not r then
-        r = { pawn = isPawn, name = key:match("([^%.:]+)$") or key }
+        r = { pawn = isPawn, key = key, name = key:match("([^%.:]+)$") or key }
         Armor.records[key] = r
     end
     r.actor = actor
@@ -1400,15 +1504,37 @@ local function record(actor, isPawn)
 end
 
 local function dye(r)
-    if Teams.teamGame() then return tint(r) end
-    return color(r)
+    if Armor.records[r.key] ~= r or not r.actor:IsValid() then return end
+    -- CU5 maps each shipped finish to a masked counterpart during camo.
+    -- A repair here would put opaque armour back onto an invisible player.
+    if shieldGame() then
+        local a = unitOf(r)
+        if a and a:IsValid() and env.shields.cloaked(a) then
+            if not r.pawn then shields.hide(r) end
+            return
+        end
+    end
+    if Teams.teamGame() then
+        tint(r)
+    else
+        if r.team then undoFinish(r) end
+        if Colors.get and Colors.paint then color(r) end
+    end
+    if shieldGame() and not r.pawn then shields.sync(r, r.team, true) end
+end
+
+local function confirmSpawn(r)
+    if Armor.records[r.key] ~= r or not r.actor:IsValid() then return end
+    -- A normal CU5 spawn already received its finish and pose leader on
+    -- the first event. Don't remove and repaint every plate half a second later.
+    if Teams.cu5 and r.rimTeam and r.rimTeam == recordTeam(r) and intact(r) then return end
+    dye(r)
 end
 
 --- Tint on the next tick (out of the hook), and for a new biped again 0.5 s
 --- on: its team or player may arrive after the event.
-local function queueTint(actor, isPawn, again)
-    local r = record(actor, isPawn)
-    if not r or r.pending then return end
+local function queueTint(r, again)
+    if r.pending then return end
     r.pending = true
     ExecuteInGameThread(function()
         r.pending = false
@@ -1417,17 +1543,80 @@ local function queueTint(actor, isPawn, again)
     end)
     if again then
         ExecuteInGameThreadWithDelay(500, function()
-            local ok, err = pcall(dye, r)
+            local ok, err = pcall(confirmSpawn, r)
             if not ok then Log("team colours: " .. tostring(err)) end
         end)
     end
 end
 
---- The hooks only note the actor and queue the work.
-local function onHook(kind, ctx)
-    if not (Teams.teamGame() or colorGame()) then return end
+-- One dispatch for every Spartan hit this frame. The records own their
+-- scratch state, so a burst creates no timers, closures or tables per shot.
+local pendingHits, queued = {}, false
+local function dispatchHits()
+    queued = false
+    if not next(pendingHits) then return end
+    local now, fx, teams = gameTime(), shieldGame(), Teams.teamGame()
+    for r, hit in pairs(pendingHits) do
+        -- At low frame rates UE4SS can run even a delayed callback in
+        -- the event frame. Yield once more if the world clock hasn't moved.
+        if fx and hit.stamp and hit.stamp == now then
+            hit.stamp = nil
+        else
+            pendingHits[r] = nil
+            if fx and Armor.records[r.key] == r and r.actor:IsValid() then
+                local team = teams and (r.rimTeam or recordTeam(r)) or nil
+                local ok, err = pcall(shields.pulse, r, team, hit, now)
+                if not ok then sayOnce("shield", "shield hit: " .. tostring(err)) end
+            end
+        end
+    end
+    if next(pendingHits) then
+        queued = true
+        ExecuteInGameThreadWithDelay(15, dispatchHits)
+    end
+end
+
+-- CU5 can publish vitality either side of the event. Sum the damage
+-- so even a late event can identify the last overshield hit.
+local function queuePulse(r, depleted, damage)
+    local hit = pendingHits[r]
+    if hit then
+        hit.depleted = hit.depleted or depleted
+        hit.damage = hit.damage + damage
+        return
+    end
+    hit = r.hit or {}
+    hit.stamp, hit.depleted, hit.damage = gameTime(), depleted, damage
+    hit.wasOver = (shields.vitality(r) or 0) > 1
+    r.hit, pendingHits[r] = hit, hit
+    if not queued then
+        queued = true
+        ExecuteInGameThreadWithDelay(20, dispatchHits)
+    end
+end
+
+--- Hide a shell immediately on death, pool return or camouflage. Recheck
+--- the actual camouflage state after the event, including on exit.
+local function onHook(kind, ctx, arg)
+    local fx = shieldGame()
+    if not fx and kind ~= "start" and kind ~= "biped" and kind ~= "pawn" then return end
+    if not (fx or Teams.teamGame() or colorGame()) then return end
     local ok, actor = pcall(function() return ctx:get() end)
-    if ok and actor and actor:IsValid() then queueTint(actor, kind == "pawn", kind == "start") end
+    if not (ok and actor and actor:IsValid()) then return end
+    local r = record(actor, kind == "pawn")
+    if not r then return end
+    if fx and (kind == "hit" or kind == "break") then
+        return queuePulse(r, kind == "break", kind == "hit" and arg and arg:get() or 0)
+    end
+    if fx and (kind == "camo" or kind == "start" or kind == "dead" or kind == "end") then
+        pendingHits[r] = nil
+        if kind == "start" or kind == "end" then
+            r.reader, r.unitComponent, r.damageComponent = nil, nil, nil
+        end
+        pcall(shields.hide, r)
+        if kind == "dead" or kind == "end" then return end
+    end
+    queueTint(r, kind == "start")
 end
 
 --- Whether a hook is still in: the object it was armed against (the
@@ -1479,8 +1668,8 @@ end
 --- 104-107 ms frame at a Blood Gulch start (2026-11-25). A hook whose
 --- Blueprint is gone is armed again, as MJOLNIRHud does its frame hook.
 --- Hooks are never removed.
-local function armHooks()
-    for _, h in ipairs(HOOKS) do
+local function armHooks(hooks)
+    for _, h in ipairs(hooks) do
         local path, kind = h[1], h[2]
         if not hooked(path) then
             -- nil while not loaded: the next hook may be.
@@ -1488,11 +1677,11 @@ local function armHooks()
             if cls ~= nil and env.mayArm("team hook " .. path) then
                 -- Without the watch, the function by path, as before.
                 local held = cls or env.findObject(path)
-                if held and pcall(RegisterHook, path, function(ctx) onHook(kind, ctx) end) then
+                if held and pcall(RegisterHook, path, function(ctx, arg) onHook(kind, ctx, arg) end) then
                     Armor.hooks[path] = held
                     Log("team colours: hooked " .. path:match("([^%.]+)$"))
                 end
-                return
+                return true
             end
         end
     end
@@ -1528,33 +1717,53 @@ function Teams.teamGame()
         and Teams.TEAM_GAMES[string.lower(tostring(env.variant()))] == true
 end
 
---- MJOLNIRLevelLoader's 1.5 s loop in a team game, or while a player has a
---- color of their own (up to 16 native reads to find out): arms the hooks, takes in
---- the Spartans there before them (one FindAllOf a world, once the hooks are
---- in), and checks each record: a team change or a tint undone (a pooled
---- actor reused with no mesh event, a late apply) is tinted again. No object
---- walks here.
+local function repair(r, team, fx)
+    -- A map preallocates dozens of unused Spartans. One property is enough
+    -- to skip their team, variant, materials and camouflage checks. Still
+    -- recognize silent pool reuse on the next pass.
+    if fx and not r.pawn and (r.actor.GameplayCount <= 0 or r.actor.bHidden) then
+        if r.rimTeam or r.flashing then shields.hide(r) end
+        return
+    end
+    if team then
+        local side = recordTeam(r)
+        if side ~= r.team or (side and not intact(r)) then
+            dye(r)
+        elseif fx and not r.pawn and (side or r.rimTeam) then
+            shields.sync(r, side, false)
+        end
+    elseif r.team or (Colors.get and recolored(r)) then
+        dye(r)
+    end
+end
+
+--- Space the initial lookups across frames. Once armed, the normal 1.5 s
+--- loop repairs a team change, late mesh apply or silent actor reuse.
+--- Free-for-all with no custom paint needs only the damage events.
 function Teams.armorTick()
     if not (env and env.Current.furnished) then return end
-    local team = Teams.teamGame()
-    if not (team or colorGame()) then return end
-    armHooks()
-    local pawn = env.getPawn()
-    if pawn then record(pawn, true) end
+    local team, fx = Teams.teamGame(), shieldGame()
+    local paint = team or colorGame()
+    if not (paint or fx) then return end
+    if armHooks(fx and CU5_HOOKS or HOOKS) and fx then return 75 end
+    if not paint and not Armor.seeded then return end
+    -- A split-screen guest can already have arms and legs by the time
+    -- their first regions event is hooked.
+    for i = 1, fx and 2 or 1 do
+        local pawn = env.getPawn(i)
+        if pawn then record(pawn, true) end
+    end
     if not Armor.seeded and hooked(HOOKS[1][1]) then
         Armor.seeded = true
         for _, actor in ipairs(existingSpartans()) do record(actor, false) end
-        return
+        return fx and 75 or nil
     end
     for key, r in pairs(Armor.records) do
         if not (r.actor and r.actor:IsValid()) then
             Armor.records[key] = nil
         elseif not r.pending then
-            local side = team and recordTeam(r)
-            if side and (side ~= r.team or not intact(r)) or not team and recolored(r) then
-                local ok, err = pcall(dye, r)
-                if not ok then Log("team colours: " .. tostring(err)) end
-            end
+            local ok, err = pcall(repair, r, team, fx)
+            if not ok then Log("team colours: " .. tostring(err)) end
         end
     end
 end
@@ -1569,10 +1778,26 @@ end
 function Teams.init(deps)
     env = deps
     ARMOR_COLOR = { Name = FName("Armor Color"), Association = 0, Index = 0 }
+    shields = env.shields and env.shields.new({
+        time = gameTime, resolveMesh = env.resolveMesh,
+        bind = env.bindShield, read = env.readShield,
+        skeletal = function() return classOf(SKELETAL) end,
+        materials = function() return classOf(MATERIALS) end,
+        shieldMesh = function(actor)
+            for _, c in ipairs(components(actor, SKELETAL)) do
+                if classNameOf(c) == "BPC_TranslucentSkeletalMesh_C" then return meshOf(c) end
+            end
+        end,
+    })
 end
 
 --- A new world: nothing of the last one's flags or Spartans carries over.
 function Teams.reset()
+    pendingHits, queued = {}, false
+    for _, r in pairs(Armor.records) do
+        if r.shell and shields then pcall(shields.release, r) end
+        if r.parts then pcall(undoFinish, r) end
+    end
     Flags.known, Flags.homes, Flags.away = {}, {}, {}
     DrawnCheck.works = true
     Armor.records, Armor.hidden, Armor.seeded = {}, {}, false
@@ -1582,19 +1807,20 @@ end
 --- For mjolnir_level_status.
 function Teams.status()
     local hooks, records, tinted, flags = 0, 0, 0, 0
-    for _, h in ipairs(HOOKS) do
+    local list = shieldGame() and CU5_HOOKS or HOOKS
+    for _, h in ipairs(list) do
         if hooked(h[1]) then hooks = hooks + 1 end
     end
     for _, r in pairs(Armor.records) do
         records = records + 1
-        if r.team then tinted = tinted + 1 end
+        if r.team and r.body then tinted = tinted + 1 end
     end
     for _ in pairs(Flags.known) do flags = flags + 1 end
     local homes = {}
     for team in pairs(Flags.homes) do homes[#homes + 1] = team end
     table.sort(homes)
     Log(string.format("team colours: %s game, native switch %s, %d/%d hook(s), %d Spartan(s) and pawn(s) seen, %d tinted",
-        Teams.teamGame() and "team" or "not a team", tostring(Teams.native), hooks, #HOOKS, records, tinted))
+        Teams.teamGame() and "team" or "not a team", tostring(Teams.native), hooks, #list, records, tinted))
     if Teams.ctfLevel() then
         Log(string.format("CTF: %d flag actor(s) known, at home: %s; blue flag container %s", flags,
             #homes > 0 and table.concat(homes, ", ") or "none", Teams.blueFlagInstalled() and "installed" or "MISSING"))

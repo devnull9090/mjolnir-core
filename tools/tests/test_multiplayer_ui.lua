@@ -114,10 +114,16 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
     end
     local function block()
         return setmetatable({ IsValid = function() return true end,
-            SetText = function(self, v) self.text = v end,
+            SetText = function(self, v)
+                self.text = v
+                self.textWrites = (rawget(self, "textWrites") or 0) + 1
+            end,
             SetClipping = function(self, v) self.clipping = v end,
             SetTextOverflowPolicy = function(self, v) self.overflow = v end,
-            SetVisibility = function(self, v) self.visibility = v end,
+            SetVisibility = function(self, v)
+                self.visibility = v
+                self.visibilityWrites = (rawget(self, "visibilityWrites") or 0) + 1
+            end,
             GetVisibility = function(self) return rawget(self, "visibility") or 0 end,
             SetBrushColor = function(self, v) self.color = v end,
             SetColorAndOpacity = function(self, v) self.tint = v end,
@@ -323,6 +329,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             return io.open(path, mode)
         end },
         FindAllOf = function(class)
+            if ui.lookup and (class == "WBP_NavpointWidgetPlayer_C" or class == "PlayerController") then
+                ui.lookup.scanned = true
+            end
             if class == "WBP_NavpointWidgetPlayer_C" then return ui.tags or {} end
             return class == "PlayerController" and not ui.alone and { remote } or {}
         end,
@@ -344,6 +353,21 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            if ui.flow and path:find("^/Script/BlamEngine%.Blam%a+Subsystem:") then
+                return { IsValid = function() return path:find(ui.flow .. ":", 1, true) ~= nil end }
+            end
+            if ui.lookup and (path == "/Script/Engine.PlayerController" or path:find("%.WBP_NavpointWidgetPlayer_C$")) then
+                return { IsValid = function() return true end, path = path }
+            end
+            if ui.lookup and path:find("Default__GameplayStatics", 1, true) then
+                return { IsValid = function() return true end, GetPlayerController = function() return pc end,
+                    GetAllActorsOfClass = function(_, w, class, out)
+                        assert(w == world and class.path == "/Script/Engine.PlayerController")
+                        assert(not next(out), "out array must not retain the previous widget query")
+                        ui.lookup.controllers = true
+                        out[1] = { get = function() return remote end }
+                    end }
+            end
             if path:find("Default__KismetInternationalizationLibrary", 1, true) then
                 return { IsValid = function() return true end, GetCurrentLanguage = function()
                     ui.languageReads = (ui.languageReads or 0) + 1
@@ -365,13 +389,17 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                 return { IsValid = function() return true end, Color = ui.ink }
             end
             if ui.loading and path:find("SubsystemBlueprintLibrary") then
-                return { GetGameInstanceSubsystem = function() return {
-                    GetNonBlockingLoadScreenRefCount = function() return ui.loading.count end,
-                    NonBlockingLoadScreenUWidget = { Get = function() return {
-                        IsValid = function() return true end, IsInViewport = function() return true end,
-                        IsVisible = function() return ui.loading.visible end,
-                    } end },
-                } end }
+                return { GetGameInstanceSubsystem = function()
+                    ui.loading.lookups = (ui.loading.lookups or 0) + 1
+                    return {
+                        IsValid = function() return true end,
+                        GetNonBlockingLoadScreenRefCount = function() return ui.loading.count end,
+                        NonBlockingLoadScreenUWidget = { Get = function() return {
+                            IsValid = function() return true end, IsInViewport = function() return true end,
+                            IsVisible = function() return ui.loading.visible end,
+                        } end },
+                    }
+                end }
             end
             if path:find("^/Engine/Transient%.MJOLNIR_UI_ClassPin_") then return classPins[path] end
             if path:find("GameplayStatics") then return { GetPlayerController = function() return pc end } end
@@ -406,7 +434,13 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
                     end,
                     ExecuteConsoleCommand = function(_, _, command) commands[#commands + 1] = command end }
             end
-            return { SetInputMode_UIOnlyEx = function(_, _, focus)
+            return { IsValid = ui.lookup and function() return true end,
+                GetAllWidgetsOfClass = function(_, w, out, class, top)
+                    assert(w == world and class.path:find("%.WBP_NavpointWidgetPlayer_C$") and top == false)
+                    ui.lookup.tags = true
+                    for i, widget in ipairs(ui.tags) do out[i] = { get = function() return widget end } end
+                end,
+                SetInputMode_UIOnlyEx = function(_, _, focus)
                     focused = focus
                     modes[#modes + 1] = focus and "ui" or "ui-nofocus"
                 end,
@@ -766,6 +800,14 @@ eq(ffa.board.Name0.text, "Charlie"); eq(ffa.board.Score0.text, "1")
 eq(ffa.board.PlayerCount.text, "3 PLAYERS")
 eq(ffa.feed.ScoreLeftLabel.text, "YOU"); eq(ffa.feed.ScoreRightLabel.text, "LEADER")
 eq(ffa.feed.ScoreLeftValue.text, "0"); eq(ffa.feed.ScoreRightValue.text, "1")
+do
+    local name, row, points = ffa.board.Name0, ffa.board.Row0, ffa.feed.ScoreRightValue
+    local names, shown, score = name.textWrites, row.visibilityWrites, points.textWrites
+    ffa.poll(1.1)
+    eq(name.textWrites, names, "a roster refresh skips unchanged names")
+    eq(row.visibilityWrites, shown, "a roster refresh skips unchanged visibility")
+    eq(points.textWrites, score, "the compact score waits for a change")
+end
 ffa.incident("player_quit", 2, -1, 0)
 eq(ffa.feed.ScoreRightValue.text, "0") -- departed leaders are not the active leader
 ffa.incident("player_rejoined", 2, -1, 0)
@@ -1056,14 +1098,16 @@ do
         SetVisibility = function(self, v) self.visibility = v end,
         PlayerNameValue = { text = "Charlie", GetText = function(self) return self end,
             ToString = function(self) return self.text end, SetText = function(self, v) self.text = v end } }
+    local lookup = {}
     local team = runHUD("team_slayer", false, nil, nil, "Charlie\t0000-c\t" .. styled .. "\t0\n",
-        { names = { "FireTeam ツ", "Bravo", "Charlie" }, tags = { tag } })
+        { names = { "FireTeam ツ", "Bravo", "Charlie" }, tags = { tag }, lookup = lookup })
     team.teams[0], team.teams[1], team.teams[2] = "Red", "Blue", "Blue"
     for i = 0, 2 do team.incident("player_spawn", i, -1, 0) end
     team.poll()
     eq(tag.PlayerNameValue.text, "FireTeam ツ")
     team.poll()
     eq(tag.visibility, 4, "still a teammate on the next tag sweep")
+    assert(lookup.tags and lookup.controllers and not lookup.scanned, "seed the watches from the current world")
     -- The native co-op HUD can draw a tag for the host on the guest's
     -- side with the host as the widget owner. Opponents stay hidden.
     tag.PlayerNameValue.text = "Bravo"
@@ -1310,6 +1354,7 @@ do
     loading.visible = false
     arriving.poll()
     eq(arriving.feed.MatchScore.visibility, 3, "visible as the loading screen clears")
+    eq(loading.lookups, 1, "the loading screen is checked through one subsystem during travel")
 
     local ink = { R = 1, G = 0.45, B = 0.2, A = 1 }
     local tinted = runHUD("team_slayer", false, nil, nil, nil, { ink = ink })
@@ -2760,9 +2805,15 @@ assert(not Rows.busy(state, 13))
 -- The whole feed raised, eased from where it is; the lines past the room it
 -- has left leave, one stays whatever the height.
 do
-    local up, drawn = Rows.new(), {}
+    local up, drawn, bindings = Rows.new(), {}, 0
     local w = setmetatable({}, { __index = function(t, k)
-        local part = setmetatable({ SetRenderTranslation = function(_, v) drawn[k] = v.Y end }, { __index = function() return function() end end })
+        local part = setmetatable({}, { __index = function(_, name)
+            if name == "SetRenderTranslation" then
+                bindings = bindings + 1
+                return function(_, v) drawn[k] = v.Y end
+            end
+            return function() end
+        end })
         rawset(t, k, part)
         return part
     end })
@@ -2803,6 +2854,7 @@ do
     for i = 1, 6 do Rows.push(up, {}, 23 + i / 100) end
     at(23.5)
     eq(#up.entries, 6, "room for six again")
+    eq(bindings, Rows.ROWS, "each pooled row binds its translation setter once, including reuse")
 end
 local Icons = dofile("mods/MJOLNIRHud/Scripts/hudicons.lua")
 eq(Icons.forKill(DT .. "PlasmaGrenade", 4).mod, "Stuck")
@@ -3154,6 +3206,17 @@ do
     hearIt(leaver, "MJOLNIR|kick|You were banned by the host.|")
     leaver.hooks["/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame"]()
     eq(leaver.asked[#leaver.asked], "MJOLNIR|leaving|banned")
+    for _, version in ipairs({ "BlamGameFlowSubsystem", "BlamCampaignFlowGameSubsystem" }) do
+        local current = runHUD("slayer", true, nil, nil, nil, { flow = version })
+        local path = "/Script/BlamEngine." .. version
+        local host = runHUD("slayer", false, nil, nil, nil, { flow = version })
+        eq(host.hooks[path .. ":LeaveGame"], nil, "host does not send itself leave notices")
+        current.hooks[path .. (version == "BlamGameFlowSubsystem" and ":EndGame" or ":EndCampaign")]()
+        eq(current.asked[#current.asked], "MJOLNIR|leaving", "live quit hook " .. version)
+        assert(current.hooks[path .. ":LeaveGame"])
+        local other = version == "BlamGameFlowSubsystem" and "BlamCampaignFlowGameSubsystem" or "BlamGameFlowSubsystem"
+        eq(current.hooks["/Script/BlamEngine." .. other .. ":LeaveGame"], nil, "skip missing hook")
+    end
 end
 
 -- The host answers a client's question for the match id with nothing to
@@ -4277,27 +4340,23 @@ do
         eq(looks[2].body, "orange_001", "Alpha"); eq(looks[3].body, "purple_001", "Bravo, who only fell")
     end
 
-    -- Nobody knows their armor: the team's, in the team's color.
-    local Paint = dofile("mods/MJOLNIRLevelLoader/Scripts/armor_paint.lua")
-    local bare = stage()
-    local h = runHUD("team_slayer", false, nil, nil, nil, { podium = bare, armor = function() end })
-    h.hold(false)
-    h.teams[0], h.teams[1], h.teams[2] = "Red", "Blue", "Blue"
-    for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
-    h.incident("Kill", 1, 0, 0) h.incident("round_over", -1, -1, 0)
-    looks = bare.did.looks
-    eq(looks[1].body, "og_001"); eq(looks[3].body, "og_001")
-    local blue, red = Paint.tint(looks[1].paint), Paint.tint(looks[2].paint)
-    assert(blue.B > 4 * blue.R and red.R > 4 * red.B, "each in their own team's")
-    -- Without teams, or without the loader's colors, the model's own.
-    for _, how in ipairs({ { "slayer" }, { "team_slayer", "armor_paint.lua" } }) do
-        bare = stage()
+    -- Unknown appearances use CU5's team Mark V sets even without the
+    -- optional painter. A free-for-all still gets the model's default.
+    local h
+    for _, how in ipairs({ { "slayer" }, { "team_slayer" }, { "team_slayer", "armor_paint.lua" } }) do
+        local bare = stage()
         h = runHUD(how[1], false, nil, nil, nil, { podium = bare, armor = function() end, lacks = how[2] })
         h.hold(false)
         h.teams[0], h.teams[1], h.teams[2] = "Red", "Blue", "Blue"
         for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
         h.incident("Kill", 1, 0, 0) h.incident("round_over", -1, -1, 0)
-        for i = 1, 3 do eq(bare.did.looks[i].body, "default", how[1]) end
+        for i, team in ipairs({ "Blue", "Red", "Blue" }) do
+            local want = how[1] == "slayer" and "default" or "MKV_" .. team .. "_001"
+            local look = bare.did.looks[i]
+            eq(look.body, want, how[1])
+            eq(look.head, want, how[1])
+            eq(look.paint, nil, "the set supplies the color")
+        end
     end
 
     -- Every frame: the view, the fades and the keys. The hint is for the

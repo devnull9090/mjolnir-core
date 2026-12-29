@@ -44,7 +44,7 @@ function Split.align(root, width, height)
 end
 
 local function fitNative(pc, vertical)
-    local layout = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+    local layout = (Split.resident or StaticFindObject)("/Script/UMG.Default__WidgetLayoutLibrary")
     local size = layout:GetViewportSize(pc)
     if size.X <= 0 or size.Y <= 0 then return end
     if vertical then
@@ -96,7 +96,7 @@ end
 local function layoutOf(engine)
     local ok, guest = pcall(second, engine)
     if not ok or not guest then return end
-    local maps = StaticFindObject("/Script/EngineSettings.Default__GameMapsSettings")
+    local maps = (Split.resident or StaticFindObject)("/Script/EngineSettings.Default__GameMapsSettings")
     if not maps or not maps:IsValid() or not maps.bUseSplitscreen then return end
     return maps.TwoPlayerSplitscreenLayout == 1
 end

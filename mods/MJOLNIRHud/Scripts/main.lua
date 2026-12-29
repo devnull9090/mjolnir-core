@@ -58,6 +58,7 @@ local Podium    -- the match's best three, at its end (set up at the end of this
 local Bots = dofile(MOD_DIR .. "\\Scripts\\bots.lua")
 local Bipeds = dofile(MOD_DIR .. "\\Scripts\\bipeds.lua")
 local Split = dofile(MOD_DIR .. "\\Scripts\\split_hud.lua")
+Split.resident = Icons.resident
 local Roster = dofile(MOD_DIR .. "\\Scripts\\roster.lua")
 local Medals = dofile(MOD_DIR .. "\\Scripts\\medals.lua")
 HubNames.init({ modsDir = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR })
@@ -95,6 +96,7 @@ end
 -- The local player's medals come up in the game's own row, not in a callout
 -- of ours: awarded there by the game, or handed to it (Scripts/native_medals.lua).
 MedalBook.native = dofile(MOD_DIR .. "\\Scripts\\native_medals.lua").new({
+    resident = Icons.resident,
     log = Log, row = Icons.medalRow, ours = MedalBook.known, bot = function(actor) return Bots.seatOf(actor) end,
 })
 -- The parts of the game's own HUD that our matches use as Firefight does.
@@ -146,7 +148,7 @@ local ScoreStrip = {
 }
 
 local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
-    package and package.loadlib, Log, { fit = ScoreStrip.fit })
+    package and package.loadlib, Log, { fit = ScoreStrip.fit, resident = Icons.resident })
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -215,7 +217,7 @@ local okVoiceLines, VoiceLines = pcall(dofile, MOD_DIR .. "\\Scripts\\warfare_vo
 local VoiceIO = {
     lines = okVoiceLines and type(VoiceLines) == "table" and VoiceLines or {},
     load = function(path)
-        local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        local ksl = Icons.system()
         local wave = ksl:LoadAsset_Blocking(ksl:Conv_SoftObjPathToSoftObjRef(ksl:MakeSoftObjectPath(path)))
         if wave and wave:IsValid() then return wave end
         return nil
@@ -229,7 +231,7 @@ local VoiceIO = {
     volume = function()
         local ok, v = pcall(function()
             if not (VoiceSettings and VoiceSettings:IsValid()) then
-                VoiceSettings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+                VoiceSettings = Icons.resident("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
             end
             return VoiceSettings.VolumeMaster * VoiceSettings.VolumeVODialog
         end)
@@ -249,6 +251,10 @@ local VoiceIO = {
 }
 local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
     onHud = Split.remember,
+    observe = Bipeds.observe,
+    resident = Icons.resident,
+    transforms = dofile(MOD_DIR .. "\\Scripts\\marker_view.lua").new(
+        MOD_DIR .. "\\native\\mjolnir_frame_times.dll", package and package.loadlib),
     fit = ScoreStrip.fit,
     Hill = dofile(MOD_DIR .. "\\Scripts\\hill.lua"),
     Waypoint = dofile(MOD_DIR .. "\\Scripts\\waypoint.lua"),
@@ -381,7 +387,7 @@ end
 
 local function loadClass(path)
     local ok, cls = pcall(function()
-        local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        local ksl = Icons.system()
         return ksl:LoadClassAsset_Blocking(ksl:Conv_SoftClassPathToSoftClassRef(ksl:MakeSoftClassPath(path)))
     end)
     if ok and cls and cls:IsValid() then return retainUIClass(path, cls) end
@@ -389,7 +395,7 @@ local function loadClass(path)
 end
 
 -- One costly one-time setup step a HUD tick: making a widget, hooking the
--- incident event (~18 ms), arming the name tag watch (~20 ms). A join's
+-- incident event (~18 ms), arming the name tag watch. A join's
 -- first tick made the kill feed, the scoreboard and the chat at once, ~45 ms
 -- of a 60 ms tick on PC 3 (2026-11-25), and a host's first match tick still
 -- held 67 ms with the hook and the watch in it (2026-12-02). Every caller
@@ -410,7 +416,7 @@ local function createWidget(path, zOrder, owner)
     local pc = owner or playerController()
     if not cls or not pc then return nil end
     local ok, w = pcall(function()
-        local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+        local wbl = Icons.resident("/Script/UMG.Default__WidgetBlueprintLibrary")
         local created = wbl:Create(pc, cls, pc)
         Steps.mark("widget create")
         created:AddToViewport(zOrder)
@@ -434,7 +440,7 @@ local PRELOAD = { "WBP_MJOLNIRKillFeed", "WBP_MJOLNIRScoreboard", "WBP_MJOLNIRCh
 local PRELOAD_SETTLE = 5
 local Preload = { done = 0, loaded = 0, menuSince = nil }
 
-local function preloadClasses(code)
+local function preloadClasses(code, pc)
     if Preload.over then return end
     if code ~= "FRONTEND" then
         Preload.menuSince = nil
@@ -442,13 +448,16 @@ local function preloadClasses(code)
     end
     Preload.menuSince = Preload.menuSince or now()
     if now() - Preload.menuSince < PRELOAD_SETTLE then return end
+    -- Resolve the language library here. A match still reads the live
+    -- setting on entry, including when the player skips this preload.
+    if Preload.done == 0 then L.refresh() end
     Preload.done = Preload.done + 1
     if Preload.done == #PRELOAD + 1 then
         Markers.preload()
         return
     elseif Preload.done > #PRELOAD then
         local started = os.clock()
-        local more, trouble = Podium.preload()
+        local more, trouble = Podium.preload(pc)
         Preload.over, Preload.trouble = not more, trouble
         Preload.stage = (Preload.stage or 0) + (os.clock() - started)
         if Preload.over then Log(string.format("podium: %s, %.0f ms", Podium.state(), Preload.stage * 1000)) end
@@ -465,11 +474,11 @@ local function preloadClasses(code)
 end
 
 local function setText(block, text)
-    pcall(function() block:SetText(FText(text)) end)
+    return pcall(function() block:SetText(FText(text)) end)
 end
 
 local function setVisible(w, visible)
-    pcall(function() w:SetVisibility(visible and VISIBLE or COLLAPSED) end)
+    return pcall(function() w:SetVisibility(visible and VISIBLE or COLLAPSED) end)
 end
 
 --- A stored biped may be gone: a dead or departed player's body is destroyed
@@ -1675,11 +1684,66 @@ local function drawLegacy(t)
     end
 end
 
+-- Each view owns one set of bound widget setters until setup replaces
+-- the widget. Keep the scale vector too. A callout can hold still for
+-- seconds, and only changes opacity during a small part of its animation.
+function ScoreStrip.poseItem(view, widget, key, scale, alpha)
+    local item = view.pose[key]
+    if not item then
+        local w = widget[key]
+        item = { w = w, vector = {}, resize = w.SetRenderScale, fade = w.SetRenderOpacity }
+        view.pose[key] = item
+    end
+    if item.vector.X ~= scale then
+        item.vector.X, item.vector.Y = scale, scale
+        item.resize(item.w, item.vector)
+    end
+    if alpha and alpha ~= item.alpha then
+        item.fade(item.w, alpha)
+        item.alpha = alpha
+    end
+end
+
+function ScoreStrip.poseBar(view, widget, side, t)
+    local a, pose = view.anim, view.pose
+    local prefix = "Score" .. side
+    local width = view.scoreTrack * Anim.barAt(a, side, t)
+    local s = Anim.scale(a, side, t)
+    local bar = pose[side]
+    if not bar then
+        local fill = widget[prefix .. "Fill"]
+        bar = { fill = fill, resize = fill.SetWidthOverride }
+        if view.visorMeter then
+            bar.tip = widget[prefix .. "Tip"]
+            bar.fade = bar.tip.SetRenderOpacity
+        end
+        pose[side] = bar
+    end
+    if bar.width == width and bar.scale == s then return end
+    if bar.width ~= width then bar.resize(bar.fill, width) end
+    local scale = s
+    if view.visorMeter then
+        -- Keep the moving glint inside the angled caps.
+        local fade = math.min(1, width / 8, (view.scoreTrack - width) / 8)
+        bar.fade(bar.tip, fade * (0.64 + (s - 1)))
+        scale = 1 + (s - 1) * 0.32
+    end
+    if bar.scale ~= s then ScoreStrip.poseItem(view, widget, prefix .. "Value", scale) end
+    bar.width, bar.scale = width, s
+end
+
 function ScoreStrip.animate(view, widget, t)
-    Rows.draw(view.feed, widget, t, Icons, ScoreStrip.fit)
+    local moving = Rows.busy(view.feed, t)
     local a = view.anim
+    local active = a.wasBusy or Anim.busy(a, t)
+    if not (moving or view.feed.moving or active) or not widget:IsValid() then return end
+    if moving or view.feed.moving then
+        Rows.draw(view.feed, widget, t, Icons, ScoreStrip.fit)
+        view.feed.moving = moving
+    end
+    if not active then return end
     local wasShowing = a.call ~= nil
-    Anim.nextCall(a, t)
+    if wasShowing or #a.calls > 0 then Anim.nextCall(a, t) end
     local c, scale, alpha = Anim.callPose(a, t)
     if c then
         local changed = c.fresh
@@ -1694,7 +1758,7 @@ function ScoreStrip.animate(view, widget, t)
                 widget.CalloutIconBox:SetVisibility(shown and VISIBLE or COLLAPSED)
             end)
             setVisible(widget.Callout, true)
-        elseif c.badgeWait then
+        elseif c.badgeWait and t >= c.badgeWait.next then
             Rows.finishBadge(widget.CalloutIconBox, widget.CalloutIcon, Icons, c, t)
             changed = not c.badgeWait
         end
@@ -1703,43 +1767,25 @@ function ScoreStrip.animate(view, widget, t)
             local normal = Match.second and 1.3 or 1
             c.zoom = ScoreStrip.fit.scale(widget.Callout, 2240 / Anim.CALL_SCALE, normal) or normal
         end
-        pcall(function()
-            local zoom = scale * (c.zoom or 1)
-            widget.Callout:SetRenderScale({ X = zoom, Y = zoom })
-            widget.Callout:SetRenderOpacity(alpha)
-        end)
+        pcall(ScoreStrip.poseItem, view, widget, "Callout", scale * (c.zoom or 1), alpha)
     elseif wasShowing then
         setVisible(widget.Callout, false)
     end
-    local busy = Anim.busy(a, t)
-    if not (busy or a.wasBusy) then return end
-    a.wasBusy = busy
-    for _, side in ipairs({ "Left", "Right" }) do
-        local s = Anim.scale(a, side, t)
-        pcall(function()
-            local prefix = "Score" .. side
-            local width = view.scoreTrack * Anim.barAt(a, side, t)
-            widget[prefix .. "Fill"]:SetWidthOverride(width)
-            if view.visorMeter then
-                -- Keep the moving glint inside the angled caps. Let the
-                -- light take most of the pulse so the digits stay steady.
-                local fade = math.min(1, width / 8, (view.scoreTrack - width) / 8)
-                widget[prefix .. "Tip"]:SetRenderOpacity(fade * (0.64 + (s - 1)))
-                s = 1 + (s - 1) * 0.32
-            end
-            widget[prefix .. "Value"]:SetRenderScale({ X = s, Y = s })
-        end)
-    end
-    local s = Anim.scale(a, "Respawn", t)
-    pcall(function() widget.Respawn:SetRenderScale({ X = s, Y = s }) end)
+    a.wasBusy = Anim.busy(a, t)
+    pcall(ScoreStrip.poseBar, view, widget, "Left", t)
+    pcall(ScoreStrip.poseBar, view, widget, "Right", t)
+    pcall(ScoreStrip.poseItem, view, widget, "Respawn", Anim.scale(a, "Respawn", t))
 end
 
 local function animate(t)
-    if not (Match and Feed and Feed:IsValid()) then return end
-    if Match.legacyFeed then return drawLegacy(t) end
+    if not (Match and Feed) then return end
+    if Match.legacyFeed then
+        if Feed:IsValid() then return drawLegacy(t) end
+        return
+    end
     ScoreStrip.animate(Match, Feed, t)
     local second = Match.second
-    if second and second.widget and second.widget:IsValid() then ScoreStrip.animate(second, second.widget, t) end
+    if second and second.widget then ScoreStrip.animate(second, second.widget, t) end
     if Match.boardOpenAt and boardShown and Board and Board:IsValid() then
         local bp = math.min(1, math.max(0, (t - Match.boardOpenAt) / 0.12))
         local e = 1 - (1 - bp) * (1 - bp) * (1 - bp)
@@ -1755,30 +1801,44 @@ end
 --- `mjolnir_scoreboard on` keeps the board up (two-PC tests, screenshots).
 local BoardPin = { on = false }
 
-function BoardPin.sample(t)
+-- UE4SS resolves a bound input function on each method lookup. The
+-- shortcuts and the scoreboard share one per live controller, per seat.
+function BoardPin.reader(view, pc)
+    local owner = view.inputOwner
+    if not (owner and owner:IsValid() and (owner == pc or owner:GetAddress() == pc:GetAddress())) then
+        view.inputOwner, view.inputDown = pc, pc.IsInputKeyDown
+    end
+    return view.inputDown
+end
+
+function BoardPin.sample(t, pc)
     if not (Match and Chat.controls) or t < (BoardPin.next or 0) then return end
     BoardPin.next = t + .025
     local pad = Chat.controls.pad
-    Chat.controls.frame(t, playerController(), Match, Tactical)
+    pc = pc or playerController()
+    if pc then Chat.controls.frame(t, pc, Match, Tactical, BoardPin.reader(Match, pc)) end
     if pad ~= Chat.controls.pad then boardDirty = true end
 end
 
-local function boardHeld(pc)
+local function boardHeld(pc, view)
     if BoardPin.on then return true end
     if not pc or Chat.inputActive() or (Tactical and Tactical.open) or (Chat.controls and Chat.controls.used) then
         return false
     end
     BoardPin.tab = BoardPin.tab or { KeyName = FName("Tab") }
     BoardPin.view = BoardPin.view or { KeyName = FName("Gamepad_Special_Left") }
-    local ok, down = pcall(pc.IsInputKeyDown, pc, BoardPin.tab)
+    local reader = BoardPin.reader(view, pc)
+    local ok, down = pcall(reader, pc, BoardPin.tab)
     if ok and down then return true end
-    ok, down = pcall(pc.IsInputKeyDown, pc, BoardPin.view)
+    ok, down = pcall(reader, pc, BoardPin.view)
     return ok and down
 end
 
 --- The compact strip and its portrait ship together. Older UI containers
 --- can move their original bars above the build line without a new cook.
 function ScoreStrip.setup(view, widget)
+    view.pose, view.strip = {}, {}
+    if view.anim.call then view.anim.call.fresh = true end
     local ok, compact = pcall(function() return widget.ScoreLeaderAvatarBox:IsValid() end)
     view.compactScore = ok and compact
     local hasTip, tip = pcall(function() return widget.ScoreLeftTip:IsValid() end)
@@ -1841,9 +1901,13 @@ end
 --- Player spawns can precede the end of CU5's non-blocking loading screen.
 --- Check the widget as well as the counter during its minimum display time.
 function ScoreStrip.loading()
-    local lib = StaticFindObject("/Script/Engine.Default__SubsystemBlueprintLibrary")
-    local cls = StaticFindObject("/Script/Meteorite.MeteoriteLoadingScreenSubsystem")
-    local sub = lib:GetGameInstanceSubsystem(Feed, cls)
+    local sub = Match.loadingScreen
+    if not (sub and sub:IsValid()) then
+        local lib = Icons.resident("/Script/Engine.Default__SubsystemBlueprintLibrary")
+        local cls = Icons.resident("/Script/Meteorite.MeteoriteLoadingScreenSubsystem")
+        sub = lib:GetGameInstanceSubsystem(Feed, cls)
+        Match.loadingScreen = sub
+    end
     if sub:GetNonBlockingLoadScreenRefCount() > 0 then return true end
     local w = sub.NonBlockingLoadScreenUWidget:Get()
     return w:IsValid() and w:IsInViewport() and w:IsVisible()
@@ -1854,6 +1918,7 @@ function ScoreStrip.visibility(view, widget)
     if not Match.scoreReady then
         local ok, loading = pcall(ScoreStrip.loading)
         if ok and loading then return end
+        Match.loadingScreen = nil
         Match.scoreReady = true
     end
     local show = not boardShown
@@ -1886,22 +1951,30 @@ function ScoreStrip.draw(view, widget, player, opponent)
         return
     end
     local summary = Scoreboard.summary(Match, player, opponent)
-    setText(widget.ScoreLeftLabel, summary.leftLabel)
     -- Each bar fills toward the score to win; a new score eases in and its
     -- number pops (animate). The feed demo holds its own for a while.
     local t = now()
     local demo = Match.demoUntil and t < Match.demoUntil
     local goal = demo and Match.demoGoal or Match.mode.toWin
     local toWin = math.max(1, goal or 1)
-    setText(widget.ScoreTarget, tostring(goal))
     if view.visorMeter then pcall(ScoreStrip.tint, view, widget) end
-    ScoreStrip.divisions(view, widget, toWin)
     local leader = not demo and summary.leaderIndex or nil
     local p = Match.players[leader]
     -- A bot has no portrait. Its short roster name still identifies it.
     local bot = view.compactScore and p and p.bot and p.name
-    setText(widget.ScoreRightLabel, bot and L.upper(bot) or summary.rightLabel)
+    local rightLabel = bot and L.upper(bot) or summary.rightLabel
     ScoreStrip.avatar(view, widget, leader, t)
+    -- Names, the late leader portrait and live HUD colour can all change
+    -- without a score change. Compare after resolving them.
+    local old = view.strip
+    if old.goal == goal and old.demo == demo and old.avatar == view.leaderShown
+        and old.left == summary.left and old.right == summary.right
+        and old.leftLabel == summary.leftLabel and old.rightLabel == rightLabel
+        and old.leftTeam == summary.leftTeam and old.rightTeam == summary.rightTeam then return end
+    setText(widget.ScoreLeftLabel, summary.leftLabel)
+    setText(widget.ScoreRightLabel, rightLabel)
+    setText(widget.ScoreTarget, tostring(goal))
+    ScoreStrip.divisions(view, widget, toWin)
     if not demo then
         setText(widget.ScoreLeftValue, tostring(summary.left))
         setText(widget.ScoreRightValue, tostring(summary.right))
@@ -1921,6 +1994,10 @@ function ScoreStrip.draw(view, widget, player, opponent)
             widget["Score" .. side .. "Label"]:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 })
         end)
     end
+    old.goal, old.demo, old.avatar = goal, demo, view.leaderShown
+    old.left, old.right = summary.left, summary.right
+    old.leftLabel, old.rightLabel = summary.leftLabel, rightLabel
+    old.leftTeam, old.rightTeam = summary.leftTeam, summary.rightTeam
 end
 
 --- The clock above the target, `M:SS`, redrawn only when it changes.
@@ -1967,41 +2044,84 @@ function BoardPin.face(userId)
     frame:SetVisibility(VISIBLE)
 end
 
-local function drawBoard()
+-- The roster refreshes once a second even if nobody scored. Compare the
+-- rendered strings before looking up the UMG children. Only names, markers
+-- and headings affect text fitting, never the numeric tallies.
+function BoardPin.label(key, text, numeric)
+    local painted = Match.boardPaint
+    if painted[key] == text then return end
+    if setText(Board[key], text) then
+        painted[key] = text
+        if not numeric then painted.fit = true end
+    end
+end
+
+function BoardPin.avatar(slot, i, id, pc)
+    -- A bound image holds its texture. Retry missing portraits as the
+    -- lobby fills the cache. Also clear the slot when a bot takes it.
+    if slot.picture == (id or false) then return end
+    local image = Board["Avatar" .. i]
+    if not (image and image:IsValid()) then return end
+    local tex = id and HubNames.avatar(id, pc)
+    if tex then image:SetBrushFromTexture(tex, false) end
+    image:SetVisibility(tex and VISIBLE or 2)
+    slot.picture = tex and id or false
+end
+
+function BoardPin.style(i, tint, heading, you, dead)
+    local row = Board["Row" .. i]
+    local color = you and ROW_YOU or ((i % 2 == 0) and ROW_EVEN or ROW_ODD)
+    if tint then color = { R = tint.R, G = tint.G, B = tint.B, A = heading and 0.24 or (you and 0.20 or 0.06) } end
+    row:SetBrushColor(color)
+    row.Slot:SetPadding({ Left = 0, Top = heading and 12 or 2, Right = 0, Bottom = 0 })
+    Board["Stripe" .. i]:SetBrushColor(tint or (you and YOU or ROW_EVEN))
+    local nameTint = heading and tint or WHITE
+    if dead then nameTint = { R = nameTint.R, G = nameTint.G, B = nameTint.B, A = 0.45 } end
+    Board["Name" .. i]:SetColorAndOpacity({ SpecifiedColor = nameTint, ColorUseRule = 0 })
+end
+
+local function drawBoard(pc, refreshed)
     if not (Board and Board:IsValid()) then return end
+    local painted = Match.boardPaint
+    if not painted or painted.final ~= (Match.over ~= nil) then
+        local ok, assists = pcall(function() return Board.AssistsH:IsValid() end)
+        painted = { separate = ok and assists, fit = true, final = Match.over ~= nil }
+        Match.boardPaint = painted
+    end
     local mode = Match.mode
     local title, map = L.mode(Match.variant, mode.title), L.upper(Match.title or Match.code)
     if Match.over then
         -- The final standings: who won, over the game type and map.
         local outcome = Match.over.outcome
-        setText(Board.BoardLabel, L("hud.final_standings", "MULTIPLAYER  /  FINAL STANDINGS"))
+        BoardPin.label("BoardLabel", L("hud.final_standings", "MULTIPLAYER  /  FINAL STANDINGS"))
         local name = outcome.guestNumber and Scoreboard.playerName(outcome) or outcome.localName or outcome.value
-        setText(Board.Title, L.winner(outcome.kind, PlayerText.display(name), outcome.legacy))
-        setText(Board.Subtitle, title .. "   /   " .. map)
-        setText(Board.BoardHint, L("hud.returning", "RETURNING TO THE LOBBY"))
+        BoardPin.label("Title", L.winner(outcome.kind, PlayerText.display(name), outcome.legacy))
+        BoardPin.label("Subtitle", title .. "   /   " .. map)
+        BoardPin.label("BoardHint", L("hud.returning", "RETURNING TO THE LOBBY"))
         pcall(BoardPin.face, Match.over.userId)
     else
-        setText(Board.Title, title)
-        if Chat.controls then setText(Board.BoardHint, Chat.controls.hint(Match, BoardPin.guest)) end
-        setText(Board.Subtitle, map .. "   /   " .. Scoreboard.goal(mode))
+        BoardPin.label("Title", title)
+        if Chat.controls then BoardPin.label("BoardHint", Chat.controls.hint(Match, BoardPin.guest)) end
+        BoardPin.label("Subtitle", map .. "   /   " .. Scoreboard.goal(mode))
     end
-    setText(Board.ScoreH, Scoreboard.heading(mode))
-    refreshNames()
+    BoardPin.label("ScoreH", Scoreboard.heading(mode))
+    if not refreshed then refreshNames() end
     local totals = Scoreboard.totals(Match)
     local rows = Scoreboard.rows(Match.players, mode, totals)
     -- Older UI packs have only two combat columns.
-    local readHeader, hasAssists = pcall(function() return Board.AssistsH:IsValid() end)
-    local separate = readHeader and hasAssists
-    if not separate then setText(Board.KillsH, L("hud.kills_assists", "K / A")) end
+    local separate = painted.separate
+    if not separate then BoardPin.label("KillsH", L("hud.kills_assists", "K / A")) end
     local count = 0
     for _, r in ipairs(rows) do if r.player then count = count + 1 end end
-    setText(Board.PlayerCount, Scoreboard.players(count))
+    BoardPin.label("PlayerCount", Scoreboard.players(count))
     for i = 0, SCORE_ROWS - 1 do
         local entry = rows[i + 1]
         local p = entry and entry.player
-        local row = Board["Row" .. i]
+        local slot = painted[i] or {}
+        painted[i] = slot
+        local show = entry ~= nil
+        if slot.visible ~= show and setVisible(Board["Row" .. i], show) then slot.visible = show end
         if entry then
-            setVisible(row, true)
             local team = entry.team or (p and mode.teams and Scoreboard.team(p.team))
             local tint = TEAM_COLORS[team]
             local you = p and Split.view(Match, LOCAL_PLAYER, p.index)
@@ -2009,43 +2129,33 @@ local function drawBoard()
             -- number beside the scores read as one (#495).
             local name = p and Scoreboard.playerName(p) or
                 (Scoreboard.teamHeading(team) .. "  /  " .. Scoreboard.players(entry.count))
-            setText(Board["Name" .. i], PlayerText.display(name))
-            -- The hub avatar; a board from an older UI container has none.
-            local okA, image = pcall(function() return Board["Avatar" .. i] end)
-            if okA and image and image:IsValid() then
-                local tex = p and HubNames.avatar(p.userId, playerController())
-                pcall(function()
-                    if tex then image:SetBrushFromTexture(tex, false) end
-                    image:SetVisibility(tex and VISIBLE or 2)
-                end)
-            end
+            BoardPin.label("Name" .. i, PlayerText.display(name))
+            pcall(BoardPin.avatar, slot, i, p and p.userId, pc)
             -- Dead until the next spawn (#249); a player nothing was heard of
             -- yet (joined mid-match) counts as alive.
             local dead = p and p.dead
             local marker = you and (Match.second and (you == Match and "P1" or "P2") or L("hud.you", "YOU")) or ""
-            setText(Board["Marker" .. i], dead and L("hud.dead", "DEAD") or marker)
-            setText(Board["Score" .. i], p and (mode.teamOnlyScore and "-" or tostring(score(p))) or (entry.total and tostring(entry.total) or ""))
+            BoardPin.label("Marker" .. i, dead and L("hud.dead", "DEAD") or marker)
+            BoardPin.label("Score" .. i, p and (mode.teamOnlyScore and "-" or tostring(score(p))) or
+                (entry.total and tostring(entry.total) or ""), true)
             -- A team row: its players' totals, those who left included (#495).
             local tallies = p or entry
             local kills, assists = tostring(tallies.kills or 0), tostring(tallies.assists or 0)
-            setText(Board["Kills" .. i], separate and kills or (kills .. " / " .. assists))
-            if separate then setText(Board["Assists" .. i], assists) end
-            setText(Board["Deaths" .. i], p and tostring(p.deaths) or (entry.deaths and tostring(entry.deaths) or ""))
-            local color = you and ROW_YOU or ((i % 2 == 0) and ROW_EVEN or ROW_ODD)
-            if tint then color = { R = tint.R, G = tint.G, B = tint.B, A = entry.team and 0.24 or (you and 0.20 or 0.06) } end
-            pcall(function()
-                row:SetBrushColor(color)
-                row.Slot:SetPadding({ Left = 0, Top = entry.team and 12 or 2, Right = 0, Bottom = 0 })
-                Board["Stripe" .. i]:SetBrushColor(tint or (you and YOU or ROW_EVEN))
-                local nameTint = entry.team and tint or WHITE
-                if dead then nameTint = { R = nameTint.R, G = nameTint.G, B = nameTint.B, A = 0.45 } end
-                Board["Name" .. i]:SetColorAndOpacity({ SpecifiedColor = nameTint, ColorUseRule = 0 })
-            end)
-        else
-            setVisible(row, false)
+            BoardPin.label("Kills" .. i, separate and kills or (kills .. " / " .. assists), true)
+            if separate then BoardPin.label("Assists" .. i, assists, true) end
+            BoardPin.label("Deaths" .. i, tallies.deaths and tostring(tallies.deaths) or "", true)
+            local mine = you ~= nil
+            if slot.tint ~= tint or slot.heading ~= entry.team or slot.mine ~= mine or slot.dead ~= dead then
+                if pcall(BoardPin.style, i, tint, entry.team, mine, dead) then
+                    slot.tint, slot.heading, slot.mine, slot.dead = tint, entry.team, mine, dead
+                end
+            end
         end
     end
-    if Match.boardFit then Match.boardFit:standings(Board, #rows, Match.over ~= nil) end
+    if Match.boardFit and painted.fit then
+        Match.boardFit:standings(Board, #rows, Match.over ~= nil)
+        painted.fit = false
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -2159,8 +2269,14 @@ local function hookLeaving()
     if leaveHooked then return end
     leaveHooked = true
     local function hookGroup(paths, label)
-        local any = false
+        -- CU4 and CU5 use different subsystems. RegisterHook can spend
+        -- over 20 ms looking for a missing function. Resolve the live
+        -- paths first and retain both attempts on older bindings.
+        local live, any = {}, false
         for _, path in ipairs(paths) do
+            if Icons.load(path, true) then live[#live + 1] = path end
+        end
+        for _, path in ipairs(#live > 0 and live or paths) do
             local fn = path:match(":([^:]+)$") or label
             if pcall(RegisterHook, path, function()
                 if not Match or Match.host or Match.over then return end
@@ -2187,7 +2303,9 @@ local function hookLeaving()
 end
 
 local function hookMatchLog()
-    hookLeaving()
+    -- Only clients send a leave notice. Check the role even when the
+    -- regular hooks were installed while hosting a previous match.
+    if not Match.host then hookLeaving() end
     if logHooked then return end
     logHooked = pcall(function()
         RegisterHook("/Script/Engine.PlayerController:ServerExecRPC", function(self, msg)
@@ -2341,9 +2459,34 @@ end
 -- included. Free for all: no tags. Team games: teammates only, as in Halo.
 -- Collapsing a tag sticks; the widget does not show itself again. New tags
 -- are caught as they are made, and a pass each second over the known ones
--- covers a tag whose name or team was not known yet. Only arming the watch
--- walks the object array (FindAllOf, ~20 ms on a converted map): a sweep
--- each second was a 20 ms hitch each second.
+-- covers a tag whose name or team was not known yet.
+
+-- Seed both creation watches with Unreal's current-world queries. A
+-- process-wide FindAllOf costs more than 30 ms per class on Blood Gulch.
+-- UE4SS retains out tables, so reuse one and only return unwrapped handles.
+do
+    local found = {}
+    local function collect(pc, path, widgets)
+        local class = Icons.resident(path)
+        local library = Icons.resident(widgets and "/Script/UMG.Default__WidgetBlueprintLibrary"
+            or "/Script/Engine.Default__GameplayStatics")
+        if not (class and class:IsValid() and library and library:IsValid()) then return end
+        if widgets then
+            library:GetAllWidgetsOfClass(pc:GetWorld(), found, class, false)
+        else
+            library:GetAllActorsOfClass(pc:GetWorld(), class, found)
+            if not found[1] then return end -- at least the host should be present
+        end
+        local objects = {}
+        for i, raw in ipairs(found) do objects[i] = raw.get and raw:get() or raw end
+        return objects
+    end
+    function GameHud.existing(pc, path, widgets)
+        local ok, list = pcall(collect, pc, path, widgets)
+        for i in pairs(found) do found[i] = nil end
+        if ok then return list end
+    end
+end
 
 local NAVPOINT_CLASS = "/Game/UI/Hud/Navpoints/WBP_NavpointWidgetPlayer.WBP_NavpointWidgetPlayer_C"
 local NAVPOINT_SHOWN = 4 -- SelfHitTestInvisible, as the HUD makes it
@@ -2407,13 +2550,13 @@ local function applyTag(entry)
 end
 
 --- The name tag watch, once a session: each tag the game makes is tracked as
---- it is made, and the tags already made are found with one walk of the
---- object array (~20 ms). It takes a tick of its own (SetupBudget), the tick
+--- it is made, including those built before the watch was ready.
+--- It takes a tick of its own (SetupBudget), the tick
 --- after the incident hook's: the widgets, which may try every tick for
 --- seconds while the world comes up, come after it. A try that fails waits
 --- a second.
 local nextTagWatchTry = 0
-local function armTagWatch()
+local function armTagWatch(pc)
     if tagWatch or now() < nextTagWatchTry or not SetupBudget.take() then return end
     nextTagWatchTry = now() + 1
     tagWatch = pcall(function()
@@ -2425,7 +2568,8 @@ local function armTagWatch()
         end)
     end)
     if tagWatch then
-        for _, tag in ipairs(FindAllOf("WBP_NavpointWidgetPlayer_C") or {}) do trackTag(tag) end
+        local tags = GameHud.existing(pc, NAVPOINT_CLASS, true) or FindAllOf("WBP_NavpointWidgetPlayer_C")
+        for _, tag in ipairs(tags or {}) do trackTag(tag) end
     end
 end
 
@@ -2587,6 +2731,7 @@ local function ensureWidgets()
         Board = createWidget(BOARD_CLASS, 45)
         -- A new board is filled from the model, as the feed is.
         if Board then
+            Match.boardPaint = nil
             L.bind(Board, "scoreboard")
             Match.boardFit = ScoreStrip.fit.board(Board, Icons, BOARD_FONT_ROLES, SCORE_ROWS)
             Steps.mark("board fonts")
@@ -2631,11 +2776,13 @@ function ScoreStrip.refreshLanguage(t)
     if t < Match.nextLanguage then return end
     Match.nextLanguage = t + 2
     if not L.refresh() then return end
+    Match.boardPaint = nil
     boardDirty = true
     local function feed(view, widget)
         if not (widget and widget:IsValid()) then return end
         ScoreStrip.bind(widget)
         if view.stripFit then view.stripFit.goal = nil end
+        view.strip = {}
         view.respawnLabel = nil
     end
     feed(Match, Feed)
@@ -2659,29 +2806,30 @@ local FrameHook = { fn = nil, last = -1, errors = 0, hitchErrors = 0, nextTry = 
 
 local function ensureFrameHook()
     if FrameHook.fn and FrameHook.fn:IsValid() then return end
-    -- Finding the function by path costs ~2 ms: not every poll.
+    -- The controller Blueprint may still be loading.
     if now() < FrameHook.nextTry then return end
     FrameHook.nextTry = now() + 5
-    local ok, fn = pcall(StaticFindObject, TICK_FUNCTION)
-    if not (ok and fn) then return end
-    local okValid, isValid = pcall(function() return fn:IsValid() end)
-    if not (okValid and isValid) then return end
+    local fn = Icons.load(TICK_FUNCTION, true)
+    if not fn then return end
     local hooked = pcall(RegisterHook, TICK_FUNCTION, function(ctx)
         local t = now()
+        local primary
         if FrameHook.hitchErrors < 10 then
-            local okH, errH = pcall(Hitches.frame, ctx, t)
-            if not okH then
+            local okH, controller = pcall(Hitches.frame, ctx, t)
+            if okH then
+                primary = controller
+            else
                 FrameHook.hitchErrors = FrameHook.hitchErrors + 1
-                if FrameHook.hitchErrors == 10 then Log("hitch log off after repeated errors: " .. tostring(errH)) end
+                if FrameHook.hitchErrors == 10 then Log("hitch log off after repeated errors: " .. tostring(controller)) end
             end
         end
         -- Before the gate below, which may pass only a client's controller on a host.
-        if Match then pcall(function() Markers.frame(Match, ctx:get(), t) end) end
+        if Match then pcall(Markers.frame, Match, primary, t, ctx) end
         if WarfareSites.frame then pcall(WarfareSites.frame, t) end
         if Podium.busy() then pcall(Podium.view, ctx) end
         if t - FrameHook.last < 0.004 or FrameHook.errors >= 10 then return end
         FrameHook.last = t
-        if Match then pcall(BoardPin.sample, t) end
+        if Match then pcall(BoardPin.sample, t, primary) end
         local okA, err = pcall(animate, t)
         if okA and Match then okA, err = pcall(Chat.frame, t) end
         pcall(Podium.frame, t)
@@ -2952,14 +3100,14 @@ local function tick()
         Queue = {}
         publishPresence(nil, LOCAL_PLAYER)
         Steps.mark("presence")
-        preloadClasses(code)
+        preloadClasses(code, pc)
         Steps.mark("class preload")
         return
     end
     hookIncidents()
     if incidentHooked then MedalBook.native.arm(SetupBudget.take) end
     Steps.mark("incident hook")
-    armTagWatch()
+    armTagWatch(pc)
     Steps.mark("name tag watch")
     ensureWidgets()
     ScoreStrip.refreshLanguage(now())
@@ -2979,12 +3127,11 @@ local function tick()
     if SoftKillBanner and SoftKillBanner.tick then pcall(SoftKillBanner.tick, pc, HudHidden) end
     Steps.mark("markers")
     -- The host finds its fireteam's controllers once, then as they come; a
-    -- few seconds in, off the tick that makes the widgets. Its bots start on a
-    -- later poll than that search (a FindAllOf, about 25 ms in a match): the
-    -- two shared one poll before.
+    -- few seconds in, off the tick that makes the widgets. Start bots on
+    -- a separate poll in case the controller query needs its fallback.
     if Match.host and not Match.relayArmed and now() - Match.startedAt > 3 then
         Match.relayArmed = true
-        pcall(Relay.arm)
+        pcall(Relay.arm, GameHud.existing(pc, "/Script/Engine.PlayerController"))
     elseif Match.host and Match.relayArmed and not Match.botsChecked and now() - Match.startedAt > 3 then
         Match.botsChecked = true
         startBots(Bots.wanted(LOADER_DIR))
@@ -3009,7 +3156,8 @@ local function tick()
         Standings.sync()
         Steps.mark("bot names and teams")
     end
-    if now() >= nextRosterRefresh then
+    local refreshed = now() >= nextRosterRefresh
+    if refreshed then
         nextRosterRefresh = now() + 1
         refreshNames()
         -- The map's name under the game's motion tracker, in each player's HUD.
@@ -3024,7 +3172,7 @@ local function tick()
     -- Before the drain: the host's log is recording by the first incident.
     logSafely("tick", matchLogTick, pc)
     Steps.mark("match log")
-    pcall(BoardPin.sample, now())
+    pcall(BoardPin.sample, now(), pc)
     local okChat, errChat = pcall(Chat.tick, Match)
     if not okChat then Log("chat: " .. tostring(errChat)) end
     Steps.mark("chat")
@@ -3068,8 +3216,8 @@ local function tick()
     -- the final standings wait: they are on Tab, as in the match.
     Podium.tick(now())
     Steps.mark("podium")
-    local held = boardHeld(pc) or Match.over ~= nil and not Podium.busy()
-    local guestHeld = not held and guest ~= nil and boardHeld(guest) or false
+    local held = boardHeld(pc, Match) or Match.over ~= nil and not Podium.busy()
+    local guestHeld = not held and guest ~= nil and boardHeld(guest, second) or false
     if guestHeld ~= BoardPin.guest then BoardPin.guest, boardDirty = guestHeld, true end
     held = held or guestHeld
     if Match.travelAt and now() >= Match.travelAt then
@@ -3077,7 +3225,7 @@ local function tick()
         Podium.travel()
         Log("the match is over: taking the fireteam back to the lobby")
         pcall(function()
-            StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(world, LOBBY_TRAVEL, pc)
+            Icons.system():ExecuteConsoleCommand(world, LOBBY_TRAVEL, pc)
         end)
     end
     if held ~= boardShown then
@@ -3112,7 +3260,7 @@ local function tick()
         boardDirty = false
         ScoreStrip.draw(Match, Feed, LOCAL_PLAYER, second and second.index)
         if second then ScoreStrip.draw(second, second.widget, second.index, LOCAL_PLAYER) end
-        if boardShown then drawBoard() end
+        if boardShown then drawBoard(pc, refreshed) end
         Steps.mark("board")
     end
     -- The per-frame hook animates between polls; the poll draws too, so the
@@ -3123,13 +3271,10 @@ local function tick()
     Steps.mark("animate")
 end
 
--- The Lua collector in generational mode. The HUD keeps ~0.5 MB but makes
--- ~350 KB of garbage a second (object handles, at every frame and poll), and
--- the incremental collector finished a cycle every ~15 s by sweeping ~5 MB of
--- it in one step: a 4-6 ms tick every 15 s, standing still (MJOLNIRHud hitch
--- log, 2026-10-18). Young collections take what was made since the last:
--- the worst tick was 2-3 ms. UE4SS ships Lua 5.4.7.
-pcall(collectgarbage, "generational")
+-- Lua 5.4.7 in UE4SS finalizes temporary object handles on the game thread.
+-- As in LevelLoader, collect young objects at 5% growth. In the HUD feed
+-- replay this reduced a typical sweep from over 390 KB to about 95 KB.
+pcall(collectgarbage, "generational", 5, 100)
 
 --- A tick that holds the game thread past 50 ms is logged (at most every
 --- 30 s) with its longest steps (Steps): a CTF host froze ~250 ms every
@@ -3193,6 +3338,7 @@ end)
 Hitches.init({ log = Log, file = MOD_DIR .. "\\hitches.log", settings = Bench.settings })
 -- Benches (Scripts/bench.lua) take their turns on the hitch log's frames.
 Bench.init({
+    resident = Icons.resident,
     log = Log,
     file = MOD_DIR .. "\\bench.log",
     -- /bench's report goes out as bench_<id>.json through the outbox
@@ -3330,6 +3476,8 @@ end
 
 -- Match chat (Scripts/chat.lua): what it needs of the match, read as used.
 Chat.init({
+    resident = Icons.resident,
+    takeSetup = SetupBudget.take,
     fit = ScoreStrip.fit,
     dir = MOD_DIR,
     playerText = PlayerText,
@@ -3383,7 +3531,7 @@ Chat.init({
     console = function(command)
         local pc = playerController()
         pcall(function()
-            StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(pc:GetWorld(), command, pc)
+            Icons.system():ExecuteConsoleCommand(pc:GetWorld(), command, pc)
         end)
     end,
     controllers = Relay.controllers,
@@ -3481,13 +3629,6 @@ Podium = (function()
         dll = LOADER_DIR .. "\\native\\mjolnir_map_registry.dll", loadlib = package and package.loadlib,
         numbers = dofile(MOD_DIR .. "\\Scripts\\armor_parts.lua"), log = Log,
     })
-    -- The loader's team armor and its colors (teams.lua), for a bot and for
-    -- anyone whose own armor is not known here.
-    local UNIFORM = { Red = "#9b0000", Blue = "#193f9b" }
-    local function uniform(team)
-        if not (paint and UNIFORM[team]) then return looks.default end
-        return { variant = "og_001", body = "og_001", paint = paint.pack(UNIFORM[team]), key = "team " .. team }
-    end
     --- Whether this machine has seen a player with a body in this match.
     --- Until then their seat still has the armor of whoever sat there before.
     local function played(p)
@@ -3514,7 +3655,7 @@ Podium = (function()
         avatar = function(p) return avatarOf(p.index) end,
         look = function(p)
             local own = not p.bot and played(p) and looks.of(p.index)
-            return own or uniform(Match.mode.teams and Scoreboard.team(p.team) or nil)
+            return own or looks.uniform(Match.mode.teams and Scoreboard.team(p.team) or nil)
         end,
         color = function(team) return TEAM_COLORS[Scoreboard.team(team) or ""] end,
         score = score, outcome = Scoreboard.outcome, totals = Scoreboard.totals,

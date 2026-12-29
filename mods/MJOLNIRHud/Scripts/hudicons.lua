@@ -237,6 +237,43 @@ local function objectPath(path)
     return path .. "." .. path:match("([^/]+)$")
 end
 
+local systemLibrary
+function Icons.system()
+    if not valid(systemLibrary) then
+        systemLibrary = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    end
+    return systemLibrary
+end
+
+-- Let Unreal resolve a soft reference against resident objects. A missing
+-- medal can take tens of milliseconds to rule out with StaticFindObject.
+-- A normal miss must go straight to the image's asynchronous stream.
+local function resolve(full)
+    local k = Icons.system()
+    local ref = k:Conv_SoftObjPathToSoftObjRef(k:MakeSoftObjectPath(full))
+    return k:Conv_SoftObjectReferenceToObject(ref)
+end
+
+--- Resolve a full path without loading a package. Only use the slow
+--- UE4SS search if the engine lacks the soft reference binding.
+function Icons.resident(full)
+    -- The split layout and dynamically built instruments use the same
+    -- handful of native classes and defaults over and over. Never pin a
+    -- world, a transient widget or a missing path in this cache.
+    local native = full:sub(1, 8) == "/Script/"
+    local cached = native and found[full]
+    if cached and valid(cached) then return cached end
+    local ok, obj = pcall(resolve, full)
+    if not ok then ok, obj = pcall(StaticFindObject, full) end
+    if native and ok and valid(obj) then found[full] = obj end
+    if ok then return obj end
+end
+
+local function load(full)
+    local k = Icons.system()
+    return k:LoadAsset_Blocking(k:Conv_SoftObjPathToSoftObjRef(k:MakeSoftObjectPath(full)))
+end
+
 --- The asset at `path`, loaded once. The object found is kept and checked
 --- with IsValid before each use: StaticFindObject by path costs ~2 ms in
 --- UE4SS (19 ms the first time), and a feed line needs half a dozen, so
@@ -248,14 +285,14 @@ function Icons.load(path, residentOnly)
     local hit = found[full]
     if hit and valid(hit) then return hit end
     if missing[full] then return nil end
-    local ok, obj = pcall(StaticFindObject, full)
-    if not (ok and valid(obj)) then
-        if residentOnly then return nil end
-        ok, obj = pcall(function()
-            local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
-            return ksl:LoadAsset_Blocking(ksl:Conv_SoftObjPathToSoftObjRef(ksl:MakeSoftObjectPath(full)))
-        end)
+    local obj = Icons.resident(full)
+    if valid(obj) then
+        found[full] = obj
+        return obj
     end
+    if residentOnly then return nil end
+    local ok
+    ok, obj = pcall(load, full)
     if ok and valid(obj) then
         found[full] = obj
         return obj
@@ -266,13 +303,9 @@ end
 
 -- A first medal can arrive in ReceiveTick. Never block that hook on a
 -- cold package. Use the same UImage streaming request as WBP_Medals_Entry.
-local systemLibrary
 function Icons.stream(image, path)
     local ok = pcall(function()
-        if not valid(systemLibrary) then
-            systemLibrary = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
-        end
-        local k = systemLibrary
+        local k = Icons.system()
         image:SetBrushFromSoftTexture(k:Conv_SoftObjPathToSoftObjRef(k:MakeSoftObjectPath(objectPath(path))), false)
     end)
     return ok

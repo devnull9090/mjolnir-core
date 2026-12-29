@@ -672,7 +672,7 @@ function Warfare.new(deps)
     function self.frame(pc, now)
         if self.input and self.input.frame then self.input.frame(now) end
         if self.canopy and self.canopy.frame then self.canopy.frame(now, self.input) end
-        if self.instruments then self.instruments.frame(pc, now) end
+        if self.instruments then self.instruments.frame(pc, now, deps.Hill.transforms) end
         for _, field in ipairs(self.fields) do field.frame(pc, now) end
     end
     return self

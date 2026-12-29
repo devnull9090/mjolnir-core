@@ -242,6 +242,14 @@ do
     eq(frames[1].visibility,3)
     panel.frame(pc,1)
     eq(frames[2].visibility,3,"flight path drawn at visible measured trajectory")
+    local camera = pc.PlayerCameraManager
+    pc.PlayerCameraManager = nil
+    panel.frame(pc,1.05,{camera=function(controller)
+        eq(controller,pc)
+        return {x=10,y=20,z=30}
+    end})
+    eq(frames[2].visibility,3,"flight path shares the objective camera")
+    pc.PlayerCameraManager = camera
     projection=false;panel.frame(pc,1.1);eq(frames[2].visibility,1)
     panel.update(pc,3,nil,nil,"U","L3")
     eq(created.Mode.value,"FREEFALL");eq(created.Speed.value,"—");eq(created.Control.value,"U  DEPLOY")

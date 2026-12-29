@@ -22,6 +22,10 @@ Choose the cheapest route that works, in this order:
    changes), cache bound UFunctions, and allocate nothing per run. Every
    loop's garbage comes back as 10-15 ms collector frames.
 
+Measure the idle and busy cases when choosing between Lua and native code.
+If repeated engine lookups dominate, batch them into a native call and
+measure again. Compare game-thread time and rendering cost separately.
+
 ## Respect the tags; no one-map special cases
 
 If something moves, glows, breaks, opens or plays a sound on one map, it is

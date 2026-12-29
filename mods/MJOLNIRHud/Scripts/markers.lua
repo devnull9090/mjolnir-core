@@ -13,7 +13,12 @@ function Markers.new(deps)
     local bounds
     deps.Hill.bounds = function(pc) return bounds and bounds[pc.Player.ControllerId] end
     deps.Hill.Waypoint, deps.Hill.log, deps.Hill.fit = deps.Waypoint, deps.log, deps.fit
+    deps.Hill.transforms = deps.transforms
+    if deps.Waypoint then deps.Waypoint.resident = deps.resident end
+    if deps.Instruments then deps.Instruments.resident = deps.resident end
+    if deps.FlagMark then deps.FlagMark.resident = deps.resident end
     if deps.FlagMark and deps.FlagMark.watchHud then deps.FlagMark.watchHud(deps.onHud) end
+    if deps.FlagMark and deps.FlagMark.observe and deps.observe then deps.FlagMark.observe(deps.observe) end
     function self.preload()
         if deps.OddballGrip then deps.OddballGrip.preload(deps.log) end
     end
@@ -60,7 +65,7 @@ function Markers.new(deps)
         local at, body
         pcall(function()
             if not biped:IsValid() then return end
-            unitClass = unitClass or StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent")
+            unitClass = unitClass or (deps.resident or StaticFindObject)("/Script/BlamSynchronization.BlamUnitComponent")
             local unit = biped:GetComponentByClass(unitClass)
             if not (unit and unit:IsValid()) then return end
             local datum = unit:GetControllingPlayerDatumIndex()
@@ -274,14 +279,21 @@ function Markers.new(deps)
 
     --- Every frame, from any player controller: on a host that can be a
     --- client's, and the marker is the local player's.
-    function self.frame(match, pc, now)
+    function self.frame(match, pc, now, ctx)
         local marker = match.hill or match.race or match.juggernaut or match.flags or match.ball or match.warfare
-        if not marker or not pc:IsLocalController() then return end
-        if match.second and pc.Player.ControllerId == 1 then
+        if not marker then return end
+        local primary = ctx and pc
+        pc = pc or ctx:get()
+        if not primary and not pc:IsLocalController() then return end
+        local guest = match.second and pc.Player.ControllerId == 1
+        if guest then
             local view = match.second
             marker = view.hill or view.race or view.juggernaut or view.flags or view.ball
         end
-        if marker then marker.frame(pc, now) end
+        if marker then
+            if deps.transforms then deps.transforms.begin(guest) end
+            marker.frame(pc, now)
+        end
     end
 
     function self.hide(match)

@@ -38,13 +38,14 @@ local function isValid(obj)
     return ok and valid == true
 end
 
-local function defaultBuild(pc)
-    if type(StaticFindObject) ~= "function" or type(StaticConstructObject) ~= "function" then
+local function defaultBuild(pc, resident)
+    local find = resident or StaticFindObject
+    if type(find) ~= "function" or type(StaticConstructObject) ~= "function" then
         return nil, nil
     end
-    local library = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
-    local userWidgetClass = StaticFindObject("/Script/UMG.UserWidget")
-    local textBlockClass = StaticFindObject("/Script/UMG.TextBlock")
+    local library = find("/Script/UMG.Default__WidgetBlueprintLibrary")
+    local userWidgetClass = find("/Script/UMG.UserWidget")
+    local textBlockClass = find("/Script/UMG.TextBlock")
     if not (library and userWidgetClass and textBlockClass) then
         return nil, nil
     end
@@ -91,7 +92,7 @@ function SoftKill.new(dllPath, loadlib, log, widgetApi)
         if type(widgetApi) == "table" and type(widgetApi.build) == "function" then
             return widgetApi.build(pc)
         end
-        return defaultBuild(pc)
+        return defaultBuild(pc, type(widgetApi) == "table" and widgetApi.resident)
     end
 
     function self.poll()

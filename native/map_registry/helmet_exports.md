@@ -106,7 +106,7 @@ wherever a MJOLNIR match can start, even when the local player mixes nothing.
 | `donor`, `body` | the donor and the set it was chosen for, -1 for none |
 | `match` | in a MJOLNIR match: a donor is sent |
 | `allowed` | how many selections the mask has |
-| `team_game` | the match dresses everyone alike |
+| `team_game` | the legacy Classic armor override is active |
 | `slots` | local user slots the game built a configuration for, one bit each |
 | `builder_calls`, `sent` | configurations built, and those that got the donor |
 | `dress_calls`, `applied` | players dressed, and those that got a donor's helmet |
@@ -126,8 +126,8 @@ wherever a MJOLNIR match can start, even when the local player mixes nothing.
 - At most 18 pairs of the game's own fit beside a donor. With 19 the donor is
   not sent; 20 would make the other machines refuse the whole configuration. A
   color needs room for three.
-- In a team game the donor is sent and not shown. It shows again in the next
-  match without team dress.
+- The legacy Classic override hides a sent donor. CU5 leaves that override
+  off in team games so mixed helmets can show.
 
 ## Builds
 

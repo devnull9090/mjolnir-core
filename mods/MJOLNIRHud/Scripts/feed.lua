@@ -57,7 +57,7 @@ local ease = Feed.ease
 function Feed.new()
     local free = {}
     for i = 0, Feed.ROWS - 1 do free[#free + 1] = i end
-    return { entries = {}, free = free, hide = {} }
+    return { entries = {}, free = free, hide = {}, rows = {} }
 end
 
 local function yOf(e, t)
@@ -169,7 +169,7 @@ end
 function Feed.busy(state, t)
     if #state.hide > 0 or (state.lifted and t - state.lifted.at < Feed.MOVE) then return true end
     for _, e in ipairs(state.entries) do
-        if e.fresh or t - e.at < Feed.FLASH or (e.moveAt and t - e.moveAt < Feed.MOVE) or t >= e.leaveAt then
+        if e.fresh or e.badgeWait or t - e.at < Feed.FLASH or (e.moveAt and t - e.moveAt < Feed.MOVE) or t >= e.leaveAt then
             return true
         end
     end
@@ -188,10 +188,13 @@ local FLASH_YOU = { R = 0.40, G = 0.30, B = 0.08, A = 0.88 }
 local ACCENT = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
 local WHITE = { R = 0.92, G = 0.95, B = 1, A = 1 }
 
+local function invoke(w, method, ...)
+    return w[method](w, ...)
+end
+
 local function call(w, method, ...)
     if not w then return false end
-    local args = { ... }
-    return pcall(function() return w[method](w, table.unpack(args)) end)
+    return pcall(invoke, w, method, ...)
 end
 
 local function color(c)
@@ -331,53 +334,78 @@ function Feed.paint(w, i, e, Icons, t)
     text(w["FeedNote" .. i], e.note, e.noteColor)
 end
 
+-- UE4SS creates a bound function for a method lookup. Keep these three
+-- with the row, along with the input structs they copy on each change.
+-- A rebuilt feed always starts with a new state and new row bindings.
+local function bind(d)
+    d.move = d.edge.SetRenderTranslation
+    d.fade = d.edge.SetRenderOpacity
+    d.shade = d.fill.SetBrushColor
+end
+
+local function rowFor(state, widget, i)
+    local d = state.rows[i]
+    if not d then
+        d = { edge = widget["FeedEdge" .. i], fill = widget["FeedRow" .. i], offset = {}, color = {} }
+        pcall(bind, d)
+        state.rows[i] = d
+    end
+    d.x, d.y, d.alpha, d.flash = nil, nil, nil, nil
+    return d
+end
+
 --- One frame: hides released rows, paints new ones, and poses every row
 --- that is moving. `t` is now.
 function Feed.draw(state, w, t, Icons, fit)
+    if #state.entries == 0 and #state.hide == 0 then return end
     Feed.step(state, t)
-    for _, row in ipairs(state.hide) do
+    for i = #state.hide, 1, -1 do
+        local row = state.hide[i]
+        state.hide[i] = nil
         local taken = false
         for _, e in ipairs(state.entries) do
             if e.row == row then taken = true end
         end
         if not taken then call(w["FeedEdge" .. row], "SetVisibility", COLLAPSED) end
     end
-    state.hide = {}
     local up = raised(state, t)
     for _, e in ipairs(state.entries) do
-        local edge = w["FeedEdge" .. e.row]
         local changed = e.fresh
         if e.fresh then
             e.fresh = false
             Feed.paint(w, e.row, e, Icons, t)
-            call(edge, "SetVisibility", SHOWN)
-            e.drawn = nil
-        elseif e.badgeWait then
+            e.drawn = rowFor(state, w, e.row)
+            call(e.drawn.edge, "SetVisibility", SHOWN)
+        elseif e.badgeWait and t >= e.badgeWait.next then
             local slot, image = box(w, "FeedGlyph", e.row)
             Feed.finishBadge(slot, image, Icons, e, t)
             changed = not e.badgeWait
         end
         -- This 2560-unit canvas starts the feed 46 units in from the
         -- left. Keep long rows clear of the reticle, including in split.
-        if changed and fit then fit.group(edge, 1120, 0, 1, state.scale) end
+        local d = e.drawn
+        if changed and fit then fit.group(d.edge, 1120, 0, 1, state.scale) end
         local x, y, alpha, flash = Feed.pose(e, t)
         if state.scale then y = y * state.scale end
         y = y - up
-        local d = e.drawn
-        if not d or math.abs(d.x - x) > 0.05 or math.abs(d.y - y) > 0.05 then
-            call(edge, "SetRenderTranslation", { X = x, Y = y })
+        if not d.x or math.abs(d.x - x) > 0.05 or math.abs(d.y - y) > 0.05 then
+            d.offset.X, d.offset.Y = x, y
+            pcall(d.move, d.edge, d.offset)
+            d.x, d.y = x, y
         end
-        if not d or math.abs(d.alpha - alpha) > 0.004 then
-            call(edge, "SetRenderOpacity", alpha)
+        if not d.alpha or math.abs(d.alpha - alpha) > 0.004 then
+            pcall(d.fade, d.edge, alpha)
+            d.alpha = alpha
         end
-        if not d or d.flash ~= flash then
+        if d.flash ~= flash then
             local hot = e.you and FLASH_YOU or FLASH_FILL
             local k = flash * flash
-            call(w["FeedRow" .. e.row], "SetBrushColor", {
-                R = FILL.R + (hot.R - FILL.R) * k, G = FILL.G + (hot.G - FILL.G) * k,
-                B = FILL.B + (hot.B - FILL.B) * k, A = FILL.A + (hot.A - FILL.A) * k })
+            local c = d.color
+            c.R, c.G = FILL.R + (hot.R - FILL.R) * k, FILL.G + (hot.G - FILL.G) * k
+            c.B, c.A = FILL.B + (hot.B - FILL.B) * k, FILL.A + (hot.A - FILL.A) * k
+            pcall(d.shade, d.fill, c)
+            d.flash = flash
         end
-        e.drawn = { x = x, y = y, alpha = alpha, flash = flash }
     end
 end
 

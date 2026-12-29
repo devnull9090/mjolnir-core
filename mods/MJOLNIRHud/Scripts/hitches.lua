@@ -210,14 +210,18 @@ local function longFrame(s, from, to, ms)
         ranIn(s, from, to)))
 end
 
-local function addressOf(ctx) return ctx:get():GetAddress() end
+local function controller(ctx)
+    local pc = ctx:get()
+    return pc, pc:GetAddress()
+end
 
 --- Every call of the player controller tick hook: on a host it runs once
---- per controller each frame, and only the local one times the frame.
+--- per controller each frame. Return the first local controller for the
+--- rest of this callback when it has already been identified here.
 function Hitches.frame(ctx, t)
     local s = S
     if not (state.on and s and state.pc) then return end
-    local ok, address = pcall(addressOf, ctx)
+    local ok, pc, address = pcall(controller, ctx)
     if not ok or address ~= state.pc then return end
     s.workPoll = (s.workPoll or 0) + 1
     if s.workPoll >= 30 then
@@ -227,12 +231,13 @@ function Hitches.frame(ctx, t)
     local from = state.last
     state.last = t
     if s.live and state.listener then pcall(state.listener, t) end
-    if not from then return end
+    if not from then return pc end
     local ms = math.floor((t - from) * 1000 + 0.5)
-    if ms >= LONG_MS then return longFrame(s, from, t, ms) end
-    if not s.live then return end
+    if ms >= LONG_MS then longFrame(s, from, t, ms) return pc end
+    if not s.live then return pc end
     if s.median and ms >= RATIO * s.median and ms >= s.median + OVER then hitch(s, ctx, from, t, ms) end
     count(s, ms)
+    return pc
 end
 
 --------------------------------------------------------------------------------

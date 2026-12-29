@@ -790,9 +790,10 @@ describes it.
   `findObject`) for classes and default objects in about 50 places; most run
   once a load. Any in a loop that runs often is worth the same treatment.
 
-- **The HUD's first tick of a match** holds the game thread 68–77 ms once
-  (hooking incidents, making the widgets, the first name-tag sweep). It is
-  one frame at the start, not a beat, so it was left for now.
+- **HUD startup and frame time.** Widget creation is spread across polls,
+  name tags and controllers are queried in the current world, and the
+  podium's figure streams in the menu. [HUD frame costs](lua_native_audit.md#hud-frame-costs)
+  compares six gameplay scenarios and isolates the native reader's effect.
 - **Measure weaker PCs.** Every number above is from a 5090, apart from one
   player's RX 9060 XT benches. `/bench` on PC 2, and from players, fills the
   Benchmarks tab with real hardware.

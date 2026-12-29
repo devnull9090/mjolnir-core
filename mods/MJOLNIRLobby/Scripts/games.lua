@@ -688,6 +688,11 @@ end
 -- Hosting: the listing
 -------------------------------------------------------------------------------
 
+-- Signal a completed append through UE4SS. Older HUDs still read the
+-- same file. Only the revision crosses the shared variable.
+local NOTICE_KEY = "MJOLNIR.chatNotice"
+local noticeRevision = 0
+
 --- A line for the host's match chat (MJOLNIRHud shows it as a system line):
 --- <Mods>\MJOLNIRLobby\chat_notice.txt, "<unix time>\t<line>" a line. Only
 --- in a match, where the HUD reads it; it drops lines over 30 s old.
@@ -695,8 +700,10 @@ local function notice(text)
     if not (Host.inMatch and Host.inMatch()) then return end
     local f = io.open(noticeFile, "ab")
     if not f then return end
-    f:write(os.time(), "\t", text, "\n")
-    f:close()
+    local written = f:write(os.time(), "\t", text, "\n")
+    if not f:close() or not written then return end
+    noticeRevision = noticeRevision + 1
+    share(NOTICE_KEY, tostring(noticeRevision))
 end
 Games.notice = notice
 
@@ -1390,6 +1397,7 @@ function Games.init(deps)
     nativeDir = deps.modDir .. "\\native\\"
     listingFile = deps.modDir .. "\\listing.txt"
     noticeFile = deps.modDir .. "\\chat_notice.txt"
+    share(NOTICE_KEY, tostring(noticeRevision))
     Json, Net, log = deps.json, deps.net, deps.log
     reportSlow = deps.reportSlow or reportSlow
     Session = dofile(deps.modDir .. "\\Scripts\\publicsession.lua")

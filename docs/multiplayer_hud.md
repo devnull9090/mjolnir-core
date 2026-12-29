@@ -60,6 +60,9 @@ and leave it alone. A mod with its own key must ask too, but not inside a
 console command: the console is still open while it runs one. The console
 closes when the level changes. It does not open over a menu that has focus.
 
+See [HUD frame costs](lua_native_audit.md#hud-frame-costs) for the timings,
+the optional native camera and objective readers, and the Lua fallback.
+
 ## Match shortcuts
 
 Hold **View** for scores, tap a direction, then release both buttons.
@@ -112,7 +115,10 @@ again for the next match.
   HOST MENU's MAKE PUBLIC / MAKE PRIVATE. They say nothing themselves: the
   Lobby writes each listing status to `MJOLNIRLobby\chat_notice.txt` while a
   match runs (`<unix time>\t<line>` a line), and the host's chat shows each
-  line under 30 s old as a system line.
+  line under 30 s old as a system line. The Lobby increments the shared
+  `MJOLNIR.chatNotice` counter after an append. The HUD checks the file on
+  entry and when that counter changes. With an older Lobby or no shared
+  variables it continues to check the file on every poll.
 - **Kill and teleport** are Blam script, sent through MJOLNIRBlamConsole's
   mailbox (`native\request.txt`, ids from 7000000, one line a poll):
   `(unit_kill (player_get <index>))`; a teleport is `objects_attach` then
@@ -454,10 +460,11 @@ relay. It only sends them: a `ClientMessage` it calls on a client's
 controller runs on that client, so the host's own hook never sees it
 (checked on a live host, 2026-12-02).
 
-The host finds its fireteam's controllers once, three seconds into the match
-(`FindAllOf`, ~20 ms), then each new one as it is made
-(`NotifyOnNewObject`), never with a scan per message. The round clock's
-share uses the same list. The first send of a match logs
+Three seconds into a match the host gets the current world's player
+controllers with `GetAllActorsOfClass`. It falls back to `FindAllOf` if that
+query is unavailable or misses the host. `NotifyOnNewObject` adds new
+controllers as they appear. The round clock's share uses the same list.
+The first send of a match logs
 `relay: the feed to N player(s)`.
 
 A client running an older HUD ignores `MJOLNIR|feed|` messages; a client

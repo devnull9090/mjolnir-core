@@ -59,7 +59,7 @@
   "armory.color.helmet": "COLOR DEL CASCO",
   "armory.color.armor": "COLOR DE ARMADURA",
   "armory.unlock": "CÓMO OBTENERLO",
-  "armory.team": "En partidas por equipos verás los colores de tu equipo y tus diseños de armas.",
+  "armory.team": "En equipo conservas tu armadura y casco. Un contorno rojo o azul indica tu equipo. La Mark V también cambia de color.",
   "armory.helmet.update": "Actualiza MJOLNIR para combinar cascos. Mientras tanto, se mostrará el casco original.",
   "armory.helmet.locked": "Aún no tienes este casco. Al seleccionar EQUIPAR se omitirá.",
   "armory.reason.locked": "aún no lo tienes",

@@ -4,7 +4,8 @@
 
 .DESCRIPTION
     Compiles mjolnir_frame_times.c into mods\MJOLNIRHud\native\ so the
-    HUD's bench (Scripts\bench.lua) can load it with package.loadlib.
+    HUD's bench and objective markers can load it with package.loadlib.
+    Runs the stand-alone tests for the native HUD getters.
 
     Finds the compiler three ways, in order: `cl` already on PATH (a Developer
     PowerShell, or CI after msvc-dev-cmd), vswhere, then the Community
@@ -35,13 +36,16 @@ New-Item -ItemType Directory -Force $objDir | Out-Null
 
 $src = Join-Path $here "mjolnir_frame_times.c"
 $dll = Join-Path $outDir "mjolnir_frame_times.dll"
+$testSrc = Join-Path $repo "tools\tests\test_hud_view.c"
+$testExe = Join-Path $objDir "test_hud_view.exe"
 
 # /MD: share the process's ucrtbase, the same CRT the simulation DLL uses.
 $compile = "cl /nologo /O2 /W4 /WX /MD /LD `"$src`" /Fo`"$objDir\\`" /Fe:`"$dll`" /link /NOLOGO /Brepro /IMPLIB:`"$objDir\mjolnir_frame_times.lib`""
 
+$test = "cl /nologo /std:c11 /O2 /W4 /WX /MD `"$testSrc`" /Fo`"$objDir\\`" /Fe:`"$testExe`" /link /NOLOGO /Brepro"
 if (-not $VcVars -and (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     Write-Host "using cl from PATH: $((Get-Command cl.exe).Source)"
-    cmd /c $compile
+    cmd /c "$compile && $test"
 }
 else {
     if (-not $VcVars) {
@@ -58,9 +62,11 @@ else {
         throw "no MSVC x64 toolset found (looked for cl on PATH, vswhere, and $VcVars); pass -VcVars"
     }
     Write-Host "using $VcVars"
-    cmd /c "`"$VcVars`" >nul && $compile"
+    cmd /c "`"$VcVars`" >nul && $compile && $test"
 }
 if ($LASTEXITCODE -ne 0) { throw "cl failed with exit code $LASTEXITCODE" }
+& $testExe
+if ($LASTEXITCODE -ne 0) { throw "HUD view tests failed ($LASTEXITCODE)" }
 
 $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
 Write-Host "built $dll"

@@ -215,12 +215,13 @@ machine alone, and goes back to the match.
   captures and kills, or time on the hill and kills). It has the player's team
   color, or gold, silver and bronze without teams.
 - **The armor** is what each player chose in the [Armory](armory.md) or the
-  game's own menu, with helmet and color, also in a team game, where the match
-  itself puts everyone in their team's. MJOLNIRLevelLoader's DLL notes it for
+  game's own menu. The podium shows the personal color even when Mark V wore
+  team colors during the match. MJOLNIRLevelLoader's DLL notes it for
   every player this machine has dressed (`mjolnir_helmet_get`,
   `mjolnir_paint_get`). `Scripts/spartan_looks.lua` turns those numbers into
   the parts Unreal has for them, and `Scripts/wardrobe.lua`, which the Armory
-  shares, puts them on. A bot wears its team's armor, or the default.
+  shares, puts them on. A bot wears red or blue Mark V in team games and
+  the default armor in free-for-all.
 
 ![Three Spartans in different armor under the words RED TEAM VICTORY: a horned set in shifting purple and blue, one that glows light blue, and one in brown camouflage.](images/podium-armor.jpg)
 
@@ -238,7 +239,11 @@ behind it, on this machine as on the others.
   cutscene Spartans, and their lights. The Spartans and the set each have a
   lighting channel, so what lights one leaves the other and the map alone. A
   few pieces are made every 100 ms, in 30 ms altogether and 13 ms at once at
-  most (GTX 1080 Ti PC, 2026-12-24). The set loads in the main menu, in 0.2 s.
+  most (GTX 1080 Ti PC, 2026-12-24). In the main menu Unreal streams the
+  figure class between HUD polls. Once it is ready, a component in the
+  transient package keeps it alive across maps. Opening the podium early,
+  a missing streaming API or a five-second timeout uses the original
+  synchronous loader. See [HUD frame costs](lua_native_audit.md#hud-frame-costs).
   It stays hidden until the view goes there: it would hang in the sky over
   Coldsnap's hills.
 - The view then goes to a camera there (`SetViewTargetWithBlend`) and is on

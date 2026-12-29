@@ -847,7 +847,7 @@ function Screen.new(deps)
         stage.face()
         zoom(tab == "helmet" and CLOSE or 0)
         status((tab == "armor" or tab == "helmet")
-            and L("armory.team", "Team games show team colors instead of your armor. Weapon skins still show.") or "")
+            and L("armory.team", "Team games keep your armor and helmet. A red or blue rim shows your team. Mark V also changes color.") or "")
         view()
         v.page = (tab == "looks" or tab == "hub") and 1 or pageOfChoice()
         if tab == "hub" and not v.hub.loaded then

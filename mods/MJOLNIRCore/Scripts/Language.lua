@@ -6,8 +6,13 @@ local sections = {
     "lobby", "post", "hud", "chat", "warfare", "playback", "armory",
 }
 
+-- The HUD checks periodically for a language change. Cache the engine
+-- library across maps, while still reading the current language each time.
+local lib
 local function gameLanguage()
-    local lib = StaticFindObject("/Script/Engine.Default__KismetInternationalizationLibrary")
+    if not lib or not lib:IsValid() then
+        lib = StaticFindObject("/Script/Engine.Default__KismetInternationalizationLibrary")
+    end
     if not lib or not lib:IsValid() then return end
     local name = lib:GetCurrentLanguage()
     return type(name) == "string" and name or name:ToString()
