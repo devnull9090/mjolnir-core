@@ -105,6 +105,35 @@ class PropStencilTests(unittest.TestCase):
             self.assertEqual(look["materials"][0]["parent"], PROP_OVERLAY)
             self.assertTrue(look["materials"][0]["textures"]["Map0"].endswith(f"/{name}.{name}"))
 
+    def test_opaque_static_stencils_draw_raw_paint_and_preserve_alpha_labels(self):
+        self.shader["h2_template"] = "overlay"
+        self.shader["tag"]["maps"][0]["map_u_scale"] = 1.0
+        self.write("materials.json", {"label": {"shader": self.shader, "alpha_mode": "BLEND"}})
+        # Bright paint is absent from the converted darkening overlay.
+        Image.new("RGBA", (4, 4), (243, 184, 130, 255)).save(self.root / "textures/paint_2.png")
+        Image.new("RGBA", (4, 4), (0, 0, 0, 0)).save(self.root / "textures/paint_2__overlay.png")
+        Image.new("RGBA", (4, 4), (255, 255, 255, 128)).save(self.root / "textures/paint_1.png")
+        slots, textures = self.convert(self.entries)
+        spec = json.loads((self.root / "materials.spec.json").read_bytes())
+        self.assertIn("T_paint_n2", textures)
+        self.assertIn("T_paint_n2", spec["h2_stencil_textures"])
+        self.assertNotIn("T_paint_n1", textures)
+        first = slots["label__lmobj"]
+        alpha = slots["label__stencil1__lmobj"]
+        last = slots["label__stencil2__lmobj"]
+        scaled = dict(last, vectors={"Stage0Xform": [2, 1, 0, 0]})
+        layers = dict(last, textures={**last["textures"], "Map1": "detail"})
+        animated = dict(last, vectors={**last["vectors"], "Stage0UAnim": [1, 2, 0, 0]})
+        multi = dict(last, scalars={"StageCount": 2})
+        materials = [first, alpha, last, scaled, layers, animated, multi, None]
+        gen_ce_level.apply_static_stencils([{"materials": materials}], spec["h2_stencil_paint"])
+        self.assertEqual(materials[0]["parent"], PROP_OVERLAY)
+        self.assertTrue(materials[0]["textures"]["Map0"].endswith("/T_paint.T_paint"))
+        self.assertEqual(materials[2]["parent"], PROP_OVERLAY)
+        self.assertTrue(materials[2]["textures"]["Map0"].endswith("/T_paint_n2.T_paint_n2"))
+        self.assertIs(materials[1], alpha)
+        self.assertEqual(materials[3:], [scaled, layers, animated, multi, None])
+
     def test_older_prop_upgrade_can_start_from_a_nonzero_static_image(self):
         entries = self.entries[2:]
         slots, _ = self.convert(entries)

@@ -2223,12 +2223,14 @@ def main():
             break
 
     stencils = set()
+    stencil_paint = {}
 
     def register_stencil(png):
         image = texture(png)
         if not image:
             raise ValueError(f"Missing stencil texture {png}")
         stencils.add(image)
+        return f"{root}/Textures/{image}.{image}"
 
     materials, slots = [], []
     for mat in gltf["materials"]:
@@ -2237,7 +2239,16 @@ def main():
         s = mat_info.get("shader")
         if source == "halo2_mcc" and ("h2_stencil" in halo or (s or {}).get("h2_stencils")):
             s = stencil_shader(s or {}, halo.get("h2_stencil", 0))
-            register_stencil(s["base_map"])
+            overlay = register_stencil(s["base_map"])
+            if code and s.get("h2_template") == "overlay":
+                # The darkening-only copy drops the bright part of a double
+                # multiply. Opaque source images can use the same paint
+                # master as moving props. Preserve alpha-bearing labels.
+                from PIL import Image
+                raw = s["h2_stencils"][halo.get("h2_stencil", 0)]["raw"]
+                with Image.open(os.path.join(textures_dir, raw)) as image:
+                    if image.convert("RGBA").getchannel("A").getextrema() == (255, 255):
+                        stencil_paint[overlay] = register_stencil(raw)
         if halo.get("decal") and halo["decal"].get("lit"):
             # A Halo 3 decal that replaces the surface's colour before it is
             # lit (merge_ce_scene.py decal_prims): an alpha-tested surface of
@@ -2675,6 +2686,8 @@ def main():
         register_prop_glow(out_doc, machine_names, prop_types)
         if stencils:
             out_doc["h2_stencil_textures"] = sorted(stencils)
+        if stencil_paint:
+            out_doc["h2_stencil_paint"] = stencil_paint
         for _, _, part, _, _ in h2_sun_reflections(placement_doc):
             image = asset_name("T_", os.path.splitext(part["bitmap"])[0])
             if image not in textures:

@@ -4114,6 +4114,26 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
 PROP_LIFT = 0.02
 
 
+def apply_static_stencils(decor, paint):
+    """Use the selected source image after moving props leave the merged scene."""
+    from prop_lit import PROP_OVERLAY
+    for item in decor:
+        for i, material in enumerate(item.get("materials") or []):
+            if not isinstance(material, dict):
+                continue
+            textures = material.get("textures") or {}
+            raw = paint.get(textures.get("Map0"))
+            # The paint master samples UV0 directly and has no other stages.
+            if not raw or len(textures) != 1 or (material.get("scalars") or {}).get("StageCount", 1) != 1:
+                continue
+            vectors = material.get("vectors") or {}
+            if vectors.get("Stage0Xform") != [1, 1, 0, 0]:
+                continue
+            if any(any(vectors.get(f"Stage0{axis}Anim") or []) for axis in "UVR"):
+                continue
+            item["materials"][i] = {"parent": PROP_OVERLAY, "textures": {"Map0": raw}}
+
+
 def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta):
     """The props Halo 2's tags let players destroy (h2_breakable_props.py):
     each placement a crate in `blam.objects` (the simulation moves it, and
@@ -6286,6 +6306,8 @@ def main():
         add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None, machine_flares, moving_sounds)
     if a.physics_props:
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
+    if source == "halo2_mcc" and spec and spec.get("h2_stencil_paint"):
+        apply_static_stencils(decor, spec["h2_stencil_paint"])
     want_lumen = a.lumen or a.render_mode == "ue5"
     want_flux = a.flux_water or a.render_mode == "ue5"
     stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out or source in ("haloreach_mcc", "halo4_mcc", "halo2a_mcc")) else None
