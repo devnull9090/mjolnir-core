@@ -4082,15 +4082,23 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root, machine_flares=N
         cues = []
         if moving is None:
             moving = {}
+        fallbacks = []
         for cue in d.get("cues", []):
             group = waves(cue["sound"])
             if not group:
                 continue
             item = {"phase": cue["phase"], "pos": cue["pos"], "group": group}
             if cue.get("node"):
+                if "attach_pos" in cue:
+                    # A cycling platform can play another plate's role.
+                    # Resolve its socket in the carrier's own rest frame.
+                    fallbacks.append((item, item["pos"]))
+                    item["pos"] = cue["attach_pos"]
                 moving.setdefault((d["entry"], cue["node"]), []).append(item)
             cues.append(item)
         bind_machine_attachments(d, parts, machine_flares, moving)
+        for item, pos in fallbacks:
+            item["pos"] = pos
         raw_snds = d.get("sounds") or d.get("h3_sounds") or {}
         sounds = {k: w for k, w in ((k, waves(v)) for k, v in raw_snds.items()) if w}
         if d.get("press_sound") and (press := waves(d["press_sound"])):

@@ -1101,6 +1101,16 @@ units and axes, so every later step reads them unchanged:
     (2) runs round by itself (Triplicate's train: all six parts' positions
     agree, 0.732 then 0.936 three seconds later), a platform (1) goes where
     its device group sends it;
+  - a gear made of four interchangeable lift plates can carry the rider
+    through consecutive stages. On Ivory Tower, resetting each plate
+    after 2.4 seconds pulled the rider down at the handoff and killed
+    them. Each solid now follows the same 9.6 second circuit, one stage
+    apart. A new plate still arrives every 2.4 seconds. The converter
+    checks the plates, translation tracks and holds, then checks the
+    room collision at every placement. The descent must be inside a
+    wall and both return slots must be covered above and below. If any
+    check fails the original motion stays in place. Rebuild the map
+    with its staged collision to pick up the new animation and timing.
   - a placement's machines stand on a 15 cm grid about its origin, so a
     door's parts measure its radius from nearly one point, every machine of
     the map on a cell of its own (Triplicate's train and its deathball are
@@ -1214,9 +1224,11 @@ units and axes, so every later step reads them unchanged:
   position every 50 ms on maps with these cues. It plays sounds as the
   machine crosses each frame, including frame zero when a gear wraps.
   A new listener starts from the current position. On the classic maps
-  this supplies four sounds on the Waterworks crusher, seven on the
-  three moving platforms of Ivory Tower's elevator and three at each
-  of Relic's two teleporters. Rebuild the maps to include the waves.
+  this supplies four sounds on the Waterworks crusher, seven per step
+  on Ivory Tower's elevator and three at each of Relic's two teleporters.
+  On a full lift circuit, each cue follows the plate playing that step.
+  If its actor is missing, the sound plays at the original landing.
+  Rebuild the maps to include the waves.
   The stage applies each permutation's signed gain to its decoded samples
   before joining them. Foundation's fan uses two levels in one loop.
   Opus uses the stream header's gain. A joined Opus loop with different
