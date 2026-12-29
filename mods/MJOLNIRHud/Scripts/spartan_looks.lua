@@ -9,9 +9,8 @@
 -- everybody's. MJOLNIRLevelLoader's DLL notes the numbers of each player its
 -- simulation dresses: the set, the set the helmet is from, and the color
 -- (native/map_registry/helmet_exports.md). It reads them from the appearance
--- itself, so they are the player's own in a team game too, where the match
--- shows everyone in the team's armor. armor_parts.lua has the parts behind
--- the numbers.
+-- itself, so they are the player's own even when the match shows Mark V
+-- in team colors. armor_parts.lua has the parts behind the numbers.
 --
 -- A seat keeps its last answer after its player left, and in the next match
 -- until its new player has been dressed. So ask only for players of this
@@ -58,6 +57,17 @@ function Looks.new(deps)
     local plain = numbers[numbers.default]
     self.default = plain and made(plain, plain.head) or nil
 
+    -- Match CU5's stock red and blue Spartans for bots and any seat whose
+    -- personal choice is unknown. Catalog numbers can change between builds.
+    local uniforms = {}
+    for _, row in pairs(numbers) do
+        if type(row) == "table" and row.head == row.body then
+            if row.body == "MKV_Red_001" then uniforms.Red = made(row, row.head) end
+            if row.body == "MKV_Blue_001" then uniforms.Blue = made(row, row.head) end
+        end
+    end
+    function self.uniform(team) return uniforms[team] or self.default end
+
     --- What the player in seat `player` of the simulation (0 to 15) chose:
     --- { variant, body, head, paint, key }, or nil when this machine does not
     --- know. `head` is nil where the helmet is part of the body, and `paint`
@@ -68,8 +78,7 @@ function Looks.new(deps)
         -- One nil is a player not dressed yet, and nothing at all a call that
         -- could not be made. An answer has all three, with a nil for a number
         -- the player did not send. The third says whether the other set's
-        -- helmet is on them in the match, which in a team game it never is:
-        -- it does not tell what they chose.
+        -- helmet was shown during the match. Use the original choice here.
         local ok, body, donor, worn = pcall(get, player)
         if not ok or worn == nil then return nil end
         if body == nil then return self.default end

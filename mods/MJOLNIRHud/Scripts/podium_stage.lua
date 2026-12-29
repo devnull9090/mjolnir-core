@@ -232,21 +232,47 @@ local function clip(name)
         function(anim) holder("SkeletalMeshComponent", name).AnimationData.AnimToPlay = anim end)
 end
 
-local function figureClass()
-    return keep("Figure", function() return loadClass(FIGURE) end,
+local function figureClass(loaded)
+    return keep("Figure", function() return loaded or loadClass(FIGURE) end,
         function(class) holder("ChildActorComponent", "Figure").ChildActorClass = class end)
+end
+
+-- The figure alone held the menu for ~250 ms. Let Unreal stream it
+-- between polls. An empty delegate and no Blueprint continuation leave
+-- no Lua callback or borrowed controller behind when the menu goes away.
+local figureDeadline
+local function streamFigure(pc)
+    local lib = native("Default__KismetSystemLibrary")
+    local ref = lib:Conv_SoftClassPathToSoftClassRef(lib:MakeSoftClassPath(FIGURE))
+    local cls = lib:Conv_SoftClassReferenceToClass(ref)
+    if valid(cls) then return cls end
+    if not figureDeadline then
+        lib:LoadAssetClass(pc, ref, {}, {
+            Linkage = -1, UUID = 0x4D4A5044, ExecutionFunction = FName("None"), CallbackTarget = pc,
+        })
+        figureDeadline = os.clock() + 5
+    end
+    return nil, os.clock() < figureDeadline
 end
 
 --- Load the next thing the stage needs from disk; false when nothing is left
 --- to load, and then what went wrong, if something did. For the main menu, one
 --- a tick: a blocking load in a match waits for whatever the map is still
 --- loading. What the menu had no time for loads with the stage.
-function Stage.preload()
+function Stage.preload(pc)
     local ok, more = pcall(function()
         for _, name in ipairs(PIECES) do
             if not valid(kept["SM_MJPodium" .. name]) then return piece(name) ~= nil end
         end
-        if not valid(kept.Figure) then return figureClass() ~= nil end
+        if not valid(kept.Figure) then
+            if valid(pc) then
+                local supported, cls, waiting = pcall(streamFigure, pc)
+                if supported and waiting then return true end
+                if supported and cls then return figureClass(cls) ~= nil end
+            end
+            -- Same fallback as opening the podium before the menu finishes.
+            return figureClass() ~= nil
+        end
         for _, place in ipairs(PLACES) do
             if not valid(kept[place.clip]) then return clip(place.clip) ~= nil end
         end

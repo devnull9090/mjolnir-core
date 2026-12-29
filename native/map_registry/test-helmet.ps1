@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Build and run the helmet tests: helmet_core.h, and the mjolnir_helmet_*
-    exports of the DLL build.ps1 made, called through a stand-in for UE4SS.
+    Build and run the shield reader and helmet tests. The helmet exports
+    of the DLL build.ps1 made are called through a stand-in for UE4SS.
 
 .PARAMETER Simulation
     The game's HaloSimulation_tag_release.dll (CU5 1174353). With it the hooks
@@ -24,8 +24,12 @@ $fakeSrc = Join-Path $repo "native\lobby\test_lua_channel_fake.cpp"
 $fake = Join-Path $objDir "UE4SS.dll"
 $src = Join-Path $repo "tools\tests\test_helmet_core.c"
 $exe = Join-Path $objDir "test_helmet_core.exe"
+$shieldSrc = Join-Path $repo "tools\tests\test_shield_reader.c"
+$shieldExe = Join-Path $objDir "test_shield_reader.exe"
 $compileFake = "cl /nologo /std:c++17 /EHsc /O2 /W4 /WX /MD /LD `"$fakeSrc`" /Fo`"$objDir\\`" /Fe:`"$fake`" /link /NOLOGO /IMPLIB:`"$objDir\fake_ue4ss.lib`" /Brepro"
-$compileTest = "cl /nologo /std:c11 /O2 /W4 /WX /MD `"$src`" /Fo`"$objDir\\`" /Fe:`"$exe`" /link /NOLOGO /Brepro"
+function Get-TestCompileCommand([string]$Source, [string]$Output) {
+    "cl /nologo /std:c11 /O2 /W4 /WX /MD `"$Source`" /Fo`"$objDir\\`" /Fe:`"$Output`" /link /NOLOGO /Brepro"
+}
 if (-not $VcVars -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
     if (Test-Path $vswhere) {
@@ -34,10 +38,14 @@ if (-not $VcVars -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     }
     if (-not $VcVars -or -not (Test-Path $VcVars)) { throw "MSVC x64 toolset not found" }
 }
-foreach ($compile in @($compileFake, $compileTest)) {
+$compileTest = Get-TestCompileCommand $src $exe
+$compileShield = Get-TestCompileCommand $shieldSrc $shieldExe
+foreach ($compile in @($compileFake, $compileTest, $compileShield)) {
     if ($VcVars) { cmd /c "`"$VcVars`" >nul && $compile" } else { cmd /c $compile }
-    if ($LASTEXITCODE -ne 0) { throw "Helmet test build failed" }
+    if ($LASTEXITCODE -ne 0) { throw "Map registry test build failed" }
 }
+& $shieldExe
+if ($LASTEXITCODE -ne 0) { throw "Shield reader tests failed ($LASTEXITCODE)" }
 # A module of the simulation's name and another build's stamp.
 $wrong = Join-Path $other "HaloSimulation_tag_release.dll"
 Copy-Item -Force $fake $wrong

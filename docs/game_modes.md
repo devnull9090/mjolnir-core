@@ -83,13 +83,9 @@ variant at `GG+0x15f0` and `o = v+4` (variant-format offsets are o-relative);
    pick the wrong team. The deterministic fix is a second flag tag whose
    default model variant is `blue`, read in Lua through `GetVariantName()`. It
    needs no native code.
-5. **Custom armour** is a Blam model variant. Every armour except Mk V Classic
-   is a body plus 11 to 17 static armour plates and a static helmet. MJOLNIR
-   tints only skeletal meshes, so the plates and helmet keep the player's own
-   colours over a red or blue body. Timing paths add misses. The fix makes the
-   sim choose Mk V Classic for every Spartan in team games (a hook on sim
-   `0x2f2730`, on every machine), then tints on the game's own
-   `OnRegionsChanged` events.
+5. **Custom armour** is a Blam model variant. CU5 keeps it and gives each
+   Spartan a team-coloured shield rim. Mark V and Classic also take the
+   game's red or blue finish. CU4 still uses the Classic override (2.3).
 6. **Other modes.** Team Slayer is a script and nothing else. After it come
    the modes that need a player colour channel (Juggernaut, Infection), then
    carried objects and zones (Headhunter, Oddball, KOTH), then modes whose
@@ -475,7 +471,63 @@ in game).**
 5. Unchanged: announcer lines, HUD scores, the oddball skull on a non-CTF map,
    both flags recreated in the right colours after a round reset.
 
-### 2.3 Custom armour does not show red or blue
+### 2.3 Team armour and shields
+
+**CU5 (Firefight).** `main.lua` leaves the native Classic override off.
+`teams.lua` keeps the simulated body and helmet. It uses the shipped
+`OG_Color` materials on Mark V's `MI_Chief_Armor` slots and Classic's
+`MkV_Classic` slots, including the first-person parts. A split-screen
+guest can have variant `None` on default Mark V. Special sets keep their
+finish. The game owns the masked materials throughout active camouflage.
+
+`shields.lua` follows the biped's animation leader with its translucent mesh
+(the default mesh for Stone). A private material draws the red or blue team
+rim and a temporary overlay draws hits. OwnerNoSee keeps it out of the
+wearer's first-person view. Both hide on camouflage, death and pool return.
+The original shield mesh, its hit timeline and its camouflage slot stay
+under the game's control.
+
+The Spartan's `HandleShieldDamage` event gives the amount of shield lost.
+Reading vitality on the next game tick and adding the burst's damage back
+identifies a hit that took an overshield below 100%. `Async_ShieldDepleted`
+or positive shield damage ending at zero marks a break. An ordinary hit
+flashes gold for 0.78–0.94 s as the shield weakens, a break for 0.46 s and
+an overshield hit turquoise for 1.05 s. Only the glow lasts longer.
+Free-for-all skips the team rim because its team numbers can be player slots.
+
+#### Shield update cost on CU5
+
+Unreal handles the pose and the moving shield pattern. Lua batches hits
+across players and shares one 40 ms timer while flashes are fading. The
+steady rim needs no animation timer. The 1.5 s armour check skips unused
+pool entries before querying teams or materials.
+
+LevelLoader's `mjolnir_shield_bind` caches reflected getters and weak
+references to the damage and unit components. On the game thread,
+`mjolnir_shield_read` checks both owners, pool state, visibility, death
+and camouflage in one call. Only hits request vitality. A hidden result
+suppresses the effect. An expired binding triggers revalidation. Older
+DLLs use the Lua getters. Run `lua tools/tests/test_shields.lua` for the
+Lua lifecycle tests. The map registry build also runs
+[`test_shield_reader.c`](../tools/tests/test_shield_reader.c).
+
+Median game-thread time in microseconds on a local Steam CU5 build
+(2026-12-29), measured with QueryPerformanceCounter in a disposable copy.
+
+| Operation | Initial Lua | Cached and batched Lua | With native reads |
+| --- | ---: | ---: | ---: |
+| Post-damage update for one player | 39.0 | 10.4 | 7.0 |
+| Shared fade update for all lit players | 203.9 | 152.0 | 73.0 |
+
+Chill Out Team Slayer used one host and 11 requested bots. Each of 55
+rounds queued a pulse for each visible player at 100 ms intervals. Players
+could die or respawn, so sample counts varied (470, 496 and 461 player
+updates). These timings cover the two routines only. A separate rendering
+test with one visible player over 6,912 frames shared the GPU with two
+other games. The estimated rim cost was +0.23 ms with a 95% bootstrap
+interval of −0.39 to +0.86 ms, too wide to isolate its cost.
+
+#### CU4 investigation and Classic fallback
 
 **How armour works.**
 

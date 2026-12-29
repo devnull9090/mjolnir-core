@@ -40,10 +40,11 @@ end
 local function valid(w) return w and w:IsValid() end
 
 local function canvasWidget(pc, name, width, height)
-    local lib = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
-    local w = lib:Create(pc, StaticFindObject("/Script/UMG.UserWidget"), pc)
+    local find = Flight.resident or StaticFindObject
+    local lib = find("/Script/UMG.Default__WidgetBlueprintLibrary")
+    local w = lib:Create(pc, find("/Script/UMG.UserWidget"), pc)
     local tree = w.WidgetTree
-    local c = StaticConstructObject(StaticFindObject("/Script/UMG.CanvasPanel"), tree, FName(name))
+    local c = StaticConstructObject(find("/Script/UMG.CanvasPanel"), tree, FName(name))
     tree.RootWidget = c
     w:AddToViewport(41)
     w:SetDesiredSizeInViewport({X=width,Y=height})
@@ -52,7 +53,8 @@ local function canvasWidget(pc, name, width, height)
 end
 
 local function child(root, class, name, x, y, width, height)
-    local w = StaticConstructObject(StaticFindObject("/Script/UMG."..class), root.tree, FName(name))
+    local find = Flight.resident or StaticFindObject
+    local w = StaticConstructObject(find("/Script/UMG."..class), root.tree, FName(name))
     local slot = root.canvas:AddChildToCanvas(w)
     slot:SetPosition({X=x,Y=y})
     if width then slot:SetSize({X=width,Y=height}) else slot:SetAutoSize(true) end
@@ -168,16 +170,24 @@ function Flight.new(fit)
         if not f then markerVisible(false) end
         return true
     end
-    function self.frame(pc, now)
+    function self.frame(pc, now, transforms)
         if not velocity or now < lastFrame or pc:GetAddress() ~= owner then return end
         lastFrame = now + 1/24
-        local camera = pc.PlayerCameraManager
-        if not valid(camera) then markerVisible(false); return end
-        local at = camera:GetCameraLocation()
+        local originX, originY, originZ
+        if transforms then
+            local view = transforms.camera(pc)
+            if not view then markerVisible(false); return end
+            originX, originY, originZ = view.x, view.y, view.z
+        else
+            local camera = pc.PlayerCameraManager
+            if not valid(camera) then markerVisible(false); return end
+            local at = camera:GetCameraLocation()
+            originX, originY, originZ = at.X, at.Y, at.Z
+        end
         -- Use a point on the measured travel ray. Blam +Y maps to Unreal -Y.
-        worldPoint.X = at.X + velocity.vx * 100
-        worldPoint.Y = at.Y - velocity.vy * 100
-        worldPoint.Z = at.Z + velocity.vz * 100
+        worldPoint.X = originX + velocity.vx * 100
+        worldPoint.Y = originY - velocity.vy * 100
+        worldPoint.Z = originZ + velocity.vz * 100
         for k in pairs(pixel) do pixel[k]=nil end
         local projected = pc:ProjectWorldLocationToScreen(worldPoint,pixel,false)
         if not projected then markerVisible(false); return end

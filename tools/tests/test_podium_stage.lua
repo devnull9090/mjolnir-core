@@ -576,6 +576,59 @@ eq(screen.whole, true); eq(screen.asked, 0)
 -- What can go wrong
 --------------------------------------------------------------------------------
 
+-- A menu poll requests the figure just once, then polls without blocking.
+-- No callback needs to run in a world that might since have gone away.
+do
+    local k = libraries["/Script/Engine.Default__KismetSystemLibrary"]
+    local blocking, clock = k.LoadClassAsset_Blocking, os.clock
+    local requested, calls, blocks, time = nil, 0, 0, 1
+    os.clock = function() return time end
+    k.LoadClassAsset_Blocking = function(lib, path)
+        blocks = blocks + 1
+        return blocking(lib, path)
+    end
+    k.Conv_SoftClassReferenceToClass = function(_, path) return classes[path] end
+    k.LoadAssetClass = function(_, pc, path, delegate, info)
+        calls, requested = calls + 1, path
+        eq(pc, world.pc)
+        eq(info.CallbackTarget, pc)
+        eq(info.ExecutionFunction, "None")
+        eq(next(delegate), nil)
+    end
+    local function waiting()
+        local menu = session()
+        for _ = 1, 7 do eq(menu.preload(world.pc), true) end
+        eq(objects["/Engine/Transient.MJOLNIR_Podium_Figure"], nil)
+        return menu
+    end
+    local menu = waiting()
+    eq(calls, 1)
+    eq(blocks, 0)
+    local loaded = class(requested)
+    eq(menu.preload(world.pc), true)
+    eq(objects["/Engine/Transient.MJOLNIR_Podium_Figure"].ChildActorClass, loaded)
+    eq(blocks, 0, "pin the streamed class directly")
+    eq(calls, 1)
+    menu = waiting()
+    time = time + 6
+    eq(menu.preload(world.pc), true)
+    eq(blocks, 1, "a stalled request falls back once")
+    eq(calls, 2)
+    menu = waiting()
+    world.close()
+    world = newWorld()
+    local early, result = build(menu, { red }, nil)
+    eq(result, "ready", "opening before the stream finishes still works")
+    eq(blocks, 2)
+    early.restore()
+    untouched("travel during the stream")
+    k.Conv_SoftClassReferenceToClass, k.LoadAssetClass = nil, nil
+    menu = session()
+    for _ = 1, 5 do eq(menu.preload(world.pc), true) end
+    eq(blocks, 3, "older bindings keep the existing loading path")
+    k.LoadClassAsset_Blocking, os.clock = blocking, clock
+end
+
 -- An older runtime pack: known while the menu loads, or with the first stage.
 Stage = session("SM_MJPodiumGlow")
 while Stage.preload() do end

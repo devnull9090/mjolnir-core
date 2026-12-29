@@ -152,38 +152,53 @@ local function liveIn(set)
     return list
 end
 
+-- These two native defaults live across maps. Share the loader's first
+-- lookup with the shield clock and material setup so the first hit doesn't
+-- have to walk the world's object array twice.
+local Libraries = {
+    ["/Script/Engine.Default__KismetSystemLibrary"] = false,
+    ["/Script/Engine.Default__KismetMaterialLibrary"] = false,
+}
+
 --- StaticFindObject returns a NON-NULL garbage pointer for paths that do not
 --- exist, and reading properties off one exits the process. A real object
 --- produces a real name; a phantom produces nothing. Never skip this.
 local function findObject(path)
+    local known = Libraries[path]
+    if known and known:IsValid() then return known end
     local ok, o = pcall(function() return StaticFindObject(path) end)
     if not ok or not o then return nil end
     local okName, name = pcall(function() return o:GetFullName() end)
-    if okName and type(name) == "string" and #name > 0 then return o end
+    if okName and type(name) == "string" and #name > 0 then
+        if known ~= nil and name:sub(-#path) == path then Libraries[path] = o end
+        return o
+    end
     return nil
 end
 
---- The first local player's controller, read through the engine: a few
+--- A local player's controller (the first by default), read through the engine: a few
 --- property reads. FindAllOf walks every object in the game, ~20 ms on a
 --- converted map (200,000 objects, 2026-10-02); the pulse and event loops
 --- asking for it held the game thread at 23 ms a frame with the GPU at 2.
 --- It is the right controller, too: FindAllOf lists the frontend's leftover
 --- one first.
 local Engine = nil
-local function getPlayerController()
+local function getPlayerController(index)
     if not (Engine and Engine:IsValid()) then
         Engine = FindFirstOf("GameEngine")
         if not (Engine and Engine:IsValid()) then return nil end
     end
     local ok, pc = pcall(function()
-        return Engine.GameViewport.GameInstance.LocalPlayers[1].PlayerController
+        local players = Engine.GameViewport.GameInstance.LocalPlayers
+        if index and index > #players then return nil end
+        return players[index or 1].PlayerController
     end)
     if ok and pc and pc:IsValid() then return pc end
     return nil
 end
 
-local function getPawn()
-    local pc = getPlayerController()
+local function getPawn(index)
+    local pc = getPlayerController(index)
     if not pc then return nil end
     local ok, pawn = pcall(function() return pc.Pawn end)
     if ok and pawn and pawn:IsValid() then return pawn end
@@ -2491,8 +2506,8 @@ end
 
 --- Capture the Flag flags and team armour are teams.lua's (Teams.flagTick,
 --- Teams.armorTick, Teams.onIncident): CE's flag mesh on each flag actor in
---- the colours of its tag's team, and Mk V Classic tinted on the game's
---- own events.
+--- the colours of its tag's team, and Spartan colours and shield hits on
+--- the game's own events.
 
 --- Health packs (the level's `health_pack`). Nothing in the game heals on
 --- contact, so the Megalo variants make and take the packs
@@ -6911,7 +6926,7 @@ local function watch()
     -- while a flag moves on screen, 15 at rest, once a second without flags
     -- (teams.lua CLOTH_MS).
     every(33, "flag cloth", Teams.clothTick, true)
-    every(1500, "team armour", Teams.armorTick)
+    every(1500, "team armour", Teams.armorTick, true)
     -- A player below the map's kill floor dies (kill_floor.lua; host only).
     every(500, "kill floor", function() if Teams.KillFloor then Teams.KillFloor.tick() end end)
     -- Halo 2's lifts push this game's own players (lifts.lua).
@@ -7838,20 +7853,15 @@ local function loadMegaloSwitch()
         Log("multiplayer switch: not in this build of the native DLL")
         return
     end
-    -- Team armour: in a team game the native half makes the simulation
-    -- choose Mk V Classic for every Spartan (the one armour whose material
-    -- takes a team colour; teams.lua tints it), on every machine, as each
-    -- simulation works out every player's armour itself. Off, each player
-    -- wears their own choice. An older DLL has no switch, and teams.lua
-    -- swaps the armour to Mk V itself.
+    -- CU4 needs the old Mk V Classic override. CU5 supplies both Mark V
+    -- palettes. Leave the override off there so the simulation builds the
+    -- chosen set, including any mixed helmet, on each machine.
     local armorOn = package.loadlib(dll, "mjolnir_team_armor_on")
     local armorOff = package.loadlib(dll, "mjolnir_team_armor_off")
     Teams.native = (armorOn and armorOff) and "off" or "missing"
-    if Teams.native == "missing" then
-        Log("team armour: no switch in this build of the native DLL; in team games the Lua swaps each Spartan to Mk V Classic")
-    end
     local function teamArmor(wanted)
         if not (armorOn and armorOff) then return end
+        wanted = wanted and not Teams.cu5
         local ok, err = pcall(wanted and armorOn or armorOff)
         if ok then
             Teams.native = wanted and "on" or "off"
@@ -8223,6 +8233,7 @@ local function loadMegaloSwitch()
             function(_, _, scenario) onLaunchScenario(scenario) end)
     end)
     local hooked = hookedCu5 or hookedCu4
+    Teams.cu5 = hookedCu5
     --- Switch for a travel URL (`...?ScenarioName=BGL?InsertionPointIndex=0`).
     local function switchForUrl(target, how)
         local code = target:match("[?&]ScenarioName=([%w_]+)")
@@ -8454,7 +8465,12 @@ local function initialize()
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh, gameVolume = gameVolume,
         getWorld = getWorld, readFile = readFile, decode = Json.decode, getBlamObjects = Teams.getBlamObjects,
     })
+    local registry = MOD_DIR .. "\\native\\mjolnir_map_registry.dll"
+    local loadNative = package and package.loadlib
     Teams.init({
+        shields = dofile(MOD_DIR .. "\\Scripts\\shields.lua"),
+        bindShield = loadNative and loadNative(registry, "mjolnir_shield_bind"),
+        readShield = loadNative and loadNative(registry, "mjolnir_shield_read"),
         Log = Log, findObject = findObject, resolveMesh = resolveMesh, applyMaterials = applyMaterials,
         hideAllBut = hideAllBut, getPawn = getPawn, getWorld = getWorld, track = track, liveIn = liveIn,
         mayArm = mayArm, Current = Current, modDir = MOD_DIR, decode = Json.decode,

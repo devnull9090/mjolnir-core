@@ -64,12 +64,37 @@ env = setmetatable({
 env._G = env
 local Games = assert(loadfile("mods/MJOLNIRLobby/Scripts/games.lua", "t", env))()
 local Json = assert(loadfile("mods/MJOLNIRLobby/Scripts/json.lua", "t", env))()
+local notice, inMatch
+env.ModRef = { SetSharedVariable = function(_, k, v)
+    if k == "MJOLNIR.chatNotice" then notice = v end
+end }
 Games.init({
     modDir = "mods\\MJOLNIRLobby", json = Json, log = function() end, version = "test",
+    inMatch = function() return inMatch end,
     world = function() return "world-1" end,
     info = function() return { map_code = "BGL", game_type = "slayer", players = 1, in_game = false } end,
     net = { isHost = function() return true end, on = function() end, toClients = function() end },
 })
+do
+    eq(notice, "0", "the HUD can tell that this lobby signals new notices")
+    local open = env.io.open
+    inMatch = true
+    Games.notice("unwritable")
+    eq(notice, "0", "an unsuccessful open does not wake chat")
+    env.io.open = function(path, mode)
+        assert(path:match("chat_notice%.txt$") and mode == "ab")
+        return {
+            write = function(self) return self end,
+            close = function()
+                eq(notice, "0", "finish the append before waking the HUD")
+                return true
+            end,
+        }
+    end
+    Games.notice("test")
+    eq(notice, "1", "a new notice wakes host chat")
+    env.io.open, env.ModRef, inMatch = open, nil, false
+end
 eq(leaving, 0, "initialization keeps the session unchanged")
 Games.prepareFireteamLeave()
 eq(leaving, 1, "a requested leave tells the native session first")

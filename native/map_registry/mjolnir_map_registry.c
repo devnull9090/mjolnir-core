@@ -58,6 +58,7 @@
 #include <fcntl.h>
 #include "../lobby/lua_channel.h"
 #include "helmet_core.h"
+#include "shield_reader.h"
 
 // The exe's addresses, one set per build. The Game Pass set was found from the
 // Steam one by native/signatures/port_rvas.py (every function matches
@@ -1978,6 +1979,38 @@ __declspec(dllexport) int mjolnir_team_armor_off(void *L) {
     InterlockedExchange(&g_team_game, 0);
     if (InterlockedExchange(&g_armor_force, 0) != 0) Log("team armour: off, players wear their own armour");
     return 0;
+}
+
+// Game-thread only. The addresses come directly from valid UE4SS handles
+// in shields.lua. An old DLL, an unknown build or missing reflection
+// support leaves the caller on its regular Lua path.
+__declspec(dllexport) int mjolnir_shield_bind(void *L) {
+    lc_frame f;
+    if (!exe_profile() || !shield_resolve() || !lc_begin(&f, L)) return 0;
+    if (lc_top(&f) != 3 || !lc_is_integer(&f, 1) || !lc_is_integer(&f, 2) || !lc_is_integer(&f, 3)) {
+        lc_end(&f);
+        return 0;
+    }
+    uintptr_t identity = (uintptr_t)lc_take_integer(&f, 1, 0);
+    void *damage = (void *)(uintptr_t)lc_take_integer(&f, 1, 0);
+    void *unit = (void *)(uintptr_t)lc_take_integer(&f, 1, 0);
+    uint32_t id = shield_bind(identity, damage, unit);
+    if (id) lc_push_integer(&f, id);
+    lc_end(&f);
+    return id != 0;
+}
+
+__declspec(dllexport) int mjolnir_shield_read(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    uint32_t id = (uint32_t)lc_take_integer(&f, 1, 0);
+    int want = lc_take_bool(&f, 1);
+    float vitality = 0;
+    int visible = shield_read(id, want ? &vitality : NULL);
+    if (visible >= 0) lc_push_bool(&f, visible);
+    if (visible > 0 && want) lc_push_number(&f, vitality);
+    lc_end(&f);
+    return (visible >= 0) + (visible > 0 && want);
 }
 
 // ---------------------------------------------------------- helmet donor

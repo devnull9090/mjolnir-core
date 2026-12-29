@@ -234,8 +234,13 @@ Replacing a look's pieces removes its pictures. An account can keep 100 looks.
 
 ## Team games
 
-Team games dress everyone in the team armor. Your own armor and helmet do not
-show there, to you or to anyone else, and there is no setting for it. Only
-weapon skins show. Your armor is back in the next match without teams, and on
-[the podium](multiplayer_postgame.md#the-podium) at the end of any match if you
-are among its best three.
+On the Firefight update (CU5), you keep your armor, helmet and weapon skins.
+Mark V and Mark V Classic wear the game's red or blue finish for the match.
+Other sets keep their own finish. A thin red or blue rim shows which team a
+Spartan is on. Your saved look stays the same, including your personal color
+on [the podium](multiplayer_postgame.md#the-podium).
+
+A hit on a Spartan's shield flashes gold. The weaker the shield, the stronger
+the flash. A turquoise flash marks an overshield hit. These cues also work
+in free-for-all, where there is no team rim. They leave damage, shield
+capacity and recharge unchanged. CU4 still uses the Classic team armor.

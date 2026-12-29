@@ -16,9 +16,8 @@
 -- seconds), is dropped. Nothing is assumed about which incidents a client
 -- gets by itself.
 --
--- Remote controllers are found without walking the object array each time
--- (FindAllOf costs ~20 ms on a converted map): one scan when the host's
--- match starts, then every controller made after it, as it is made.
+-- The host supplies the controllers in its world, then a watch adds
+-- each new one. Keep the global scan for older engine bindings.
 
 local Relay = {}
 
@@ -179,12 +178,12 @@ end
 
 --- On the host, when its match starts: the controllers there are now, and
 --- from then on each one as it is made.
-function Relay.arm()
+function Relay.arm(existing)
     remotes = {}
     rosterSent = {}
     teamsSent = {}
     seatsSent = {}
-    for _, pc in ipairs(FindAllOf("PlayerController") or {}) do track(pc) end
+    for _, pc in ipairs(existing or FindAllOf("PlayerController") or {}) do track(pc) end
     if not watching then
         watching = pcall(NotifyOnNewObject, "/Script/Engine.PlayerController", track)
     end

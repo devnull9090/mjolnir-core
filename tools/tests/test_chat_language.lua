@@ -76,8 +76,12 @@ do
     assert(os.setlocale(previous, "ctype"))
 end
 
+local avatarChecks, writes = 0, 0
 local w = setmetatable({ IsValid = yes, SetVisibility = noop }, { __index = function(self, name)
-    local block = { SetText = function(b, s) b.value = s end, SetVisibility = noop,
+    local block = { SetText = function(b, s) b.value = s; writes = writes + 1 end,
+        SetVisibility = function(b, v) b.visibility = v; writes = writes + 1 end,
+        SetRenderOpacity = function(b, a) b.opacity = a; writes = writes + 1 end,
+        SetBrushFromTexture = function(b, tex) b.texture = tex end,
         HasKeyboardFocus = function() return name == "ChatRulesAccept" end }
     self[name] = block
     return block
@@ -89,6 +93,11 @@ local remote = {
 }
 Chat.init({
     dir = "mods\\MJOLNIRHud", createWidget = function() return w end, font = noop,
+    playerText = { display = identity }, colorOf = noop,
+    avatar = function()
+        avatarChecks = avatarChecks + 1
+        if avatarChecks == 2 then return "ready" end
+    end,
     now = function() return 42 end, pc = noop, match = yes, matchId = noop, hidden = noop,
     isHost = yes, teams = yes, teamColor = noop, localIndex = function() return 0 end,
     seatOf = noop, log = noop, bench = function() error("never run on behalf of a client") end,
@@ -103,6 +112,53 @@ assert(Chat.decodeLine(sent[1]).text:find("asignado"))
 assert(Chat.decodeLine(sent[2]).text:find("anfitrión"))
 assert(Chat.decodeLine(sent[3]).text:find("desconocido"))
 assert(Chat.controls.hint(match):find("Y  EQUIPO") and Chat.controls.hint(match):find("M  MAPA"))
+do
+    Chat.show({ index = 2, name = "Rosa", text = "Aquí", channel = "team" })
+    Chat.frame(42)
+    local last = writes
+    assert(w.ChatText9.value == "Aquí" and avatarChecks == 1)
+    for i = 1, 59 do Chat.frame(42 + i / 60) end
+    assert(writes == last and avatarChecks == 1, "settled chat does no row work between retries")
+    Chat.frame(43)
+    assert(w.ChatAvatar9.texture == "ready" and avatarChecks == 2, "late portrait wakes the row")
+    Chat.frame(42 + Chat.SHOW_SECONDS + Chat.FADE_SECONDS / 2)
+    assert(w.ChatLine9.opacity == 0.5, "the original time-based fade is preserved")
+    Chat.frame(42 + Chat.SHOW_SECONDS + Chat.FADE_SECONDS)
+    assert(w.ChatLine9.visibility == 1, "the row retires on time")
+end
+do
+    -- The host still consumes notices from older lobbies. New lobbies
+    -- signal the completed write, so an empty inbox costs no file opens.
+    local reads, version, busy = 0, "0", false
+    local openFile = env.io.open
+    env.ModRef = { GetSharedVariable = function(_, key)
+        assert(key == "MJOLNIR.chatNotice")
+        return version
+    end }
+    env.io.open = function(path, mode)
+        if not path:match("chat_notice%.txt$") then return openFile(path, mode) end
+        reads = reads + 1
+        if busy then return nil, "locked", 13 end
+        if version ~= "1" then return nil, "absent", 2 end
+        return { read = function() return os.time() .. "\tGames updated\n" end, close = noop }
+    end
+    env.os = setmetatable({ remove = noop }, { __index = os })
+    Chat.tick(match)
+    Chat.tick(match)
+    assert(reads == 1)
+    version, busy = "1", true
+    Chat.tick(match)
+    busy = false
+    Chat.tick(match)
+    Chat.tick(match)
+    Chat.frame(42)
+    assert(reads == 3 and w.ChatText9.value == "Games updated", "retry transient read failure")
+    version = nil
+    Chat.tick(match)
+    Chat.tick(match)
+    assert(reads == 5, "old lobby fallback")
+    env.ModRef, env.io.open, env.os = nil, openFile, nil
+end
 keys[env.Key.Y]()
 assert(w.ChatRulesBody.value:find("cuenta") and w.ChatRulesList.value:find("moderadores"))
 assert(w.ChatRulesKeys.value:find("AHORA NO") and not saved)

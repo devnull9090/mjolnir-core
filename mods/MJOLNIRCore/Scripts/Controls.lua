@@ -124,8 +124,8 @@ local function gamepadKey(name)
     return keys[name]
 end
 
-function Controls.down(pc, name)
-    return pc:IsInputKeyDown(gamepadKey(name))
+function Controls.down(pc, name, reader)
+    return (reader or pc.IsInputKeyDown)(pc, gamepadKey(name))
 end
 
 function Controls.axis(pc, name)

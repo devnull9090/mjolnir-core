@@ -41,8 +41,10 @@ Native.RISE = 160
 -- row alone, the row with one name, and each name above that.
 Native.ROOM_ROW, Native.ROOM_NAME, Native.ROOM_NEXT = 74, 149, 54
 
+local function isValid(o) return o:IsValid() end
 local function valid(o)
-    local ok, v = pcall(function() return o:IsValid() end)
+    if not o then return false end
+    local ok, v = pcall(isValid, o)
     return ok and v == true
 end
 
@@ -51,6 +53,7 @@ end
 --- lobby bot that has this body or nil.
 function Native.new(deps)
     local self = {}
+    local resident = deps.resident or StaticFindObject
     local main, handler, system, settings -- the game's objects, checked each poll
     local seat = nil           -- the local player's index, while the row can take medals
     local known = nil          -- the index the game itself has for them. The two part when players
@@ -123,11 +126,11 @@ function Native.new(deps)
         if not (valid(main) and main:GetAddress() == hud:GetAddress()) then open, room = false, 0 end
         main = hud
         if not valid(handler) then
-            handler = pc:GetWorld().GameState:GetComponentByClass(StaticFindObject(HANDLER))
+            handler = pc:GetWorld().GameState:GetComponentByClass(resident(HANDLER))
         end
         if not valid(system) then
-            system = StaticFindObject("/Script/Engine.Default__SubsystemBlueprintLibrary")
-                :GetGameInstanceSubsystem(pc, StaticFindObject(SUBSYSTEM))
+            system = resident("/Script/Engine.Default__SubsystemBlueprintLibrary")
+                :GetGameInstanceSubsystem(pc, resident(SUBSYSTEM))
         end
         return valid(handler) and valid(system)
     end
@@ -136,7 +139,7 @@ function Native.new(deps)
     local function wanted()
         local ok, on = pcall(function()
             if not valid(settings) then
-                settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+                settings = resident("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
             end
             return settings.bHUDVisible
         end)

@@ -84,6 +84,7 @@ end
 -- A flag made before the watch, as a first CTF game can be.
 local blue = actor(5000, 0, 0, "Blue")
 world = { blue }
+FlagMark.observe(function() return false end) -- a missing native watch still seeds existing flags
 local mark = FlagMark.new(Hill)
 tick(mark)
 assert(marks.Blue, "a flag already out is found")
@@ -560,6 +561,32 @@ end
 -- cost about 20 ms a second in a match.
 eq(finds, 4, "classes are looked up once a module")
 
+-- The native ancestor watch was armed before the map loaded. A matching
+-- object is enough, even when neither a Blueprint watch nor a scan works.
+do
+    local flags, added, scans = localizedFlags(), nil, 0
+    local before, previous = _G.FindAllOf, notify
+    _G.FindAllOf = function() scans = scans + 1 return {} end
+    flags.observe(function(name, callback)
+        eq(name, "BP_SkullActor_C", "only the world pickup")
+        added = callback
+        return true
+    end)
+    local obj = actor(4900, 0, 0, "Blue")
+    added(obj)
+    local live = flags.new(Hill)
+    tick(live)
+    eq(marks.Blue.spot.x, 4900, "pre-match actor from the shared watch")
+    obj.valid = false
+    added(actor(6600, 0, 0, "Default"))
+    tick(live)
+    eq(marks.Blue, nil, "retired actor is gone")
+    eq(marks.Red.spot.x, 6600, "replacement comes through the same watch")
+    eq(scans, 0, "no global scan")
+    eq(notify, previous, "no extra Blueprint watch")
+    _G.FindAllOf = before
+end
+
 -- CU5 uses the skull's weapon icon for the flag. Only touch our own
 -- primary material and never put the skull back over the next weapon.
 do
@@ -621,6 +648,21 @@ do
     eq(mid.input, glyph, "the local prompt uses the flag")
     flags.frame(pc, clock)
     eq(changes, 1, "a prompt already showing the flag needs no update")
+    local ownerChecks, visible = 0, false
+    prompt.GetOwningPlayer = function() ownerChecks = ownerChecks + 1 return owner end
+    prompt.IsVisible = function() return visible end
+    local quiet = Ball.new(Hill)
+    mid.input, label.text = skull, "SKULL"
+    for _ = 1, 20 do quiet.frame(pc, clock) end
+    eq(ownerChecks, 1, "a hidden prompt is bound once")
+    eq(label.text, "SKULL", "leave the hidden prompt alone")
+    visible, owner = true, actor()
+    quiet.frame(pc, clock)
+    eq(label.text, "SKULL", "check ownership before touching a newly visible prompt")
+    owner = localPlayer
+    quiet.frame(pc, clock)
+    eq(label.text, "PICK UP FLAG", "first visible frame for the right controller")
+    prompt.GetOwningPlayer = hud.WeaponCradle.GetOwningPlayer
     mid.input, label.text = rifle, "PICK UP RIFLE"
     flags.frame(pc, clock)
     eq(label.text, "PICK UP RIFLE", "next interaction keeps its text")
@@ -690,6 +732,25 @@ do
     one.frame(pc, clock)
     eq(label.text, "PICK UP BOMB", "guest respawns cannot evict the first seat")
     eq(seen, 4, "the native HUD observer still receives every replacement")
+    -- Do not pin the previous hidden prompt while the new HUD is waiting
+    -- for its child to be attached. No further notification is sent.
+    local latest, ready = actor(), false
+    visible = false
+    one.frame(pc, clock)
+    notify(latest)
+    one.frame(pc, clock)
+    local replacement = actor()
+    latest.InteractPrompt = replacement
+    replacement.GetOwningPlayer = function() if ready then return localPlayer end end
+    replacement.IsVisible = function() return true end
+    replacement.InteractPromptTextBlock, replacement.UpperPromptIcon_Image = label, image
+    replacement.PromptIconMaterialInstance, replacement.UpdatePromptIconImage = mid, prompt.UpdatePromptIconImage
+    mid.input, label.text = skull, "SKULL"
+    one.frame(pc, clock)
+    eq(label.text, "SKULL", "no owner yet")
+    ready = true
+    one.frame(pc, clock)
+    eq(label.text, "PICK UP BOMB", "new child takes over on the first owned frame")
     _G.FText, owner = oldText, actor()
     ctfGrip.carrying = true
     tick(flags)

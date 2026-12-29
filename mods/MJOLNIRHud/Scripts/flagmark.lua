@@ -71,29 +71,36 @@ local watchingFP, fpRevision = false, 0
 
 -- Keep the game's own weapon icon material, tint and layout. Watch the HUD
 -- as it is created. Finding all weapon widgets mid-pickup cost 25 ms on CU5.
-local recent, watchingHud = {}, false
+local recent, watchingHud, hudRevision = {}, false, 0
 function FlagMark.watchHud(onHud)
     if watchingHud then return end
     watchingHud = pcall(NotifyOnNewObject, "/Game/UI/Hud/WBP_HUD_Main.WBP_HUD_Main_C",
         function(widget)
             recent[2], recent[1] = recent[1], widget
+            hudRevision = hudRevision + 1
             if onHud then onHud(widget) end
         end)
 end
 
 local function valid(obj) return obj and obj:IsValid() end
+local function resident(path) return (FlagMark.resident or StaticFindObject)(path) end
 
 -- Both HUDs can arrive before the first frame, before their children have
 -- owners. Keep each view's last match too, across the other seat's respawns.
 local function hudPart(view, pc, name)
     local address = pc:GetAddress()
+    local settled = true
     for i = 1, 3 do
         local hud = i == 3 and view.hud or recent[i]
         local part = valid(hud) and hud[name]
         local owner = valid(part) and part:GetOwningPlayer()
-        if valid(owner) and owner:GetAddress() == address then
+        if not valid(owner) then
+            -- A new HUD can still be building its children. Keep looking
+            -- on the next frame even if the previous HUD is still alive.
+            if valid(hud) then settled = false end
+        elseif owner:GetAddress() == address then
             view.hud = hud
-            return part
+            return part, settled, address
         end
     end
 end
@@ -102,8 +109,17 @@ end
 -- the cradle. Update just the visible flag prompt. The next interaction
 -- repopulates both widgets. Keep the weapon's shared data asset intact.
 local function pickupPrompt(view, pc, glyph, key, bomb)
-    local prompt = hudPart(view, pc, "InteractPrompt")
-    if not prompt or not prompt:IsVisible() then return end
+    -- Most frames have no interaction. Poll visibility at the original
+    -- frame rate, but only resolve the owning widget on a change. Always
+    -- verify its owner again before touching a visible prompt.
+    local cached = view.prompt
+    if cached and view.hudRevision == hudRevision and pc:GetAddress() == view.promptOwner
+        and valid(cached) and not view.visible(cached) then return end
+    local prompt, settled, address = hudPart(view, pc, "InteractPrompt")
+    view.prompt = settled and prompt or nil
+    if not prompt then return end
+    view.promptOwner, view.hudRevision, view.visible = address, hudRevision, prompt.IsVisible
+    if not view.visible(prompt) then return end
     local image = prompt.UpperPromptIcon_Image
     if not valid(image) or not image:IsVisible() then return end
     local material = prompt.PromptIconMaterialInstance
@@ -169,6 +185,13 @@ local function add(actor)
     actors[#actors + 1] = { actor = actor, address = address, fp = fp }
 end
 
+-- Flags and balls use the same pooled world actor. The HUD's native
+-- ancestor watch sees it at creation even across Blueprint reloads.
+-- Keep the scan for installs without that watch.
+function FlagMark.observe(watch)
+    if not watching then watching = watch(CLASS, add) end
+end
+
 local function watch()
     if watching then return end
     watching = pcall(NotifyOnNewObject, CLASS_PATH, add)
@@ -188,7 +211,7 @@ local function syncClass()
     local t = os.clock()
     if syncRetryAt and t < syncRetryAt then return nil end
     for _, path in ipairs(MESH_SYNC) do
-        local class = StaticFindObject(path)
+        local class = resident(path)
         if class and class:IsValid() then
             meshSync, syncRetryAt = class, nil
             return class
@@ -216,7 +239,7 @@ local OBJECT_SYNC = "/Script/BlamSynchronization.BlamObjectSynchronizationCompon
 local objectSync
 local function objectOf(actor)
     local ok, index = pcall(function()
-        if not (objectSync and objectSync:IsValid()) then objectSync = StaticFindObject(OBJECT_SYNC) end
+        if not (objectSync and objectSync:IsValid()) then objectSync = resident(OBJECT_SYNC) end
         return actor:GetComponentByClass(objectSync).BlamObjectIndex
     end)
     if ok and type(index) == "number" and index ~= -1 then return index % 4294967296 end
@@ -351,7 +374,7 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
     local self = { next = 0 }
     local bomb = side and side.neutral == "bomb"
     -- Already resident in the kill feed's palette. Never block on a load.
-    local glyph = watchingHud and StaticFindObject("/Game/MJOLNIR/UI/Icons/T_MJHud_Flag.T_MJHud_Flag")
+    local glyph = watchingHud and resident("/Game/MJOLNIR/UI/Icons/T_MJHud_Flag.T_MJHud_Flag")
     local key = valid(glyph) and FName("InputTexture")
     local icon = grip and key and weaponIcon(self, glyph, key)
     local fields = { Red = Hill.field("mjolnir_flag_red"), Blue = Hill.field("mjolnir_flag_blue") }
@@ -387,7 +410,7 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
     local function gameSeconds(pc)
         local world = pc:GetWorld()
         if not valid(world) then return nil end
-        if not valid(kismet) then kismet = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary") end
+        if not valid(kismet) then kismet = resident("/Script/Engine.Default__KismetSystemLibrary") end
         if valid(kismet) then return kismet:GetGameTimeInSeconds(world) end
     end
 

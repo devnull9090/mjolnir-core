@@ -8,6 +8,8 @@ marked *estimate* was read off the code, not measured in game. Updated
 2026-11-09: [the Lua-to-native channel](#the-lua-to-native-channel) and the
 [roster's](#3-player-roster-from-the-simulation-for-the-hud) open questions,
 measured with two test copies on PC 1.
+The [HUD follow-up](#hud-frame-costs) measures the frame hook and poll
+separately, including a comparison of native and Lua objective readers.
 
 ## Short answer
 
@@ -19,9 +21,9 @@ measured with two test copies on PC 1.
   - `StaticFindObject` takes about 2 ms for a `/Script` function path and about
     21 ms for an asset path ([performance.md](performance.md)).
 
-  A C port that makes the same reflection calls saves only UE4SS's dispatch.
-  Native code pays only when it can skip reflection, by reading or hooking the
-  simulation directly.
+  Measure the cost of crossing into the engine. The HUD benefits from
+  resolving getters once and returning several numbers in one native call.
+  Most widget work gets cheaper by skipping unchanged writes in Lua.
 - **Steady-state Lua is small.** Our timed loops averaged about 8 ms of game
   thread a second, under 1%. The exception is CTF and Assault: flag cloth alone
   reaches 30–35 ms a second there (3.5%).
@@ -259,14 +261,90 @@ Brutes and Marines never are.
 
   Since MJOLNIRLobby 0.25.2 they come from the worker thread and the first
   start's setup takes 0.4 ms. BGL with 8 bots logged no hitch at the start.
-- **The relay's `FindAllOf("PlayerController")`: 32–37 ms,** once a hosted
-  match, now on its own poll.
+- **The relay's `FindAllOf("PlayerController")` used to take 32–37 ms**
+  once per hosted match. The [HUD follow-up](#hud-frame-costs) switched the
+  initial query to the current world.
 - **An unexplained cluster.** One un-instrumented after-run on BGL had a burst
   of six Hud tick runs of 19–888 ms, 186–198 s into the window, with nothing in
   UE4SS.log. The median frame had doubled at the same time (13 to 26 ms). It
   did not come back in 13 minutes of runs with per-section timing in the tick,
   nor in the YOY run. Lua's `os.clock` is wall time on Windows, so a stall in
   the tick's file writes would read as Hud tick time.
+
+## HUD frame costs
+
+**2026-12-29, private PC matches.** The best native candidate was reading
+the camera and moving objectives. Keep scheduling, text, animation and
+widget state in Lua. Most of their cost went away when the HUD stopped
+asking the engine for the same information and writing unchanged fields.
+
+These are **microseconds of elapsed game-thread time** before → after.
+The frame column covers one HUD `ReceiveTick` callback that passed the
+4 ms animation gate. The separate poll runs about ten times a second.
+Both include temporary `QueryPerformanceCounter` probes. Each pair used the
+same map and commands in a 1280×720 offscreen client with one local player.
+The counts are completed callbacks per window. Other work on the machine
+and the probes affect timings. These numbers measure HUD work only. They
+do not predict FPS or GPU time.
+
+| Scenario | Window | Frames | Frame median | Frame p95 | Poll median | Poll p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| Chill Out, Team Slayer | 12 s | 1383 → 1908 | 135.9 → 63.4 | 258.4 → 116.3 | 598.1 → 362.5 | 2923.6 → 769.3 |
+| Same, warm feed replay | 14 s | 1638 → 2240 | 246.3 → 96.7 | 489.3 → 191.7 | 845.7 → 424.3 | 4044.9 → 1088.4 |
+| Same, 11 bots | 15 s | 1478 → 1853 | 141.3 → 74.0 | 267.4 → 148.5 | 773.3 → 568.8 | 2547.4 → 1381.5 |
+| Same, scoreboard held | 15 s | 1495 → 1973 | 166.3 → 66.3 | 318.7 → 125.9 | 737.2 → 424.3 | 5676.4 → 1633.5 |
+| Blood Gulch, CTF, both flags | 12 s | 923 → 1152 | 350.1 → 140.2 | 574.0 → 216.7 | 771.6 → 534.1 | 2730.3 → 1395.5 |
+| Same, 11 bots | 12 s | 859 → 982 | 339.5 → 152.6 | 515.7 → 242.3 | 798.2 → 633.1 | 3756.9 → 1479.8 |
+
+To repeat the workload, host `CHL team_slayer`, settle, run
+`mjolnir_feed_demo` twice and time the second run. Add `mjolnir_bots 11`,
+wait for the roster, then time `mjolnir_scoreboard on` separately. Turn it
+off and host `BGL ctf` with both flags visible, first alone and then with
+11 bots. Separate the first match and first appearance of each asset from
+steady play.
+
+A second pass after the startup and split-screen changes measured frame
+medians of 60.8, 101.1, 63.6, 79.7, 130.2 and 148.7 µs in table order.
+Frame and poll p95 stayed below the original measurements in all six
+scenarios. Hosts now skip the client-only leave hooks. Their first
+match-log step took 2.9 and 5.7 ms on the last two launches.
+
+### What moved to native
+
+- [The HUD DLL](../native/frame_times/hud_view.h) binds validated getters
+  on the game thread. One call returns position, pitch, yaw and field of
+  view per local camera. A moving objective returns three coordinates.
+  Weak references, handle generations and owner checks guard against
+  travel, pooled objects and reused slots. [The Lua reader](../mods/MJOLNIRHud/Scripts/marker_view.lua)
+  shares the sample only within one seat's callback and works with older
+  DLLs. The live native values matched the camera and both flags in Lua
+  within 0.00001.
+- To isolate this change, alternate the native reader and cached Lua getters
+  in the same CTF match, eight 4.5 s windows in ABBA BAAB order. The median
+  of the four window medians for the marker block fell from 152.6 to
+  126.8 µs. After caching the interaction prompt, a second set fell from
+  113.0 to 99.7 µs. Those comparisons include extra probes. The whole
+  improvement in the table cannot be credited to the native reader.
+
+### What stayed in Lua
+
+- **Idle chat** dropped from 52.9 to 5.0 µs per frame and 161.2 to 23.2 µs
+  per host poll. The lobby signals new notices. The HUD skips idle widget
+  work and shares a bound input reader per controller.
+- **Feed, score strip and scoreboard** retain setters for the lifetime of
+  each widget and skip unchanged work. The 12-player scoreboard refresh
+  itself went from 2485.9 to 192.4 µs median over 18 refreshes per run.
+  Smaller generational GC steps also reduced the amount reclaimed at once
+  during repeated feed replays.
+- **Startup and first use** now query the current world's widgets and
+  controllers and use Unreal's resident soft references for icons and
+  optional functions. A missing medal took 48 ms to rule out in one
+  global search. Resident checks took 13–34 µs. Skipping unavailable
+  leave handlers reduced the first match-log step from 53.9 to 7.1 ms.
+  Streaming the podium figure in the menu reduced total work inside the
+  stage preload calls from 276 to 20 ms on two cold launches. The stream
+  continues between polls. A missing binding, timeout or early podium
+  still has the synchronous loading path.
 
 ## A match's first HUD tick (measured and fixed)
 
@@ -667,14 +745,8 @@ joined):
   - Native code cannot hand those objects back to Lua.
   - Most of it is redundant work that Lua can drop, and the rest can be spread
     over frames: done in MJOLNIRLevelLoader 0.13.3.
-- **The HUD's per-frame hook**
-  ([main.lua:1644-1663](../mods/MJOLNIRHud/Scripts/main.lua)).
-  - About 20 reflection calls a frame on a Slayer client and 45 in CTF.
-  - On a host, about 4 more per remote controller, because `ReceiveTick` fires
-    for every controller.
-  - *Estimate:* 0.05–0.6 ms a frame.
-  - Untimed, so measure it first (see "Measure first"). The Lua fixes below
-    reach most of it. Animating widgets from C would make the same calls.
+- **The HUD's widget animations** stay in Lua. [HUD frame costs](#hud-frame-costs)
+  covers the measurements and the camera and objective reads moved to C.
 - **The Lobby, all of it.** Its costs are object scans, `StaticFindObject` and a
   JSON decode, each removed by a cache or an existing Blueprint hook. Its file
   channel to the DLL measured 0.04–0.54 ms per operation outside the game. In

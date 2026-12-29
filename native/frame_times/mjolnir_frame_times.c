@@ -61,6 +61,44 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "../lobby/lua_channel.h"
+#include "hud_view.h"
+
+/* Optional HUD exports. Only the game thread calls these. They share no
+ * state with frame timing or the recorder thread. Lua passes the addresses
+ * of validated UE4SS handles during binding and opaque IDs thereafter. */
+__declspec(dllexport) int mjolnir_hud_bind(void *L) {
+    lc_frame f;
+    if (!ue_getters_resolve() || !lc_begin(&f, L)) return 0;
+    int count = lc_top(&f);
+    uint32_t id = 0;
+    if ((count == 1 || count == 2) && lc_is_integer(&f, 1) && (count == 1 || lc_is_integer(&f, 2))) {
+        void *object = (void *)(uintptr_t)lc_take_integer(&f, 1, 0);
+        uintptr_t actor = (uintptr_t)lc_take_integer(&f, 1, 0);
+        if (count == 1 || actor) id = hud_bind(object, actor);
+    }
+    if (id) lc_push_integer(&f, id);
+    lc_end(&f);
+    return id != 0;
+}
+
+__declspec(dllexport) int mjolnir_hud_read(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long id = lc_take_integer(&f, 1, 0);
+    hud_sample v;
+    int n = id > 0 && id <= UINT32_MAX ? hud_read((uint32_t)id, &v) : 0;
+    if (n) {
+        for (int i = 0; i < 3; i++) lc_push_number(&f, v.position[i]);
+        if (n == 6) {
+            lc_push_number(&f, v.angles[0]);
+            lc_push_number(&f, v.angles[1]);
+            lc_push_number(&f, v.fov);
+        }
+    }
+    lc_end(&f);
+    return n;
+}
 
 /* FStatUnitData::DrawStat from its first `vmovsd xmm3, SecondsPerCycle`
    through the GPU loop's virtual call, CU4 (2026-10-17), at RVA 0x675b125.

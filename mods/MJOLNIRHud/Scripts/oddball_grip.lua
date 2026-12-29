@@ -30,13 +30,17 @@ end
 
 -- UE4SS handles alone do not survive GC. Keep these assets on rooted,
 -- unregistered components in /Engine/Transient, never on a world or pawn.
+local transient
 local function pin(class, key)
     local obj = resolve("/Engine/Transient." .. key)
     local root = assert(EInternalObjectFlags.RootSet)
     if not valid(obj) then
-        local outer = FindFirstOf("GameEngine"):GetOuter()
-        assert(outer:GetFullName() == "Package /Engine/Transient", "invalid grip pin outer")
-        obj = StaticConstructObject(class, outer, FName(key), EObjectFlags.RF_Transient, root)
+        if not valid(transient) then
+            local outer = FindFirstOf("GameEngine"):GetOuter()
+            assert(outer:GetFullName() == "Package /Engine/Transient", "invalid grip pin outer")
+            transient = outer
+        end
+        obj = StaticConstructObject(class, transient, FName(key), EObjectFlags.RF_Transient, root)
     end
     assert(valid(obj) and obj:IsA(class) and obj:HasAnyInternalFlags(root), "no grip pin " .. key)
     return obj
@@ -64,7 +68,7 @@ local function preload(spec, log)
     return ok
 end
 
--- The team uniform uses Mk V Classic even in first person. Its single LOD
+-- A player can choose Mk V Classic even in a team game. Its single LOD
 -- is especially conspicuous up close. The detailed FP set shares the same
 -- skeleton but needs its own coating and six separate socketed plates.
 local CLASSIC = "SK_SpartansFP_MkV_Classic"
@@ -290,7 +294,7 @@ local function makeArms(rig, key, class)
 end
 
 -- Native armour pieces are separate children of the equipped arms. Keep
--- their authored socket offsets and material instances. In team uniform
+-- their authored socket offsets and material instances. On Classic
 -- there are no plates to move, so create owner-only ones with the gloves.
 local function fitPlates(rig, visible)
     if rig.coating then

@@ -3,11 +3,11 @@
 -- Use the existing HUD frame, and only sample directions while View is held.
 local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Hud = {}
-local function direction(pc, down)
-    if down(pc, "up") then return "up" end
-    if down(pc, "down") then return "down" end
-    if down(pc, "left") then return "left" end
-    if down(pc, "right") then return "right" end
+local function direction(pc, down, reader)
+    if down(pc, "up", reader) then return "up" end
+    if down(pc, "down", reader) then return "down" end
+    if down(pc, "left", reader) then return "left" end
+    if down(pc, "right", reader) then return "right" end
 end
 
 function Hud.new(controls, keyboard, input, deps)
@@ -34,14 +34,14 @@ function Hud.new(controls, keyboard, input, deps)
         return L("chat.board.chat_pad", "VIEW + D-PAD   /   LEFT  CHAT") .. team .. map .. mixer
     end
 
-    function self.frame(t, pc, match, map)
+    function self.frame(t, pc, match, map, reader)
         if not pc then return end
         if t >= nextDevice then
             self.pad = device:isPad(pc)
             nextDevice = t + .2
         end
         if not input or match.variant == "theater" then return end
-        if not controls.down(pc, "view") then
+        if not controls.down(pc, "view", reader) then
             last, self.used = false, false
             return
         end
@@ -53,7 +53,7 @@ function Hud.new(controls, keyboard, input, deps)
         -- The guest pad reports its own View in keyboard + pad games.
         if match.second and controls.route(true) == 2 then return end
         self.pad, device.gamepad = true, true
-        local dir = direction(pc, controls.down)
+        local dir = direction(pc, controls.down, reader)
         local pressed = dir and last == false
         last = dir or false
         if not pressed then return end

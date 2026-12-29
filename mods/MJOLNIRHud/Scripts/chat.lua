@@ -207,6 +207,7 @@ local says = {}          -- client lines for the host, from the RPC hook
 local record = nil       -- the host's { lines, seen, dirty, nextWrite, startedAt }
 local hinted = false
 local dirty = true
+local nextDraw = 0
 local rowState = {}      -- row -> what it shows now (draw)
 local lift = { to = 0, now = 0, at = 0 } -- how far the lines and the box stand above their place
 
@@ -245,7 +246,7 @@ local function typing(on, focus)
     local pc = ctx.pc()
     if not pc then return end
     pcall(function()
-        local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+        local wbl = (ctx.resident or StaticFindObject)("/Script/UMG.Default__WidgetBlueprintLibrary")
         if on then
             wbl:SetInputMode_UIOnlyEx(pc, focus, 0, true)
         else
@@ -290,6 +291,7 @@ local function ensureWidget()
     end
     face(W.ChatChannel, "Oxanium", "Bold", 160)
     face(W.ChatHint, "Oxanium", "Bold", 160)
+    rowState = {}
     dirty = true
     lift.now = 0
     ctx.log("chat widget up")
@@ -324,26 +326,24 @@ local function glide(t)
 end
 
 local function draw(t)
+    -- Input and the panel glide still run every frame. The message stack
+    -- wakes on a change, the start of a fade or a pending avatar retry.
+    if not dirty and t < nextDraw then return end
     if not valid(W) then return end
-    local shown = {}
-    for i = #lines, 1, -1 do
-        local l = lines[i]
-        local age = t - l.at
-        if open or age < Chat.SHOW_SECONDS + Chat.FADE_SECONDS then
-            table.insert(shown, 1, { l = l, alpha = open and 1 or math.min(1, (Chat.SHOW_SECONDS + Chat.FADE_SECONDS - age) / Chat.FADE_SECONDS) })
+    local wake, index = math.huge, #lines
+    for i = Chat.ROWS - 1, 0, -1 do
+        local l
+        while index > 0 do
+            local candidate = lines[index]
+            index = index - 1
+            if open or t < candidate.at + Chat.SHOW_SECONDS + Chat.FADE_SECONDS then
+                l = candidate
+                break
+            end
         end
-        if #shown >= Chat.ROWS then break end
-    end
-    -- Each row is touched only when what it shows changes: a dozen engine
-    -- calls a frame for nothing would add up.
-    local first = Chat.ROWS - #shown
-    for i = 0, Chat.ROWS - 1 do
-        local row = W["ChatLine" .. i]
-        local s = shown[i - first + 1]
         local state = rowState[i] or {}
         rowState[i] = state
-        if s then
-            local l = s.l
+        if l then
             local changed = dirty or state.line ~= l
             if changed then
                 state.line = l
@@ -370,22 +370,30 @@ local function draw(t)
                 state.avatar = nil
                 setVisibility(W["ChatAvatar" .. i .. "Box"], COLLAPSED)
             end
+            if not l.system and not state.avatar and state.nextAvatar and state.nextAvatar < l.at + 15 then
+                wake = math.min(wake, state.nextAvatar)
+            end
             if state.shown ~= true then
                 state.shown = true
-                setVisibility(row, SHOWN)
+                setVisibility(W["ChatLine" .. i], SHOWN)
             end
             if changed then fitLine(W["ChatLineBox" .. i], 872) end
-            local alpha = math.floor(s.alpha * 50 + 0.5) / 50
+            local alpha = 1
+            if not open then
+                local fade = l.at + Chat.SHOW_SECONDS
+                wake = math.min(wake, fade)
+                if t > fade then alpha = math.floor((1 - (t - fade) / Chat.FADE_SECONDS) * 50 + 0.5) / 50 end
+            end
             if state.alpha ~= alpha then
                 state.alpha = alpha
-                pcall(function() row:SetRenderOpacity(alpha) end)
+                pcall(function() W["ChatLine" .. i]:SetRenderOpacity(alpha) end)
             end
         elseif state.shown ~= false then
             state.shown, state.line, state.alpha = false, nil, nil
-            setVisibility(row, COLLAPSED)
+            setVisibility(W["ChatLine" .. i], COLLAPSED)
         end
     end
-    dirty = false
+    dirty, nextDraw = false, wake
 end
 
 local function push(l)
@@ -801,16 +809,36 @@ local function writeRecord(force)
     f:close()
 end
 
+local function noticeRevision(mod)
+    return mod:GetSharedVariable("MJOLNIR.chatNotice")
+end
+
 --- The Lobby's word on this match's listing (/public, /private, its HOST
 --- MENU), as system lines: its chat_notice.txt, "<unix time>\t<line>" a
 --- line. Lines over 30 s old are another match's.
 local function lobbyNotices()
+    -- Check once on entry, then only after an append. Without a matching
+    -- Lobby or shared variables, keep the original file polling protocol.
+    local mod = rawget(_G, "ModRef")
+    local revision
+    if mod then
+        local ok, value = pcall(noticeRevision, mod)
+        if ok and type(value) == "string" and value ~= "" then
+            if record.notice == value then return end
+            revision = value
+        end
+    end
     local path = (ctx.dir:match("^(.*)\\[^\\]*$") or ctx.dir) .. "\\MJOLNIRLobby\\chat_notice.txt"
-    local f = io.open(path, "rb")
-    if not f then return end
-    local text = f:read("*a") or ""
+    local f, _, err = io.open(path, "rb")
+    if not f then
+        if err == 2 then record.notice = revision end -- ENOENT; retry other errors
+        return
+    end
+    local text = f:read("*a")
     f:close()
+    if not text then return end
     os.remove(path)
+    record.notice = revision
     for at, line in text:gmatch("(%d+)\t([^\r\n]+)") do
         if os.time() - tonumber(at) <= 30 then systemLine(line) end
     end
@@ -826,7 +854,7 @@ function Chat.tick(match)
         end
         record.id = record.id or ctx.matchId()
         local heard = says
-        says = {}
+        if #heard > 0 then says = {} end
         for _, s in ipairs(heard) do
             local okN, sender = pcall(function() return s.pc.PlayerState:GetPlayerName():ToString() end)
             if okN and sender and sender ~= "" then
@@ -839,17 +867,22 @@ function Chat.tick(match)
                 end
             end
         end
-        inbox = {}
+        if #inbox > 0 then inbox = {} end
         lobbyNotices()
         writeRecord(false)
         if Commands then
-            Commands.prepareBlam()
+            -- First pump installs the console hook. Give it a setup poll
+            -- of its own. An actual queued command can still run right away.
+            if not record.consolePrepared and (not ctx.takeSetup or ctx.takeSetup()) then
+                Commands.prepareBlam()
+                record.consolePrepared = true
+            end
             Commands.pumpBlam()
         end
     else
-        says = {}
+        if #says > 0 then says = {} end
         local heard = inbox
-        inbox = {}
+        if #heard > 0 then inbox = {} end
         for _, text in ipairs(heard) do
             local l = Chat.decodeLine(text)
             if l and l.text ~= "" then Chat.show(l) end
@@ -966,7 +999,7 @@ local function once(key, fn)
     end
 end
 
---- deps: { dir, playerText, log, now, pc, createWidget, font, match, isHost, teams,
+--- deps: { dir, playerText, log, now, pc, createWidget, font, resident, takeSetup, match, isHost, teams,
 --- teamColor, localTeam, localName, seatOf, colorOf, controllers, matchId,
 --- queue, hidden, players, localIndex, console }.
 function Chat.init(deps)

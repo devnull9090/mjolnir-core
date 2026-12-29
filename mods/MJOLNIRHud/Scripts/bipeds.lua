@@ -70,6 +70,7 @@ for name in pairs(wanted) do known[name] = {} end
 local armed = false
 local allTracked = false
 local allObjects = {} -- exact class name -> { [address] = actor }
+local listeners = {}
 
 local function leafClassName(className)
     if type(className) ~= "string" then return nil end
@@ -123,6 +124,8 @@ local function seen(new)
         return c, nameOf(c)
     end)
     if not ok then return end
+    local listener = listeners[name]
+    if listener then pcall(listener, new) end
     if allTracked then
         local okN, own = pcall(nameOf, new)
         if okN and not Bipeds.isDefault(own) then
@@ -170,6 +173,14 @@ end
 --- Whether every biped made since the mod loaded has been seen.
 function Bipeds.armed()
     return armed
+end
+
+-- Subscribe before the first map to an exact class already passing
+-- through the BlamObjectActor watch. Keep it out of the bots' biped pool.
+function Bipeds.observe(class, listener)
+    if not armed or listeners[class] then return false end
+    listeners[class] = listener
+    return true
 end
 
 --- The kept actors of `class`, by address: the module's own set, which a

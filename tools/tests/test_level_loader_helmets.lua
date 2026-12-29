@@ -8,7 +8,7 @@ local source = f:read("*a"):gsub("\r\n", "\n")
 f:close()
 local text = assert(source:match("\n(local function loadMegaloSwitch%(%).-\nend)\n"), "loadMegaloSwitch not found")
 
-local function arm(missing)
+local function arm(missing, cu4)
     local calls, hooks, files = {}, {}, {}
     local function nothing() end
     local env = setmetatable({
@@ -16,12 +16,15 @@ local function arm(missing)
         GAME_TYPE_SLOTS = { [0] = "slayer", [5] = "forge" },
         readFile = function(name) return files[name] end,
         multiplayerLevel = function(code) return code and code:find("^MJ") and { title = code, variant = "slayer" } end,
-        RegisterHook = function(name, fn) hooks[name:match("[^:]+$")] = fn end,
+        RegisterHook = function(name, fn)
+            if cu4 and name:find(":SetAndStartGame", 1, true) then error("CU4") end
+            hooks[name:match("[^:]+$")] = fn
+        end,
         os = { remove = function(name) files[name] = nil end, clock = os.clock },
         io = { open = function() return nil end },
         Json = { decode = nothing }, VehicleSets = {},
         VariantSettings = dofile("mods/MJOLNIRLevelLoader/Scripts/variant_settings.lua"),
-        Teams = { TEAM_GAMES = {}, colors = function(get, paint) files.colors = type(get) .. " " .. paint end, warfare = { init = nothing, select = nothing },
+        Teams = { TEAM_GAMES = { team_slayer = true }, colors = function(get, paint) files.colors = type(get) .. " " .. paint end, warfare = { init = nothing, select = nothing },
             Script = { call = function() return true end } },
         dofile = function(name) return name == "mod\\Scripts\\helmet_mask.lua" and "3f" or name == "mod\\Scripts\\armor_paint.lua" and "painter"
             or name == "mod\\Scripts\\match_stamp.lua" and dofile("mods/MJOLNIRLevelLoader/Scripts/match_stamp.lua") end,
@@ -31,6 +34,8 @@ local function arm(missing)
                 if name:find("helmet", 1, true) then
                     calls[#calls + 1] = name:match("[^_]+$") .. (value == nil and "" or " " .. tostring(value))
                     return true, "ok"
+                elseif name:find("mjolnir_team_armor_", 1, true) then
+                    files.override = name:match("[^_]+$")
                 elseif name == "mjolnir_megalo_on" or name == "mjolnir_megalo_off" or name == "mjolnir_forge_on" then
                     calls[#calls + 1] = name:match("mjolnir_(.+)")
                 end
@@ -41,7 +46,10 @@ local function arm(missing)
     local function value(v) return { get = function() return { ToString = function() return v end } end } end
     return {
         files = files,
-        host = function(code) hooks.SetAndStartGame(nil, nil, nil, value(code)) end,
+        host = function(code)
+            if cu4 then hooks.SetAndBeginCampaign(nil, nil, value(code))
+            else hooks.SetAndStartGame(nil, nil, nil, value(code)) end
+        end,
         travel = function(url) hooks.ClientTravelInternal(nil, value(url)) end,
         said = function()
             local out = table.concat(calls, ", ")
@@ -80,5 +88,15 @@ game.host("MJ01")
 is(game.said(), "megalo_on")
 game.travel("/Game/Menu")
 is(game.said(), "")
+
+-- Firefight keeps the chosen set and donor. Only CU4 forces Classic.
+for _, cu4 in ipairs({ false, true }) do
+    game = arm(false, cu4)
+    game.files["mod\\pending_variant.txt"] = "team_slayer"
+    game.host("MJ01")
+    is(game.files.override, cu4 and "on" or "off")
+    game.travel("/Game/Menu")
+    is(game.files.override, "off")
+end
 
 print("level loader helmets: " .. checks .. " checks passed")

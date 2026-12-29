@@ -421,7 +421,7 @@ function Hill.field(name)
     --- when it cannot be made, so the caller keeps the distance in its line.
     function self.mark(pc, spot, holder, icon, words, now)
         if not Hill.Waypoint then return false end
-        self.marker = self.marker or Hill.Waypoint.new(Hill.log, Hill.bounds and Hill.bounds(pc), Hill.fit)
+        self.marker = self.marker or Hill.Waypoint.new(Hill.log, Hill.bounds and Hill.bounds(pc), Hill.fit, Hill.transforms)
         local colours = COLOURS[holder] or COLOURS.empty
         return self.marker.point(pc, spot, colours.para, icon, words, holder == "contested", now)
     end
@@ -435,16 +435,20 @@ function Hill.field(name)
     --- player read from the simulation's roster (markers.lua).
     function self.track(actor, up, beaconUp)
         self.tracked, self.trackUp, self.beaconUp = actor, up or 0, beaconUp
+        if Hill.transforms then Hill.transforms.track(self, actor) end
+    end
+
+    local function position(field, actor)
+        if Hill.transforms then return Hill.transforms.position(field, actor) end
+        if type(actor) == "function" then return actor() end
+        if actor:IsValid() then return actor:K2_GetActorLocation() end
     end
 
     --- Every frame: keep the marker on its spot.
     function self.frame(pc, now)
         local actor = self.tracked
         if actor then
-            local ok, at = pcall(function()
-                if type(actor) == "function" then return actor() end
-                if actor:IsValid() then return actor:K2_GetActorLocation() end
-            end)
+            local ok, at = pcall(position, self, actor)
             if ok and at then
                 if self.marker then self.marker.aim(at.X, at.Y, at.Z + self.trackUp) end
                 if self.beaconUp and self.drawn == PILLAR then pcall(self.pillarAt, at, self.beaconUp) end

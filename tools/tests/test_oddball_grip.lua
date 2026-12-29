@@ -23,7 +23,12 @@ local package = object("transient")
 function package:GetFullName() return "Package /Engine/Transient" end
 local engine = object("engine")
 function engine:GetOuter() return package end
-function FindFirstOf(label) assert(label=="GameEngine"); return engine end
+local engineSearches = 0
+function FindFirstOf(label)
+    assert(label=="GameEngine")
+    engineSearches = engineSearches + 1
+    return engine
+end
 local assets, pins = {}, {}
 local library = object("library")
 function library:Conv_SoftObjectReferenceToObject(path)
@@ -185,6 +190,7 @@ assert(count==0 and loads==0)
 assert(Grip.preload())
 assert(Grip.preload())
 assert(loads==13 and created==11, "preloading reuses all animation and armour pins")
+assert(engineSearches==1, "one engine search for all pins")
 local set = pins["/Engine/Transient.MJOLNIR_Grip_Arms"]
 assert(set.mesh.label=="SK_SpartansFP_Default" and set[0].label=="MI_Chief_Armor_Red" and set[1].label=="MI_Chief_Armor_Blue")
 for _, side in ipairs({"L","R"}) do

@@ -62,8 +62,11 @@ local lastFrame = -100
 local timesSample, timesFlush = nil, nil
 local TIMES = { "game", "game_cp", "draw", "draw_cp", "rhit", "gpu" }
 
+-- The hitch log takes a settings snapshot on entering every level.
+-- Resolve the already loaded engine defaults without scanning all objects.
+local resident
 local function object(path)
-    local ok, o = pcall(StaticFindObject, path)
+    local ok, o = pcall(resident or StaticFindObject, path)
     if ok and o and o:IsValid() then return o end
     return nil
 end
@@ -688,6 +691,7 @@ function Bench.running() return run ~= nil end
 --- opts: { log, file (bench.log), dir (this mod's folder), queue (kind, id),
 --- version, pc, liveFor, map }.
 function Bench.init(opts)
+    resident = opts.resident
     log = opts.log or log
     filePath = opts.file
     dirPath = opts.dir
