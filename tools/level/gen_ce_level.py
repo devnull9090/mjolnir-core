@@ -1747,7 +1747,78 @@ def h2_flight_limits(manifest, to_ue):
     return out or None
 
 
-def h2_lifts(placement, to_ue):
+def _h2_lift_phantoms(phantoms):
+    """Repair a crossed pair of lift and outlet capsules in object space.
+
+    Some source materials put the outlet's push in the whole shaft and
+    the upward push across its mouth. In the converted simulation that
+    drives riders into a wall and then into the roof. Keep the original
+    assignments unless *both* markers demonstrably fit the opposite tube.
+    """
+    if len(phantoms) != 2 or any("pill" not in p["shape"] for p in phantoms):
+        return phantoms
+    p, q = phantoms
+    if p["negates_gravity"] != q["negates_gravity"] or p.get("phantom_flags") != q.get("phantom_flags"):
+        return phantoms
+    if not all(math.isfinite(x) and x > 0 for ph in phantoms for x in (*ph["direction"], ph["shape"]["radius"])):
+        return phantoms
+
+    def delta(p, q):
+        return [a - b for a, b in zip(p, q)]
+
+    def dot(p, q):
+        return sum(a * b for a, b in zip(p, q))
+
+    def aligned(push, tube):
+        # The infinite axis of a correctly assigned marker should
+        # intersect both end spheres, in either endpoint order.
+        a, b = tube["pill"]
+        r = tube["radius"]
+        o, f = push["origin"], push["forward"]
+        magnitude_sq = dot(f, f)
+        if not (math.dist(a, b) > 0 and magnitude_sq > 0):
+            return False
+        for point in (a, b):
+            v = delta(point, o)
+            t = dot(v, f) / magnitude_sq
+            if not math.dist(v, [t * c for c in f]) <= r:
+                return False
+        return True
+
+    if aligned(p, p["shape"]) or aligned(q, q["shape"]):
+        return phantoms
+    if not (aligned(p, q["shape"]) and aligned(q, p["shape"])):
+        return phantoms
+
+    # The shaft starts at one marker and ends in the second capsule.
+    # Stop it at the near side of the outlet. Otherwise the upward force
+    # can take the rider back out of the outlet and hold them at the roof.
+    for up, out in ((p, q), (q, p)):
+        tube, mouth = out["shape"], up["shape"]
+        r, s = tube["radius"], mouth["radius"]
+        a, b = sorted(tube["pill"], key=lambda v: math.dist(v, up["origin"]))
+        if not (math.dist(a, up["origin"]) <= r and math.dist(b, out["origin"]) <= s):
+            continue
+        c, d = mouth["pill"]
+        span = delta(d, c)
+        t = dot(delta(out["origin"], c), span) / dot(span, span)
+        if not 0 <= t <= 1 or math.dist(delta(out["origin"], c), [t * x for x in span]) > s:
+            continue
+        height = math.dist(a, b)
+        axis = [x / height for x in delta(b, a)]
+        if dot(axis, up["forward"]) <= 0:
+            continue
+        length = dot(delta(out["origin"], a), axis) - r - s
+        if not 0 < length < height:
+            continue
+        end = [x + length * component for x, component in zip(a, axis)]
+        centre = [(x + y) / 2 for x, y in zip(a, end)]
+        shortened = dict(tube, pill=[a, end], bounds=[centre, r + length / 2])
+        return [dict(out, shape=mouth), dict(up, shape=shortened)]
+    return phantoms
+
+
+def h2_lifts(placement, to_ue, *, halo2=False):
     """Halo 2's lifts, jump pads and vents (placement.json `lifts`, from
     crate::h2::phantom) in Unreal space for MJOLNIRLevelLoader's lifts.lua:
     each phantom's shape (planes `n.p + d <= 0` inside, or a pill), the
@@ -1768,7 +1839,10 @@ def h2_lifts(placement, to_ue):
             n = math.sqrt(sum(c * c for c in w)) or 1.0
             return [round(w[0] / n, 4), round(-w[1] / n, 4), round(w[2] / n, 4)]
 
-        for ph in lift["phantoms"]:
+        phantoms = lift["phantoms"]
+        if halo2:
+            phantoms = _h2_lift_phantoms(phantoms)
+        for ph in phantoms:
             shape = ph["shape"]
             if "planes" in shape:
                 planes = []
@@ -6260,7 +6334,7 @@ def main():
         # The game's grass, tufts and shore stones (scatter_foliage.py), with
         # a steady breeze for the grass (MJOLNIRLevelLoader Foliage.wind).
         level["foliage"] = {**foliage, "wind": {"dir": [0.9, 0.4], "strength": 0.4}}
-    lifts = h2_lifts(placement, to_ue)
+    lifts = h2_lifts(placement, to_ue, halo2=source == "halo2_mcc")
     if lifts:
         level["lifts"] = lifts
     if source == "halo2_mcc":
