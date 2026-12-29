@@ -108,18 +108,33 @@ end
 -- CU5 builds the action, key and hold meter before the weapon reaches
 -- the cradle. Update just the visible flag prompt. The next interaction
 -- repopulates both widgets. Keep the weapon's shared data asset intact.
-local function pickupPrompt(view, pc, glyph, key, bomb)
+local function pickupPrompt(view, pc, glyph, key, bomb, controller)
     -- Most frames have no interaction. Poll visibility at the original
     -- frame rate, but only resolve the owning widget on a change. Always
     -- verify its owner again before touching a visible prompt.
     local cached = view.prompt
-    if cached and view.hudRevision == hudRevision and pc:GetAddress() == view.promptOwner
-        and valid(cached) and not view.visible(cached) then return end
+    if cached and view.hudRevision == hudRevision and (controller or pc:GetAddress()) == view.promptOwner then
+        if view.promptReader then
+            -- A retired reader returns nil. Only a confirmed hidden
+            -- prompt lets us skip finding the current HUD.
+            if view.transforms.promptVisible(view.promptReader) == false then return end
+        elseif valid(cached) and not view.visible(cached) then
+            return
+        end
+    end
+    view.prompt, view.promptReader = nil, nil
     local prompt, settled, address = hudPart(view, pc, "InteractPrompt")
-    view.prompt = settled and prompt or nil
     if not prompt then return end
-    view.promptOwner, view.hudRevision, view.visible = address, hudRevision, prompt.IsVisible
-    if not view.visible(prompt) then return end
+    local visible = prompt.IsVisible
+    if not visible(prompt) then
+        if settled then
+            view.prompt, view.promptOwner, view.hudRevision, view.visible = prompt, address, hudRevision, visible
+            if view.transforms and view.transforms.bindPrompt then
+                view.promptReader = view.transforms.bindPrompt(prompt:GetAddress(), address)
+            end
+        end
+        return
+    end
     local image = prompt.UpperPromptIcon_Image
     if not valid(image) or not image:IsVisible() then return end
     local material = prompt.PromptIconMaterialInstance
@@ -371,7 +386,7 @@ end
 --- One match's markers. Scripts/hill.lua gives the drawing. Only one-sided
 --- Assault has a side clock. Shared objectives use the carrier's team.
 function FlagMark.new(Hill, side, grip, carrierByUnit)
-    local self = { next = 0 }
+    local self = { next = 0, transforms = Hill.transforms }
     local bomb = side and side.neutral == "bomb"
     -- Already resident in the kill feed's palette. Never block on a load.
     local glyph = watchingHud and resident("/Game/MJOLNIR/UI/Icons/T_MJHud_Flag.T_MJHud_Flag")
@@ -395,9 +410,9 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
         hideMarkers()
     end
 
-    function self.frame(pc, now)
+    function self.frame(pc, now, address)
         onPickup(grip, now, pc)
-        if key then pcall(pickupPrompt, self, pc, glyph, key, bomb) end
+        if key then pcall(pickupPrompt, self, pc, glyph, key, bomb, address) end
         for _, field in pairs(fields) do field.frame(pc, now) end
         if Hill.Waypoint and Hill.Waypoint.spaceFlags then
             Hill.Waypoint.spaceFlags(fields.Red.marker, fields.Blue.marker, now)

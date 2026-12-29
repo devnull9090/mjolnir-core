@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     Compiles mjolnir_frame_times.c into mods\MJOLNIRHud\native\ so the
-    HUD's bench and objective markers can load it with package.loadlib.
-    Runs the stand-alone tests for the native HUD getters.
+    HUD's bench, objective markers and feed can load it with package.loadlib.
+    Runs the stand-alone tests for the native HUD readers and widget updates.
 
     Finds the compiler three ways, in order: `cl` already on PATH (a Developer
     PowerShell, or CI after msvc-dev-cmd), vswhere, then the Community

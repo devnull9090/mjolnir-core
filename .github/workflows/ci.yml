@@ -120,6 +120,7 @@ jobs:
           lua5.4 tools/tests/test_sound_mixer.lua
           lua5.4 tools/tests/test_waypoint.lua
           lua5.4 tools/tests/test_marker_view.lua
+          lua5.4 tools/tests/test_hitches_perf.lua
           lua5.4 tools/tests/test_hud_assets.lua
           lua5.4 tools/tests/test_warfare_hud.lua
           lua5.4 tools/tests/test_warfare_bootstrap.lua
@@ -194,6 +195,8 @@ jobs:
       - name: Test a CE map's device, scenario script, and AI encounter helpers
         run: |
           lua5.4 tools/tests/test_devices.lua
+          lua5.4 tools/tests/test_moving_sounds.lua
+          lua5.4 tools/tests/test_event_sound.lua
           lua5.4 tools/tests/test_scenario_scripts.lua
           lua5.4 tools/tests/test_ai_encounters.lua
 

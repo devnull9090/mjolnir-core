@@ -42,8 +42,45 @@ end
 local function load(path, name)
     assert(path == "test.dll")
     if name == "mjolnir_hud_bind" then return bind end
-    assert(name == "mjolnir_hud_read")
-    return read
+    if name == "mjolnir_hud_read" then return read end
+end
+
+-- A controller-bound camera avoids a Lua property access on steady
+-- frames. The old camera can still be alive when the player swaps it.
+do
+    local manager = first.PlayerCameraManager
+    local lookups, watches, samples = 0, 0, 0
+    local pc = setmetatable({ GetAddress = function() return 41 end }, { __index = function(_, key)
+        assert(key == "PlayerCameraManager")
+        lookups = lookups + 1
+        return manager
+    end })
+    local watched = View.new("test.dll", function(path, name)
+        if name == "mjolnir_hud_bind_camera" then return function(id, owner)
+            watches = watches + 1
+            if owner == 41 then return id end
+        end end
+        if name == "mjolnir_hud_read" then return function(id)
+            samples = samples + 1
+            if id > 100 then return id - 100, 0, 0, 0, 0, 60 end
+            if manager and manager.id == id then return id, 0, 0, 0, 0, 80 end
+        end end
+        if name == "mjolnir_hud_bind" then return function(id) return id + 100 end end
+        return load(path, name)
+    end)
+    for _ = 1, 3 do
+        watched.begin(false, 41)
+        assert(watched.camera(pc).x == 1 and watched.camera(pc).fov == 80)
+    end
+    assert(lookups == 1 and watches == 1 and samples == 3)
+    manager = second.PlayerCameraManager
+    watched.begin(false)
+    assert(watched.camera(pc).x == 2 and watches == 2 and lookups == 2)
+    watched.begin(false, 42)
+    assert(watched.camera(pc).fov == 60 and watches == 3, "a different controller must rebind even the same camera")
+    manager = nil
+    watched.begin(false, 42)
+    assert(not watched.camera(pc))
 end
 local view = View.new("test.dll", load)
 view.begin(false)
@@ -94,6 +131,16 @@ view.track(field, nil)
 assert(not field.location and not field.targetId)
 
 -- Old installations might have no DLL, or only some exports.
+do
+    local exports = { mjolnir_hud_bind_widgets = bind, mjolnir_hud_bind_prompt = bind }
+    local function partial(_, name) return exports[name] end
+    local incomplete = View.new("partial.dll", partial)
+    assert(not incomplete.bindWidgets and not incomplete.bindPrompt, "never bind without a reader or setter")
+    exports.mjolnir_hud_move_widgets = read
+    local motion = View.new("motion.dll", partial)
+    assert(motion.bindWidgets == bind and motion.moveWidgets == read and not motion.bindPrompt,
+        "widget updates work independently of the camera and prompt readers")
+end
 for _, loader in ipairs({ false, function() end, function(_, name)
     if name == "mjolnir_hud_bind" then return bind end
 end }) do

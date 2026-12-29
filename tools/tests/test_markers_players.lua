@@ -213,6 +213,13 @@ do
     pair.frame(playing, b, 1); pair.frame(playing, a, 1)
     eq(frames[0], playing.hill); eq(frames[1], playing.second.hill)
     eq(frames[0].live, 2); eq(frames[1].live, 2)
+    local ctx = { get = function() error("controller was already resolved") end }
+    frames = {}
+    pair.frame(playing, nil, 2, ctx, 27, { IsLocalController = function() return false end })
+    eq(next(frames), nil, "remote controllers never move local markers")
+    pair.frame(playing, nil, 2, ctx, 26, b)
+    pair.frame(playing, a, 2, ctx, 25)
+    eq(frames[0], playing.hill); eq(frames[1], playing.second.hill)
     pair.hide(playing)
 end
 

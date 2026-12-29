@@ -97,10 +97,14 @@ current.level.environment.sounds = {}
 d.eventSound = dofile("mods/MJOLNIRLevelLoader/Scripts/event_sound.lua")
 d.Log = function(line) assert(not line:match("one%-shot sound"), line) end
 local phase, available, plays, reads = 0.4, false, {}, 0
-local device = {
-    IsValid = function() return available end,
-    GetPositionFraction = function() return phase end,
-}
+local lookups = 0
+local device = setmetatable({ IsValid = function() return available end }, {
+    __index = function(_, key)
+        assert(key == "GetPositionFraction")
+        lookups = lookups + 1
+        return function() return phase end
+    end,
+})
 function actor:GetComponentByClass()
     reads = reads + 1
     return device
@@ -131,7 +135,7 @@ available = true
 sample(0.4)
 sample(0.4)
 sample(0.8)
-assert(#plays == 0 and reads == 2)
+assert(#plays == 0 and reads == 2 and lookups == 1)
 sample(0)
 sample(0)
 assert(table.concat(plays, ",") == "end")
@@ -184,6 +188,14 @@ assert(dynamic == 2 and #glows == 6)
 for i, expected in ipairs({ 0.25, 0.75, 1, 0, 0, 1 }) do
     assert(glows[i].slot == (i % 2 == 1 and 0 or 2) and glows[i].value == expected)
 end
+-- The old component is gone, but the machine and both lights remain.
+available = false
+local samples = 0
+device = { IsValid = valid, GetPositionFraction = function() samples = samples + 1 return 0.75 end }
+spec.sounds = { open = {} }
+sample(0.2)
+assert(samples == 1, "glow and movement sound share a single live position")
+assert(#glows == 8 and glows[7].value == 0.75 and glows[8].value == 0.25)
 current.worldName = "World /Map.B"
 doors.tick(now + 1)
-assert(#glows == 6)
+assert(#glows == 8)

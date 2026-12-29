@@ -200,7 +200,7 @@ end
 --- `log(text)` reports a marker that cannot be made or has stopped working.
 function Waypoint.new(log, bounds, fit, transforms)
     local self = {}
-    local widget, badge, icon, words, arrow, arrowImage
+    local widget, badge, icon, words, arrow, arrowImage, motion
     local target, label, colour, iconName, pulse
     local width, height, sizeAt = 0, 0, 0
     local margin = bounds and SPLIT_MARGIN or MARGIN_X
@@ -213,6 +213,7 @@ function Waypoint.new(log, bounds, fit, transforms)
 
     local function alive()
         return widget and widget:IsValid() and icon and icon:IsValid() and words and words:IsValid()
+            and arrow and arrow:IsValid()
     end
 
     local function build(pc)
@@ -254,6 +255,8 @@ function Waypoint.new(log, bounds, fit, transforms)
         w:SetDesiredSizeInViewport({ X = WIDTH, Y = HEIGHT })
         w:SetAlignmentInViewport({ X = 0.5, Y = BADGE_Y / HEIGHT })
         widget = w
+        motion = transforms and transforms.bindWidgets and transforms.bindWidgets(
+            w:GetAddress(), arrow:GetAddress(), words:GetAddress(), icon:GetAddress())
         offsetX, offsetY = 0, 0
         label, colour, iconName, shown, shownX, shownY, shownAngle, shownAlpha, shownOver =
             nil, nil, nil, nil, nil, nil, nil, nil, nil
@@ -353,20 +356,19 @@ function Waypoint.new(log, bounds, fit, transforms)
         local spot = Waypoint.project(view, target, width, height, width * margin, height * MARGIN_Y,
             place, height * MARGIN_BOTTOM)
         spot.at, spot.width, spot.height = now, width, height
-        self.projected = spot
+        local x, y, visibility, dx, dy, rotation, labelY, opacity
         if not shownX or math.abs(spot.x - shownX) > MOVE_PIXELS or math.abs(spot.y - shownY) > MOVE_PIXELS then
             shownX, shownY = spot.x, spot.y
-            widget:SetPositionInViewport({ X = originX + spot.x, Y = originY + spot.y }, true)
+            x, y = originX + spot.x, originY + spot.y
         end
         local angle = spot.angle
         if angle ~= shownAngle and (not angle or not shownAngle or math.abs(angle - shownAngle) > 1) then
             if not angle then
-                arrow:SetVisibility(COLLAPSED)
+                visibility = COLLAPSED
             else
-                if not shownAngle then arrow:SetVisibility(VISIBLE_NO_HIT_TEST) end
+                if not shownAngle then visibility = VISIBLE_NO_HIT_TEST end
                 local r = math.rad(angle)
-                arrow:SetRenderTranslation({ X = math.sin(r) * ARROW_OFFSET, Y = -math.cos(r) * ARROW_OFFSET })
-                arrow:SetRenderTransformAngle(angle)
+                dx, dy, rotation = math.sin(r) * ARROW_OFFSET, -math.cos(r) * ARROW_OFFSET, angle
             end
             shownAngle = angle
         end
@@ -374,17 +376,32 @@ function Waypoint.new(log, bounds, fit, transforms)
         local over = Waypoint.wordsOver(angle, spot)
         if over ~= shownOver then
             shownOver = over
-            words:SetRenderTranslation({ X = 0, Y = over and -2 * WORDS_Y or 0 })
+            labelY = over and -2 * WORDS_Y or 0
         end
         local alpha = Waypoint.opacity(spot.x, spot.y, width, height, pulse, now)
         if not shownAlpha or math.abs(alpha - shownAlpha) > 0.02 then
-            shownAlpha = alpha
-            widget:SetRenderOpacity(alpha)
+            shownAlpha, opacity = alpha, alpha
         end
+        -- The native call also checks all four weak references. On a
+        -- retired slot, verify the live widgets before using Lua again.
+        if motion then
+            if transforms.moveWidgets(motion, x, y, opacity, visibility, dx, dy, rotation, labelY) then return true end
+            motion = nil
+            if not alive() then return false end
+        end
+        if x then widget:SetPositionInViewport({ X = x, Y = y }, true) end
+        if visibility then arrow:SetVisibility(visibility) end
+        if rotation then
+            arrow:SetRenderTranslation({ X = dx, Y = dy })
+            arrow:SetRenderTransformAngle(rotation)
+        end
+        if labelY then words:SetRenderTranslation({ X = 0, Y = labelY }) end
+        if opacity then widget:SetRenderOpacity(opacity) end
+        return true
     end
 
     local function placeMarker(pc, now)
-        if not alive() then return end
+        if not motion and not alive() then return end
         if transforms then
             view = transforms.camera(pc)
             if not view then return end
@@ -395,7 +412,8 @@ function Waypoint.new(log, bounds, fit, transforms)
             view.x, view.y, view.z = at.X, at.Y, at.Z
             view.pitch, view.yaw, view.fov = facing.Pitch, facing.Yaw, camera:GetFOVAngle()
         end
-        move(now)
+        if not move(now) then place.at = nil return end
+        self.projected = place
         showWidget(true)
     end
 

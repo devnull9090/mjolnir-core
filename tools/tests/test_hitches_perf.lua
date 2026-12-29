@@ -56,17 +56,22 @@ local mockPc = {
         GetCameraRotation = function() return { Yaw = 45 } end,
     },
 }
-local mockCtx = { get = function() return mockPc end }
+local wrappers = 0
+local mockCtx = { get = function() wrappers = wrappers + 1 return mockPc end }
 
 -- Entering world writes header synchronously once.
 Hitches.poll(mockPc, "V4H")
 eq(openCount, 1, "map entry flushes header once")
 local getsBefore = sharedGets
+local remote = { GetAddress = function() return 0xBBB end }
+local primary, address, other = Hitches.frame({ get = function() return remote end }, clockVal)
+assert(not primary and address == 0xBBB and other == remote, "share the wrapper without timing a remote tick")
 
 -- 70 smooth 10 ms frames build the rolling median; GetSharedVariable only runs every 30 frames.
 for _ = 1, 70 do
     clockVal = clockVal + 0.010
-    Hitches.frame(mockCtx, clockVal)
+    primary, address, other = Hitches.frame(mockCtx, clockVal)
+    assert(primary == mockPc and address == 0xAAA and not other)
 end
 eq(sharedGets - getsBefore, 2, "only periodic 30-frame work collections during smooth play")
 eq(openCount, 1, "smooth frames do not touch hitches.log")
@@ -75,6 +80,7 @@ eq(openCount, 1, "smooth frames do not touch hitches.log")
 workStr = string.format("%.3f|Hud|tick|12;", clockVal)
 clockVal = clockVal + 0.050
 Hitches.frame(mockCtx, clockVal)
+eq(wrappers, 71, "the hitch's camera uses the same controller wrapper")
 eq(openCount, 1, "hitch inside ReceiveTick does not synchronously open hitches.log")
 assert(#logged >= 1 and logged[#logged]:find("Hud tick 12 ms", 1, true), "hitch attributes buffered loop work")
 

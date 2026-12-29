@@ -168,6 +168,7 @@ end
 --- Whether anything is moving: entering, rising, flashing or leaving.
 function Feed.busy(state, t)
     if #state.hide > 0 or (state.lifted and t - state.lifted.at < Feed.MOVE) then return true end
+    if #state.entries == 0 then return false end
     for _, e in ipairs(state.entries) do
         if e.fresh or e.badgeWait or t - e.at < Feed.FLASH or (e.moveAt and t - e.moveAt < Feed.MOVE) or t >= e.leaveAt then
             return true
@@ -334,20 +335,41 @@ function Feed.paint(w, i, e, Icons, t)
     text(w["FeedNote" .. i], e.note, e.noteColor)
 end
 
--- UE4SS creates a bound function for a method lookup. Keep these three
--- with the row, along with the input structs they copy on each change.
--- A rebuilt feed always starts with a new state and new row bindings.
+-- A rebuilt feed starts with a fresh set of rows. Only resolve Lua
+-- setters if the native binding is missing or gets retired.
 local function bind(d)
+    if d.edge:IsValid() and d.fill:IsValid() then
+        d.motion = Feed.bindWidgets(d.edge:GetAddress(), d.fill:GetAddress())
+    end
+end
+
+local function bindSetters(d)
+    d.offset = {}
     d.move = d.edge.SetRenderTranslation
     d.fade = d.edge.SetRenderOpacity
     d.shade = d.fill.SetBrushColor
 end
 
+local function apply(d, x, y, alpha, c)
+    if d.motion then
+        if Feed.moveWidgets(d.motion, x, y, alpha, c and c.R, c and c.G, c and c.B, c and c.A) then return end
+        if not (d.edge:IsValid() and d.fill:IsValid()) then return end
+        d.motion = nil
+    end
+    if not d.offset then pcall(bindSetters, d) end
+    if x then
+        d.offset.X, d.offset.Y = x, y
+        pcall(d.move, d.edge, d.offset)
+    end
+    if alpha then pcall(d.fade, d.edge, alpha) end
+    if c then pcall(d.shade, d.fill, c) end
+end
+
 local function rowFor(state, widget, i)
     local d = state.rows[i]
     if not d then
-        d = { edge = widget["FeedEdge" .. i], fill = widget["FeedRow" .. i], offset = {}, color = {} }
-        pcall(bind, d)
+        d = { edge = widget["FeedEdge" .. i], fill = widget["FeedRow" .. i], color = {} }
+        if Feed.bindWidgets then pcall(bind, d) end
         state.rows[i] = d
     end
     d.x, d.y, d.alpha, d.flash = nil, nil, nil, nil
@@ -388,24 +410,26 @@ function Feed.draw(state, w, t, Icons, fit)
         local x, y, alpha, flash = Feed.pose(e, t)
         if state.scale then y = y * state.scale end
         y = y - up
-        if not d.x or math.abs(d.x - x) > 0.05 or math.abs(d.y - y) > 0.05 then
-            d.offset.X, d.offset.Y = x, y
-            pcall(d.move, d.edge, d.offset)
+        if d.x and math.abs(d.x - x) <= 0.05 and math.abs(d.y - y) <= 0.05 then
+            x, y = nil, nil
+        else
             d.x, d.y = x, y
         end
-        if not d.alpha or math.abs(d.alpha - alpha) > 0.004 then
-            pcall(d.fade, d.edge, alpha)
+        if d.alpha and math.abs(d.alpha - alpha) <= 0.004 then
+            alpha = nil
+        else
             d.alpha = alpha
         end
+        local c
         if d.flash ~= flash then
             local hot = e.you and FLASH_YOU or FLASH_FILL
             local k = flash * flash
-            local c = d.color
+            c = d.color
             c.R, c.G = FILL.R + (hot.R - FILL.R) * k, FILL.G + (hot.G - FILL.G) * k
             c.B, c.A = FILL.B + (hot.B - FILL.B) * k, FILL.A + (hot.A - FILL.A) * k
-            pcall(d.shade, d.fill, c)
             d.flash = flash
         end
+        if x or alpha or c then apply(d, x, y, alpha, c) end
     end
 end
 
