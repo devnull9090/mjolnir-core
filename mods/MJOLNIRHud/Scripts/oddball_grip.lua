@@ -11,6 +11,7 @@ local IDENTITY = { Translation = { X=0, Y=0, Z=0 }, Rotation = { X=0, Y=0, Z=0, 
 local function valid(obj) return obj and obj:IsValid() end
 local function same(a,b) return valid(a) and valid(b) and a:GetAddress() == b:GetAddress() end
 local function name(obj) return obj:GetFName():ToString() end
+local function resident(path) return (Grip.resident or StaticFindObject)(path) end
 
 local function clipPath(spec, label)
     local package = PATH:format(spec.anim, spec.anim, label)
@@ -21,7 +22,7 @@ end
 -- array (over 300 ms for the whole set on a warm Blood Gulch client).
 local library
 local function resolve(path, load)
-    if not valid(library) then library = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary") end
+    if not valid(library) then library = resident("/Script/Engine.Default__KismetSystemLibrary") end
     local ref = library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path))
     local obj = library:Conv_SoftObjectReferenceToObject(ref)
     if load and not valid(obj) then obj = library:LoadAsset_Blocking(ref) end
@@ -54,7 +55,7 @@ end
 
 local function preload(spec, log)
     local ok, err = pcall(function()
-        local class = StaticFindObject("/Script/Engine.SkeletalMeshComponent")
+        local class = resident("/Script/Engine.SkeletalMeshComponent")
         assert(valid(class), "missing skeletal mesh class")
         for _, label in ipairs({ "idle", "moving" }) do
             local clip = loadAsset(clipPath(spec, label))
@@ -78,8 +79,8 @@ local function preloadArmor()
         return loadAsset("/Game/Characters/" .. folder .. key .. "." .. key)
     end
     local folder = "SpartansFP/Default/Mesh/"
-    local class = StaticFindObject("/Script/Engine.SkeletalMeshComponent")
-    local static = StaticFindObject("/Script/Engine.StaticMeshComponent")
+    local class = resident("/Script/Engine.SkeletalMeshComponent")
+    local static = resident("/Script/Engine.StaticMeshComponent")
     assert(valid(class) and valid(static), "missing armour component class")
     local set = { mesh=asset(folder, "SK_SpartansFP_Default"), plates={} }
     local arms = pin(class, "MJOLNIR_Grip_Arms")
@@ -378,16 +379,16 @@ end
 
 function Grip.new(log, flagPose)
     local spec = flagPose and FLAG or SKULL
-    local flag = flagPose and flagPose.new()
+    local flag = flagPose and flagPose.new(resident)
     local self, active, placeholder = {}
     local retryAt, warned, fallback = 0, false, false
-    local class = StaticFindObject("/Script/Engine.SkeletalMeshComponent")
-    local static = StaticFindObject("/Script/Engine.StaticMeshComponent")
-    local lightClass = StaticFindObject("/Script/Engine.PointLightComponent")
+    local class = resident("/Script/Engine.SkeletalMeshComponent")
+    local static = resident("/Script/Engine.StaticMeshComponent")
+    local lightClass = resident("/Script/Engine.PointLightComponent")
     -- A direct join can skip the frontend. Only use clips already resident
     -- in that case, without depending on a working menu asset loader.
-    local idle = valid(spec.idle) and spec.idle or StaticFindObject(clipPath(spec, "idle"))
-    local moving = valid(spec.moving) and spec.moving or StaticFindObject(clipPath(spec, "moving"))
+    local idle = valid(spec.idle) and spec.idle or resident(clipPath(spec, "idle"))
+    local moving = valid(spec.moving) and spec.moving or resident(clipPath(spec, "moving"))
 
     -- LevelLoader waits for team colours before dressing this actor. Hide
     -- only the local placeholder for that short interval. If dressing fails,

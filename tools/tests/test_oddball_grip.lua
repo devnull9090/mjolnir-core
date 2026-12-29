@@ -187,6 +187,30 @@ end
 -- frame hook. The settled frontend retains one pair of clips per grip.
 Grip.new().tick(0, pc, actors)
 assert(count==0 and loads==0)
+do
+    -- A direct CTF join uses the same resident resolver for the flag
+    -- pose, component classes and both clips, even when a clip is absent.
+    local direct = dofile("mods/MJOLNIRHud/Scripts/oddball_grip.lua")
+    local poseModule = dofile("mods/MJOLNIRHud/Scripts/flag_pose.lua")
+    local before, clips = finds, 0
+    local classes = {
+        ["/Script/Engine.SkeletalMeshComponent"] = class,
+        ["/Script/Engine.StaticMeshComponent"] = static,
+        ["/Script/Engine.PointLightComponent"] = point,
+        ["/Script/Engine.PoseableMeshComponent"] = pose,
+        ["/Script/Engine.Default__KismetMathLibrary"] = library,
+        ["/Script/AnimGraphRuntime.Default__KismetAnimationLibrary"] = library,
+    }
+    direct.resident = function(path)
+        if path:find("/EnergySword/", 1, true) then clips = clips + 1 return nil end
+        local result = assert(classes[path], path)
+        classes[path] = nil
+        return result
+    end
+    direct.new(nil, poseModule)
+    assert(not next(classes) and clips == 2 and finds == before and loads == 0,
+        "flag setup must not scan all objects or load a package")
+end
 assert(Grip.preload())
 assert(Grip.preload())
 assert(loads==13 and created==11, "preloading reuses all animation and armour pins")

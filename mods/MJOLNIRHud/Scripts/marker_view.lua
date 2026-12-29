@@ -1,36 +1,51 @@
 -- One camera sample for all the objectives drawn by a local controller.
--- The HUD DLL can read UE's transform getters directly. Older DLLs and
--- actors without a usable weak reference use the bound Lua getters.
+-- Load each optional HUD capability independently. Older DLLs and
+-- objects without usable weak references keep the Lua paths.
 local View = {}
 
 function View.new(path, load)
     local bind = load and load(path, "mjolnir_hud_bind")
     local read = bind and load(path, "mjolnir_hud_read")
+    local bindCamera = read and load(path, "mjolnir_hud_bind_camera")
+    local move = load and load(path, "mjolnir_hud_move_widgets")
     local first, second, current = {}, {}
-    local self = {}
+    local self = {
+        bindPrompt = read and load(path, "mjolnir_hud_bind_prompt"),
+        promptVisible = read,
+        bindWidgets = move and load(path, "mjolnir_hud_bind_widgets"),
+        moveWidgets = move,
+    }
 
     -- ReceiveTick can run for several controllers at the same clock time.
     -- Only sample a camera when a marker actually needs one.
-    function self.begin(guest)
+    function self.begin(guest, address)
         current = guest and second or first
-        current.ready = false
+        current.ready, current.address = false, address
+    end
+
+    local function sample(v)
+        v.x, v.y, v.z, v.pitch, v.yaw, v.fov = read(v.reader)
+        if v.x then v.ready = true return true end
+        v.id, v.reader, v.controller = nil, nil, nil
     end
 
     function self.camera(pc)
         local v = current
         if v.ready then return v end
+        -- A controller-bound reader checks both weak references and the
+        -- current manager property. Rebind on the very frame it changes.
+        local address = bindCamera and (v.address or pc:GetAddress())
+        if address and v.controller == address and sample(v) then return v end
         local c = pc.PlayerCameraManager
         if not (c and c:IsValid()) then return end
         local id = c:GetAddress()
-        if v.id ~= id then
-            v.id, v.reader = id, read and bind(id)
+        if v.id ~= id or (v.controller and v.controller ~= address) then
+            local reader = address and bindCamera(id, address)
+            v.controller = reader and address
+            v.id, v.reader = id, reader or (read and bind(id))
             v.location, v.rotation, v.angle = nil, nil, nil
         end
-        if v.reader then
-            v.x, v.y, v.z, v.pitch, v.yaw, v.fov = read(v.reader)
-            if v.x then v.ready = true return v end
-            v.id, v.reader = nil, nil
-        end
+        if v.reader and sample(v) then return v end
         if not v.location then
             v.location, v.rotation, v.angle = c.GetCameraLocation, c.GetCameraRotation, c.GetFOVAngle
         end

@@ -178,13 +178,13 @@ local function percentile(s, p)
     return s.worst
 end
 
-local function cameraOf(ctx)
-    local cm = ctx:get().PlayerCameraManager
+local function cameraOf(pc)
+    local cm = pc.PlayerCameraManager
     local at, rot = cm:GetCameraLocation(), cm:GetCameraRotation()
     return string.format(" at (%.0f, %.0f, %.0f) facing %.0f", at.X, at.Y, at.Z, rot.Yaw)
 end
 
-local function hitch(s, ctx, from, to, ms)
+local function hitch(s, pc, from, to, ms)
     collect(s)
     s.hitches = s.hitches + 1
     local b = ms < 50 and 1 or ms < 100 and 2 or ms < 250 and 3 or 4
@@ -197,7 +197,7 @@ local function hitch(s, ctx, from, to, ms)
         return
     end
     s.printed = s.printed + 1
-    local okCam, cam = pcall(cameraOf, ctx)
+    local okCam, cam = pcall(cameraOf, pc)
     say(string.format("hitch: %d ms frame on %s (median %d ms), %.1f s in%s%s; Lua: %s",
         ms, s.world, s.median, from - s.liveAt, since, okCam and cam or "", ranIn(s, from, to)))
 end
@@ -216,13 +216,15 @@ local function controller(ctx)
 end
 
 --- Every call of the player controller tick hook: on a host it runs once
---- per controller each frame. Return the first local controller for the
---- rest of this callback when it has already been identified here.
+--- per controller each frame. Share the address and wrapper with the
+--- markers, including on guest and remote ticks. Only the first result
+--- (the primary controller) is suitable for reading local shortcuts.
 function Hitches.frame(ctx, t)
     local s = S
     if not (state.on and s and state.pc) then return end
     local ok, pc, address = pcall(controller, ctx)
-    if not ok or address ~= state.pc then return end
+    if not ok then return end
+    if address ~= state.pc then return nil, address, pc end
     s.workPoll = (s.workPoll or 0) + 1
     if s.workPoll >= 30 then
         s.workPoll = 0
@@ -231,13 +233,13 @@ function Hitches.frame(ctx, t)
     local from = state.last
     state.last = t
     if s.live and state.listener then pcall(state.listener, t) end
-    if not from then return pc end
+    if not from then return pc, address end
     local ms = math.floor((t - from) * 1000 + 0.5)
-    if ms >= LONG_MS then longFrame(s, from, t, ms) return pc end
-    if not s.live then return pc end
-    if s.median and ms >= RATIO * s.median and ms >= s.median + OVER then hitch(s, ctx, from, t, ms) end
+    if ms >= LONG_MS then longFrame(s, from, t, ms) return pc, address end
+    if not s.live then return pc, address end
+    if s.median and ms >= RATIO * s.median and ms >= s.median + OVER then hitch(s, pc, from, t, ms) end
     count(s, ms)
-    return pc
+    return pc, address
 end
 
 --------------------------------------------------------------------------------

@@ -89,10 +89,11 @@ local function solve(mesh, side, hand, mathLib, animLib)
     end
 end
 
-function FlagPose.new()
-    local mathLib = StaticFindObject("/Script/Engine.Default__KismetMathLibrary")
-    local animLib = StaticFindObject("/Script/AnimGraphRuntime.Default__KismetAnimationLibrary")
-    local class = StaticFindObject("/Script/Engine.PoseableMeshComponent")
+function FlagPose.new(resident)
+    resident = resident or StaticFindObject
+    local mathLib = resident("/Script/Engine.Default__KismetMathLibrary")
+    local animLib = resident("/Script/AnimGraphRuntime.Default__KismetAnimationLibrary")
+    local class = resident("/Script/Engine.PoseableMeshComponent")
     local socket, wrist = FName("PrimaryWeapon"), FName("Wrist_R")
     local self = { class=class }
 

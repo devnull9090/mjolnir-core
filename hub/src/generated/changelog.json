@@ -41,6 +41,29 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.92.1",
+      "tag": "mods-v0.92.1",
+      "title": "Faster objective markers and kill feed",
+      "date": "2026-12-29",
+      "summary": "The HUD updates flag markers and the kill feed faster, and starting several door sounds at once is less likely to cause a stutter.",
+      "body": "### Changed\n\n- Objective markers follow your view with less work per frame, including in split-screen. In a Capture the Flag test with 11 bots, median HUD update time fell by 34% while turning.\n- Kill feed entries take less time to slide, flash and fade. Score bars and numbers skip animation checks once they settle.\n- Moving doors reuse sound settings to reduce brief stalls when several sounds start together. The timing of the sounds stays the same.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Objective markers follow your view with less work per frame, including in split-screen. In a Capture the Flag test with 11 bots, median HUD update time fell by 34% while turning.",
+            "Kill feed entries take less time to slide, flash and fade. Score bars and numbers skip animation checks once they settle.",
+            "Moving doors reuse sound settings to reduce brief stalls when several sounds start together. The timing of the sounds stays the same."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.92.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.92.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.92.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.92.0",
       "tag": "mods-v0.92.0",
       "title": "See team colors and shield hits more clearly",

@@ -42,6 +42,9 @@ local MatchLog = dofile(MOD_DIR .. "\\Scripts\\matchlog.lua")
 local HubNames = dofile(MOD_DIR .. "\\Scripts\\hubnames.lua")
 local PlayerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
 local Rows = dofile(MOD_DIR .. "\\Scripts\\feed.lua")
+local HudView = dofile(MOD_DIR .. "\\Scripts\\marker_view.lua").new(
+    MOD_DIR .. "\\native\\mjolnir_frame_times.dll", package and package.loadlib)
+Rows.bindWidgets, Rows.moveWidgets = HudView.bindWidgets, HudView.moveWidgets
 local Pve = dofile(MOD_DIR .. "\\Scripts\\pve.lua")
 local Settings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
 local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
@@ -225,7 +228,8 @@ local VoiceIO = {
     -- SpawnSound2D rather than PlaySound2D: its component can be stopped
     -- when a more urgent line cuts in.
     spawn = function(wave, volume, pc)
-        return StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSound2D(pc, wave, volume, 1.0, 0.0, nil, false, true)
+        local statics = Icons.resident("/Script/Engine.Default__GameplayStatics")
+        return statics:SpawnSound2D(pc, wave, volume, 1.0, 0.0, nil, false, true)
     end,
     stop = function(component) if component and component:IsValid() then component:Stop() end end,
     volume = function()
@@ -253,8 +257,7 @@ local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
     onHud = Split.remember,
     observe = Bipeds.observe,
     resident = Icons.resident,
-    transforms = dofile(MOD_DIR .. "\\Scripts\\marker_view.lua").new(
-        MOD_DIR .. "\\native\\mjolnir_frame_times.dll", package and package.loadlib),
+    transforms = HudView,
     fit = ScoreStrip.fit,
     Hill = dofile(MOD_DIR .. "\\Scripts\\hill.lua"),
     Waypoint = dofile(MOD_DIR .. "\\Scripts\\waypoint.lua"),
@@ -2813,18 +2816,18 @@ local function ensureFrameHook()
     if not fn then return end
     local hooked = pcall(RegisterHook, TICK_FUNCTION, function(ctx)
         local t = now()
-        local primary
+        local primary, address, other
         if FrameHook.hitchErrors < 10 then
-            local okH, controller = pcall(Hitches.frame, ctx, t)
+            local okH, controller, id, secondary = pcall(Hitches.frame, ctx, t)
             if okH then
-                primary = controller
+                primary, address, other = controller, id, secondary
             else
                 FrameHook.hitchErrors = FrameHook.hitchErrors + 1
                 if FrameHook.hitchErrors == 10 then Log("hitch log off after repeated errors: " .. tostring(controller)) end
             end
         end
         -- Before the gate below, which may pass only a client's controller on a host.
-        if Match then pcall(Markers.frame, Match, primary, t, ctx) end
+        if Match then pcall(Markers.frame, Match, primary, t, ctx, address, other) end
         if WarfareSites.frame then pcall(WarfareSites.frame, t) end
         if Podium.busy() then pcall(Podium.view, ctx) end
         if t - FrameHook.last < 0.004 or FrameHook.errors >= 10 then return end

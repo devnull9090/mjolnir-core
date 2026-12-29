@@ -662,6 +662,35 @@ do
     owner = localPlayer
     quiet.frame(pc, clock)
     eq(label.text, "PICK UP FLAG", "first visible frame for the right controller")
+    do
+        local binds, reads, expired = 0, 0, false
+        Hill.transforms = {
+            bindPrompt = function(id, address)
+                assert(id == prompt:GetAddress() and address == pc:GetAddress())
+                binds = binds + 1
+                return 41
+            end,
+            promptVisible = function(id)
+                eq(id, 41)
+                reads = reads + 1
+                if not expired then return visible end
+            end,
+        }
+        local native = Ball.new(Hill)
+        Hill.transforms = nil
+        visible, ownerChecks, mid.input, label.text = false, 0, skull, "SKULL"
+        for _ = 1, 10 do native.frame(pc, clock, pc:GetAddress()) end
+        eq(binds, 1); eq(reads, 9); eq(ownerChecks, 1)
+        expired = true
+        native.frame(pc, clock)
+        eq(binds, 2, "retired prompt reacquired on the same frame")
+        expired, visible, owner = false, true, actor()
+        native.frame(pc, clock)
+        eq(label.text, "SKULL", "a native visibility change still requires the right owner")
+        owner = localPlayer
+        native.frame(pc, clock)
+        eq(label.text, "PICK UP FLAG")
+    end
     prompt.GetOwningPlayer = hud.WeaponCradle.GetOwningPlayer
     mid.input, label.text = rifle, "PICK UP RIFLE"
     flags.frame(pc, clock)

@@ -63,32 +63,48 @@
 #include <time.h>
 #include "../lobby/lua_channel.h"
 #include "hud_view.h"
+#include "hud_motion.h"
+#include <float.h>
 
 /* Optional HUD exports. Only the game thread calls these. They share no
  * state with frame timing or the recorder thread. Lua passes the addresses
  * of validated UE4SS handles during binding and opaque IDs thereafter. */
-__declspec(dllexport) int mjolnir_hud_bind(void *L) {
+enum hud_kind { HUD_TRANSFORM, HUD_CAMERA, HUD_PROMPT };
+static int hud_bind_lua(void *L, enum hud_kind kind) {
     lc_frame f;
     if (!ue_getters_resolve() || !lc_begin(&f, L)) return 0;
     int count = lc_top(&f);
     uint32_t id = 0;
-    if ((count == 1 || count == 2) && lc_is_integer(&f, 1) && (count == 1 || lc_is_integer(&f, 2))) {
+    if (((count == 1 && kind == HUD_TRANSFORM) || count == 2) &&
+        lc_is_integer(&f, 1) && (count == 1 || lc_is_integer(&f, 2))) {
         void *object = (void *)(uintptr_t)lc_take_integer(&f, 1, 0);
         uintptr_t actor = (uintptr_t)lc_take_integer(&f, 1, 0);
-        if (count == 1 || actor) id = hud_bind(object, actor);
+        if (kind == HUD_CAMERA) {
+            if (hud_properties_resolve()) id = hud_bind_camera(object, (void *)actor);
+        } else if (kind == HUD_PROMPT) {
+            id = hud_bind_prompt(object, actor);
+        } else if (count == 1 || actor) {
+            id = hud_bind(object, actor);
+        }
     }
     if (id) lc_push_integer(&f, id);
     lc_end(&f);
     return id != 0;
 }
 
+__declspec(dllexport) int mjolnir_hud_bind(void *L) { return hud_bind_lua(L, HUD_TRANSFORM); }
+__declspec(dllexport) int mjolnir_hud_bind_camera(void *L) { return hud_bind_lua(L, HUD_CAMERA); }
+__declspec(dllexport) int mjolnir_hud_bind_prompt(void *L) { return hud_bind_lua(L, HUD_PROMPT); }
+
 __declspec(dllexport) int mjolnir_hud_read(void *L) {
     lc_frame f;
     if (!lc_begin(&f, L)) return 0;
     long long id = lc_take_integer(&f, 1, 0);
-    hud_sample v;
+    hud_sample v = {0};
     int n = id > 0 && id <= UINT32_MAX ? hud_read((uint32_t)id, &v) : 0;
-    if (n) {
+    if (n == 1) {
+        lc_push_bool(&f, v.visible);
+    } else if (n) {
         for (int i = 0; i < 3; i++) lc_push_number(&f, v.position[i]);
         if (n == 6) {
             lc_push_number(&f, v.angles[0]);
@@ -98,6 +114,62 @@ __declspec(dllexport) int mjolnir_hud_read(void *L) {
     }
     lc_end(&f);
     return n;
+}
+
+/* Exactly two widgets for a feed row, four for a waypoint. No pointers
+ * cross the Lua boundary again while the group is bound. */
+__declspec(dllexport) int mjolnir_hud_bind_widgets(void *L) {
+    lc_frame f;
+    if (!ue_getters_resolve() || !lc_begin(&f, L)) return 0;
+    int n = lc_top(&f);
+    uint32_t id = 0;
+    void *objects[4] = {0};
+    if (n == 2 || n == 4) {
+        for (int i = 0; i < n; i++) {
+            if (!lc_is_integer(&f, 1)) goto done;
+            objects[i] = (void *)(uintptr_t)lc_take_integer(&f, 1, 0);
+            if (!objects[i]) goto done;
+        }
+        id = hud_bind_widgets(objects[0], objects[1], objects[2], objects[3]);
+        if (id) lc_push_integer(&f, id);
+    }
+done:
+    lc_end(&f);
+    return id != 0;
+}
+
+/* Both calls start with id, x, y, opacity. A row adds RGBA. A waypoint
+ * adds arrow visibility, offset, angle and the label's vertical offset. */
+__declspec(dllexport) int mjolnir_hud_move_widgets(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int n = lc_top(&f) - 1, ok = 0;
+    double v[8];
+    if ((n != 7 && n != 8) || !lc_is_integer(&f, 1)) goto done;
+    long long id = lc_take_integer(&f, 1, 0);
+    if (id <= 0 || id > UINT32_MAX) goto done;
+    for (int i = 0; i < n; i++) {
+        if (lc_is_nil(&f, 1)) {
+            lc_drop(&f, 1);
+            v[i] = NAN;
+        } else {
+            v[i] = lc_take_number(&f, 1, NAN);
+            if (!isfinite(v[i]) || fabs(v[i]) > FLT_MAX) goto done;
+        }
+    }
+    if (isnan(v[0]) != isnan(v[1])) goto done;
+    if (n == 7) {
+        if (isnan(v[3]) != isnan(v[4]) || isnan(v[3]) != isnan(v[5]) || isnan(v[3]) != isnan(v[6])) goto done;
+        ok = hud_move_row((uint32_t)id, v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+    } else {
+        if (!isnan(v[3]) && v[3] != 1 && v[3] != 4) goto done;
+        if (isnan(v[4]) != isnan(v[5]) || isnan(v[4]) != isnan(v[6])) goto done;
+        ok = hud_move_waypoint((uint32_t)id, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+    }
+done:
+    if (ok) lc_push_bool(&f, 1);
+    lc_end(&f);
+    return ok;
 }
 
 /* FStatUnitData::DrawStat from its first `vmovsd xmm3, SecondsPerCycle`

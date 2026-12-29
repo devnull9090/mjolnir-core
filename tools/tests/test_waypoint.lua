@@ -219,7 +219,8 @@ local function exercisePointer(hasArt)
         IsValid = valid,
         Create = function()
             screenX, widgetScale = nil, 1
-            return { WidgetTree = {}, IsValid = valid, AddToViewport = noop, SetDesiredSizeInViewport = noop,
+            return { WidgetTree = {}, IsValid = valid, GetAddress = function() return "widget" end,
+                AddToViewport = noop, SetDesiredSizeInViewport = noop,
                 SetAlignmentInViewport = noop, SetVisibility = noop, SetRenderOpacity = noop,
                 SetOwningPlayer = noop, SetRenderTransformPivot = noop,
                 SetRenderScale = function(_, scale) widgetScale = scale.X end,
@@ -238,6 +239,7 @@ local function exercisePointer(hasArt)
     end
     StaticConstructObject = function(cls, _, name)
         local w = { class = cls.path, Font = {}, IsValid = valid, AddChildToCanvas = function(_, item) return item end }
+        function w:GetAddress() return name end
         function w:ForceLayoutPrepass() end
         function w:GetDesiredSize() return { X = rawget(self, "desired") or 0 } end
         parts[name] = w
@@ -254,6 +256,37 @@ local function exercisePointer(hasArt)
     }
     -- Each game process caches the two Blueprint libraries it looks up.
     local fit = dofile("mods/MJOLNIRHud/Scripts/text_fit.lua")
+    do
+        local updates = {}
+        local transforms = {
+            camera = function() return { x = 0, y = 0, z = 0, pitch = 0, yaw = 0, fov = 85 } end,
+            bindWidgets = function(root, arrow, words, icon)
+                assert(root == "widget" and arrow == "MJOLNIRWaypointArrow")
+                assert(words == "MJOLNIRWaypointWords" and icon == "MJOLNIRWaypointIcon")
+                return 17
+            end,
+            moveWidgets = function(...)
+                updates[#updates + 1] = table.pack(...)
+                if #updates < 3 then return true end
+            end,
+        }
+        local mark = dofile("mods/MJOLNIRHud/Scripts/waypoint.lua").new(error, nil, fit, transforms)
+        assert(mark.point(controller, { x = 3000, y = 0, z = 0 }, { 1, 1, 1 }, "Ctf", "10 M", false, 0))
+        mark.frame(controller, 0)
+        mark.frame(controller, .01)
+        eq(updates[1].n, 9); eq(updates[1][1], 17)
+        near(updates[1][2], 960); near(updates[1][3], 540)
+        eq(updates[1][9], 0, "start with the default label offset")
+        eq(screenX, nil, "native success skips Lua writes")
+        for i = 2, 9 do eq(updates[2][i], nil, "stationary marker sends no change") end
+        mark.aim(0, 1000, 0)
+        mark.frame(controller, .02)
+        eq(updates[3][5], 4)
+        near(updates[3][8], parts.MJOLNIRWaypointArrow.RenderTransformAngle)
+        near(updates[3][2], screenX, "retired binding applies that frame through Lua")
+        mark.frame(controller, .03)
+        eq(#updates, 3, "no call through a retired slot")
+    end
     local flag = dofile("mods/MJOLNIRHud/Scripts/waypoint.lua").new(error, nil, fit)
     eq(flag.point(controller, { x = 3000, y = 0, z = 0 }, { 1, 0.3, 0.2 }, "Ctf", "10 M", false, 0), true)
     local arrow = parts.MJOLNIRWaypointArrow

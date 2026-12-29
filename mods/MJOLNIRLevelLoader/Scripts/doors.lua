@@ -268,14 +268,14 @@ function Doors.new(d)
 
     --- Find and dress each machine's actor, once.
     local function setup(door, now, scans)
-        if door.done or now - door.seek < Doors.SCAN_S then return end
         door.seek, door.tries = now, door.tries + 1
         hide_control(door, scans)
         local byClass = actorsByClass(scans)
         local found, meshes, dressed = 0, 0, 0
         for _, m in ipairs(door.machines) do
             if not (m.actor and m.actor:IsValid()) then
-                m.actor, m.part, m.dressed, m.device = byClass[m.spec.class], nil, false, nil
+                m.actor, m.part, m.dressed = byClass[m.spec.class], nil, false
+                m.device, m.readFraction = nil, nil
             end
             local a = m.actor
             if a and a:IsValid() then
@@ -328,18 +328,22 @@ function Doors.new(d)
 
     -- A gear can return to the same spot several times in one cycle.
     -- Sample the simulation's position even when its mesh isn't drawn.
-    local function fraction(m)
-        if not (m and m.actor and m.actor:IsValid()) then return end
-        local ok, value = pcall(function()
+    local function readFraction(m)
+        if not (m.device and m.device:IsValid()) then
             self.devClass = self.devClass or d.findObject("/Script/BlamSynchronization.BlamDeviceComponent")
             if not self.devClass then return end
-            if not (m.device and m.device:IsValid()) then
-                m.device = m.actor:GetComponentByClass(self.devClass)
-            end
-            if m.device and m.device:IsValid() then return tonumber(m.device:GetPositionFraction()) end
-        end)
+            m.device = m.actor:GetComponentByClass(self.devClass)
+            if not (m.device and m.device:IsValid()) then return end
+            m.readFraction = m.device.GetPositionFraction
+        end
+        return tonumber(m.readFraction(m.device))
+    end
+
+    local function fraction(m)
+        if not (m and m.actor and m.actor:IsValid()) then return end
+        local ok, value = pcall(readFraction, m)
         if ok and value and value == value then return math.max(0.0, math.min(1.0, value)) end
-        m.device = nil
+        m.device, m.readFraction = nil, nil
     end
 
     local function updateGlows(door, pos)
@@ -385,7 +389,7 @@ function Doors.new(d)
     --- machine the player cannot see is hidden by the game and posed again
     --- once seen, so this reads still while unseen; its sounds are unheard
     --- then anyway.
-    local function progress(door)
+    local function progress(door, sampled)
         local m = door.watch
         if not (m and m.actor and m.actor:IsValid()) then return nil end
         if m.travel > 0 and m.partAt then
@@ -397,7 +401,7 @@ function Doors.new(d)
             local r = door.rest
             return math.max(0.0, math.min(1.0, math.sqrt((x - r[1]) ^ 2 + (y - r[2]) ^ 2 + (z - r[3]) ^ 2) / m.travel))
         end
-        local frac = fraction(m)
+        local frac = sampled or fraction(m)
         if frac then return frac end
         local op, rot = pcall(function() return m.part and m.part:K2_GetComponentRotation() or m.actor:K2_GetActorRotation() end)
         if op and rot then
@@ -416,20 +420,24 @@ function Doors.new(d)
             self.world, self.doors, self.parts = d.Current.worldName, build(), {}
         end
         local wait = Doors.QUIET_MS
-        local scans = {}
+        local scans
         for _, door in ipairs(self.doors or {}) do
-            setup(door, now, scans)
+            if not door.done and now - door.seek >= Doors.SCAN_S then
+                scans = scans or {}
+                setup(door, now, scans)
+            end
             if not door.done then
                 wait = math.min(wait, Doors.SCAN_S * 1000)
             end
+            local pos
             if door.spec.cues or door.glows then
-                local pos = fraction(door.watch)
+                pos = fraction(door.watch)
                 if door.glows then updateGlows(door, pos) end
                 if door.spec.cues then cues(door, now, pos) end
                 wait = math.min(wait, Doors.CUE_MS)
             end
-            local snd = door.spec.sounds or {}
-            local s = next(snd) and progress(door)
+            local snd = door.spec.sounds
+            local s = snd and next(snd) and progress(door, pos)
             if s then
                 local was = door.target
                 if s > door.last + 0.002 then

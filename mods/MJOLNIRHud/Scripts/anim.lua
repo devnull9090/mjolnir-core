@@ -36,7 +36,7 @@ local function easeBack(p)
 end
 
 function Anim.new()
-    return { bars = {}, pops = {}, calls = {}, call = nil }
+    return { bars = {}, pops = {}, calls = {}, call = nil, movingUntil = -math.huge }
 end
 
 --------------------------------------------------------------------------------
@@ -59,6 +59,7 @@ function Anim.bar(state, key, frac, t)
     end
     if b.to == frac then return end
     b.from, b.to, b.at = barAt(b, t), frac, t
+    state.movingUntil = math.max(state.movingUntil, t + Anim.BAR)
 end
 
 function Anim.barAt(state, key, t)
@@ -80,6 +81,7 @@ function Anim.value(state, key, value, t)
     end
     if p.value == value then return end
     p.value, p.at = value, t
+    state.movingUntil = math.max(state.movingUntil, t + Anim.POP)
 end
 
 function Anim.scale(state, key, t)
@@ -148,16 +150,10 @@ end
 
 --------------------------------------------------------------------------------
 
---- Whether anything is still moving at `t`.
+--- Bars and pops have fixed durations. Only a change can move the end
+--- time, so idle frames don't need to visit every score and number.
 function Anim.busy(state, t)
-    if state.call or #state.calls > 0 then return true end
-    for _, b in pairs(state.bars) do
-        if t - b.at < Anim.BAR then return true end
-    end
-    for _, p in pairs(state.pops) do
-        if t - p.at < Anim.POP then return true end
-    end
-    return false
+    return t < state.movingUntil or state.call ~= nil or #state.calls > 0
 end
 
 return Anim

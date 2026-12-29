@@ -152,12 +152,14 @@ local function liveIn(set)
     return list
 end
 
--- These two native defaults live across maps. Share the loader's first
--- lookup with the shield clock and material setup so the first hit doesn't
--- have to walk the world's object array twice.
+-- Only native classes and defaults that live across maps. Reuse the
+-- loader's lookups for shields and one-shot sounds. Searching the whole
+-- object array twice per machine cue cost about 10 ms on IVT.
 local Libraries = {
     ["/Script/Engine.Default__KismetSystemLibrary"] = false,
     ["/Script/Engine.Default__KismetMaterialLibrary"] = false,
+    ["/Script/Engine.Default__GameplayStatics"] = false,
+    ["/Script/Engine.SoundAttenuation"] = false,
 }
 
 --- StaticFindObject returns a NON-NULL garbage pointer for paths that do not

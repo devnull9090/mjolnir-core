@@ -2761,6 +2761,17 @@ print("Multiplayer UI: an older UI container gets a text feed")
 -- cut pushed the end back on every frame and the Triple Kill stayed).
 do
     local Anim = dofile("mods/MJOLNIRHud/Scripts/anim.lua")
+    local bars = Anim.new()
+    Anim.bar(bars, "Left", 0, 1)
+    Anim.value(bars, "Right", 0, 1)
+    assert(not Anim.busy(bars, 1), "initial scores are settled")
+    Anim.bar(bars, "Left", .4, 2)
+    Anim.value(bars, "Right", 5, 2.01)
+    assert(Anim.busy(bars, 2.4), "a shorter pop must not end the bar early")
+    Anim.bar(bars, "Left", .4, 2.44)
+    assert(not Anim.busy(bars, 2 + Anim.BAR), "unchanged scores do not extend the animation")
+    Anim.value(bars, "Right", 6, 3)
+    assert(Anim.busy(bars, 3) and not Anim.busy(bars, 3 + Anim.POP))
     local s = Anim.new()
     local shown, last = {}, nil
     for step = 0, 1500 do
@@ -2808,6 +2819,8 @@ do
     local up, drawn, bindings = Rows.new(), {}, 0
     local w = setmetatable({}, { __index = function(t, k)
         local part = setmetatable({}, { __index = function(_, name)
+            if name == "IsValid" then return function() return true end end
+            if name == "GetAddress" then return function() return k end end
             if name == "SetRenderTranslation" then
                 bindings = bindings + 1
                 return function(_, v) drawn[k] = v.Y end
@@ -2855,6 +2868,32 @@ do
     at(23.5)
     eq(#up.entries, 6, "room for six again")
     eq(bindings, Rows.ROWS, "each pooled row binds its translation setter once, including reuse")
+    local fresh, updates = Rows.new(), {}
+    local row = Rows.push(fresh, {}, 30).row
+    local edge = "FeedEdge" .. row
+    drawn[edge] = nil
+    Rows.bindWidgets = function(root, fill)
+        assert(root == edge and fill == "FeedRow" .. row)
+        return 14
+    end
+    Rows.moveWidgets = function(...)
+        updates[#updates + 1] = table.pack(...)
+        if #updates == 1 then return true end
+    end
+    Rows.draw(fresh, w, 30, icons)
+    Rows.draw(fresh, w, 30, icons)
+    eq(#updates, 1, "unchanged feed pose sends no updates")
+    eq(updates[1].n, 8); eq(updates[1][1], 14)
+    eq(updates[1][2], -44); eq(updates[1][3], 0); eq(updates[1][4], 0)
+    for i = 5, 8 do eq(type(updates[1][i]), "number") end
+    eq(drawn[edge], nil, "a native write needs no Lua setter")
+    eq(bindings, Rows.ROWS, "a native row skips all Lua setter lookups")
+    Rows.draw(fresh, w, 30.1, icons)
+    eq(drawn[edge], updates[2][3], "a retired row falls back in the same frame")
+    Rows.draw(fresh, w, 30.2, icons)
+    eq(#updates, 2, "do not reuse a retired row handle")
+    eq(bindings, Rows.ROWS + 1, "bind Lua setters once on retirement")
+    Rows.bindWidgets, Rows.moveWidgets = nil, nil
 end
 local Icons = dofile("mods/MJOLNIRHud/Scripts/hudicons.lua")
 eq(Icons.forKill(DT .. "PlasmaGrenade", 4).mod, "Stuck")

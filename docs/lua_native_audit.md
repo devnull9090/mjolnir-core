@@ -9,7 +9,8 @@ marked *estimate* was read off the code, not measured in game. Updated
 [roster's](#3-player-roster-from-the-simulation-for-the-hud) open questions,
 measured with two test copies on PC 1.
 The [HUD follow-up](#hud-frame-costs) measures the frame hook and poll
-separately, including a comparison of native and Lua objective readers.
+separately. Later runs cover [native widget updates](#hud-widget-updates-and-controller-reuse)
+and [machine sound cues](#machine-sound-cues).
 
 ## Short answer
 
@@ -345,6 +346,115 @@ match-log step took 2.9 and 5.7 ms on the last two launches.
   stage preload calls from 276 to 20 ms on two cold launches. The stream
   continues between polls. A missing binding, timeout or early podium
   still has the synchronous loading path.
+
+### HUD widget updates and controller reuse
+
+**2026-12-29, HUD 0.43.3 → 0.43.4.** A private CU5 client replayed the
+scenarios above at 1280×720 offscreen. This pair uses a timer at entry
+and exit of the HUD frame callback, with no probes inside it. Compare
+the columns within this table. The earlier run also timed individual
+blocks. All frame and poll values below are elapsed microseconds on the
+game thread.
+
+| Scenario | Frames | Frame median | Frame p95 | Poll median |
+|---|---:|---:|---:|---:|
+| CHL Team Slayer, idle | 1,855 → 1,833 | 46.2 → 41.0 | 87.7 → 76.4 | 299.1 → 279.3 |
+| Kill-feed replay, warm | 2,434 → 2,383 | 75.3 → 66.5 | 172.1 → 123.3 | 338.0 → 312.8 |
+| 11 bots | 2,628 → 2,717 | 45.7 → 42.7 | 81.0 → 74.3 | 373.1 → 346.2 |
+| 12-player board held open | 2,468 → 2,751 | 48.9 → 43.4 | 97.7 → 76.9 | 397.2 → 324.5 |
+| BGL CTF, both flags | 2,038 → 2,118 | 123.6 → 99.5 | 194.2 → 144.6 | 539.4 → 524.3 |
+| Both flags, turning | 2,311 → 2,424 | 171.1 → 115.9 | 269.6 → 176.5 | 537.7 → 548.0 |
+| CTF with 11 bots | 1,566 → 1,838 | 136.7 → 106.7 | 246.8 → 182.2 | 756.6 → 663.2 |
+
+For the extra 14 s turning window, vary only the marker camera sample.
+Advance yaw one degree per distinct callback timestamp and set pitch to
+20 degrees times the sine of twice that yaw. This exercises edge arrows,
+label shifts, opacity and movement without changing the player's aim.
+Polling still runs at its usual cadence. Spawns, bot movement and other
+work on the machine vary between launches.
+
+- The [HUD reader](../native/frame_times/hud_view.h) checks the live
+  controller's camera manager on every sample. A replacement invalidates
+  the binding immediately. A hidden pickup prompt can skip the HUD search
+  only while its owner and HUD revision still match. The first visible
+  frame resolves the current prompt before changing the icon or label.
+- [Widget updates](../native/frame_times/hud_motion.h) use one call per
+  marker or changed feed row. Lua owns the timing, projection, split-screen
+  layout and change thresholds. The DLL checks weak references for the
+  whole group before invoking the same UMG setters, including viewport
+  DPI conversion. Missing exports, unexpected method signatures and
+  retired handles all have a Lua path.
+- The frame hook now unwraps a guest or remote controller once. The score
+  strip records when the last bar or number will settle. Its last pose
+  still draws once, then idle frames skip the search for active animations.
+- Flag and Oddball grips and the announcer use the HUD's existing
+  resident-object lookup. Native class and library references are checked
+  before reuse. Joining without the menu still skips missing clips.
+
+A second test switched only the new native calls on and off within
+the same match. Both modes kept the controller reuse, Lua changes and
+previous native transform readers. Each row gives the median of four
+windows per mode, in ABBA then BAAB order, with A native and B Lua.
+Windows ran for 7.5 s with stationary flags, 9 s while turning and
+14 s for a warm feed replay. Both tables count only callbacks
+that passed the HUD's usual 4 ms gate.
+
+| Scenario, Lua → native | HUD median (µs) | HUD p95 (µs) | Game thread (ms) | Render thread (ms) | GPU (ms) |
+|---|---:|---:|---:|---:|---:|
+| Both flags | 111.45 → 96.05 | 160.20 → 147.50 | 2.77 → 2.82 | 3.37 → 3.35 | 4.41 → 4.39 |
+| Both flags, turning | 155.55 → 105.65 | 228.55 → 163.50 | 3.03 → 2.78 | 3.48 → 3.25 | 4.37 → 4.39 |
+| Both flags, turning with 11 bots | 161.65 → 107.20 | 248.35 → 170.20 | 4.70 → 4.06 | 3.90 → 3.68 | 4.99 → 5.01 |
+| Kill-feed replay | 76.55 → 70.85 | 135.65 → 132.65 | 2.11 → 2.10 | 2.95 → 2.92 | 2.51 → 2.51 |
+| Replay after deferring Lua setter lookups | 78.25 → 70.50 | 150.15 → 135.90 | 2.24 → 2.18 | 3.05 → 2.95 | 2.48 → 2.47 |
+
+The last three columns are medians of window means from `stat unit`.
+The thread columns exclude waits. The callback savings apply to HUD work.
+The engine timings include unrelated work and cannot establish an FPS gain.
+The bot test used one local player and eleven bots on the HUD roster.
+The two replay runs used different launches. Deferred lookup saves work
+when binding a row, which a warmed replay rarely does.
+
+Separate checks read back the actual widgets during a feed replay with
+turning markers. Across single and split screen, 11,744 marker updates
+and 10,599 row updates produced no mismatches in the sampled camera,
+prompt, arrow, label, opacity or row values (numeric tolerance 0.0001).
+For every thirteenth move, reapplying the same position through Lua
+left both viewport offsets unchanged in all 895 samples. Each local
+player had two visible flag markers and one feed. The updated scripts
+also ran with the original v0.92.0 DLL in a private BGL CTF match.
+Both flags appeared and all six demo rows became visible.
+
+A separate timing run used fixed buffers to limit the probe's own
+allocations. In two 33 s turning windows with the existing 5% generational
+collector, frame p95 was 155–160 µs and poll p95 was 786–828 µs. In the
+two intervening windows, incremental collection (110, 125, 10) gave poll
+p95 of 1,437–1,977 µs. A 2% generational trial collected more than twice
+as often for a similar mean frame cost. The HUD keeps its existing GC
+settings. The isolated 10–15 ms outliers in the first set of poll timings
+did not recur in the two fixed-buffer runs with those settings. Their
+cause is unconfirmed.
+
+### Machine sound cues
+
+**LevelLoader 0.35.0 → 0.35.1.** On IVT a group of cues could trigger
+several full object searches in the same 50 ms update. With the loader's
+verified cache for the GameplayStatics default and SoundAttenuation class,
+the median lookup for GameplayStatics dropped from 1,431 to 0.4 µs. The
+loader binds the position getter to the current device and reacquires it
+if the component goes away. Each 33 s window issued 98 sound spawns in the
+offscreen client with audio output disabled.
+
+| IVT door update | Before | After |
+|---|---:|---:|
+| Updates | 620 | 626 |
+| Median | 37.5 µs | 25.1 µs |
+| p99 | 9.34 ms | 1.27 ms |
+| Total time per second | 6.79 ms | 1.37 ms |
+
+A repeat after reusing the position sample had 624 updates, 98 sound
+spawns, a 26.0 µs median and a 2.02 ms p99. The timer covers just the
+door update, including cue dispatch. Audio mixing and the rest of the
+frame are outside this measurement.
 
 ## A match's first HUD tick (measured and fixed)
 
@@ -745,8 +855,9 @@ joined):
   - Native code cannot hand those objects back to Lua.
   - Most of it is redundant work that Lua can drop, and the rest can be spread
     over frames: done in MJOLNIRLevelLoader 0.13.3.
-- **The HUD's widget animations** stay in Lua. [HUD frame costs](#hud-frame-costs)
-  covers the measurements and the camera and objective reads moved to C.
+- **HUD animation timing and layout** stay in Lua. The
+  [widget measurements](#hud-widget-updates-and-controller-reuse) support
+  batching changed UMG fields in C alongside the native objective readers.
 - **The Lobby, all of it.** Its costs are object scans, `StaticFindObject` and a
   JSON decode, each removed by a cache or an existing Blueprint hook. Its file
   channel to the DLL measured 0.04–0.54 ms per operation outside the game. In
