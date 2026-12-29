@@ -182,9 +182,12 @@ end
 --- when they change, and none once the map is gone.
 function Lifts.tick()
     if not env then return end
-    local world = env.getWorld()
-    local ok, address = pcall(function() return world and world:GetAddress() end)
+    -- Travel can beat the level poll. A converted map needs its own
+    -- world, but Forge blocks can also run without level metadata.
     local level = env.Current.level
+    local readWorld = level and env.Current.liveWorld or env.getWorld
+    local world = readWorld()
+    local ok, address = pcall(function() return world and world:GetAddress() end)
     if not ok or not address then
         state.world, state.level = nil, nil
         ship(Lifts.EMPTY, 0, nil)

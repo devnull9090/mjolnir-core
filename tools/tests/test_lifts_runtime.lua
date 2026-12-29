@@ -28,6 +28,10 @@ local packs = {
 }
 local world = { GetAddress = function() return 1 end }
 local current = { level = nil, scenario = "TST" }
+local matches = true
+function current.liveWorld()
+    if matches then return world end
+end
 Lifts.init({ Current = current, PackLifts = packs, getWorld = function() return world end,
     Log = function(line) logged[#logged + 1] = line end, Script = script })
 
@@ -64,11 +68,20 @@ assert(#sent == 5 and sent[5] == Lifts.EMPTY, "no world: an empty set")
 Lifts.tick()
 assert(#sent == 5, "said once")
 
--- The next map with lifts in Slayer, no level metadata: only the pack's.
+-- A menu can exist before the level poll drops the previous map.
+-- Do not restore the old lifts or scan that world's Forge pieces.
 world = { GetAddress = function() return 2 end }
+local oldCollects = collects
+matches = false
+Lifts.tick()
+assert(#sent == 5 and collects == oldCollects, "travel must not reupload stale lifts")
+
+-- The next map with lifts in Slayer, no level metadata: only the pack's.
 current.level, dynamic = nil, { phantom }
 Lifts.tick()
 assert(#sent == 6 and select(2, sent[6]:gsub("\nlift ", "")) == 1, "works without level metadata")
+
+matches = true
 
 -- An older Lobby DLL without the export: said once, then left alone.
 accept = false

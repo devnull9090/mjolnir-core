@@ -13,6 +13,7 @@ local script = table.concat({
     section('every%(100, "moving sounds", function%(%)\n.-\n    end%)'),
     section('local function details%(%)\n.-every%(500, "detail sounds", function%(%)\n.-\n    end, true%)'),
     section("function Teams%.pollSpatial%(%)\n.-\n    end"),
+    section("Teams%.Clusters%.init%(%{.-\n    %}%)"),
     "return spawnDecor, syncVolumes",
 }, "\n")
 
@@ -44,9 +45,10 @@ local function check(game)
                            period = 0, position = 0, s0 = 1, s1 = 1 } },
     }
     local function play(_, w, wave) record(w == live and wave or "wrong world") end
-    local api = { SpawnSoundAtLocation = play, SpawnSound2D = play }
+    local api = { SpawnSoundAtLocation = play, SpawnSound2D = play,
+        ActivateReverbEffect = function(_, w) record(w == live and "reverb" or "wrong world") end }
     local env = setmetatable({
-        Teams = { Spatial = {
+        Teams = { Clusters = dofile(dir .. "clusters.lua"), Spatial = {
             sync = function(address, data)
                 if not address then record("clear"); return false end
                 assert(address == 71 and data == level)
@@ -93,6 +95,27 @@ local function check(game)
     poll(world(71, "map"))
     assert(table.concat(calls, ",") ==
         "sync,poll,valid,volume,clock,valid,move,position,position,wave,placed,wave,background")
+
+    -- The camera can already be in the menu while the old cluster graph
+    -- and its two saved reverb objects still belong to the last map.
+    level.cluster_graph = { clusters = { {
+        index = 0, bounds_min = { -100, -100, -100 }, bounds_max = { 100, 100, 100 },
+        sound_environment = "exterior_canyon",
+    } } }
+    local eff = { IsValid = function() record("effect"); return true end }
+    current.reverbPool = { eff, eff }
+    calls = {}
+    env.Teams.Clusters.tick()
+    assert(calls[1] == "position" and calls[#calls] == "reverb", table.concat(calls, ","))
+    calls = {}
+    for _, w in ipairs({world(72, "menu"), world(72, "map"), world(71, "menu")}) do
+        live = w
+        env.Teams.Clusters.tick()
+    end
+    assert(#calls == 0, "stale cluster update: " .. table.concat(calls, ","))
+    live = world(71, "map")
+    env.Teams.Clusters.tick()
+    assert(calls[1] == "position" and calls[#calls] == "reverb")
 end
 
 check(nil) -- older levels

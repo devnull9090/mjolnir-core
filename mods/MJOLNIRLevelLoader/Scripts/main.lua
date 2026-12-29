@@ -413,6 +413,7 @@ local function resetState()
     -- Machines and gears are found and dressed again in every world: a
     -- second match on the same map has the same world name and new actors,
     -- which the old state took for dressed (bare grid material).
+    if Current.props then Current.props.reset() end
     Current.doors = nil
     Current.gears = nil
     Current.details = nil
@@ -8358,7 +8359,9 @@ local function initialize()
     Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
     Teams.Clusters.init({
         Log = Log,
-        getWorld = getWorld,
+        -- The menu can have a camera before resetState drops the old map's
+        -- cluster graph and reverb pool. Only sample their owning world.
+        getWorld = Current.liveWorld,
         getPlayerController = getPlayerController,
         Current = Current,
         Spatial = Teams.Spatial,
@@ -8367,9 +8370,10 @@ local function initialize()
             return st and st.activeBsps or nil
         end,
         onReverbChange = function(reverb)
-            local w = getWorld()
+            local w = Current.liveWorld()
+            if not w then return end
             local gs = findObject("/Script/Engine.Default__GameplayStatics")
-            if not (w and gs) then return end
+            if not gs then return end
             if not reverb then
                 if Current.reverbActive then
                     pcall(function() gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end)
