@@ -592,6 +592,7 @@ fn pack(a: PackArgs) -> Result<()> {
             level_path.display()
         );
     }
+    crate::level::validate_pack_locations(&level)?;
     // A level whose random item groups name object types a later runtime
     // added would lose its game types' scripts on an older one.
     let problems = crate::megalo::random_item_runtime_problems(&level, &a.runtime)?;

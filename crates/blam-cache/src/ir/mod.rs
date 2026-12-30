@@ -98,6 +98,9 @@ pub struct StagedLevelIr {
     pub animation_clips: Vec<AnimationClipHintIr>,
     #[serde(default)]
     pub trigger_volumes: Vec<TriggerVolumeIr>,
+    /// Authored place names are independent of script and kill triggers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_locations: Option<crate::locations::NamedLocations>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub surface_materials: Vec<SurfaceMaterialHintIr>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

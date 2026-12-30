@@ -63,7 +63,7 @@ map). Author around your own origin in Blender; move the whole level by editing 
     "atmosphere": true
   },
 
-  "blam": {                          // consumed by `mjolnir level bake`, ignored by the Lua loader
+  "blam": {                          // consumed by `mjolnir level bake`. The loader also reads named_locations.
     "clear": {                       // neutralize the host mission
       "squads": true,                // zero AI squads
       "bipeds": true,                // remove placed bipeds
@@ -283,6 +283,39 @@ is not created from its placement.
 `tools/level/add_devices.py` writes all of this for a converted CE map
 ([re/ce_map_scripts.md](re/ce_map_scripts.md)), and the runtime level's `devices`
 list, which `MJOLNIRLevelLoader/Scripts/devices.lua` rides the map's meshes on.
+
+### `blam.named_locations`
+
+Optional callouts beside the motion tracker. This example puts one name over
+a triangular platform. Omitting the block keeps the map title in uncovered areas.
+
+```json
+{
+  "names": ["platform"],
+  "labels": { "platform": { "en": "Platform", "es-419": "Plataforma" } },
+  "volumes": [{
+    "key": "platform", "height": 400, "sink": 25,
+    "points": [[0,0,0,0,0], [600,0,0,0,0], [0,600,0,0,0]]
+  }]
+}
+```
+
+- Keep the source order of `names` (1–255 entries). Duplicate and unused
+  slots are valid. Each used key needs a slot and English text. Labels are
+  single lines of 1–127 UTF-8 bytes. Missing Spanish text falls back to English.
+- Use 1–128 regions total. The first matching polygon wins. Each has 3–32
+  points with canvas-relative XYZ in Unreal cm followed by two source normal
+  angles. Vertical limits include minimum Z minus `sink` through maximum Z
+  plus `height`. A negative sink raises the lower limit.
+- Optional `territories` follow the polygons. Each row has a numeric `id`,
+  `key`, `markers` (XYZ triples), positive `radius` and nonnegative `above`
+  and `below` in cm. The first marker is the cylinder center. The converter
+  derives the dimensions from the original Halo 2 flags. Use `"volumes": []`
+  for a territory-only map.
+
+Keep the block in the packaged level file. The baker can link matching
+stock names to a scenario location table. The loader and HUD use map-local
+text for imported names. See [conversion and updating older maps](re/named_location_volumes.md#updating-older-conversions).
 
 ### `blam.script` — the level's own scripts
 

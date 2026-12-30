@@ -1589,6 +1589,11 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         lumen_lights,
         animation_clips,
         trigger_volumes,
+        named_locations: placement
+            .get("named_locations")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(|e| Error::Format(format!("placement named_locations: {e}")))?,
         surface_materials,
         soft_ceilings,
         mp_object_filters,

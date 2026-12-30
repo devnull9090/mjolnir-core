@@ -1409,6 +1409,7 @@ fn placements<'c>(
         "starting_profiles": starting_profiles,
         "trigger_volumes": trigger_volumes,
     });
+    crate::locations::stage(&mut placement_doc, crate::locations::halo2(&cache.map), &mut summary.notes);
     if !placed_vfx.is_empty() {
         placement_doc["vfx_descriptors"] = json!(placed_vfx);
     }

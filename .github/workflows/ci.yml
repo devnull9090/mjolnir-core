@@ -85,6 +85,7 @@ jobs:
       - name: Test multiplayer HUD and team presentation
         run: |
           lua5.4 tools/tests/test_multiplayer_ui.lua
+          lua5.4 tools/tests/test_native_spatial.lua
           lua5.4 tools/tests/test_ui_polish.lua
           lua5.4 tools/tests/test_hud_color.lua
           lua5.4 tools/tests/test_mod_settings.lua
@@ -323,6 +324,10 @@ jobs:
       - name: Test Halo 2 lift files and pushes
         shell: pwsh
         run: .\native\lobby\test-lifts.ps1
+
+      - name: Test spatial volumes and HUD location lookup
+        shell: pwsh
+        run: .\native\lobby\test-spatial.ps1
 
       - name: Test the Lua channel against a stand-in for UE4SS's LuaMadeSimple
         shell: pwsh

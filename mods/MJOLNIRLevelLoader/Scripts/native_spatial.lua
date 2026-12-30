@@ -21,7 +21,7 @@ NativeSpatial.U32_FORM = "<I4"
 NativeSpatial.STALE_MS = 1500
 NativeSpatial.CM_PER_WU = 304.8
 
-local unpack = string.unpack -- luacheck: ignore 143
+local pack, unpack = string.pack, string.unpack -- luacheck: ignore 143
 
 local VOL_KILL = 1
 local VOL_SAFE = 2
@@ -62,6 +62,82 @@ local function vec3All(v)
     local x, y, z = v[1], v[2], v[3]
     if not (finite(x) and finite(y) and finite(z)) then return nil end
     return x, y, z
+end
+
+-- Older releases already contain the ordered hill markers. Key the
+-- compatibility data by their entire layout (millimetres), so another
+-- conversion of the same source on a shifted canvas cannot borrow it.
+function NativeSpatial.layoutKey(level)
+    if level.game ~= "halo2" or type(level.name) ~= "string" then return nil end
+    local count, hash = 0, 2166136261
+    for _, m in ipairs(level.markers or {}) do
+        if m.type == "hill" then
+            local x, y, z = unpackVec3(m.pos)
+            if not x then return nil end
+            local xyz = pack("<i4i4i4", math.floor(x*10 + .5), math.floor(y*10 + .5), math.floor(z*10 + .5))
+            for i = 1, #xyz do hash = ((hash ~ xyz:byte(i)) * 16777619) & 0xffffffff end
+            count = count + 1
+        end
+    end
+    if count > 0 then return string.format("%s/%d/%08x", level.name, count, hash) end
+end
+
+local function legacyPlaces(level, catalog)
+    local key = NativeSpatial.layoutKey(level)
+    local rows = key and catalog[key]
+    if not rows then return nil end
+    local set = { names = {}, labels = {}, volumes = {}, territories = {} }
+    for i, row in ipairs(rows) do
+        set.names[i] = i
+        set.labels[i] = { en = row[7], ["es-419"] = row[8] }
+        set.territories[i] = { key = i, markers = { row }, radius = row[4], below = row[5], above = row[6] }
+    end
+    return set
+end
+
+-- Imported keys are scoped to their map. Send only resolved labels and
+-- absolute geometry, once per world, independently of script triggers.
+function NativeSpatial.locations(level, scenario, catalog)
+    local set = level.blam and level.blam.named_locations
+    if set == nil and catalog then set = legacyPlaces(level, catalog) end
+    if not set then return "" end
+    if #set.volumes == 0 and #(set.territories or {}) == 0 then return "" end
+    assert(type(scenario) == "string" and scenario:match("^[%w_]+$") and #scenario < 32)
+    local lines = { scenario:upper() }
+    local ox, oy, oz = unpackVec3((level.canvas and level.canvas.origin) or level.origin or { 0, 0, 0 })
+    local known = {}
+    for i, key in ipairs(set.names) do
+        assert(i <= 255)
+        known[key] = true
+    end
+    local function label(s)
+        assert(type(s) == "string" and s:find("%S") and #s < 128 and not s:find("%c"))
+        return s
+    end
+    local function add(key, points, height, sink, radius)
+        assert(known[key] and key ~= "" and #lines < 1 + 128 * 3)
+        local text = set.labels[key]
+        assert(finite(height) and finite(sink))
+        local xy, low, high = {}, math.huge, -math.huge
+        for _, p in ipairs(points) do
+            local x, y, z = unpackVec3(p)
+            xy[#xy + 1] = string.format("%.9g %.9g", ox + x, oy + y)
+            low, high = math.min(low, z), math.max(high, z)
+        end
+        lines[#lines + 1] = string.format("%d %.9g %.9g %.9g ", #points, radius, oz + low - sink,
+            oz + high + height) .. table.concat(xy, " ")
+        lines[#lines + 1] = label(text.en)
+        lines[#lines + 1] = label(text["es-419"] or text.en)
+    end
+    for _, v in ipairs(set.volumes) do
+        assert(#v.points >= 3 and #v.points <= 32)
+        add(v.key, v.points, v.height, v.sink, 0)
+    end
+    for _, t in ipairs(set.territories or {}) do
+        assert(finite(t.radius) and t.radius > 0)
+        add(t.key, { t.markers[1] }, t.above, t.below, t.radius)
+    end
+    return table.concat(lines, "\n")
 end
 
 local function resolveZoneGraph(level)
@@ -592,10 +668,11 @@ function NativeSpatial.buildTriggerEvents(decoded, volMeta)
 end
 
 --- Creates a runtime bridge bound to `dllDir` (`MJOLNIRLobby\native\`).
-function NativeSpatial.new(dllDir, loadlib, log)
+function NativeSpatial.new(dllDir, loadlib, log, catalog)
     local self = {}
     local dll = dllDir and (dllDir .. "mjolnir_lobby.dll") or nil
     local fnSet, fnClear, fnOverride, fnSetZone, fnPoll, fnQuery
+    local fnLocations
     local loaded
     local said = {}
 
@@ -642,6 +719,7 @@ function NativeSpatial.new(dllDir, loadlib, log)
         fnSetZone = loadlib(dll, "mjolnir_spatial_set_zone")
         fnPoll = loadlib(dll, "mjolnir_spatial_poll")
         fnQuery = loadlib(dll, "mjolnir_spatial_query_point")
+        fnLocations = loadlib(dll, "mjolnir_locations_set")
         if not (fnClear and fnOverride and fnSetZone and fnPoll and fnQuery) then
             sayOnce("DLL missing one or more mjolnir_spatial_* exports")
             return false
@@ -665,6 +743,7 @@ function NativeSpatial.new(dllDir, loadlib, log)
         st.decoded = nil
         st.pendingEvents = {}
         if loaded and fnClear then pcall(fnClear) end
+        if loaded and fnLocations then pcall(fnLocations, "") end
     end
 
     --- Syncs spatial data to native ONCE per (worldAddr, level, scenarioCode, isHost).
@@ -680,6 +759,15 @@ function NativeSpatial.new(dllDir, loadlib, log)
         end
         if not ensureLoaded() then return false end
 
+        -- Optional export so a rolling upgrade leaves gameplay volumes intact.
+        if fnLocations then
+            local valid, text = pcall(NativeSpatial.locations, level, scenarioCode, catalog)
+            local ok, accepted = pcall(fnLocations, valid and text or "")
+            if not ok then pcall(fnLocations, "") end
+            if log and not (valid and ok and accepted) then
+                log("native spatial: skipped invalid named locations for " .. tostring(scenarioCode))
+            end
+        end
         local ser = NativeSpatial.serialize(level, scenarioCode, killFloorFn, activeZone)
         st.world = worldAddr
         st.level = level

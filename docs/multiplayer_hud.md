@@ -19,10 +19,14 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
   in Firefight (see [Your medals](#your-medals) below).
 - **The game's own "KILLED BY" panel** shows who killed you, as in Firefight
   (see [Killed by](#killed-by) below).
-- **The map's name** stands under the motion tracker, on the line where the
-  game names a place on its own levels. A name of more than 28 characters is
-  cut. None of our maps has named places. A map that has them would show the
-  place while you stand in it.
+- **Place names** beside the motion tracker follow each local player. On
+  converted Reach and Halo 2 Anniversary maps you see the original callouts.
+  On Halo 2 maps you see the name of a Territories area while inside it.
+  Code Mods 0.93.0 includes the 118 areas from the 25 existing Halo 2 maps.
+  Update the mods in the launcher. You can keep those map downloads.
+  The game's own location takes priority. In gaps and on older maps without
+  [location data](level_format.md#blamnamed_locations), the line shows the
+  map title, shortened to 28 characters if necessary.
 - **Objective markers** use a rotating image beside the badge when a
   flag, hill or other objective leaves view. The lower margin leaves
   space for the full arrow and distance above the score. Two flags on

@@ -24,6 +24,8 @@ use blam_tag::{Scalar, TagFile};
 use std::collections::BTreeMap;
 
 mod encounters;
+mod locations;
+pub(crate) use locations::validate_pack as validate_pack_locations;
 
 /// 1 Blam world unit in Unreal centimeters.
 const WU_CM: f64 = 304.8;
@@ -485,6 +487,10 @@ pub struct BlamSection {
     /// of "trigger volumes".
     #[serde(default)]
     pub trigger_volumes: Vec<TriggerVolume>,
+    /// HUD callouts in canvas-relative centimetres. Untranslated string IDs
+    /// are never passed to the host's global BlamStrings table.
+    #[serde(default)]
+    pub named_locations: Option<blam_cache::locations::NamedLocations>,
     #[serde(default)]
     pub vehicles: Vec<TypedPlacement>,
     #[serde(default)]
@@ -1818,6 +1824,9 @@ const SCENARIOS: [&str; 13] = [
 
 fn validate_level(level: &LevelFile) -> Result<Vec<String>> {
     let mut notes = Vec::new();
+    if let Some(set) = &level.blam.named_locations {
+        locations::validate(set, level.canvas.origin)?;
+    }
     validate_forge_packs(&level.blam.forge_packs)?;
     validate_forge_objects(&level.blam.forge_objects)?;
     if (!level.blam.forge_packs.is_empty() || !level.blam.forge_objects.is_empty()) && !level.blam.map_variant {
@@ -5131,6 +5140,21 @@ fn bake(a: BakeArgs) -> Result<()> {
         world_object = Some(format!("{new_pkg}.{code}"));
     }
 
+    let mut preload_targets = Vec::new();
+    if let Some(set) = &level.blam.named_locations {
+        let package = match &a.standalone {
+            Some(code) => locations::bake(set, code, baker.origin, &mut baker.file, &idx, &a.src.oodle_roots())?,
+            None => None,
+        };
+        let route = if let Some(package) = package {
+            preload_targets.push(package.package_name.clone());
+            extra_packages.push(package);
+            "scenario + location name globals"
+        } else {
+            "map-local HUD labels"
+        };
+        println!("  places   {} polygons, {} territories ({route})", set.volumes.len(), set.territories.len());
+    }
     let bot_starts = std::mem::take(&mut baker.bot_starts);
     let bot_areas = std::mem::take(&mut baker.bot_areas);
     let bot_objectives = std::mem::take(&mut baker.bot_objectives);
@@ -5216,8 +5240,11 @@ fn bake(a: BakeArgs) -> Result<()> {
                     "Forge utility {} is unavailable; include its runtime containers in the bake input Paks", object.tag
                 ))?);
             }
-            uasset = append_forge_preloads(&uasset, &targets, crate::embedded_usmap()?)?;
             println!("  forge    {} custom and utility package preloads", targets.len());
+            preload_targets.extend(targets);
+        }
+        if !preload_targets.is_empty() {
+            uasset = append_scenario_preloads(&uasset, &preload_targets, crate::embedded_usmap()?)?;
         }
         // The container store and wrapper must agree on these indices. Keep
         // FName numbers: hashing the stored base alone addresses another asset.
@@ -5865,13 +5892,13 @@ fn forge_preload_targets(
 }
 
 /// Keep the proven scenario wrapper, including donor flags/native data, while
-/// adding custom crates to its loader preloads and dependency bundle. Rebuilding
+/// adding map assets to its loader preloads and dependency bundle. Rebuilding
 /// scenario wrappers from scratch has not been proven to launch a map.
-fn append_forge_preloads(data: &[u8], targets: &[String], usmap: &ue_asset::Usmap) -> Result<Vec<u8>> {
+fn append_scenario_preloads(data: &[u8], targets: &[String], usmap: &ue_asset::Usmap) -> Result<Vec<u8>> {
     use ue_asset::{package::{name_hash, ZenPackage, NAME_HASH_VERSION}, props::Val, tagwrap};
     let mut pkg = ZenPackage::parse(data)?;
     if pkg.export_map.len() != 1 || pkg.dependency_bundle_headers.len() != 1 {
-        bail!("Forge scenario preload relink needs a single-export tag wrapper");
+        bail!("scenario preload relink needs a single-export tag wrapper");
     }
     let header = pkg.dependency_bundle_headers[0];
     if header.first_entry_index != 0 || header.counts.iter().map(|n| *n as usize).sum::<usize>() != pkg.dependency_bundle_entries.len() {
@@ -6312,7 +6339,7 @@ mod tests {
         let targets = vec![sender.into(), sender.into(),
             "/Game/Tags/objects/multi/teleporters/teleporter_receiver-scenery".into(),
             "/Game/Tags/objects/multi/teleporters/teleporter_2way-scenery".into()];
-        let out = append_forge_preloads(&donor.write(), &targets, usmap).unwrap();
+        let out = append_scenario_preloads(&donor.write(), &targets, usmap).unwrap();
         let package = ZenPackage::parse(&out).unwrap();
         let read = tagwrap::read(&package, usmap).unwrap();
         assert_eq!(read.spec.cooked_refs.len(), 3);
@@ -6334,7 +6361,7 @@ mod tests {
         }, usmap).unwrap();
         let targets = vec!["/Game/Tags/objects/mjolnir/forge/foundry/floor_2x2-crate".into(),
                            "/Game/Numbered_4".into()];
-        let out = append_forge_preloads(&donor.write(), &targets, usmap).unwrap();
+        let out = append_scenario_preloads(&donor.write(), &targets, usmap).unwrap();
         let pkg = ZenPackage::parse(&out).unwrap();
         let read = tagwrap::read(&pkg, usmap).unwrap();
         assert_eq!(read.spec.cooked_refs.len(), 3);
@@ -6347,7 +6374,7 @@ mod tests {
         let ids: Vec<_> = pkg.imported_package_names.names.iter().zip(&pkg.imported_package_name_numbers)
             .map(|(base, n)| ue_iostore::city::package_id(&tagwrap::fname_join(base, *n))).collect();
         for target in &targets { assert!(ids.contains(&ue_iostore::city::package_id(target))); }
-        assert_eq!(append_forge_preloads(&out, &targets, usmap).unwrap(), out);
+        assert_eq!(append_scenario_preloads(&out, &targets, usmap).unwrap(), out);
     }
 
     #[test]
