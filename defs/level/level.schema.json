@@ -172,6 +172,54 @@
             }
           }
         },
+        "named_locations": {
+          "description": "Place names beside the motion tracker. Positions and lengths are canvas-relative Unreal cm. The first containing region wins. Every used key must have a name slot and English text.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["names", "labels", "volumes"],
+          "properties": {
+            "names": { "type": "array", "minItems": 1, "maxItems": 255, "items": { "type": "string", "minLength": 1 } },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object", "required": ["en"],
+                "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 127 }
+              }
+            },
+            "volumes": {
+              "type": "array", "maxItems": 128,
+              "items": {
+                "type": "object", "required": ["key", "points", "height", "sink"],
+                "additionalProperties": false,
+                "properties": {
+                  "key": { "type": "string", "minLength": 1 },
+                  "points": {
+                    "description": "XYZ followed by two original normal angles, in source order.",
+                    "type": "array", "minItems": 3, "maxItems": 32,
+                    "items": { "type": "array", "minItems": 5, "maxItems": 5, "items": { "type": "number" } }
+                  },
+                  "height": { "type": "number" },
+                  "sink": { "type": "number" }
+                }
+              }
+            },
+            "territories": {
+              "type": "array", "maxItems": 128,
+              "items": {
+                "type": "object", "required": ["id", "key", "markers", "radius", "above", "below"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "integer", "minimum": -32768, "maximum": 32767 },
+                  "key": { "type": "string", "minLength": 1 },
+                  "markers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/vec3" } },
+                  "radius": { "type": "number", "exclusiveMinimum": 0 },
+                  "above": { "type": "number", "minimum": 0 },
+                  "below": { "type": "number", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
         "cutscene_flags": {
           "type": "array",
           "maxItems": 512,

@@ -104,6 +104,8 @@ MedalBook.native = dofile(MOD_DIR .. "\\Scripts\\native_medals.lua").new({
 })
 -- The parts of the game's own HUD that our matches use as Firefight does.
 local GameHud = { place = dofile(MOD_DIR .. "\\Scripts\\map_line.lua") }
+GameHud.place.bind((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
+    package and package.loadlib)
 
 --- The match log must never break the HUD: a failure in it is logged, and
 --- the feed, the board and the end of the match go on.
@@ -2848,6 +2850,7 @@ local function ensureFrameHook()
 end
 
 local function endMatch()
+    GameHud.place.reset()
     -- The game's medal row went with its world: the replay below only counts.
     MedalBook.native.reset()
     -- Travel can beat a guest's next poll. Only an explicit end belongs
@@ -3163,12 +3166,12 @@ local function tick()
     if refreshed then
         nextRosterRefresh = now() + 1
         refreshNames()
-        -- The map's name under the game's motion tracker, in each player's HUD.
-        local place = Match.title ~= "" and Match.title or Match.code
-        for seat, owner in ipairs({ pc, guest }) do GameHud.place.fill(owner, place, seat) end
         boardDirty = true
         Steps.mark("names")
     end
+    GameHud.place.tick(pc, Match, 1, L.language, refreshed)
+    GameHud.place.tick(guest, Match, 2, L.language, refreshed)
+    Steps.mark("motion tracker")
     if Match.joins and #Match.joins > 0 then announceJoins() end
     if Match.leave and #Match.leave.held > 0 then announceLeaves() end
     Steps.mark("joins and leaves")

@@ -8430,6 +8430,7 @@ static void sound_trace_arm(void) {
 #include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"
+#include "locations_runtime.h"
 #include "spatial_runtime.h"
 #include "bots_runtime.h"
 #include "medals_runtime.h"

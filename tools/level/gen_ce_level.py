@@ -30,6 +30,7 @@ import re
 import struct
 import sys
 
+from add_named_locations import staged_named_locations, to_ue_from
 from ce_objectives import (CAPTURE_RADIUS, H2_NEUTRAL_MODES, H2_TELEPORTER_RADIUS,
                            LEGACY_PAD_RADIUS, MARKER_TEAM, h2_ctf_points,
                            h2_fall_markers, hill_flags_for,
@@ -5553,7 +5554,7 @@ def main():
     scene = a.scene or (os.path.join(os.path.dirname(a.terrain), "scene.gltf") if a.terrain else None)
     bake = a.bake or (os.path.join(os.path.dirname(a.terrain), "bake") if a.terrain else None)
 
-    with open(os.path.join(a.staging, "placement.json")) as _fh:
+    with open(os.path.join(a.staging, "placement.json"), encoding="utf-8") as _fh:
         placement = json.load(_fh)
     # A seated beacon's flares go where merge_ce_scene.py put its model (ce_seat.py).
     from ce_seat import seat
@@ -5601,10 +5602,7 @@ def main():
         blank = json.load(_fh)
     delta = t["delta"]
     name = a.name or os.path.basename(os.path.normpath(a.staging))
-
-    def to_ue(p):
-        x, y, z = p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]
-        return [round(x * 304.8, 1), round(-y * 304.8, 1), round(z * 304.8, 1)]
+    to_ue = to_ue_from(t)
 
     def yaw_ue(rot):
         yaw = rot[0] if isinstance(rot, list) else rot
@@ -6093,6 +6091,8 @@ def main():
     if source == "halo2_mcc" and ctf:
         points, ctf_info, used = h2_ctf_points(
             placement["netgame_flags"], to_ue, yaw_ue, HIDE_UNLESS_REQUIRED)
+    locations = staged_named_locations(placement, to_ue)
+    territories = {t["id"] for t in (locations or {}).get("territories", [])}
     markers = []
     for f in placement["netgame_flags"]:
         kind = tag_map["markers"].get(f["type"])
@@ -6102,6 +6102,8 @@ def main():
             if source == "halo2_mcc" and kind == "hill" and "identifier" in f:
                 marker["identifier"] = f["identifier"]
             markers.append(marker)
+        elif f.get("h2_type") == 10 and f.get("identifier") in territories:
+            continue  # Consumed as HUD places. This does not enable Territories gameplay.
         elif f not in used:
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
@@ -6352,6 +6354,10 @@ def main():
     kill_vols = staged_kill_volumes(placement, to_ue)
     if kill_vols:
         level["kill_volumes"] = kill_vols
+    if locations:
+        level["blam"]["named_locations"] = locations
+        print(f"  named locations: {len(locations['volumes'])} volumes, "
+              f"{len(locations.get('territories', []))} territories, {len(locations['labels'])} labels")
     runtime_tvs = staged_runtime_trigger_volumes(placement, to_ue)
     if runtime_tvs:
         level["trigger_volumes"] = runtime_tvs

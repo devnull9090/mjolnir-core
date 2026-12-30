@@ -1,10 +1,6 @@
--- MJOLNIR HUD: the map's name under the motion tracker (docs/multiplayer_hud.md).
---
--- The game has a line there for the place the player is in ("HANGAR FLOOR 2"),
--- which it reads from the scenario's named places. None of our maps has any, so
--- in our matches the game leaves the line empty, and the map's name goes there.
--- Only an empty line is filled: a place the game does name writes over it, and
--- once the player has left that place the name comes back.
+-- MJOLNIR HUD: the game's motion tracker owns its place line. Fill it with
+-- the imported label under this local player, or the map title in a gap.
+-- Only replace a blank or a value this module wrote to the same widget.
 
 local MapLine = {}
 
@@ -27,37 +23,65 @@ local function cut(name)
     return name
 end
 
--- Remember only the address and style for each seat. The game can replace
--- its HUD on respawn or overwrite the map title with a named location.
-local centered = {}
+local query
+local seats = {}
 
---- Once a second in a match, for each local player's controller. The game's
---- own widget makes the capitals, fits the text to the line and gives it the
---- HUD's colour. A new HUD (a respawn can bring one) starts with an empty line.
-function MapLine.fill(pc, name, seat)
-    seat = seat or 1
-    pcall(function()
-        local hud = pc.MyHUD
-        local main = valid(hud) and hud.HudUserWidgetMain
-        local tracker = valid(main) and main.MotionTracker
-        if not (valid(tracker) and valid(tracker.LocationText)) then return end
-        local label = tracker.LocationText
-        local text = label:GetText():ToString()
-        local prior = centered[seat]
-        if prior and prior.address ~= label:GetAddress() then
-            prior, centered[seat] = nil, nil
-        end
-        if text == "" then
-            local title = cut(name)
-            tracker:SetLocationName(FText(title))
-            centered[seat] = { address = label:GetAddress(), title = title,
-                alignment = prior and prior.alignment or label.Justification }
-            label:SetJustification(1)
-        elseif prior and text ~= prior.title then
-            label:SetJustification(prior.alignment)
-            centered[seat] = nil
-        end
-    end)
+function MapLine.bind(dll, loadlib)
+    if loadlib then query = loadlib(dll, "mjolnir_location") end
+end
+
+function MapLine.reset()
+    seats = {}
+end
+
+local function fill(pc, state, place)
+    local hud = pc.MyHUD
+    local main = valid(hud) and hud.HudUserWidgetMain
+    local tracker = valid(main) and main.MotionTracker
+    if not (valid(tracker) and valid(tracker.LocationText)) then return end
+    local label = tracker.LocationText
+    local address = label:GetAddress()
+    if state.address ~= address then
+        state.address, state.written, state.alignment = address, nil, label.Justification
+    end
+    local text = label:GetText():ToString()
+    if text ~= "" and text ~= state.written then
+        if state.written then label:SetJustification(state.alignment) end
+        state.written = nil
+        return
+    end
+    local wanted = place or state.title
+    if text ~= wanted then
+        tracker:SetLocationName(FText(wanted))
+        state.written = wanted
+    end
+    -- A place uses the game's alignment. Only the map title is centered.
+    local alignment = place and state.alignment or 1
+    if label.Justification ~= alignment then label:SetJustification(alignment) end
+end
+
+--- A cheap native roster query on HUD ticks for maps with places. On other
+--- maps keep the old one-second cadence. Only visit the widget on a change
+--- or that same slow refresh (e.g. the game replaced the HUD on respawn).
+function MapLine.tick(pc, match, seat, language, refresh)
+    if not pc then seats[seat] = nil; return end
+    local state = seats[seat]
+    if not state then
+        state = { title = cut(match.title ~= "" and match.title or match.code), code = match.code:upper() }
+        seats[seat] = state
+        refresh = true
+    end
+    if not refresh and not state.active then return end
+    local place
+    if query then
+        local ok, value, active = pcall(query, state.code, seat - 1, language == "es-419")
+        state.active = ok and active == true
+        if state.active and type(value) == "string" and value ~= "" then place = value end
+    end
+    if refresh or state.place ~= place then
+        state.place = place
+        pcall(fill, pc, state, place)
+    end
 end
 
 return MapLine

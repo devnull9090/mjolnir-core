@@ -39,6 +39,52 @@
   ],
   "releases": [
     {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
+      "version": "0.20.0",
+      "tag": "cli-v0.20.0",
+      "title": "Bring place names into converted maps",
+      "date": "2026-12-30",
+      "summary": "Map makers can inspect and import named areas from Reach, Halo 2 Anniversary and Halo 2 for the motion tracker in Code Mods 0.93.0.",
+      "body": "### Added\n\n- Run `mjolnir cache locations <map>` to see the original boundaries, display names and translations without converting the artwork.\n- New conversions preserve the order and vertical limits of Reach and Halo 2 Anniversary areas. Halo 2 uses the circular boundaries of Territories objectives.\n- Use the conversion tools to add locations to an older level. The map packer checks the location data before packaging.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Run mjolnir cache locations <map> to see the original boundaries, display names and translations without converting the artwork.",
+            "New conversions preserve the order and vertical limits of Reach and Halo 2 Anniversary areas. Halo 2 uses the circular boundaries of Territories objectives.",
+            "Use the conversion tools to add locations to an older level. The map packer checks the location data before packaging."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.20.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.20.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.20.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.93.0",
+      "tag": "mods-v0.93.0",
+      "title": "See where you are beside the motion tracker",
+      "date": "2026-12-30",
+      "summary": "Update Code Mods to see place names on all 25 Halo 2 maps as you enter named areas. You can keep your existing map downloads.",
+      "body": "### Added\n\n- On Lockout, walk from the lift to the roof or the center room and watch the label change. The 25 Halo 2 maps use 118 named Territories areas, even when you play Slayer.\n- Each split-screen player sees the name of their own location. English and Latin American Spanish are supported.\n- Maps built with location data can distinguish rooms on different floors. The game keeps its own location text when available and shows the map title between named areas.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "On Lockout, walk from the lift to the roof or the center room and watch the label change. The 25 Halo 2 maps use 118 named Territories areas, even when you play Slayer.",
+            "Each split-screen player sees the name of their own location. English and Latin American Spanish are supported.",
+            "Maps built with location data can distinguish rooms on different floors. The game keeps its own location text when available and shows the map title between named areas."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.93.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.93.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.93.0"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.92.1",

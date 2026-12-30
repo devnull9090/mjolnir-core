@@ -2,6 +2,73 @@
 
 local NativeSpatial = dofile("mods/MJOLNIRLevelLoader/Scripts/native_spatial.lua")
 
+-- A match on the source name alone is unsafe. Match the full retained
+-- marker layout. An explicit (even empty) set always supersedes the catalog.
+do
+    local level = { game = "halo2", name = "sample", canvas = { origin = {10, 20, 30} },
+        blam = {}, markers = { {type="hill", pos={10.1,20.2,-30.3}},
+            {type="flag", pos={1,2,3}}, {type="hill", pos={0,1,-2}} } }
+    local catalog = { ["sample/2/328bcdce"] = { { 1,2,3,4,5,6,"Gate","Puerta" } } }
+    local expected = "ABC\n1 4 28 39 11 22\nGate\nPuerta"
+    assert(NativeSpatial.locations(level, "abc", catalog) == expected)
+    assert(level.blam.named_locations == nil, "the loader leaves the level untouched")
+    level.markers[3].pos[1] = 0.1
+    assert(NativeSpatial.locations(level, "abc", catalog) == "")
+    level.markers[3].pos[1] = 0
+    level.game = "haloreach"
+    assert(NativeSpatial.locations(level, "abc", catalog) == "")
+    level.game = "halo2"
+    level.blam.named_locations = { names = {}, labels = {}, volumes = {} }
+    assert(NativeSpatial.locations(level, "abc", catalog) == "")
+    local maps, areas = 0, 0
+    for key, rows in pairs(dofile("mods/MJOLNIRLevelLoader/Scripts/legacy_territories.lua")) do
+        assert(key:match("^[%w_]+/%d+/%x%x%x%x%x%x%x%x$"))
+        maps, areas = maps+1, areas+#rows
+        for _, row in ipairs(rows) do
+            assert(#row == 8 and row[4] > 0 and row[5] >= 0 and row[6] > 0)
+            for i=7,8 do assert(utf8.len(row[i]) and row[i]:find("%S") and not row[i]:find("%c")) end
+        end
+    end
+    assert(maps == 25 and areas == 118)
+end
+
+-- Named places are a separate upload. Test the signed sink, sloping polygon,
+-- origin, preservation of localized text, and exact H2 cylinder.
+do
+    local s = { names = { "unused", "p", "p", "t" }, labels = {
+        p = { en = "Roof", ["es-419"] = "Azotea" }, t = { en = "the lift" },
+    }, volumes = { { key = "p", height = 20, sink = -2,
+        points = { {0,0,0,0,0}, {0,10,5,0,0}, {10,0,3,0,0} } } },
+        territories = { { key = "t", markers = { {1,2,3}, {99,99,99} }, radius = 4, above = 5, below = 6 } } }
+    local map = { blam = { named_locations = s }, canvas = { origin = {10,20,30} } }
+    local expected = "ABC\n3 0 32 55 10 20 10 30 20 20\nRoof\nAzotea\n1 4 27 38 11 22\nthe lift\nthe lift"
+    assert(NativeSpatial.locations(map, "abc") == expected)
+    assert(NativeSpatial.locations({}, "ABC") == "")
+    local uploads, fail = {}, false
+    local api = NativeSpatial.new("test/", function(_, sym)
+        if sym == "mjolnir_locations_set" then
+            return function(text)
+                if fail and text ~= "" then error("upload error") end
+                uploads[#uploads + 1] = text
+                return true
+            end
+        end
+        return function() return true end
+    end)
+    assert(api.sync(1, map, "abc", false))
+    assert(api.sync(1, map, "abc", false))
+    assert(#uploads == 1 and uploads[1] == expected)
+    api.clear()
+    assert(uploads[2] == "")
+    s.labels.p.en = "a\nb"
+    assert(api.sync(2, map, "ABC", true) and uploads[3] == "", "bad text clears only locations")
+    s.labels.p.en = "Roof"
+    fail = true
+    assert(api.sync(3, map, "ABC", true) and uploads[4] == "", "failed upload clears the old map")
+    s.names = { "t" }
+    assert(not pcall(NativeSpatial.locations, map, "ABC"), "unknown key cannot alias slot zero")
+end
+
 local level = {
     canvas = { origin = { 10, 20, 30 } },
     kill_floor = -7000,

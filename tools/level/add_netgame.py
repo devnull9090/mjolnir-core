@@ -14,6 +14,8 @@ conversion's staging with ce_starting_equipment.py's sidecar). Only its
 netgame lanes are taken; everything a later tool gave the published pack
 (objectives, lifts, teleporter teams, bots, devices) stays as shipped:
 
+- Missing `blam.named_locations` are added for matching maps and player starts.
+  An existing set stays untouched.
 - `blam.weapons` and `blam.equipment` are replaced;
 - `blam.vehicles` keeps the shipped rows and takes only the fresh spawn and
   abandonment times, and only when the rows are the same kinds one for one;
@@ -48,7 +50,7 @@ SPAWN = "multiplayer data.spawn time"
 ABANDON = "multiplayer data.abandonment time"
 # What this script may write at the top of a level file and in `blam`.
 LEVEL_KEYS = {"spawn_sets", "starting_equipment", "generic_equipment", "random_items"}
-BLAM_KEYS = {"weapons", "equipment", "vehicles"}
+BLAM_KEYS = {"weapons", "equipment", "vehicles", "named_locations"}
 LABEL = "multiplayer data.megalo label"
 FLAGS = "multiplayer data.spawn flags"
 OWNER = "multiplayer data.owner team"
@@ -171,6 +173,15 @@ def splice(shipped, fresh, *, spawns_only=False, removed=None):
         level.pop("spawn_sets", None)
     if spawns_only:
         return level, None
+    # Older conversions lack the callout table. Keep hand-authored regions
+    # and take new ones only from a conversion with the same player starts.
+    if new.get("named_locations") and "named_locations" not in blam:
+        anchors = [p for p in shipped["blam"].get("player_starts", []) if p not in (removed or [])]
+        if (not shipped.get("name") or shipped["name"] != fresh.get("name")
+                or shipped.get("game") != fresh.get("game")
+                or not anchors or any(p not in new.get("player_starts", []) for p in anchors)):
+            return None, "cannot align named locations without matching map and player starts"
+        blam["named_locations"] = copy.deepcopy(new["named_locations"])
     blam["weapons"] = copy.deepcopy(new.get("weapons", []))
     blam["equipment"] = copy.deepcopy(new.get("equipment", []))
     # The vehicles are the conversion's rows in its order when they are the

@@ -1,5 +1,6 @@
 /* Portable tests for spatial_core.h over synthetic worlds and snapshots. */
 #include "spatial_core.h"
+#include "locations_core.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -477,7 +478,55 @@ static void test_gen3_tris_slip_safe_boundary_and_rem_ds(void) {
     assert(st.local_soft_rem_ds == 0);
 }
 
+static void test_named_locations(void) {
+    static location_map map;
+    char data[] = "ABC\n"
+        "4 0 100 200 10 10 10 20 20 20 20 10\nUpper Floor\nPiso superior\n"
+        "4 0 0 120 20 10 20 20 10 20 10 10\nLower Floor\nPiso inferior\n"
+        "1 5 -10 30 50 50\nthe lift\nel ascensor";
+    assert(location_parse(data, &map) && map.count == 3 && !strcmp(map.scenario, "ABC"));
+    roster_snapshot snap = make_roster(1, 15, 15, 110, 1, 1, 1, 0, 3);
+    snap.seats[0].index = 7;
+    snap.seats[0].local_user = 0;
+    snap.count = 2;
+    snap.seats[1] = snap.seats[0];
+    snap.seats[1].index = 2;
+    snap.seats[1].local_user = 1;
+    snap.seats[1].at[2] = 99;
+    assert(!strcmp(location_for_user(&map, &snap, 0, 0), "Upper Floor"));
+    assert(!strcmp(location_for_user(&map, &snap, 1, 1), "Piso inferior"));
+    snap.seats[0].at[1] = 20; /* lower Blam Y edge is inclusive */
+    assert(location_for_user(&map, &snap, 0, 0));
+    snap.seats[0].at[1] = 10;
+    assert(!location_for_user(&map, &snap, 0, 0));
+    snap.seats[0].at[1] = 15;
+    snap.seats[0].at[2] = 200;
+    assert(location_for_user(&map, &snap, 0, 1));
+    snap.seats[0].at[2] = 201;
+    assert(!location_for_user(&map, &snap, 0, 0));
+    float *p = snap.seats[0].at;
+    p[0] = 53; p[1] = 54; p[2] = -10;
+    assert(!strcmp(location_for_user(&map, &snap, 0, 1), "el ascensor"));
+    p[1] = 54.01f;
+    assert(!location_for_user(&map, &snap, 0, 0)); /* outside the circle, inside its box */
+    p[1] = 54; p[2] = 31;
+    assert(!location_for_user(&map, &snap, 0, 0));
+    p[2] = 30;
+    snap.seats[0].flags = ROSTER_ALIVE; /* remote */
+    assert(!location_for_user(&map, &snap, 0, 0));
+    snap.seats[0].flags = ROSTER_LOCAL; /* dead */
+    assert(!location_for_user(&map, &snap, 0, 0));
+    char twice[] = "ABC\n8 0 0 2 0 0 3 0 3 3 0 3 0 0 3 0 3 3 0 3\nRoom\nRoom";
+    const float point[3] = {1, 1, 1};
+    assert(location_parse(twice, &map) && location_contains(&map.volumes[0], point));
+    char truncated[] = "ABC\n3 0 0 2 0 0 3 0\nRoom\nRoom";
+    char too_many[] = "ABC\n33 0 0 2 0 0 3 0\nRoom\nRoom";
+    char bad[] = "ABC\n1 3 1 2 NaN 0\nRoom\nRoom";
+    assert(!location_parse(truncated, &map) && !location_parse(too_many, &map) && !location_parse(bad, &map));
+}
+
 int main(void) {
+    test_named_locations();
     test_parse_and_shapes();
     test_h2_flight_limits();
     test_kills_soft_ceilings_and_events();

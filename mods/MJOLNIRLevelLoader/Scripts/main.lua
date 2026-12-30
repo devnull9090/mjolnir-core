@@ -8317,7 +8317,8 @@ local function initialize()
     Teams.Script = dofile(MOD_DIR .. "\\Scripts\\sim_script.lua")
     Teams.Script.init(MOD_DIR)
     Teams.Spatial = dofile(MOD_DIR .. "\\Scripts\\native_spatial.lua").new(
-        Teams.Script.dir(), package and package.loadlib, Log
+        Teams.Script.dir(), package and package.loadlib, Log,
+        dofile(MOD_DIR .. "\\Scripts\\legacy_territories.lua")
     )
     function Teams.pollSpatial()
         if not (Teams.Spatial and Current.level) then return end

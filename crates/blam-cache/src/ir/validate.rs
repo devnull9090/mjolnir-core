@@ -680,6 +680,7 @@ mod tests {
             lumen_lights: Vec::new(),
             animation_clips: Vec::new(),
             trigger_volumes: Vec::new(),
+            named_locations: None,
             surface_materials: Vec::new(),
             soft_ceilings: Vec::new(),
             mp_object_filters: Vec::new(),

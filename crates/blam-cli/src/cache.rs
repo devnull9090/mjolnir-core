@@ -38,6 +38,9 @@ pub enum Field {
 
 #[derive(Subcommand)]
 pub enum CacheCommand {
+    /// Read HUD regions and localized text as JSON in MCC world units,
+    /// without staging geometry, textures or audio.
+    Locations { map: PathBuf },
     /// Identify a cache file: game, build, engine version, map name.
     Info {
         /// The `.map` file.
@@ -120,6 +123,7 @@ pub enum CacheCommand {
 
 pub fn run(a: CacheArgs) -> Result<()> {
     match a.command {
+        CacheCommand::Locations { map } => locations(&map),
         CacheCommand::Info { file, field, json } => info(&file, field, json),
         CacheCommand::Tags { file, group, all } => tags(&file, group.as_deref(), all),
         CacheCommand::Stage {
@@ -139,6 +143,49 @@ pub fn run(a: CacheArgs) -> Result<()> {
         CacheCommand::Validate { dir, strict, json } => validate(&dir, strict, json),
         CacheCommand::Census { path, game, json } => census(&path, game.as_deref(), json),
     }
+}
+
+fn locations(path: &Path) -> Result<()> {
+    use blam_cache::{
+        detect::{Build, Game},
+        h4, locations, mp_props, reach,
+    };
+    // Reuse staging's objective projection, including its hill corner
+    // order. An older conversion can check these against its BSP shift.
+    let corners = |summary: mp_props::MpScenarioSummary| {
+        summary
+            .all_netgame_flags()
+            .into_iter()
+            .filter(|f| f["type"] == "HillFlag")
+            .map(|mut f| serde_json::from_value::<[f32; 3]>(f["pos"].take()))
+            .collect::<serde_json::Result<Vec<_>>>()
+    };
+    let id = identify(path)?;
+    if id.build != Build::Mcc {
+        bail!("cache locations requires an MCC map");
+    }
+    let (set, hills) = match id.game {
+        Game::Halo2 => locations::halo2_with_hills(&h2::CacheFile::open(path)?).map_err(anyhow::Error::msg)?,
+        Game::HaloReach => {
+            let map = reach::CacheFile::open(path)?;
+            let set = locations::reach(&map).map_err(anyhow::Error::msg)?;
+            (set, corners(mp_props::reach_mp_summary(&map))?)
+        }
+        Game::Halo4 | Game::Halo2Anniversary => {
+            let map = h4::CacheFile::open(path)?;
+            let set = locations::gen4(&map).map_err(anyhow::Error::msg)?;
+            (set, corners(mp_props::gen4_mp_summary(&map))?)
+        }
+        Game::Halo1 | Game::Halo3 => (locations::NamedLocations::default(), Vec::new()),
+        Game::Halo3Odst => bail!("ODST location data has not been verified"),
+    };
+    println!(
+        "{}",
+        serde_json::json!({
+            "game": id.game.slug(), "name": id.name, "named_locations": set, "hill_points": hills,
+        })
+    );
+    Ok(())
 }
 
 /// Identify `file` from its header.

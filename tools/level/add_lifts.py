@@ -28,19 +28,9 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from add_bots import CLI, MACHINE, bump, run  # noqa: E402
-from gen_ce_level import h2_lifts  # noqa: E402
+from gen_ce_level import h2_lifts, to_ue_from  # noqa: E402
 
 MAPS = "C:/Program Files (x86)/Steam/steamapps/common/Halo The Master Chief Collection/halo2/h2_maps_win64_dx11"
-
-
-def to_ue_from(transform):
-    """gen_ce_level.py's to_ue for a map's .sbsp.transform.json."""
-    delta = transform["delta"]
-
-    def to_ue(p):
-        x, y, z = p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]
-        return [round(x * 304.8, 1), round(-y * 304.8, 1), round(z * 304.8, 1)]
-    return to_ue
 
 
 def with_lifts(shipped, placement, transform):

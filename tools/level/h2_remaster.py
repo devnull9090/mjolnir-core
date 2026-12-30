@@ -70,7 +70,7 @@ def repeatable_groups(code, members, level, names):
 
 def check_assembly(code, recipe, level, output):
     """Do not let stale remaster inputs replace gameplay at the pack step."""
-    for key in ("player_starts", "device_groups", "objects", "weapons", "equipment"):
+    for key in ("player_starts", "device_groups", "objects", "weapons", "equipment", "named_locations"):
         expected = level["blam"].get(key)
         if key == "device_groups":
             expected = recipe.get("baked_device_groups", expected)

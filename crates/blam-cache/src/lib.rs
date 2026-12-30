@@ -31,6 +31,7 @@ pub mod h2;
 pub mod h3;
 pub mod h4;
 pub mod ir;
+pub mod locations;
 pub mod mp_props;
 pub mod reach;
 

@@ -2615,6 +2615,7 @@ fn build_placements(
         "trigger_volumes": tv_json,
         "soft_ceilings": sc_json,
     });
+    crate::locations::stage(&mut placement, crate::locations::gen4(&cache.map), notes);
     if !object_names.is_empty() {
         placement["object_names"] = json!(object_names);
     }

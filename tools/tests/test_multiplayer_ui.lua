@@ -238,6 +238,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         -- MJOLNIRBlamConsole's native half: each pump counted. MJOLNIRLobby's
         -- medal exports are a stand-in over the real catalogue.
         package = { loadlib = function(dll, name)
+            if name == "mjolnir_location" then return ui.location end
             if medalExports[name] then return medalExports[name] end
             if name == "mjolnir_helmet_get" and ui.armor then return dll:find("MJOLNIRLevelLoader", 1, true) and ui.armor or nil end
             return function() pumps[1] = pumps[1] + 1 end
@@ -2563,6 +2564,33 @@ do
     eq(game.late, 0, "a HUD that has gone")
     h, game = match({ split = true, layout = 0, names = { "Bravo", "Player 2" }, indices = { 0, -1 }, localSeat = 0 })
     eq(game.place(), "DANGER CANYON"); eq(h.guestGame.place(), "DANGER CANYON")
+    local places = { [0] = "Upper Floor", [1] = "the lift" }
+    h, game = match({ split = true, layout = 0, names = { "Bravo", "Player 2" }, indices = { 0, -1 },
+        localSeat = 0, location = function(code, user)
+            if code == "DCN" then return places[user], true end
+        end })
+    eq(game.place(), "UPPER FLOOR")
+    eq(h.guestGame.place(), "THE LIFT")
+    eq(game.main.MotionTracker.LocationText.Justification, 2, "location keeps native justification")
+    eq(game.placed, 1, "unchanged place written once")
+    places[0] = "Lower Floor"
+    places[1] = nil
+    h.poll()
+    eq(game.place(), "LOWER FLOOR")
+    eq(h.guestGame.place(), "DANGER CANYON", "guest left the objective")
+    game.main.MotionTracker.LocationText.text = "Native"
+    places[0] = "Upper Floor"
+    h.poll()
+    eq(game.place(), "NATIVE", "the game still wins")
+    game.main.MotionTracker.LocationText.text = ""
+    h.poll()
+    eq(game.place(), "UPPER FLOOR", "back to imported text")
+    game.newHud()
+    h.poll()
+    eq(game.place(), "UPPER FLOOR", "new HUD after respawn")
+    places[0] = nil
+    h.poll()
+    eq(game.place(), "DANGER CANYON", "no live place")
     print("Multiplayer UI: the map's name under the motion tracker")
 end
 
