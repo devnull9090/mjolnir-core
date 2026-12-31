@@ -1,5 +1,5 @@
 {
-  "version": "0.45.0",
+  "version": "0.45.1",
   "summary": "Match HUD with feeds, medals, scores, respawn timers, active speakers and a postgame podium. Hold Tab or View for standings and voice controls. Hold View and press D-pad Left for chat or Right for team chat.",
   "category": "multiplayer",
   "settings": [

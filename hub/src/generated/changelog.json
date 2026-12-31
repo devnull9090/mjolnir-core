@@ -41,11 +41,11 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
-      "version": "0.94.0",
-      "tag": "mods-v0.94.0",
+      "version": "0.94.1",
+      "tag": "mods-v0.94.1",
       "title": "See who’s talking and hear nearby opponents",
       "date": "2026-12-31",
-      "summary": "Update Code Mods and the CE runtime to see active speakers, hear nearby opponents and block a player’s voice across games.",
+      "summary": "Update to Code Mods 0.94.1 and CE runtime 1.40.0 to see active speakers, hear nearby opponents and block a player’s voice across games.",
       "body": "### Added\n\n- Look below the motion tracker for the speaker’s portrait, name and channel. The list moves beside the scoreboard when you open it. Players with matching names have seat numbers.\n- Hold **Tab**, select a player with **Up** or **Down** and press **V** to mute or unmute. On a controller, hold **View**, select with **LB** or **RB** and press **Y**. You can also use the voice button on a lobby player card.\n- A voice block follows a linked player into future games. Remove it under **Account → Voice blocks** on the Hub. If an account can’t be identified, you can still mute the player for the current match or lobby. Use **Report player** separately to tell moderators about abuse.\n\n### Changed\n\n- **Opponents can hear you nearby.** Teammates stay connected across the map. Living opponents hear you at full volume within 5 metres, half volume at 15 metres and silence at 25 metres. Free-for-all uses the same range. Proximity pauses while you’re dead.\n- Everyone in the fireteam can hear one another in shared menus, pregame waits, warmup and results. Opening your own pause menu keeps match rules in effect. Your microphone settings, privacy permissions and mutes still apply.\n- Speaker names, scores, objectives and the kill feed now use the game’s own text styles. The speaker list has a faint tint behind the words so you can still see the map.",
       "sections": [
         {
@@ -65,9 +65,9 @@
           ]
         }
       ],
-      "path": "/changelog/mods/0.94.0",
-      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.94.0.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.94.0"
+      "path": "/changelog/mods/0.94.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.94.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.94.1"
     },
     {
       "product": "cli",
