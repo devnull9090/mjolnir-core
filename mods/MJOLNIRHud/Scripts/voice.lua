@@ -22,13 +22,20 @@ local function entity(ps)
     return type(value) == "string" and value or value:ToString()
 end
 
+local function playerEntity(ps)
+    local ok, id = pcall(entity, ps)
+    if ok and type(id) == "string" and #id <= 64 and id:match("^%x+$") then return id end
+end
+
 -- These are local arguments to package.loadlib, never network messages.
 -- No fallback to matching by name, or assuming the host occupies slot 0.
-function Voice.binding(ps, index)
-    local ok, id = pcall(entity, ps)
-    if not ok or type(id) ~= "string" or #id > 64 or not id:match("^%x+$") then id = "" end
+local function binding(ps, index, id)
     local got, a, b = pcall(endpoints, ps)
-    return string.format("%X%04X%04X%s;", index, got and endpoint(a) or 0, got and endpoint(b) or 0, id)
+    return string.format("%X%04X%04X%s;", index, got and endpoint(a) or 0, got and endpoint(b) or 0, id or "")
+end
+
+function Voice.binding(ps, index)
+    return binding(ps, index, playerEntity(ps))
 end
 
 -- Only shared waiting states are public. Opening a personal menu, dying,
@@ -144,14 +151,20 @@ function Voice.new(deps)
     end
 
     -- Reuse refreshNames' unique host-corrected seats. Conflicts get
-    -- no binding. No roster walk on the normal HUD poll.
+    -- no binding. Return the same confirmed identities for local score
+    -- ownership, even with an older DLL that has no voice support.
     function self.bind(states)
-        if not native then return end
+        local entities = {}
         links = {}
         for index, ps in pairs(states) do
-            if ps then links[index] = Voice.binding(ps, index) end
+            if ps then
+                local id = playerEntity(ps)
+                if id then entities[index] = id:lower() end
+                if native then links[index] = binding(ps, index, id) end
+            end
         end
         self.changed()
+        return entities
     end
 
     function self.reset(destination)

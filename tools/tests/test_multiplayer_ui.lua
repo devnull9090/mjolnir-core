@@ -106,7 +106,7 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         IsLocalController = function() return false end,
         Player = { IsValid = function() return true end }, PlayerState = { IsValid = function() return true end,
             GetPlayerName = function() return { ToString = function() return "Charlie" end } end } }
-    remote.PlayerState.GetPlayerId = function() return 263 end
+    remote.PlayerState.GetPlayerId = function() return ui.ids and ui.ids[3] or 263 end
     remote.PlayerState.BlamPlayerStateComponent = setmetatable({}, { __index = function() return ui.indices and ui.indices[3] or 2 end })
     remote.ClientMessage = function(_, msg, kind)
         local list = msg:find("^MJOLNIR|podium|") and remote.clock or remote.sent
@@ -184,7 +184,9 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
         GameState = { PlayerArray = { ForEach = function(_, fn)
             for i, name in ipairs(names) do
                 local ps = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = ui.indices and ui.indices[i] or i - 1 },
-                    GetAddress = function() return 1000 + i end, GetPlayerId = function() return 260 + i end,
+                    GetAddress = function() return ui.addresses and ui.addresses[i] or 1000 + i end,
+                    GetPlayerId = function() return ui.ids and ui.ids[i] or 260 + i end,
+                    PlayFabEntityId = ui.entities and ui.entities[i],
                     GetPlayerName = function() return { ToString = function() return name end } end,
                     GetPawn = function() return nil end }
                 fn(i, { get = function() return ps end })
@@ -812,6 +814,8 @@ end
 ffa.incident("player_quit", 2, -1, 0)
 eq(ffa.feed.ScoreRightValue.text, "0") -- departed leaders are not the active leader
 ffa.incident("player_rejoined", 2, -1, 0)
+eq(ffa.feed.ScoreRightValue.text, "0", "the old PlayerState alone cannot confirm a return on the join tick")
+ffa.poll(3.1)
 eq(ffa.feed.ScoreRightValue.text, "1")
 ffa.hold(false)
 ffa.incident("Kill", 1, 2, 0) -- local player ties for the lead
@@ -859,7 +863,8 @@ do
     h.incident("player_quit", 2, -1, 0)
     ui.names[3] = ""
     h.incident("player_spawn", 2, -1, 0) -- before the join notice
-    eq(h.board.Name0.text, "Player 3", "the spawn also invalidates the old name")
+    eq(h.board.Name2.text, "Player 3", "the spawn also invalidates the old name")
+    eq(h.board.Score2.text, "0", "an unresolved seat cannot show its previous score")
     ui.names[3] = "Charlie"
     h.incident("player_rejoined", 2, -1, 0)
     eq(h.board.Name0.text, "Charlie")
@@ -869,6 +874,148 @@ do
     h.incident("player_spawn", 2, -1, 0)
     eq(h.board.Score0.text, "0", "a different player starts clean")
     eq(h.board.PlayerCount.text, "3 PLAYERS", "names do not identify unique seats")
+end
+
+-- A reused seat must never pair the old kills with the new name. The player
+-- state, the simulation and the host's relay can change on different polls.
+do
+    local function scored()
+        local ui = { names = { "Alpha", "Bravo", "Charlie" }, ids = { 261, 262, 263 } }
+        local h = runHUD("slayer", false, nil, "lobby-reuse", nil, ui)
+        for _ = 1, 8 do h.incident("Kill", 2, 0, 0) end
+        h.burst({ { "death", 0, 2, 0 }, { "assist", 2, 0, 0 }, { "headshot_kill", 2, 0, 0 } })
+        h.poll(6)
+        eq(h.board.Score0.text, "8")
+        eq(h.board.Name0.text, "Charlie")
+        return h, ui
+    end
+    for _, path in ipairs({ "late state", "missed quit", "immediate", "same name", "before name", "kick", "one batch" }) do
+        local h, ui = scored()
+        if path == "kick" then h.incident("player_booted_player", 1, 2, 0)
+        elseif path ~= "missed quit" and path ~= "one batch" then h.incident("player_quit", 2, -1, 0) end
+        local name = path == "same name" and "Charlie" or "Delta"
+        if path == "late state" then
+            h.incident("player_rejoined", 2, -1, 0) -- still Charlie for this poll
+        elseif path == "before name" then
+            ui.names[3] = ""
+            h.incident("player_spawn", 2, -1, 0)
+            h.incident("Kill", 2, 1, 0)
+        end
+        ui.names[3] = name
+        if path ~= "late state" then ui.ids[3] = 301 end
+        if path == "one batch" then
+            h.burst({ { "Kill", 2, 1, 0 }, { "headshot_kill", 2, 1, 0 }, { "player_quit", 2, -1, 0 },
+                { "player_rejoined", 2, -1, 0 }, { "player_spawn", 2, -1, 0 } })
+        elseif path == "late state" or path == "missed quit" then h.poll()
+        else h.incident("player_joined", 2, -1, 0) end
+        local n = path == "before name" and "1" or "0"
+        eq(h.feed.ScoreRightValue.text, n, path .. " leader")
+        local row = n == "1" and 0 or 2
+        eq(h.board["Name" .. row].text, name, path)
+        eq(h.board["Kills" .. row].text, n, path .. " kills")
+        eq(h.board["Deaths" .. row].text, "0", path .. " deaths")
+        eq(h.board["Assists" .. row].text, "0", path .. " assists")
+        eq(h.board["Marker" .. row].text, "", path .. " life")
+        h.incident("round_over", -1, -1, 0)
+        local result = h.written()
+        local player = assert(result:match("player\t" .. name .. "\t([^\n]+)"), result)
+        eq(player, n .. "\t" .. n .. "\t0\t-\t0\t-\t-\t0", path .. " post-game")
+        assert(not result:find("headshot_kill", 1, true), path .. " medals")
+        for _, field in ipairs({ "series", "killsat" }) do
+            local series = assert(result:match("player\t" .. name .. "\t.-\n" .. field .. "\t([^\n]+)"))
+            eq(series:match("(%d+)$"), n, path .. " final " .. field)
+            for v in series:gmatch("%-?%d+") do
+                assert(v == "0" or v == n, path .. " " .. field .. " " .. series)
+            end
+        end
+        local record = assert(h.file("^match_%x+%.json$"))
+        assert(record:find('"index":2,"name":"' .. name .. '","team":null,"score":' .. n ..
+            ',"kills":' .. n .. ',"assists":0,"deaths":0', 1, true), record)
+    end
+    local h, ui = scored()
+    h.incident("round_over", -1, -1, 0)
+    ui.names[3], ui.ids[3] = "Delta", 305
+    h.poll()
+    eq(h.board.Name0.text, "Charlie", "the frozen board ignores later lobby changes")
+    eq(h.board.Score0.text, "8")
+    assert(h.written():find("player\tCharlie\t8\t8\t", 1, true))
+
+    local same = { names = { "Alpha", "Bravo", "Charlie" }, ids = { 261, 262, 263 },
+        entities = { [3] = "0123456789ABCDEF" }, roster = { seats = { [2] = { salt = 9 } } } }
+    h = runHUD("slayer", false, nil, "lobby-entity", nil, same)
+    h.incident("Kill", 2, 1, 0)
+    h.incident("player_quit", 2, -1, 0)
+    same.ids[3], same.entities[3], same.roster.seats[2].salt = 270, nil, 10
+    h.incident("player_rejoined", 2, -1, 0)
+    eq(h.feed.ScoreRightValue.text, "0", "wait for the identity of the new connection")
+    same.entities[3] = "0123456789abcdef"
+    h.poll()
+    eq(h.feed.ScoreRightValue.text, "1", "the same account returns")
+    same.entities[3] = "789abcdef0123456"
+    h.poll()
+    eq(h.feed.ScoreRightValue.text, "0", "an identically named replacement")
+    h.incident("round_over", -1, -1, 0)
+    local logs = (h.written() .. assert(h.file("^match_%x+%.json$")) .. table.concat(h.remote.sent)):lower()
+    assert(not logs:find("0123456789abcdef", 1, true) and not logs:find("789abcdef0123456", 1, true))
+
+    -- The simulation can hand over the existing player record outright.
+    -- Keep every visible field (even the allocation salt) the same. Only
+    -- the options identifier changed, as reported by the native roster.
+    for _, quit in ipairs({ true, false }) do
+        local seat = { ownerRevision = 1, salt = 9 }
+        local reused = { names = { "Alpha", "Bravo", "Charlie" }, roster = { seats = { [2] = seat } },
+            indices = { 0, 1, 2 }, entities = { [3] = "aaaabbbb" } }
+        h = runHUD("slayer", false, nil, "lobby-revision", nil, reused)
+        for _ = 1, 8 do h.incident("Kill", 2, 0, 0) end
+        if quit then
+            h.incident("player_quit", 2, -1, 0)
+            h.incident("player_rejoined", 2, -1, 0)
+        else
+            reused.indices[3] = 255 -- no unique PlayerState when ownership changes
+        end
+        seat.ownerRevision = 2
+        h.poll()
+        eq(h.feed.ScoreRightValue.text, "0", "the simulation changed the owner")
+        reused.indices[3] = 2
+        h.poll(4)
+        eq(h.board.Name2.text, "Charlie")
+        eq(h.board.Kills2.text, "0", "the old name cannot restore the old owner's score")
+        h.incident("round_over", -1, -1, 0)
+        assert(h.written():find("player\tCharlie\t0\t0\t0", 1, true), h.written())
+    end
+end
+
+-- The join already has the new biped and team, but the PlayerState can
+-- still show its previous owner through the next kill and hill update.
+for _, path in ipairs({ "stale state", "between polls" }) do
+    local ui = { names = { "Alpha", "Bravo", "Charlie" }, ids = { 261, 262, 263 } }
+    local h = runHUD("team_koth", false, nil, "lobby-reuse", nil, ui)
+    h.teams[0], h.teams[1], h.teams[2] = "Blue", "Red", "Red"
+    for i = 0, 2 do h.incident("player_spawn", i, -1, 0) end
+    for _ = 1, 8 do h.incident("Kill", 2, 0, 0) end
+    h.incident("hill_controlled", 2, -1, 55)
+    if path == "stale state" then
+        h.incident("player_quit", 2, -1, 0)
+        h.teams[2] = "Blue"
+        h.incident("player_rejoined", 2, -1, 0)
+        h.incident("Kill", 2, 1, 0)
+        h.incident("hill_controlled", 2, -1, 3)
+        ui.names[3], ui.ids[3] = "Delta", 266
+        h.incident("player_spawn", 2, -1, 0)
+    else
+        -- No quit. All three incidents precede the next roster poll.
+        ui.names[3], ui.ids[3], h.teams[2] = "Delta", 266, "Blue"
+        h.raise("player_spawn", 2, -1, 0)
+        h.raise("Kill", 2, 1, 0)
+        h.raise("hill_controlled", 2, -1, 3)
+        h.poll(0.1)
+    end
+    eq(h.board.Kills0.text, "8", "the Red header keeps the leaver's kills")
+    eq(h.board.Kills2.text, "1", "the Blue header has the newcomer's kill")
+    h.incident("round_over", -1, -1, 0)
+    local out = h.written()
+    assert(out:find("team\tRed\t55\nteam\tBlue\t3", 1, true), out)
+    assert(out:find("player\tDelta\t3\t1\t0\tBlue", 1, true), out)
 end
 
 do
@@ -1270,6 +1417,7 @@ do
     faces.incident("player_quit", 2, -1, 0)
     eq(face.visibility, 1, "departed leader")
     faces.incident("player_rejoined", 2, -1, 0)
+    faces.poll(3.1)
     eq(face.visibility, 3, "leader returns")
     faces.hooks.mjolnir_feed_demo()
     faces.poll()
@@ -3332,6 +3480,51 @@ do
     local function ask(h, text)
         h.hooks["/Script/Engine.PlayerController:ServerExecRPC"]({ get = function() return h.remote end },
             { get = function() return { ToString = function() return text end } end })
+    end
+    do
+        -- A new player asks before the host's next roster refresh. An older
+        -- reply in flight belongs to the previous owner of the same seat.
+        local host = { names = { "Alpha", "Bravo", "Charlie" }, ids = { 261, 262, 263 },
+            localSeat = 0, roster = rosterOf(0, 0, 1, 2) }
+        local h = runHUD("slayer", false, nil, nil, nil, host)
+        for _ = 1, 8 do h.incident("Kill", 2, 1, 0) end
+        local function reply()
+            local count, lines = #h.remote.sent, {}
+            ask(h, "MJOLNIR|standings?|2")
+            for i = count + 1, #h.remote.sent do
+                local msg = h.remote.sent[i]:match("^MJOLNIR (MJOLNIR|s[et]a.*)$")
+                if msg then lines[#lines + 1] = msg end
+            end
+            assert(#lines >= 4, "expected a full reply")
+            return lines
+        end
+        local stale = reply()
+        h.incident("player_quit", 2, -1, 0)
+        h.poll(3)
+        local sent = #h.remote.sent
+        ask(h, "MJOLNIR|standings?|2")
+        eq(#h.remote.sent, sent, "no scores while the requested seat still belongs to the leaver")
+        h.incident("player_rejoined", 2, -1, 0)
+        host.names[3], host.ids[3] = "Delta", 272
+        local current = reply()
+        local g = runHUD("slayer", true, nil, nil, nil, { names = host.names, ids = host.ids,
+            localSeat = 2, roster = rosterOf(2, 0, 1, 2) })
+        for _, message in ipairs(stale) do hear(g, message) end
+        g.poll()
+        eq(g.feed.ScoreLeftValue.text, "0", "old snapshot cannot give a newcomer eight kills")
+        g.poll(3)
+        eq(#g.standingsAsked, 2, "retry after refusing the stale set")
+        for _, message in ipairs(current) do hear(g, message) end
+        g.poll()
+        g.poll(4)
+        eq(#g.standingsAsked, 2, "the fresh reply settles the handoff")
+        hear(g, "MJOLNIR|feed|round_over,-1,-1,0,0,")
+        g.poll()
+        h.incident("round_over", -1, -1, 0)
+        for _, out in ipairs({ h.written(), g.written() }) do
+            assert(out:find("player\tDelta\t0\t0\t0", 1, true), out)
+            assert(not out:match("player\tDelta\t.-\nkillsat\t[^\n]*[1-9]"), out)
+        end
     end
     -- Alpha 0 (the host), Bravo 1, Charlie 2, Delta 3.
     local hostUi = { names = { "Alpha", "Bravo", "Charlie", "Delta" }, indices = { 0, 1, 2, 3 }, localSeat = 0,

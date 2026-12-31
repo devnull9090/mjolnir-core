@@ -55,6 +55,7 @@ eq(snap.seat, 3, "the seat the host agreed on")
 
 local client = newMatch("ctf", 5000)
 local clientStats = statsOf(client)
+clientStats(0).name = "Host"
 clientStats(3).name, clientStats(3).team = "Back", "Blue"
 clientStats(9).kills = 7 -- a tally the host does not have
 S.apply(client, snap, clientStats, 5010)
@@ -84,6 +85,126 @@ local kingThere = newMatch("team_koth", 0)
 statsOf(kingThere)(1).team = "Red"
 S.apply(kingThere, carry(king, nil, 5), statsOf(kingThere), 5)
 eq(Board.totals(kingThere).Red, 55, "hill seconds")
+
+-- One player leaves, a second takes the seat on a different team. A stale
+-- snapshot must not overwrite either the new row or its chart.
+do
+    local game = newMatch("team_koth", 0)
+    local p = S.bind(game, statsOf(game)(4), { name = "Same", playerId = 30, salt = 21, entity = "aaaaaaaa" })
+    p.team, p.kills, p.rawKills, p.deaths, p.assists, p.objectiveScore = "Red", 8, 8, 3, 2, 55
+    p.medals = { headshot_kill = 4 }
+    Board.sample(game, 5)
+    Board.sample(game, 10)
+    local stale = carry(game, 4, 10)
+    eq(stale.players[4].playerId, 30, "the match identity travels with the scores")
+    local behind = newMatch("team_koth", 10)
+    local localStats = statsOf(behind)
+    eq(S.apply(behind, stale, localStats, 12), false, "a reply before the local roster")
+    localStats(4).name, localStats(4).playerId = "Other", 30
+    eq(S.apply(behind, stale, localStats, 12), false, "even the PlayerId can be reused")
+    eq(localStats(4).kills, 0, "stale scores were never applied")
+    local fresh = S.arrive(game, p)
+    eq(carry(game, 4, 11).pending, true, "a provisional handoff needs another ask")
+    fresh = S.bind(game, fresh, { name = "Same", playerId = 31, salt = 21, entity = "bbbbbbbb" })
+    fresh.team = "Blue"
+    eq(fresh.kills, 0, "a reused player datum with the same name")
+    eq(fresh.objectiveScore, nil, "no hill score")
+    eq(fresh.medals, nil, "no medals")
+    eq(Board.totals(game).Red, 55, "red retains the hill seconds")
+    eq(Board.totals(game).Blue, 0, "blue inherits nothing")
+    fresh.kills, fresh.rawKills, fresh.objectiveScore = 1, 1, 4
+    Board.sample(game, 15)
+    eq(S.apply(game, stale, statsOf(game), 20), false, "a stale snapshot is rejected")
+    eq(game.startedAt, 0, "a rejected set does not move the clock")
+    eq(fresh.kills, 1, "the new player's first kill remains")
+    eq(table.concat(Board.series(game, 4, "kills", 3), ","), "0,0,1", "new timeline")
+    local late = newMatch("team_koth", 20)
+    local guest = statsOf(late)
+    S.bind(late, guest(4), { name = "Old", playerId = 30, ownerRevision = 1 }, 34)
+    S.bind(late, guest(4), { name = "Same", playerId = 31, ownerRevision = 1 }, 34.5)
+    eq(S.apply(late, carry(game, 4, 15), guest, 35), true, "the host has caught up")
+    S.bind(late, guest(4), { name = "Same", playerId = 31, ownerRevision = 2 }, 35.5)
+    eq(guest(4).kills, 1, "guest sees only the new kills")
+    eq(table.concat(Board.series(late, 4, "score", 3), ","), "0,0,4", "guest sees only the new score")
+    local totals = Board.totals(late)
+    eq(totals.Red, 55, "guest keeps the other team's old points")
+    eq(totals.Blue, 4, "guest has blue's actual points")
+    local rows = Board.rows(late.players, late.mode, totals, late.departed)
+    eq(rows[1].kills, 8, "red header retains its kills")
+    eq(rows[1].deaths, 3, "red header retains its deaths")
+    eq(rows[1].assists, 2, "red header retains its assists")
+    eq(rows[2].kills, 1, "blue header shows just its own kills")
+    assert(not table.concat(S.encode(game, Board, 4, 15)):find("bbbbbbbb", 1, true))
+end
+
+-- A player's persistent identity can arrive after their replacement
+-- connection and their first kill. Merge once, including the earlier chart.
+do
+    local game = newMatch("team_slayer", 0)
+    local p = S.bind(game, statsOf(game)(0), { name = "Back", playerId = 5, salt = 55, entity = "abcd" })
+    p.team, p.kills, p.rawKills, p.assists, p.medals = "Red", 8, 9, 2, { headshot_kill = 3 }
+    Board.sample(game, 5)
+    local identity = { name = "Back", playerId = 6, salt = 56 }
+    p = S.bind(game, S.arrive(game, p), identity)
+    eq(p.kills, 0, "do not assume the name proves the return")
+    p.kills, p.rawKills, p.medals = 1, 1, { headshot_kill = 1 }
+    Board.sample(game, 10)
+    identity.entity = "abcd"
+    p = S.bind(game, p, identity)
+    p = S.bind(game, p, identity)
+    eq(p.kills, 9, "same player with a new connection")
+    eq(p.rawKills, 10, "raw kills are distinct from score")
+    eq(p.assists, 2, "restored assists")
+    eq(p.medals.headshot_kill, 4, "both sets of medals, once")
+    eq(table.concat(Board.series(game, 0, "score", 2), ","), "8,9", "history during resolution")
+    eq(Board.rows(game.players, game.mode, {}, game.departed)[1].kills, 9, "one team contribution")
+    identity.entity = "ffff"
+    eq(S.bind(game, p, identity).kills, 0, "different entity even with the same state, name and salt")
+end
+
+-- None of the identity fields has to be first. In particular an old
+-- name on a new connection and a new name on the old connection are
+-- each only one handoff, even if somebody scores in between.
+local fields = { "name", "playerId", "entity", "stateAddress", "salt", "ownerRevision" }
+for start, first in ipairs(fields) do
+    local game = newMatch("slayer", 0)
+    local before = { name = "Charlie", playerId = 3, entity = "aaaa", stateAddress = 103, salt = 10, ownerRevision = 1 }
+    local after = { name = "Delta", playerId = 4, entity = "bbbb", stateAddress = 104, salt = 11, ownerRevision = 2 }
+    local p = S.bind(game, statsOf(game)(2), before, 0)
+    p.kills, p.left = 8, true
+    p = S.arrive(game, p, 1)
+    before[first] = after[first]
+    p = S.bind(game, p, before, 1)
+    eq(p.kills, 0, first .. " arrived first")
+    p.kills = p.kills + 1
+    -- One additional field per second, longer than one standings retry.
+    for i = 1, #fields - 1 do
+        local key = fields[(start + i - 1) % #fields + 1]
+        before[key] = after[key]
+        p = S.bind(game, p, before, 1 + i)
+        eq(p.kills, 1, first .. " then " .. key .. " was part of a single change")
+    end
+    p = S.bind(game, p, { name = "Echo", playerId = 5, entity = "cccc", stateAddress = 105, salt = 12 }, 6.1)
+    eq(p.kills, 0, "a second replacement inside the same interval")
+end
+
+do
+    local game = newMatch("slayer", 0)
+    local p = S.bind(game, statsOf(game)(2), { name = "Guest", salt = 9, playerId = 12 })
+    p.kills = 8
+    p = S.bind(game, p, { name = "Guest", salt = 10, playerId = 12 })
+    eq(p.kills, 0, "a different simulation generation with no other signal")
+end
+
+do
+    local game = newMatch("slayer", 0)
+    local p = S.bind(game, statsOf(game)(2), { name = "Guest", ownerRevision = 1, playerId = 12, salt = 9, entity = "aa" })
+    p.kills, p.left = 8, true
+    eq(Board.summary(game, 2).left, 0, "a vacated slot never becomes YOU with eight kills")
+    p = S.arrive(game, p, 2)
+    p = S.bind(game, p, { name = "Guest", ownerRevision = 1, playerId = 22, salt = 12 }, 6)
+    eq(p.kills, 8, "same native owner with a new connection and player record")
+end
 
 -- A set with a message missing is no set.
 local buffer, whole = {}, nil

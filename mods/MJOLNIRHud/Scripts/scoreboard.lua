@@ -89,8 +89,11 @@ function Board.totals(match)
     end
     if mode and mode.teams and mode.stat == "objectiveScore" then
         -- A team's score is the sum of its players', as the simulation adds it
-        -- up. Those who left are still in the list, with what they earned.
-        local totals = { Red = 0, Blue = 0 }
+        -- up. Those who left keep their row until the seat is reused,
+        -- when their points move into the team's departed total.
+        local departed = match.departed or {}
+        local totals = { Red = departed.Red and departed.Red.objectiveScore or 0,
+            Blue = departed.Blue and departed.Blue.objectiveScore or 0 }
         for _, player in pairs(match.players) do
             local team = Board.team(player.team)
             if team then totals[team] = totals[team] + (player.objectiveScore or 0) end
@@ -104,8 +107,11 @@ function Board.totals(match)
     for _, kill in ipairs(match.teamKills) do
         -- Resolve delayed assignment once; a later switch or quit must not
         -- transfer or erase an earned team point.
-        local player = match.players[kill.player]
-        kill.team = kill.team or (player and Board.team(player.team))
+        if not kill.team then
+            local player = kill.earner or match.players[kill.player]
+            kill.team = player and Board.team(player.team)
+            if kill.team then kill.earner = nil end
+        end
         if totals[kill.team] then totals[kill.team] = totals[kill.team] + (kill.points or 1) end
     end
     return totals
@@ -158,6 +164,7 @@ end
 
 function Board.summary(match, localPlayer, opponent)
     local mine = match.players[localPlayer]
+    if mine and mine.left then mine = nil end
     if match.mode.teams then
         local totals = Board.totals(match)
         return { left = totals.Red, right = totals.Blue,
@@ -192,7 +199,7 @@ function Board.summary(match, localPlayer, opponent)
         leftLabel = L("hud.you", "YOU"), rightLabel = L("hud.leader", "LEADER") }
 end
 
-function Board.rows(players, mode, totals)
+function Board.rows(players, mode, totals, departed)
     local sorted = {}
     for _, player in pairs(players) do
         if not player.left then sorted[#sorted + 1] = player end
@@ -212,6 +219,9 @@ function Board.rows(players, mode, totals)
     -- A team row's kills, assists and deaths are its players' (#495), with those who
     -- left still counted, as the team's score keeps what they earned.
     local kills, assists, deaths = {}, {}, {}
+    for side, past in pairs(departed or {}) do
+        kills[side], assists[side], deaths[side] = past.kills, past.assists, past.deaths
+    end
     for _, p in pairs(players) do
         local team = Board.team(p.team) or "Unassigned"
         kills[team] = (kills[team] or 0) + (p.kills or 0)
@@ -313,8 +323,9 @@ function Board.sample(match, t, force)
     if not force and last and t - last.t < Board.STEP then return false end
     local score, kills = {}, {}
     for index, p in pairs(match.players) do
-        score[index] = Board.score(p, match.mode)
-        kills[index] = p.kills or 0
+        local key = p.historyKey or index
+        score[key] = Board.score(p, match.mode)
+        kills[key] = p.kills or 0
     end
     samples[#samples + 1] = { t = t, score = score, kills = kills }
     if #samples > Board.SAMPLES then
@@ -334,11 +345,13 @@ function Board.series(match, index, what, points)
     if #samples == 0 then return out end
     local first = match.startedAt or samples[1].t
     local span = math.max(samples[#samples].t - first, 1e-6)
+    local p = match.players[index]
+    local key = p and p.historyKey or index
     local at = 1
     for i = 1, points do
         local t = first + span * i / points
         while at < #samples and samples[at + 1].t <= t + 1e-6 do at = at + 1 end
-        out[i] = samples[at].t <= t + 1e-6 and (samples[at][what][index] or 0) or 0
+        out[i] = samples[at].t <= t + 1e-6 and (samples[at][what][key] or 0) or 0
     end
     return out
 end

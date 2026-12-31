@@ -131,7 +131,7 @@ end
 
 --- The standings now as the hub's LiveMatch (hub/src/lib/api/lobby.ts), or
 --- nil with nobody in the match. Those who left are out, and so is a seat
---- whose new player is not known yet: its tallies are the last one's.
+--- whose new player is not known yet. Wait for a confirmed name.
 local function encodeLive(match, scoreboard, at)
     local players = {}
     for index, p in pairs(match.players) do
