@@ -383,6 +383,7 @@ local function build(pc)
     t:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 })
     t:SetShadowOffset({ X = 1.5, Y = 1.5 })
     t:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.9 })
+    if Hill.fit and Hill.fit.type then Hill.fit.type.prepare(t, "objective") end
     w:AddToViewport(41)
     local box = Hill.bounds and Hill.bounds(pc)
     local x, y = 0.5, 0.135

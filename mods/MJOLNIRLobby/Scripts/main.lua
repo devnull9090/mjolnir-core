@@ -62,8 +62,10 @@ end
 UI.polish = UI.guarded((function(ok, m)
     if not ok then UI.log("ui_polish.lua did not load: " .. tostring(m)) end
     local hasFit, fit = pcall(dofile, MOD_DIR .. "\\Scripts\\text_fit.lua")
+    local hasType, hudType = pcall(dofile, (MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRCore\\Scripts\\HudType.lua")
     return ok and type(m) == "table" and m.new and m.new({
         valid = UI.valid,
+        hudType = hasType and hudType or nil,
         reflow = hasFit and type(fit) == "table" and fit.new and fit.new(UI.valid, ExecuteInGameThreadWithDelay) or nil,
         playerController = UI.playerController,
         navigate = function(screen, kind)
@@ -76,6 +78,7 @@ local Net = dofile(MOD_DIR .. "\\Scripts\\net.lua")
 local BuildLine = dofile(MOD_DIR .. "\\Scripts\\buildline.lua")
 local SquadPanel = dofile(MOD_DIR .. "\\Scripts\\squadpanel.lua")
 SquadPanel.worldAddress = UI.worldAddress
+SquadPanel.voice = package and package.loadlib and package.loadlib(MOD_DIR .. "\\native\\mjolnir_lobby.dll", "mjolnir_voice_squad")
 local Games = dofile(MOD_DIR .. "\\Scripts\\games.lua")
 local Presence = dofile(MOD_DIR .. "\\Scripts\\presence.lua")
 local Matches = dofile(MOD_DIR .. "\\Scripts\\matches.lua")
@@ -84,6 +87,10 @@ local MapLive = dofile(MOD_DIR .. "\\Scripts\\maplive.lua")
 local Identity = dofile(MOD_DIR .. "\\Scripts\\identity.lua")
 local Outdated = dofile(MOD_DIR .. "\\Scripts\\outdated.lua")
 local MODS_DIR = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR
+do
+    local ok, blocks = pcall(dofile, MODS_DIR .. "\\MJOLNIRCore\\Scripts\\VoiceBlocks.lua")
+    if ok and type(blocks) == "table" and blocks.new then UI.voiceBlocks = blocks.new(rawget(_G, "ModRef")) end
+end
 local LOADER_DIR = (MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLevelLoader"
 local log = UI.log
 local retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({
@@ -1576,7 +1583,8 @@ local function rosterPlayers()
                 local okT, team = pcall(function()
                     return ps:GetPawn().BlamGameTeam:GetGameTeamString():ToString():match("EBlamMultiplayerTeam::(%a+)")
                 end)
-                roster[#roster + 1] = { name = name, guest = guest ~= nil and UI.addressOf(ps) == guest,
+                local address = UI.addressOf(ps)
+                roster[#roster + 1] = { name = name, address = address, guest = guest ~= nil and address == guest,
                     team = okT and (team == "Red" or team == "Blue") and team or "Unassigned" }
             end
         end)
@@ -1846,6 +1854,7 @@ local function drawLobby()
                     name = hub and hub.name or (player.guest and player.name:match("^%d+$")
                         and L("lobby.split.guest", "Player 2") or player.name),
                     rawName = player.name,
+                    address = player.address,
                     guest = player.guest,
                     id = hub and hub.id,
                     reports = hub and hub.reports or 0,
@@ -1864,6 +1873,7 @@ local function drawLobby()
             if member then
                 cardSlots[group .. ":" .. i] = {
                     name = member.rawName,
+                    address = member.address,
                     hubName = member.name,
                     userId = member.id,
                     reports = member.reports,
@@ -5764,6 +5774,7 @@ Pick.playerCard = UI.guarded((function(ok, m)
     if not ok then log("player_card.lua did not load: " .. tostring(m)) end
     return ok and type(m) == "table" and m.new and m.new({
         playerText = UI.playerText,
+        voiceBlocks = UI.voiceBlocks,
         progress = Live.progress,
         reflow = UI.polish.reflow,
         valid = UI.valid,
@@ -6751,6 +6762,10 @@ local function initialize()
         local started = os.clock()
         local ok, err = pcall(Identity.tick, Net.isHost())
         if not ok then log("identity: " .. tostring(err)) end
+        if UI.voiceBlocks then
+            ok = pcall(UI.voiceBlocks.sync, Identity.me(), Games.call, os.clock())
+            if not ok then log("voice: preference sync unavailable") end
+        end
         ok, err = pcall(Outdated.poll)
         if not ok then log("update check: " .. tostring(err)) end
         ok, err = pcall(Live.sendModCheck)

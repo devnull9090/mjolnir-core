@@ -12,9 +12,9 @@
 -- SetFont afterwards changes nothing, and a hand-built font struct passed to
 -- SetFont crashed the game, 2026-11-22). Never magnify the rendered glyphs.
 -- So the font is written into the block's own struct before it is shown.
--- The face is the game's own match-start countdown's (WBP_MatchStartCountdown:
--- Font_Oxanium, Medium, its cyan); 420 pt makes a digit about a sixth of the
--- screen's height at any resolution (UI scale 0.333 at 720p, 1.0 at 2160p).
+-- Use the game's countdown clock style with Oxanium Medium as a fallback.
+-- At 420 pt a digit fills about a sixth of the screen's height at any
+-- resolution (UI scale 0.333 at 720p, 1.0 at 2160p).
 local L = rawget(_G, "MJOLNIRLocale") or dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english()
 local Countdown = {}
 
@@ -97,6 +97,7 @@ function Countdown.new(deps)
         f.Size = Countdown.SIZE
         t:SetShadowOffset({ X = 3, Y = 3 })
         t:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.7 })
+        if deps.fit and deps.fit.type then deps.fit.type.prepare(t, "timer") end
         w:AddToViewport(42)
         w:SetAnchorsInViewport({ Minimum = { X = 0.5, Y = 0.36 }, Maximum = { X = 0.5, Y = 0.36 } })
         w:SetAlignmentInViewport({ X = 0.5, Y = 0.5 })

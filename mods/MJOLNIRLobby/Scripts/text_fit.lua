@@ -106,6 +106,7 @@ function M.apply(s, kind, valid)
     end
     if kind == "profile" then
         fields("PlayerCardProfileLabel PlayerCardReportLabel PlayerCardCloseLabel", 252, 0.5)
+        fields("PlayerCardVoiceLabel", 856, 0.5)
         fields("PlayerCardKickLabel PlayerCardBanLabel", 392, 0.5)
         fields("PlayerCardKicker PlayerCardStatsKicker PlayerCardStatsNote", 880)
         fields("PlayerCardStatus", 916)

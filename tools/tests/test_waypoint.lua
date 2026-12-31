@@ -124,6 +124,15 @@ for _, h in ipairs({ 720, 1080, 1440, 2160 }) do
     eq(mark(3000, 0, -900).seen, true, "visible above the inset")
     near(mark(3000, 0, 9000).y, h * 0.14, "same top margin")
     near(mark(3000, 9000, 0).x, w * 0.95, "same side margin")
+    local function full(x, y, z)
+        return Waypoint.project(view(), { x = x, y = y, z = z, fullHud = true }, w, h, w * .05, h * .14, out, inset)
+    end
+    local bearing = mark(-1200, 3000, 0).angle
+    near(full(-1200, 3000, 0).y, h * .70, "behind, clear of the secondary weapon")
+    near(out.angle, bearing, "clipping retains the turn direction")
+    near(full(-1200, -3000, 0).y, h * .70, "behind, clear of grenades")
+    near(full(-1200, 0, 0).y, h - inset, "centre is still clear")
+    eq(full(3000, 1900, -810).seen, true, "visible flag stays on its target")
 end
 
 -- Two off-screen flags at the same edge keep both distances legible.
@@ -153,6 +162,14 @@ do
     a.projected.at = nil
     Waypoint.spaceFlags(a, b, 10)
     near(b.projected.top, 420, "gone flag makes room")
+    a, b = at(1824, 756), at(1805, 756)
+    a.projected.fullHud, b.projected.fullHud = true, true
+    Waypoint.spaceFlags(a, b, 10)
+    near(a.projected.left - b.projected.left, 194.4, "share the corner without overlap")
+    a, b = at(1824, 734), at(1824, 735)
+    a.projected.fullHud, b.projected.fullHud = true, true
+    Waypoint.spaceFlags(a, b, 10)
+    near(b.projected.top, 756, "spacing stays above the weapon")
 end
 
 -- What goes under the badge.
@@ -358,9 +375,12 @@ local function exercisePointer(hasArt)
                 assert(spot.y <= height * 0.65, "direction clears both split HUD readouts")
                 near((spot.x - width / 2) / (spot.y - height / 2), y / 1000, "same bearing")
                 near(delivery(y, nil).y, height * 0.82, "drop restores the loose flag margin")
+            elseif not bounds then
+                near(spot.y, height * .7, "full view clears the lower readouts")
+                near((spot.x - width / 2) / (spot.y - height / 2), y / 1000, "same full-view bearing")
+                near(delivery(y, nil).y, height * .7, "loose flag also clears the weapon")
             else
-                near(spot.x, y < 0 and width * (bounds and 0.08 or 0.05)
-                    or width * (bounds and 0.92 or 0.95), "ordinary side margin")
+                near(spot.x, y < 0 and width * .08 or width * .92, "vertical split side margin")
             end
         end
         near(delivery(0, true).y, height * 0.82, "straight behind still fits between readouts")

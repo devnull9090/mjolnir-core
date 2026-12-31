@@ -14,11 +14,36 @@ function Hud.new(controls, keyboard, input, deps)
     local self = { pad = false, used = false, available = input ~= nil }
     local last, nextDevice = nil, 0
     local device = controls.new()
+    local board = input and input.read and input.voicePressed and controls.new(input.read)
+    local boardRoute
 
     function self.reset()
         nextDevice, last, self.used = 0, nil, false
         if input then input:reset() end
+        if board then board:reset(); boardRoute = nil end
     end
+
+    -- Use the foreground native key sample only while the primary board
+    -- is visible. D-pad shortcuts keep their usual chat/map/mixer actions.
+    function self.voiceKey(t, match, shown)
+        if not board then return end
+        local route = shown and not controls.owner() and (boardRoute or controls.route(match.second ~= nil))
+        if not route or not board:poll(t, route, true) then
+            if boardRoute then board:reset(); boardRoute = nil end
+            return
+        end
+        boardRoute = route
+        if board:pressed("up") and not board:padDown("up") then return "previous" end
+        if board:pressed("down") and not board:padDown("down") then return "next" end
+        if boardRoute ~= 2 then
+            if board:padPressed("lb") then return "previous" end
+            if board:padPressed("rb") then return "next" end
+            if board:padPressed("y") then return "toggle" end
+        end
+        if board:pressed("voice") then return "toggle" end
+    end
+
+    self.voiceAvailable = board ~= nil
 
     function self.hint(match, guest)
         if guest then return L("chat.board.guest", "P2     RELEASE VIEW TO RETURN") end

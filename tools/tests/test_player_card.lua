@@ -350,4 +350,73 @@ check(PlayerText.reportDetail(string.rep("a", 999) .. "😃") == string.rep("a",
 language = "en"
 locale.refresh()
 check(localCard.humanWeapon("Shotgun") == "SHOTGUN", "language change updates weapon names")
+do
+    local shared = {}
+    local selfId, id = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+    local Blocks = dofile("mods/MJOLNIRCore/Scripts/VoiceBlocks.lua")
+    local prefs = Blocks.new({
+        GetSharedVariable = function(_, key) return shared[key] end,
+        SetSharedVariable = function(_, key, value) shared[key] = value end,
+    }, { read = function() end, save = function() end })
+    prefs.sync({id = selfId}, function() end, 0)
+    local voice = Card.new({
+        playerText = PlayerText, voiceBlocks = prefs,
+        valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
+        alive = function() return true end, getLobby = function() return lobby end,
+        isHost = function() return false end,
+    })
+    local own = {name = "One", address = 12, userId = selfId, isLocal = true}
+    local other = {name = "Two", address = 34, userId = id}
+    local unlinked = {name = "Three", address = 56}
+    voice.setRoster({ ["FFA:0"] = own, ["FFA:1"] = other, ["FFA:2"] = unlinked })
+    voice.open(own)
+    check(lobby.PlayerCardStatus.vis ~= 0, "no local block action")
+    voice.onEvent("pcard_voice")
+    check(not prefs.lobbyMuted(own.address), "never mute self")
+    voice.open(other)
+    check(lobby.PlayerCardStatus.text:find("BLOCK VOICE", 1, true), "discoverable on a non-host card")
+    voice.onEvent("pcard_voice")
+    check(prefs.blocked(id) and lobby.PlayerCardStatus.text:find("UNMUTE", 1, true), "reversible")
+    voice.onEvent("pcard_report")
+    voice.onEvent("pcard_voice")
+    check(prefs.blocked(id), "no action behind report")
+    voice.close()
+    voice.open(other)
+    voice.onEvent("pcard_voice")
+    check(not prefs.blocked(id), "unblock")
+    voice.setRoster({ ["FFA:1"] = {name = "Two", address = 78, userId = id} })
+    voice.onEvent("pcard_voice")
+    check(not prefs.blocked(id), "do not act on a replaced row")
+    voice.setRoster({ ["FFA:2"] = unlinked })
+    voice.open(unlinked)
+    check(lobby.PlayerCardStatus.text:find("THIS LOBBY", 1, true), "unlinked lobby mute")
+    voice.onEvent("pcard_voice")
+    check(prefs.lobbyMuted(56), "lobby mute applies")
+    voice.onEvent("pcard_voice")
+    check(not prefs.lobbyMuted(56), "lobby mute clears")
+    voice.setRoster({ ["FFA:2"] = {name = "Three", address = 56, userId = id} })
+    check(lobby.PlayerCardStatus.text:find("BLOCK VOICE", 1, true), "card updates when a late profile links")
+    check(not prefs.blocked(id), "linking a profile is not an action")
+    voice.onEvent("pcard_voice")
+    check(prefs.blocked(id) and not prefs.lobbyMuted(56), "apply the scope that was shown")
+    voice.onEvent("pcard_voice")
+    check(not prefs.blocked(id), "late profile unblock")
+    voice.setRoster({ ["FFA:1"] = other, ["FFA:2"] = {name = "Two", address = 90, userId = id} })
+    voice.open(other)
+    voice.onEvent("pcard_voice")
+    check(prefs.lobbyMuted(34) and not prefs.blocked(id), "shared names do not create Hub writes")
+    lobby.PlayerCardVoice, lobby.PlayerCardVoiceLabel = fakeWidget(), fakeWidget()
+    voice.setRoster({ ["FFA:0"] = own, ["FFA:1"] = other })
+    voice.open(other)
+    check(lobby.PlayerCardVoice.vis == 0 and lobby.PlayerCardVoiceLabel.text:find("UNMUTE", 1, true),
+        "new UI pack has a mouse action")
+    check(lobby.PlayerCardStatus.vis ~= 0, "no duplicate voice prompt")
+    voice.onEvent("pcard_voice")
+    check(not prefs.lobbyMuted(34) and not prefs.blocked(id), "new button clears the old temporary mute")
+    check(lobby.PlayerCardVoiceLabel.text:find("BLOCK VOICE", 1, true), "button now offers the linked scope")
+    voice.onEvent("pcard_voice")
+    check(prefs.blocked(id), "native button and shortcut share the same handler")
+    voice.open(own)
+    check(lobby.PlayerCardVoice.vis ~= 0, "button hidden on own profile")
+end
 print(string.format("Player card: %d checks passed", checks))

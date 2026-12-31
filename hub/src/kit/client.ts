@@ -49,6 +49,7 @@ import type {
   ModDetail,
   ModList,
   ModListQuery,
+  Player,
   QueuedLook,
   QueuedMedia,
   QueuedRelease,
@@ -66,6 +67,7 @@ import type {
   SharedLobby,
   User,
   UserProfile,
+  VoiceBlockCount,
 } from "./types";
 
 export interface HubRequest {
@@ -586,6 +588,19 @@ export class HubClient {
       path: `/moderation/mods/${encodeURIComponent(slug)}`,
       body: { action },
     });
+  }
+
+  listMyVoiceBlocks(): Promise<{ listener_id: string; players: Player[] }> {
+    return this.call({ method: "GET", path: "/players/voice-blocks", query: { profiles: "1" } });
+  }
+
+  setVoiceBlock(listener_id: string, subject_id: string, blocked: boolean): Promise<{ blocked: boolean }> {
+    return this.call({ method: "POST", path: "/players/voice-blocks", body: { listener_id, subject_id, blocked } });
+  }
+
+  async listVoiceBlockCounts(): Promise<VoiceBlockCount[]> {
+    const r = await this.call<{ players: VoiceBlockCount[] }>({ method: "GET", path: "/moderation/voice-blocks" });
+    return r.players;
   }
 
   /** Reported players, grouped, each with every report against them. Moderators only. */

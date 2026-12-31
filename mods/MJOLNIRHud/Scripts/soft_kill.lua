@@ -38,7 +38,7 @@ local function isValid(obj)
     return ok and valid == true
 end
 
-local function defaultBuild(pc, resident)
+local function defaultBuild(pc, resident, fit)
     local find = resident or StaticFindObject
     if type(find) ~= "function" or type(StaticConstructObject) ~= "function" then
         return nil, nil
@@ -59,6 +59,7 @@ local function defaultBuild(pc, resident)
     tree.RootWidget = t
     t:SetShadowOffset({ X = 1.5, Y = 1.5 })
     t:SetShadowColorAndOpacity({ R = 0.0, G = 0.0, B = 0.0, A = 0.9 })
+    if fit and fit.type then fit.type.prepare(t, "countdown") end
     w:AddToViewport(44)
     w:SetAnchorsInViewport({ Minimum = { X = 0.5, Y = 0.22 }, Maximum = { X = 0.5, Y = 0.22 } })
     w:SetAlignmentInViewport({ X = 0.5, Y = 0.0 })
@@ -92,7 +93,7 @@ function SoftKill.new(dllPath, loadlib, log, widgetApi)
         if type(widgetApi) == "table" and type(widgetApi.build) == "function" then
             return widgetApi.build(pc)
         end
-        return defaultBuild(pc, type(widgetApi) == "table" and widgetApi.resident)
+        return defaultBuild(pc, type(widgetApi) == "table" and widgetApi.resident, fit)
     end
 
     function self.poll()

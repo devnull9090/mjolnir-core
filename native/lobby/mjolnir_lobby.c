@@ -746,6 +746,9 @@ typedef unsigned(__stdcall *party_start_changes_t)(void *, unsigned *, const voi
 
 static party_start_changes_t real_party_start_changes;
 
+static void voice_install(void);
+static void voice_tick(void *party, ULONGLONG now, unsigned n, const void *const *changes);
+
 static const char *party_change_name(unsigned type) {
     static const char *const names[] = {
         "RegionsChanged", "DestroyLocalUserCompleted", "CreateNewNetworkCompleted", "ConnectToNetworkCompleted",
@@ -754,10 +757,14 @@ static const char *party_change_name(unsigned type) {
         "DestroyEndpointCompleted", "EndpointCreated", "EndpointDestroyed", "RemoteDeviceCreated",
         "RemoteDeviceDestroyed", "RemoteDeviceJoinedNetwork", "RemoteDeviceLeftNetwork", "DevicePropertiesChanged",
         "LeaveNetworkCompleted", "NetworkDestroyed", "EndpointMessageReceived", "DataBuffersReturned",
-        "EndpointPropertiesChanged", "SynchronizeMessagesBetweenEndpointsCompleted", "CreateInvitationCompleted",
-        "RevokeInvitationCompleted", "InvitationCreated", "InvitationDestroyed", "NetworkPropertiesChanged",
-        "KickDeviceCompleted", "KickUserCompleted"};
-    return type < sizeof names / sizeof *names ? names[type] : "(chat/audio)";
+        "EndpointPropertiesChanged", NULL, NULL, "SynchronizeMessagesBetweenEndpointsCompleted",
+        "NetworkPropertiesChanged", "KickDeviceCompleted", "KickUserCompleted", NULL,
+        "CreateChatControlCompleted", "DestroyChatControlCompleted", "ChatControlCreated", "ChatControlDestroyed",
+        NULL, NULL, NULL, "SetChatAudioInputCompleted", "SetChatAudioOutputCompleted", NULL, NULL, NULL, NULL,
+        NULL, NULL, "ChatControlJoinedNetwork", "ChatControlLeftNetwork", "ConnectChatControlCompleted",
+        "DisconnectChatControlCompleted", NULL, "CreateInvitationCompleted", "RevokeInvitationCompleted",
+        "InvitationCreated", "InvitationDestroyed"};
+    return type < sizeof names / sizeof *names ? names[type] : NULL;
 }
 
 /* PFMultiplayerStartProcessingLobbyStateChanges(handle, &count, &changes):
@@ -1119,16 +1126,17 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
                 if (net) net_stats_received((const unsigned char *)change, now);
                 continue;
             }
-            /* Returned buffers come every frame; chat and audio (32 and up)
-               are not the join. */
-            if (type == 22 || type >= 32) continue;
+            /* Party_c.h 1.10.5 has gaps. 31 creates a chat control, 29
+               kicks a user. Only log chat lifecycle, never text or activity. */
+            if (type == 22 || !party_change_name(type)) continue;
             /* Why a step failed: the "...Completed" changes carry a result and
                an error detail after the type; LocalUserRemoved a reason after
                its network and local user. */
             unsigned result = 0, detail = 0, reason = 0;
             int has_result = 0, has_reason = 0;
             switch (type) {
-            case 1: case 2: case 3: case 4: case 8: case 10: case 11: case 19: case 25: case 26: case 30: case 31:
+            case 1: case 2: case 3: case 4: case 8: case 10: case 11: case 19: case 28: case 29: case 31: case 32:
+            case 38: case 39: case 48: case 49: case 51: case 52:
                 result = change[1], detail = change[2], has_result = 1;
                 break;
             case 7:
@@ -1169,6 +1177,7 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
         }
     }
     if (net) {
+        if (!err) voice_tick(handle, now, count && changes && *changes ? *count : 0, changes ? *changes : NULL);
         net_stats_tick(handle, now);
         InterlockedExchange(&ns_busy, 0);
     }
@@ -7679,6 +7688,7 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
                                                       (void *)hook_lobby_post_update, (void **)&real_lobby_post_update));
     fireteam_log("simulation send (join refusals): %s", hook_sim_send_routine());
     fireteam_log("levitating pickups stay Fixed in the map's own layout (#535): %s", hook_levitate());
+    voice_install();
     fireteam_log("PartyStartProcessingStateChanges: %s",
                  swap_import("PartyWin.dll", "PartyStartProcessingStateChanges", (void *)hook_party_start_changes,
                              (void **)&real_party_start_changes));
@@ -8430,6 +8440,7 @@ static void sound_trace_arm(void) {
 #include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"
+#include "voice_runtime.h"
 #include "locations_runtime.h"
 #include "spatial_runtime.h"
 #include "bots_runtime.h"

@@ -41,6 +41,8 @@
   "chat.help.help": "Ver los comandos",
   "chat.help.kick": "Expulsar a un jugador y enviarlo al menú",
   "chat.help.players": "Ver quiénes están en la partida",
+  "chat.help.mute": "Silenciar en esta partida o siempre si tiene una cuenta vinculada",
+  "chat.help.unmute": "Quitar tu bloqueo de voz o silencio temporal",
   "chat.help.private": "Ocultar la partida en BUSCAR PARTIDAS e impedir que otros se unan",
   "chat.help.public": "Mostrar la partida en BUSCAR PARTIDAS para que todos puedan unirse",
   "chat.help.pve": "Ver, revisar o guardar datos de IA y ajustar avisos",

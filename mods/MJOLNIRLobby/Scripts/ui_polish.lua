@@ -226,6 +226,7 @@ local SCREEN_FONTS = {
         { "PlayerCardProfileLabel", "Oxanium", "Bold", 85 },
         { "PlayerCardReportLabel", "Oxanium", "SemiBold", 80 },
         { "PlayerCardCloseLabel", "Oxanium", "SemiBold", 80 },
+        { "PlayerCardVoiceLabel", "Oxanium", "SemiBold", 80 },
         { "PlayerCardKickLabel", "Oxanium", "Bold", 80 },
         { "PlayerCardBanLabel", "Oxanium", "Bold", 80 },
         { "PlayerCardStatus", "Oxanium", "Medium", 75 },
@@ -635,47 +636,42 @@ function M.new(deps)
         return snd
     end
 
+    -- Match the stock menu hierarchy. Keep compact stat cells, icons,
+    -- measured roster rows and the authored focus/disabled colours.
+    local function menuType(role)
+        local key, family, face, spacing = role[1], role[2], role[3], role[4]
+        if family == "NormativePro" then
+            if face == "Bold" then return "strong", math.max(32, spacing) end
+            if face == "Regular" then return "body", math.max(24, spacing) end
+        elseif family == "Oxanium" then
+            if key == "Title" then return "title", 170 end
+            if key == "PlayerCardStatus" or key == "HintAct" or key == "Watermark" then return "help", 112 end
+            if key:match("Heading$") or key:match("Kicker$") or key == "Subtitle" then return "heading", 170 end
+            if spacing >= 75 and (face == "Bold" or face == "SemiBold") then return "heading", spacing end
+        end
+    end
+
+    local function fontFor(screen, key, role, style, tracking, font)
+        local block = screen[key]
+        if not valid(block) then return end
+        local size = block.Font and block.Font.Size
+        if type(size) ~= "number" then return end
+        block:SetFont(style and deps.hudType.spec(style, size, tracking) or {
+            FontObject = font, TypefaceFontName = FName(role[3]), Size = size,
+            LetterSpacing = role[4] or 0, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 },
+        })
+    end
+
     local function applyRoleList(screen, roles)
         for _, role in ipairs(roles) do
-            local prefix, family, face, spacing, suffix, count =
-                role[1], role[2], role[3], role[4], role[5], role[6]
-            local font = getFont(family)
+            local prefix, suffix, count = role[1], role[5], role[6]
+            local name, tracking = menuType(role)
+            local style = name and deps.hudType and deps.hudType.get(name)
+            local font = style and style.font or getFont(role[2])
             if font then
-                if count then
-                    for i = 0, count - 1 do
-                        local key = suffix and (prefix .. i .. suffix) or (prefix .. i)
-                        local okB, block = pcall(function() return screen[key] end)
-                        if okB and valid(block) then
-                            pcall(function()
-                                local size = block.Font and block.Font.Size
-                                if type(size) ~= "number" then return end
-                                block:SetFont({
-                                    FontObject = font,
-                                    TypefaceFontName = FName(face),
-                                    Size = size,
-                                    LetterSpacing = spacing or 0,
-                                    SkewAmount = 0,
-                                    OutlineSettings = { OutlineSize = 0 },
-                                })
-                            end)
-                        end
-                    end
-                else
-                    local okB, block = pcall(function() return screen[prefix] end)
-                    if okB and valid(block) then
-                        pcall(function()
-                            local size = block.Font and block.Font.Size
-                            if type(size) ~= "number" then return end
-                            block:SetFont({
-                                FontObject = font,
-                                TypefaceFontName = FName(face),
-                                Size = size,
-                                LetterSpacing = spacing or 0,
-                                SkewAmount = 0,
-                                OutlineSettings = { OutlineSize = 0 },
-                            })
-                        end)
-                    end
+                for i = 0, (count or 1) - 1 do
+                    local key = count and (prefix .. i .. (suffix or "")) or prefix
+                    pcall(fontFor, screen, key, role, style, tracking, font)
                 end
             end
         end

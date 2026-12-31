@@ -129,6 +129,7 @@ local function addPlayerRow(list, vm, ps, template, platform)
     item.MuteDelegateBoundPlayerViewModel = pvm
     list:AddItem(item)
     ours[addressOf(item)] = true
+    return pvm
 end
 
 local function addBlankRow(list, vm)
@@ -176,6 +177,7 @@ function SquadPanel.refresh(size)
     -- model's rows come first; ours go when their player has left or the
     -- view model shows that player itself.
     local rows = {}
+    local models = SquadPanel.voice and {}
     for i = 0, list:GetNumItems() - 1 do
         local item = list:GetItemAt(i)
         if valid(item) then
@@ -184,6 +186,9 @@ function SquadPanel.refresh(size)
                 local pvm = item.PlayerViewModel
                 local ps = valid(pvm) and pvm.PlayerState
                 row.key = valid(ps) and addressOf(ps) or nil
+                if models and row.key and (not row.mine or not models[row.key]) then
+                    models[row.key] = addressOf(pvm)
+                end
                 pcall(function() row.name = pvm.DisplayName:ToString() end)
                 pcall(function() row.platform = pvm.PlatformType end)
             end
@@ -230,8 +235,21 @@ function SquadPanel.refresh(size)
             blanks = blanks - 1
         end
     end
-    for _, ps in ipairs(missing) do addPlayerRow(list, vm, ps, template, platform) end
+    for _, ps in ipairs(missing) do
+        local pvm = addPlayerRow(list, vm, ps, template, platform)
+        if models then models[addressOf(ps)] = addressOf(pvm) end
+    end
     if blanks == 0 and #everyone < size then addBlankRow(list, vm) end
+
+    -- Share only these already-enumerated live rows with the native HUD
+    -- reader. No separate search through all UObjects for voice chat.
+    if models then
+        local args = {}
+        for ps, model in pairs(models) do
+            if present[ps] then args[#args + 1], args[#args + 2] = ps, model end
+        end
+        pcall(SquadPanel.voice, table.unpack(args))
+    end
 
     pcall(function()
         local entries = list:GetDisplayedEntryWidgets()

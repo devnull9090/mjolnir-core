@@ -218,6 +218,17 @@ function Map.new(deps)
         self.widget = deps.createWidget(CLASS, 44)
         if not valid(self.widget) then return nil end
         local w = self.widget
+        -- Fit the captions after choosing the face. No type work in
+        -- the live marker loop or when the map pans.
+        if deps.fit and deps.fit.type then
+            for _, name in ipairs({ "Eyebrow", "Title", "Mode", "ScoreTitle", "ObjectivesTitle", "LegendTitle" }) do
+                pcall(deps.fit.type.apply, w[name], name == "Title" and "title" or "heading", 130)
+            end
+            for _, name in ipairs({ "RedScore", "BlueScore", "Position", "TeamStatus", "North",
+                    "Scale", "LiveStatus", "Site0", "Site1", "Site2" }) do
+                pcall(deps.fit.type.apply, w[name], "location", 67)
+            end
+        end
         self.refreshLanguage()
         for i=0,63 do self.items[i+1] = {icon=w["Mark"..i],label=w["Label"..i]} end
         local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")

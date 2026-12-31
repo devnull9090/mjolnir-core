@@ -316,11 +316,23 @@ lobby.PlayerCard.visible = true
 tick()
 eq(focused, lobby.PlayerCardProfile)
 eq(lobby.bIsBackHandler, false, "don't pop lobby behind player card")
+tick() -- discard keys held as the modal opened
+events = {}
+tick(0, 131072)
+tick(0, 131072)
+eq(#events, 1, "only one voice action per V press")
+eq(events[1], "pcard_voice")
+tick()
+tick(32768)
+eq(events[2], "pcard_voice", "Y on a player card")
+tick()
+activate(lobby.PlayerCardVoice, "pcard_voice")
 activate(lobby.PlayerCardClose, "pcard_activate_close")
 lobby.Report.visible = true
 tick()
 tick()
 eq(nav.event(lobby, "pcard_kick"), false, "no card actions behind report")
+eq(nav.event(lobby, "pcard_voice"), false, "no voice actions behind report")
 eq(nav.event(lobby, "start"), false, "no lobby actions behind report")
 activate(lobby.Reason6, "reason:6")
 tick(32768)

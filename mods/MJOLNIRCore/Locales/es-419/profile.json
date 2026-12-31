@@ -1,5 +1,8 @@
 {
   "profile.already": "YA REPORTASTE A ESTE JUGADOR EN ESTA SESIÓN.",
+  "profile.voice_block": "V / Y   BLOQUEAR VOZ EN TODAS LAS PARTIDAS",
+  "profile.voice_mute": "V / Y   SILENCIAR EN ESTA SALA",
+  "profile.voice_unmute": "V / Y   REACTIVAR VOZ",
   "profile.assault_rifle": "RIFLE DE ASALTO",
   "profile.ban_again": "VUELVE A SELECCIONAR BLOQUEAR PARA CONFIRMAR.",
   "profile.ban_failed": "NO SE PUDO BLOQUEAR AL JUGADOR.",

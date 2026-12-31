@@ -5245,6 +5245,10 @@
           "open_reports": {
             "type": "integer"
           },
+          "voice_blocks": {
+            "type": "integer",
+            "description": "Distinct current voice blocks. Moderator use only."
+          },
           "counted_reports": {
             "type": "integer",
             "description": "The public count: every report not dismissed."
@@ -5262,6 +5266,7 @@
         "required": [
           "player",
           "open_reports",
+          "voice_blocks",
           "counted_reports",
           "ban",
           "reports"
@@ -13542,6 +13547,260 @@
           },
           "502": {
             "description": "Discord did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/players/voice-blocks": {
+      "get": {
+        "tags": [
+          "players"
+        ],
+        "summary": "List the signed-in player's own voice blocks",
+        "description": "The game needs only IDs. The account page can include names and avatars. Requires lobbies:write.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "profiles",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Only this account's outgoing blocks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "listener_id": {
+                      "type": "string"
+                    },
+                    "subjects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "players": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Player"
+                      }
+                    }
+                  },
+                  "required": [
+                    "listener_id",
+                    "subjects"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "players"
+        ],
+        "summary": "Block or unblock a player's voice",
+        "description": "Sets the caller's preference. Repeating the same choice is safe. listener_id must match the signed-in account so delayed changes cannot follow an account switch. Requires lobbies:write.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "listener_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "subject_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "blocked": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "listener_id",
+                  "subject_id",
+                  "blocked"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The preference now in effect.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "blocked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "blocked"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "You cannot block your own voice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope or signed in as another account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such player.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/moderation/voice-blocks": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Most frequent voice blocks by target (moderators)",
+        "description": "Up to 100 players by distinct current blocks. No listener identities or voice content.",
+        "responses": {
+          "200": {
+            "description": "Counts for review, independent of reports and matchmaking bans.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "players": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "player": {
+                            "$ref": "#/components/schemas/Player"
+                          },
+                          "voice_blocks": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "player",
+                          "voice_blocks"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "players"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Moderators only.",
             "content": {
               "application/json": {
                 "schema": {

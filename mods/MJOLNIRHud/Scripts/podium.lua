@@ -280,6 +280,11 @@ function Podium.new(deps)
             if faces[family] == nil then faces[family] = deps.font(family) or false end
             if faces[family] then
                 with(role[1], function(b)
+                    if deps.fit and deps.fit.type then
+                        local face = role[1] == "Count" and "ammo" or family == "Oxanium" and "heading"
+                            or role[3] == "Bold" and "strong" or "body"
+                        if deps.fit.type.apply(b, face, family == "Oxanium" and 120 or 36) then return end
+                    end
                     b:SetFont({ FontObject = faces[family], TypefaceFontName = FName(role[3]), Size = b.Font.Size,
                         LetterSpacing = role[4], SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
                 end)

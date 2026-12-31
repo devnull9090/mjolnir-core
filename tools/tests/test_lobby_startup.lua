@@ -35,6 +35,8 @@ local modules = {
     Locale = { english = dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english,
         install = function() return dofile("mods/MJOLNIRCore/Scripts/Locale.lua").english() end },
     ui = UI,
+    VoiceBlocks = dofile("mods/MJOLNIRCore/Scripts/VoiceBlocks.lua"),
+    HudType = dofile("mods/MJOLNIRCore/Scripts/HudType.lua"),
     splitscreen = dofile("mods/MJOLNIRLobby/Scripts/splitscreen.lua"),
     modes = Modes,
     presence = { init = function() end, registerModes = function() end },

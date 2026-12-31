@@ -171,6 +171,7 @@ const ReportedPlayerSchema = z
   .object({
     player: PlayerSchema,
     open_reports: z.number().int(),
+    voice_blocks: z.number().int().openapi({ description: "Distinct current voice blocks. Moderator use only." }),
     counted_reports: z.number().int().openapi({ description: "The public count: every report not dismissed." }),
     ban: MatchmakingBanSchema.nullable(),
     reports: z.array(PlayerReportSchema),
@@ -413,6 +414,137 @@ export function registerPlayerRoutes(app: OpenAPIHono<ApiEnv>) {
     },
   );
 
+  // Private preferences. Never include them in the roster, a ticket
+  // resolution, a public report count or the target's profile.
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/players/voice-blocks",
+      tags: ["players"],
+      summary: "List the signed-in player's own voice blocks",
+      description: "The game needs only IDs. The account page can include names and avatars. Requires lobbies:write.",
+      request: { query: z.object({ profiles: z.literal("1").optional() }) },
+      responses: {
+        200: {
+          description: "Only this account's outgoing blocks.",
+          content: {
+            "application/json": {
+              schema: z.object({
+                listener_id: z.string(),
+                subjects: z.array(z.string()),
+                players: z.array(PlayerSchema).optional(),
+              }),
+            },
+          },
+        },
+        401: Err("Not signed in."),
+        403: Err("Missing scope."),
+        429: Err("Slow down."),
+      },
+    }),
+    async (c) => {
+      const { user } = await requireScoped(c, "lobbies:write", "voice_blocks_read", 120);
+      c.header("Cache-Control", "private, no-store");
+      if (c.req.valid("query").profiles) {
+        const rows = await c.env.DB.prepare(
+          `SELECT u.id, u.discord_username, u.display_name, u.discord_avatar
+           FROM voice_blocks v JOIN users u ON u.id = v.subject_id
+           WHERE v.listener_id = ?1 ORDER BY COALESCE(u.display_name, u.discord_username) COLLATE NOCASE, u.id`,
+        ).bind(user.id).all();
+        const players = rows.results.map((row) => playerFromRow(row));
+        return c.json({ listener_id: user.id, subjects: players.map((p) => p.id), players }, 200);
+      }
+      const rows = await c.env.DB.prepare(
+        "SELECT subject_id FROM voice_blocks WHERE listener_id = ?1 ORDER BY subject_id",
+      ).bind(user.id).all<{ subject_id: string }>();
+      return c.json({ listener_id: user.id, subjects: rows.results.map((row) => row.subject_id) }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/players/voice-blocks",
+      tags: ["players"],
+      summary: "Block or unblock a player's voice",
+      description:
+        "Sets the caller's preference. Repeating the same choice is safe. listener_id must match " +
+        "the signed-in account so delayed changes cannot follow an account switch. Requires lobbies:write.",
+      request: {
+        body: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: z.object({ listener_id: z.string().uuid(), subject_id: z.string().uuid(), blocked: z.boolean() }),
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: "The preference now in effect.",
+          content: { "application/json": { schema: z.object({ blocked: z.boolean() }) } },
+        },
+        400: Err("You cannot block your own voice."),
+        401: Err("Not signed in."),
+        403: Err("Missing scope or signed in as another account."),
+        404: Err("No such player."),
+        429: Err("Slow down."),
+      },
+    }),
+    async (c) => {
+      const { user } = await requireScoped(c, "lobbies:write", "voice_blocks_write", 120);
+      const { listener_id, subject_id, blocked } = c.req.valid("json");
+      c.header("Cache-Control", "private, no-store");
+      if (listener_id !== user.id) return c.json({ error: "account_changed" }, 403);
+      if (subject_id === user.id) return c.json({ error: "self" }, 400);
+      if (blocked) {
+        const target = await c.env.DB.prepare("SELECT id FROM users WHERE id = ?1").bind(subject_id).first();
+        if (!target) return c.json({ error: "subject_not_found" }, 404);
+        await c.env.DB.prepare(
+          "INSERT INTO voice_blocks (listener_id, subject_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+        ).bind(user.id, subject_id).run();
+      } else {
+        await c.env.DB.prepare("DELETE FROM voice_blocks WHERE listener_id = ?1 AND subject_id = ?2")
+          .bind(user.id, subject_id).run();
+      }
+      return c.json({ blocked }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/moderation/voice-blocks",
+      tags: ["moderation"],
+      summary: "Most frequent voice blocks by target (moderators)",
+      description: "Up to 100 players by distinct current blocks. No listener identities or voice content.",
+      responses: {
+        200: {
+          description: "Counts for review, independent of reports and matchmaking bans.",
+          content: {
+            "application/json": {
+              schema: z.object({ players: z.array(z.object({ player: PlayerSchema, voice_blocks: z.number().int() })) }),
+            },
+          },
+        },
+        401: Err("Not signed in."),
+        403: Err("Moderators only."),
+      },
+    }),
+    async (c) => {
+      await requireModerator(c);
+      c.header("Cache-Control", "private, no-store");
+      const rows = await c.env.DB.prepare(
+        `SELECT u.id, u.discord_username, u.display_name, u.discord_avatar, v.n
+         FROM (SELECT subject_id, COUNT(*) AS n FROM voice_blocks
+               GROUP BY subject_id ORDER BY n DESC, subject_id LIMIT 100) v
+         JOIN users u ON u.id = v.subject_id ORDER BY v.n DESC, u.id`,
+      ).all();
+      return c.json({ players: rows.results.map((row) => ({ player: playerFromRow(row), voice_blocks: Number(row.n) })) }, 200);
+    },
+  );
+
   // ── Reporting a player ──────────────────────────────────────────────
 
   app.openapi(
@@ -513,6 +645,7 @@ export function registerPlayerRoutes(app: OpenAPIHono<ApiEnv>) {
     }),
     async (c) => {
       await requireModerator(c);
+      c.header("Cache-Control", "private, no-store");
       const { status } = c.req.valid("query");
       const subjects = await c.env.DB.prepare(
         `SELECT subject_id, MIN(created_at) AS first FROM player_reports WHERE status = ?1
@@ -531,6 +664,7 @@ export function registerPlayerRoutes(app: OpenAPIHono<ApiEnv>) {
                 p.discord_avatar AS p_discord_avatar, p.display_name AS p_display_name,
                 COALESCE(d.display_name, d.discord_username) AS decider,
                 m.id AS match_id, cl.line_count AS chat_lines,
+                (SELECT COUNT(*) FROM voice_blocks v WHERE v.subject_id = r.subject_id) AS voice_blocks,
                 (SELECT COUNT(*) FROM match_players mp
                   WHERE mp.match_id = m.id AND mp.user_id = r.reporter_id) AS reporter_seats,
                 (SELECT COUNT(*) FROM match_players mp
@@ -559,6 +693,7 @@ export function registerPlayerRoutes(app: OpenAPIHono<ApiEnv>) {
         return {
           player: playerFromRow(reports[0], "s_"),
           open_reports: reports.filter((r) => r.status === "open").length,
+          voice_blocks: Number(reports[0].voice_blocks),
           counted_reports: reports.filter((r) => r.status !== "dismissed").length,
           ban: ban ? { reason: ban.reason, created_at: ban.created_at, expires_at: ban.expires_at } : null,
           reports: reports.map((r) => ({

@@ -27,6 +27,7 @@ local SPLIT_MARGIN, SPLIT_SCALE = 0.08, 0.78
 -- The arrow or distance extends another 6% below the badge. Leave the
 -- bottom 10% for the visor, weapon and score, plus a little space.
 local MARGIN_BOTTOM = 0.18
+local CORNER_Y = 0.70 -- above the secondary weapon and grenade shortcuts
 local SIZE_EVERY = 1 -- seconds between looks at the viewport's size
 local CENTRE_FADE = 0.1 -- of the screen's height: a marker this near the crosshair fades
 local FADED = 0.35
@@ -50,7 +51,7 @@ end
 --- and secondary-weapon readouts in the two lower corners.
 function Waypoint.wordsOver(angle, spot)
     if angle ~= nil and math.abs(angle) > 120 then return true end
-    if not spot or spot.y < spot.height * 0.70 then return false end
+    if not spot or spot.y < spot.height * CORNER_Y - 0.01 then return false end
     -- The weapon and grenade readouts sit in the centred 16:9 area
     -- even when a horizontal split makes the view twice as wide.
     local hudWidth = math.min(spot.width, spot.height * 16 / 9)
@@ -103,6 +104,13 @@ function Waypoint.project(view, target, width, height, marginX, marginY, out, ma
         out.x, out.y, out.seen, out.angle = halfW + ex, halfH + ey, true, nil
         return out
     end
+    -- A flag behind us can land directly on the weapon shortcut even
+    -- with its caption above. Clip only off-screen arrows, on their
+    -- original bearing. Visible targets retain their world position.
+    if target.fullHud and ey > 0 and ex ~= 0 then
+        local gap = math.min(width, height * 16 / 9) * 0.26
+        limitY = math.min(limitY, math.max(height * (CORNER_Y - .5), gap * ey / math.abs(ex)))
+    end
     local k = math.min(limitX / math.max(math.abs(ex), 1e-6), limitY / math.max(math.abs(ey), 1e-6))
     out.x, out.y, out.seen = halfW + ex * k, halfH + ey * k, false
     out.angle = math.deg(math.atan(ex, -ey))
@@ -136,10 +144,12 @@ function Waypoint.spaceFlags(red, blue, now)
         local w, h = a.width, a.height
         -- Allow a three-digit distance with ABOVE or BELOW beside it.
         local horizontal = a.y <= h * MARGIN_Y + 0.01 or a.y >= h * (1 - MARGIN_BOTTOM) - 0.01
+            or (a.fullHud and math.abs(a.y - h * CORNER_Y) < 0.01)
         if horizontal and math.abs(a.y - b.y) < 0.01 then
             ax, bx = spread(a.x, b.x, w * MARGIN_X, w * (1 - MARGIN_X), h * 0.18)
         elseif math.abs(a.x - b.x) < 0.01 then
-            ay, by = spread(a.y, b.y, h * MARGIN_Y, h * (1 - MARGIN_BOTTOM), h * 0.14)
+            local edge = a.fullHud and math.abs(a.x - w / 2) > math.min(w, h * 16 / 9) * .26 + .01
+            ay, by = spread(a.y, b.y, h * MARGIN_Y, h * (edge and CORNER_Y or 1 - MARGIN_BOTTOM), h * 0.14)
         end
     end
     if a and a.at == now then red.offset(ax, ay) end
@@ -206,7 +216,7 @@ function Waypoint.new(log, bounds, fit, transforms)
     local margin = bounds and SPLIT_MARGIN or MARGIN_X
     local fittedWidth
     local originX, originY, screenHeight = 0, 0, 0
-    local view, place = {}, {}
+    local view, place = {}, { fullHud = not bounds }
     local offsetX, offsetY = 0, 0
     local shownX, shownY, shownAngle, shownAlpha, shown, shownOver
     local errors, failed = 0, false
@@ -246,6 +256,7 @@ function Waypoint.new(log, bounds, fit, transforms)
             local face = words.Font
             face.FontObject, face.TypefaceFontName, face.LetterSpacing = font, FName("Medium"), 67
         end
+        if fit and fit.type then fit.type.prepare(words, "marker", 76) end
         w:AddToViewport(40)
         if bounds then
             w:SetOwningPlayer(pc)
@@ -334,6 +345,7 @@ function Waypoint.new(log, bounds, fit, transforms)
         target.x, target.y, target.z = spot.x, spot.y, spot.z
         target.helmetGap = spot.helmetGap
         target.splitGoal = spot.goal and bounds and bounds.height < bounds.width
+        target.fullHud = not bounds
         pulse = flashing
         return true
     end
