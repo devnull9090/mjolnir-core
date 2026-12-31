@@ -49,7 +49,9 @@ mjolnir_camera fov 43.34
 
 Position is X, Y, Z in Unreal centimetres. Rotation is pitch, yaw, roll in degrees. The last line sets the horizontal field of view (FOV). A smaller angle gives a tighter shot. Use `mjolnir_camera where` to check the result. These commands only set the view. The cast, special props, lighting, focus pulls and action in the films were staged separately.
 
-The two **shot lists** on that page are CSV files. Each row gives the first and last frame **inclusive**, the action and the sound cue. The seven numbers after `sample_frame` describe the wide camera at that instant. The next seven describe portrait. Read them in the same 3 / 3 / 1 groups as the commands above. The end card has no camera. Duplicate a sheet and replace the actions and cues with your own.
+Each film has a **shot list** you can download as a CSV. Each row gives the first and last frame **inclusive**, the action and the sound cue. The seven numbers after `sample_frame` describe the wide camera at that instant. The next seven describe portrait. Read them in the same 3 / 3 / 1 groups as the commands above. Blank camera columns mark a closing card or black frames. Duplicate a sheet and replace the actions and cues with your own.
+
+Check the map in the FlyCam panel before you start. The holiday films use the Blue Base and Red Base locations at different times of day. [Snow Gulch](/mods/ce-snow-gulch) gives you the winter landscape. For the galley in [Yes, Chef!](director_chef.md), you can move every camera to a set of your own.
 
 ## Film a second character solo
 
@@ -69,5 +71,9 @@ Want to try another costume? Exit FlyCam, follow [Signal Workshop](signal_worksh
 - [Follow the Magnum in slow motion](director_grass_detail.md) and try a camera move from the flight.
 - [Stage the Warthog jump](director_warthog.md) and rehearse the camera after landing.
 - [Open a can in Overlook](director_overlook.md) and try the slow push across Blood Gulch.
+- [Pass the ham at Christmas dinner](director_christmas.md) and cut from a flying slice to a guest on the radio.
+- [Land a Pelican in Snow Gulch](director_landing.md) and use the snow to sell its weight.
+- [Cook with the Grunts in Yes, Chef!](director_chef.md) and follow the butter through the galley.
+- [Get everybody in the New Year’s photo](director_everybody_in.md) and frame fireworks for two screens.
 - [Use Theater for moving gameplay](theater_guide.md#in-game-theater-hud--controls). Play a saved film, press **F6** for camera modes, **H** for the HUD and **− / +** for speed. Record the playback to make a video.
 - [Open Signal Workshop](signal_workshop.md) to change a lens in a UE 5.5 project and play the result with your own armor. End FlyCam before starting Signal. The [FlyCam reference](../mods/MJOLNIRFlyCam/README.md) covers controllers, more shots and named paths.

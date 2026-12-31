@@ -2,7 +2,9 @@
 
 “Just a hair to the left.” A tiny hand gesture sets up a canyon-sized parking job. This Director breakdown follows the Warthog from the driver’s seat to the jump, the landing and the one inch that actually matters.
 
-[Watch in 4K](https://www.youtube.com/watch?v=OXJNW1hJDBo) · [Watch the Short](https://www.youtube.com/shorts/_ODmaxj7AFY) · [Compare cameras and get the shot list](/director#part-2)
+[Watch in 4K](https://www.youtube.com/watch?v=OXJNW1hJDBo) · [Watch the Short](https://www.youtube.com/shorts/_ODmaxj7AFY) · [TikTok](https://www.tiktok.com/@devnull9090/video/7723116129798950157)
+
+[Compare the wide and portrait cameras](/director#part-2) · [Download the shot list](/director/grass-detail-2.csv)
 
 ![Frame 272. The camera passes underneath the Warthog. A strip of sky separates all four wheels from the canyon walls.](images/director/orbit.webp)
 

@@ -21,6 +21,9 @@ export type Film = {
   sheet: string;
   frames: number;
   youtube?: { wide: string; short: string };
+  tiktok?: string;
+  map: "Blood Gulch" | "Snow Gulch";
+  stageOrigin?: [x: number, y: number, z: number];
   inspiration?: { creator: string; profile: string; clip: string };
   openingFrame: number;
   marks: Mark[];
@@ -29,6 +32,8 @@ export type Film = {
 export const films: Film[] = [
   {
     id: "part-1",
+    map: "Blood Gulch",
+    tiktok: "https://www.tiktok.com/@devnull9090/video/7723115453995961614",
     label: "Grass Detail / Part 01",
     navLabel: "01 · Magnum",
     title: "Blood Gulch got a little too clear",
@@ -99,6 +104,8 @@ export const films: Film[] = [
   },
   {
     id: "part-2",
+    map: "Blood Gulch",
+    tiktok: "https://www.tiktok.com/@devnull9090/video/7723116129798950157",
     label: "Grass Detail / Part 02",
     navLabel: "02 · Warthog",
     title: "A little to the left",
@@ -169,6 +176,8 @@ export const films: Film[] = [
   },
   {
     id: "overlook",
+    map: "Blood Gulch",
+    tiktok: "https://www.tiktok.com/@devnull9090/video/7723117147790036238",
     label: "Overlook / Prop study",
     navLabel: "Overlook",
     title: "Blood Gulch Lager",
@@ -242,6 +251,295 @@ export const films: Film[] = [
       },
     ],
   },
+  {
+    id: "christmas",
+    map: "Blood Gulch",
+    tiktok: "https://www.tiktok.com/@devnull9090/video/7723117746443062541",
+    label: "Grass Detail / Christmas",
+    navLabel: "Christmas",
+    title: "A Blood Gulch Christmas",
+    guide: "/docs/guides/director-christmas",
+    sheet: "christmas.csv",
+    frames: 1965,
+    youtube: {
+      wide: "https://www.youtube.com/watch?v=d55r35qE1kQ",
+      short: "https://www.youtube.com/shorts/wjy_6mbzCuY",
+    },
+    openingFrame: 56,
+    marks: [
+      {
+        frame: 56,
+        label: "Blade",
+        subject: "An Elite in a Santa hat raises an energy sword over Christmas dinner",
+        title: "Give the carver ten frames",
+        note: "The grip fills the screen first. Cut out at frame 51 and back in at 61. For the Short, lift the camera 15 cm and tip down so the hat, blade and ham all fit.",
+        wide: [12815.17, 24647.71, 690.7, -1.81, 156.11, -0.15, 74.5],
+        portrait: [12815.89, 24670.54, 705.7, -5.63, 159.93, -0.15, 57.5],
+      },
+      {
+        frame: 103,
+        label: "Flight",
+        subject: "A slice of ham sails past Mac’s red scarf",
+        title: "Follow the slice",
+        note: "Both cameras travel with the ham. Keep the slice sharp against the soft scarf and narrow the portrait view by 12°. Let the plate clatter four frames before we see it.",
+        wide: [12649.69, 24658.37, 672.16, -7.29, 46.5, -0.57, 35.41],
+        portrait: [12649.69, 24658.37, 672.16, -7.29, 46.5, -0.57, 23.41],
+      },
+      {
+        frame: 471,
+        label: "Table",
+        subject: "The guests sit around a rooftop dinner table beside the Christmas tree",
+        title: "Show who’s at dinner",
+        note: "The wide shot spreads the guests across the roof. Back the portrait camera away and raise it 61 cm. Now you can read the places on both sides of the table.",
+        wide: [12579.75, 24354.52, 723.57, -8.85, 78.36, 0, 88.73],
+        portrait: [12519, 24269.2, 784.57, -14.34, 73.07, 0, 52.87],
+      },
+      {
+        frame: 641,
+        label: "Radio",
+        subject: "The Elite holds a hand to his earpiece under a Santa hat",
+        title: "Let the voice give it away",
+        note: "Match the low angle in both views. The hand at the earpiece and the sound of the reply tell Mac who his guest is. Wait until frame 663 to see Mac catch on.",
+        wide: [12703.27, 24717.59, 680.3, 23.36, 128.11, 0, 51.25],
+        portrait: [12703.27, 24717.59, 680.3, 23.36, 128.11, 0, 30.9],
+      },
+      {
+        frame: 1073,
+        label: "Card",
+        subject: "A handwritten RADIO GUY place card sits between two guests",
+        title: "Give the card a beat",
+        note: "Look down at the table for 64 frames. The tap just before the cut draws the eye to the card. The smaller portrait field of view keeps the handwriting readable.",
+        wide: [12606.46, 24707.1, 643.9, -27.21, 53.62, 0, 55.35],
+        portrait: [12606.46, 24707.1, 643.9, -27.21, 53.62, 0, 35.35],
+      },
+      {
+        frame: 1691,
+        label: "Guests",
+        subject: "A crowd of Covenant in party hats cheers on the snowy ridge",
+        title: "How many others?",
+        note: "Mac says yes before we see the guest list. Raise the portrait camera over three metres to see the rows behind the front line. Give the cheer a full 70 frames before cutting back.",
+        wide: [13358.06, 26980.26, 602.71, -3.17, 67.69, 0, 58],
+        portrait: [13525.41, 27339.16, 929.2, -17.2, 68.47, 0, 46],
+      },
+    ],
+  },
+  {
+    id: "landing",
+    map: "Snow Gulch",
+    tiktok: "https://www.tiktok.com/@devnull9090/video/7723714499563310350",
+    label: "Grass Detail / The delivery",
+    navLabel: "Landing",
+    title: "Cleared for Landing",
+    guide: "/docs/guides/director-landing",
+    sheet: "landing.csv",
+    frames: 1800,
+    youtube: {
+      wide: "https://www.youtube.com/watch?v=Vx3TtzjOfno",
+      short: "https://www.youtube.com/shorts/xT1h8jVWwzk",
+    },
+    openingFrame: 158,
+    marks: [
+      {
+        frame: 120,
+        label: "Flyover",
+        subject: "A Pelican with a red nose and lights flies above the canyon",
+        title: "Look up on the pilot’s reply",
+        note: "The wide pass shows the lights along the wing. Swing the portrait view toward the nose and give the pilot’s answer a moment before the engines take over.",
+        wide: [23157.81, 48179.95, 513.37, 21.64, -3.58, -3.2, 60.69],
+        portrait: [23750.32, 45869.65, 329.2, 25.7, 33.97, -3.26, 43],
+      },
+      {
+        frame: 158,
+        label: "Patch",
+        subject: "The Pelican descends beside a freshly cleared rectangle of snow",
+        title: "Keep the mistake in view",
+        note: "Show the clear patch and where the pilot actually lands in the same shot. The Short looks down from five metres higher, stacking the ship above Mac’s hard work.",
+        wide: [19798.48, 45447.4, 1991.18, -16.24, 19.29, -0.24, 55.06],
+        portrait: [20414.11, 48113.69, 2493.85, -26.44, -12.97, -0.24, 46.06],
+      },
+      {
+        frame: 196,
+        label: "Gear",
+        subject: "The landing gear presses into fresh snow and throws up powder",
+        title: "Make the ship feel heavy",
+        note: "Drop to the height of the foot and hold the horizon just off level. Give the gear time to press into the snow after the thud at 189. Save the whiteout for frame 212.",
+        wide: [25601.98, 47207.39, 234.76, -3.7, 172.93, -1.21, 35.67],
+        portrait: [25601.98, 47207.39, 234.76, -3.7, 172.93, -1.21, 25.23],
+      },
+      {
+        frame: 290,
+        label: "Wash",
+        subject: "Snow sticks to Mac’s blue armor as he leans on his shovel",
+        title: "Leave some snow behind",
+        note: "Hold this shot for three seconds. The snow on the armor connects it to the whiteout. The Short opens up enough below the visor to keep the shovel in the joke.",
+        wide: [24532.91, 48173.11, 315.2, -0.54, -162.92, 0.45, 41.27],
+        portrait: [24532.91, 48173.11, 315.2, -0.54, -162.92, 0.45, 27.27],
+      },
+      {
+        frame: 475,
+        label: "Ramp",
+        subject: "Two Marines stand in the open cargo bay in front of stacked cases",
+        title: "Wait for the doors",
+        note: "Keep the center of the ramp fixed in both views. Let the doorway frame the Marines, then hold long enough to count the cases before Mac asks if this is the small package.",
+        wide: [25644.97, 47230.28, 378.57, 5.04, -111.67, 0.52, 42.51],
+        portrait: [25644.97, 47230.28, 378.57, 5.04, -111.67, 0.52, 32.56],
+      },
+      {
+        frame: 1291,
+        label: "Path",
+        subject: "A shoveled path curves past the Warthog from the cases to Red Base",
+        title: "Turn the path up the screen",
+        note: "Follow the curve across the wide frame. Move around the Warthog and change yaw by almost 78° for portrait. The eye now travels from the cases at the bottom to the entrance at the top.",
+        wide: [26568.85, 46596.65, 1704.95, -40.92, -15.93, -1.24, 61.77],
+        portrait: [27327.87, 44842.67, 1524.24, -40.84, 61.71, -1.24, 43.81],
+      },
+    ],
+  },
+  {
+    id: "chef",
+    map: "Snow Gulch",
+    stageOrigin: [30200, 43900, 27700],
+    tiktok: "https://www.tiktok.com/@devnull9090/video/7724413401660689694",
+    label: "Grass Detail / The galley",
+    navLabel: "Yes, Chef!",
+    title: "Yes, Chef!",
+    guide: "/docs/guides/director-chef",
+    sheet: "chef.csv",
+    frames: 900,
+    youtube: {
+      wide: "https://www.youtube.com/watch?v=-Rhv5pDtpZY",
+      short: "https://www.youtube.com/shorts/fM8h8OlF__M",
+    },
+    openingFrame: 540,
+    marks: [
+      {
+        frame: 76,
+        label: "Alarm",
+        subject: "Two Grunts in white chef hats throw up their hands in the galley",
+        title: "Leave room for the pan",
+        note: "Keep the cooks on opposite sides of the board. Look above their hats in portrait. The extra headroom catches the saucepan before the cut to the underside at frame 92.",
+        wide: [30410.22, 43896, 27859.88, -3.81, -180, 1.78, 52.13],
+        portrait: [30410.22, 43896, 27859.88, -3.81, -180, 1.78, 49.62],
+      },
+      {
+        frame: 391,
+        label: "Pan",
+        subject: "A Grunt wears a copper saucepan over a white chef hat",
+        title: "Keep the accident in shot",
+        note: "Hold the pan on the hat through the complaint about the crispy potato. The wide frame includes the chef’s chest. In portrait the handle still clears the top of the hat.",
+        wide: [30319.51, 43876, 27866, -1.15, -161.52, 0, 52.92],
+        portrait: [30319.51, 43876, 27866, -2.22, -162.37, 0.13, 44.61],
+      },
+      {
+        frame: 495,
+        label: "Badge",
+        subject: "The RADIO GUY place card is pinned to the chef’s white coat",
+        title: "Bring back a familiar prop",
+        note: "Hold the badge for 33 frames after the chef says Mac saved him a seat. Both cameras share the same slight roll. Recognize the handwriting from Christmas dinner?",
+        wide: [30239.03, 43834, 27858, 1.35, 153.65, 2.1, 23.91],
+        portrait: [30239.03, 43834, 27858, 1.35, 153.65, 2.1, 18.26],
+      },
+      {
+        frame: 540,
+        label: "Counter",
+        subject: "The Elite chef stands between two Grunts behind a dish of potatoes",
+        title: "Set up the throw",
+        note: "Keep the dish below the chef and a cook on each side. For portrait, aim a little farther left and narrow the lens. You still need to see who has the butter and where it has to go.",
+        wide: [30469.67, 43932, 27874, 1.04, -173.92, 0, 58.26],
+        portrait: [30469.67, 43932, 27874, 1.04, -175.3, 0, 44.1],
+      },
+      {
+        frame: 651,
+        label: "Butter",
+        subject: "A pat of butter turns in midair with the chef blurred behind it",
+        title: "Let the butter take over",
+        note: "Start following the butter on frame 625. Ease the focus toward the chef as the butter turns. Cut back out at 672 so there’s time to see him duck.",
+        wide: [30222.06, 43951.54, 27908.97, -2.34, -167.34, 1.44, 36.1],
+        portrait: [30222.06, 43951.54, 27908.97, -2.35, -167.58, 1.44, 26.25],
+      },
+      {
+        frame: 736,
+        label: "Landing",
+        subject: "The butter lands on a single golden potato in the steaming dish",
+        title: "Land on the right potato",
+        note: "Look down at the hot potato from just above the dish. Keep the camera on the landing spot for contact at 727. Wait another 28 frames before you show the Grunt’s reaction.",
+        wide: [30244, 43877, 27838.64, -20.34, 167.8, 0, 35.05],
+        portrait: [30244, 43877, 27838.64, -20.34, 167.8, 0, 22.04],
+      },
+    ],
+  },
+  {
+    id: "everybody-in",
+    map: "Snow Gulch",
+    tiktok: "https://www.tiktok.com/@devnull9090/video/7725273679684193550",
+    label: "Grass Detail / New Year’s Eve",
+    navLabel: "New Year",
+    title: "Everybody In · A Blood Gulch New Year",
+    guide: "/docs/guides/director-everybody-in",
+    sheet: "everybody-in.csv",
+    frames: 1800,
+    youtube: {
+      wide: "https://www.youtube.com/watch?v=q2eTpA9yy3c",
+      short: "https://www.youtube.com/shorts/e5y_kDKAlAM",
+    },
+    openingFrame: 1490,
+    marks: [
+      {
+        frame: 50,
+        label: "Radar",
+        subject: "A tablet on the table shows 300 contacts outside Red Base",
+        title: "Give the number a frame",
+        note: "Tilt down nearly 56° for 39 frames. The tablet fills the wide view. In portrait you see enough table to place it beside the guests. Hold the crowd back until frame 194.",
+        wide: [28962.73, 48205.75, 673.77, -55.95, -96.97, -0.43, 51.4],
+        portrait: [28962.73, 48205.75, 673.77, -55.95, -96.97, -0.43, 49.43],
+      },
+      {
+        frame: 227,
+        label: "Crowd",
+        subject: "A crowd of Covenant follows the Elite through the snow under the aurora",
+        title: "Answer with a crowd",
+        note: "Give Orange one short answer, then show the size of the invitation. In portrait, use the glow above the ridge to separate the rows. Move closer on the next cut to find the potatoes.",
+        wide: [25166.91, 44777.34, 223.84, 9.07, -112.99, -1.11, 88.07],
+        portrait: [25127.93, 44795.52, 223.84, 7.32, -111.96, -1.11, 54.52],
+      },
+      {
+        frame: 755,
+        label: "Lift",
+        subject: "Mac carries Cortana’s glowing projector above its empty dock",
+        title: "Pick up the missing guest",
+        note: "Keep the projector level as it moves onto Mac’s palm. The wide shot pairs his visor with Cortana. The Short leaves room below her feet to show the dock they’ve just left.",
+        wide: [28783.3, 48208.99, 707.77, -8.94, -38.1, -0.6, 55.76],
+        portrait: [28783.3, 48208.99, 707.77, -8.94, -38.1, -0.6, 35.56],
+      },
+      {
+        frame: 1255,
+        label: "Fuses",
+        subject: "A bright spark divides along multiple lines in the snow leading to the fireworks",
+        title: "Show where the sparks go",
+        note: "Bank both cameras almost 18° as the spark divides. Keep the junction and the cases in the same view. By the time the count reaches five, the next shot is already beside the racks.",
+        wide: [27479.33, 44578.72, 908.73, -50.48, -150.95, 17.71, 96.71],
+        portrait: [27479.33, 44578.72, 908.73, -50.48, -150.95, 17.71, 70.49],
+      },
+      {
+        frame: 1490,
+        label: "Midnight",
+        subject: "The group celebrates beneath fireworks and the gold digits of 2027",
+        title: "Make room for the year",
+        note: "Compare the gold digits. In the wide shot they flank the burst. In portrait they sit together above it. The taller camera looks up another four degrees to keep the group in view.",
+        wide: [29003.7, 48682.14, 605.57, 10.91, -113.75, 0.23, 71.5],
+        portrait: [28967.91, 48583.31, 625.22, 15.08, -114.79, -0.11, 54.85],
+      },
+      {
+        frame: 1760,
+        label: "Print",
+        subject: "A signed photograph shows the party gathered under the fireworks",
+        title: "Take the picture twice",
+        note: "The click comes in close on the friends. The print uses a separate group camera for the same moment. Leave it up for three seconds so the last joke can play over the photo.",
+        wide: [29013.71, 48622.13, 607.2, 8.27, -115.65, 0, 63],
+        portrait: [28965.09, 48567.57, 633.2, 13.42, -114.89, 0, 55.25],
+      },
+    ],
+  },
 ];
 
 export function cameraCommands([x, y, z, pitch, yaw, roll, fov]: Pose) {
@@ -250,4 +548,15 @@ export function cameraCommands([x, y, z, pitch, yaw, roll, fov]: Pose) {
     `mjolnir_camera rot ${pitch} ${yaw} ${roll}`,
     `mjolnir_camera fov ${fov}`,
   ];
+}
+
+// Move all angles together when a film used a separate set above the map.
+export function moveSet(pose: Pose, from: NonNullable<Film["stageOrigin"]>, to: string[]): Pose | null {
+  const result: Pose = [...pose];
+  for (let axis = 0; axis < 3; axis++) {
+    const value = to[axis]?.trim();
+    if (!value || !Number.isFinite(Number(value))) return null;
+    result[axis] = Number((pose[axis] - from[axis] + Number(value)).toFixed(2));
+  }
+  return result;
 }

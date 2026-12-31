@@ -1,0 +1,37 @@
+first_frame,last_frame,frames,shot,direction,sound,sample_frame,wide_x_cm,wide_y_cm,wide_z_cm,wide_pitch_deg,wide_yaw_deg,wide_roll_deg,wide_hfov_deg,portrait_x_cm,portrait_y_cm,portrait_z_cm,portrait_pitch_deg,portrait_yaw_deg,portrait_roll_deg,portrait_hfov_deg
+0,42,43,Request,Start on Mac with his palm up and the empty place in reach.,Mac asks for the ham.,24,12663.05,24582.76,651.45,0.55,64.25,0,34.33,12644.46,24591.43,651.45,-1.32,60.85,0,22.13
+43,50,8,Ignition,Cut tight to the grip before showing who holds it.,Start the blade crackle on 47.,47,12727.42,24704.15,672.13,-0.54,138.54,-3.67,36,12727.42,24704.15,672.13,-0.54,138.54,-3.67,23
+51,60,10,Carver,Open up to reveal the Elite in the Santa hat opposite Orange.,Carry the hum across the cut.,56,12815.17,24647.71,690.7,-1.81,156.11,-0.15,74.5,12815.89,24670.54,705.7,-5.63,159.93,-0.15,57.5
+61,77,17,Carve,Cross the ham with the blades and separate one slice.,Put the sharpest sound on the cut.,70,12697.55,24599.46,643.88,-3.75,113.39,0,37,12697.55,24599.46,643.88,-3.75,113.39,0,25
+78,123,46,Delivery,Track the slice with the red scarf soft behind it.,Let the swish move toward Mac.,103,12649.69,24658.37,672.16,-7.29,46.5,-0.57,35.41,12649.69,24658.37,672.16,-7.29,46.5,-0.57,23.41
+124,142,19,Plate,Look down between the gloves and stop the slice on the plate.,Lead the cut with the clatter at 120.,134,12713.09,24628.18,647.57,-22.58,84.61,0,31,12713.09,24628.18,647.57,-22.58,84.61,0,21
+143,200,58,Warning,Hold on the carver long enough for a completely serious warning.,Careful. Plate’s hot.,175,12716.95,24676.32,684.83,18.85,123.88,0,58.75,12716.95,24676.32,684.83,16.42,123.88,0,30.31
+201,262,62,Blue Base,Back out to the parked Warthog and the wreath above it.,Let Mac whisper over the exterior.,235,15562.92,26625.29,378.48,2.38,-145.63,0,56.21,15570.47,26728.34,330.96,2.36,-143.24,0,33.4
+263,299,37,Answer,Isolate Orange over her glass with snow on the helmet.,You did.,283,12621.24,24778.72,665.55,-3.74,-123.84,0,39.35,12621.24,24778.72,665.55,-4.38,-125.46,0,22.73
+300,327,28,Denial,Return to Mac with his hands still on the table.,Mac says they have never met.,315,12613.47,24656.01,657.49,-1,40.19,0,44.37,12613.47,24656.01,657.49,-1,40.19,0,26.46
+328,356,29,Sip,Keep Orange in profile as she lowers the glass.,Leave a beat between lines.,344,12659.9,24670.52,660.45,-2.32,-170.14,0,45.56,12659.9,24670.52,660.45,-2.32,-170.14,0,29.12
+357,450,94,Broadcast,Turn back to the table and let the free hand cue Mac.,Orange asks for the Christmas broadcast.,409,12635.97,24758.3,669.27,-5.98,-133.61,0,51.93,12635.97,24758.3,669.27,-5.98,-133.61,0,31.18
+451,486,36,Table,Establish the seats and the tree before the call.,Chirp on 448. Mac starts at 482.,471,12579.75,24354.52,723.57,-8.85,78.36,0,88.73,12519,24269.2,784.57,-14.34,73.07,0,52.87
+487,585,99,Invitation,Keep the radio hand in view as Mac turns to the guest.,Merry Christmas to anyone eating alone.,542,12764.49,24594.23,652.31,2.36,91.46,0.39,42.33,12764.49,24594.23,652.31,2.36,91.46,0.39,25.33
+586,614,29,Receiver,Cut to the Elite touching the side of his head.,Let the invitation trail off.,602,12626.74,24683.72,707,9.19,85.05,0,49.8,12626.74,24683.72,707,9.4,81.03,0,32.8
+615,662,48,Reply,Face the Elite with his hand still at the earpiece.,Use the radio sound on his familiar reply.,641,12703.27,24717.59,680.3,23.36,128.11,0,51.25,12703.27,24717.59,680.3,23.36,128.11,0,30.9
+663,758,96,Recognition,Hold on Mac as he turns from the radio to the guest.,Leave a pause before the second question.,716,12576.85,24728.6,701.83,-13.62,11.11,0,39.99,12576.85,24728.6,701.83,-13.23,9.91,0,24.17
+759,847,89,Together,Frame both at the same table for the story about their first Christmas.,Twenty-five years.,808,12573.3,24530.79,704.91,-2.6,66.12,0,66.9,12536.64,24474.3,731.91,-6.71,64.28,0,40.9
+848,954,107,First call,Tighten on Mac with the snowman still over his shoulder.,You were the only one who answered.,907,12620.84,24730.64,688.94,-14.04,11.3,0,50.58,12620.84,24730.64,688.94,-14.04,11.3,0,28.51
+955,1037,83,First answer,Match the reverse angle on the Elite and let him finish.,You were the only one who asked.,1001,12719.02,24700.54,687.33,16.31,128.94,0,42.18,12719.02,24700.54,687.33,16.31,128.94,0,25.44
+1038,1101,64,Place card,Look down at RADIO GUY between the glove and the guest.,Lead with the tap on 1036. Let Mac start on 1095.,1073,12606.46,24707.1,643.9,-27.21,53.62,0,55.35,12606.46,24707.1,643.9,-27.21,53.62,0,35.35
+1102,1148,47,Seat,Follow Mac’s open palm toward the chair.,Saved you a seat.,1128,12559.77,24681.62,692.07,-12.86,26.19,0,48.75,12559.77,24681.62,692.07,-11.75,26.98,0,33.87
+1149,1187,39,Sit,Stay wide enough for the guest to lower himself into the empty place.,Start the chair scrape at 1141.,1170,12536.34,24570.29,665.55,0.78,61.02,0,67,12565.42,24620.73,669.84,0.94,72.03,0,38
+1188,1229,42,Resolution,Turn to Teal as the subject changes to New Year’s.,Rattle the ice under the question.,1211,12709.76,24714.26,665.09,0.46,-44.39,0,53.89,12709.76,24714.26,665.09,-1.79,-44.39,0,27.89
+1230,1275,46,Cooler,Cut down to the cans in the ice chest.,Bring in Mac’s answer at 1262.,1255,12799.98,24763.87,664.24,-32.34,-68.97,0.25,50.74,12799.98,24763.87,664.24,-32.34,-68.97,0.25,28.74
+1276,1303,28,Offer,Let the offered drink enter from the edge of the frame.,Drink less beer.,1291,12734.7,24582.56,658.8,-2.43,77.39,0,60,12722.44,24556.28,658.8,-2.05,73.44,0,41
+1304,1347,44,Exception,Watch Mac take the can and look at it.,He still has a week.,1328,12676.3,24655.08,670.98,-9,47.73,0,49.57,12676.3,24655.08,670.98,-8.93,46.3,0,37.46
+1348,1372,25,Tab,Bring the fingertip down over the ring in close-up.,Start the pop at 1370.,1361,12755.71,24716.99,663.13,-30.27,-177.4,-2,48,12755.71,24716.99,663.13,-30.27,-177.4,-2,30
+1373,1414,42,Fizz,Hold on the open lid with the candles out of focus.,Let the hiss run past the click.,1396,12753.18,24711.99,660.16,-23.11,167.29,-0.59,49.41,12753.18,24711.99,660.16,-23.11,167.29,-0.59,31.41
+1415,1524,110,Next party,Return to Orange and the glass as she pitches the next gathering.,Red’s throwing a party.,1476,12556.46,24768.73,663.68,-4.99,-104.92,0,52.35,12566.51,24790.29,663.68,-4.14,-102.66,0,31.48
+1525,1577,53,Plus one,Let the guest look across the table before asking.,May I bring the others?,1554,12576.88,24680.87,666.87,5.95,70.77,0,55.66,12576.88,24680.87,666.87,5.94,71.54,0,36.44
+1578,1603,26,Permission,Cut to Mac with the can still in his hand.,Sure.,1592,12592.4,24722.81,672.2,-6.45,13.52,0,38.45,12592.4,24722.81,672.2,-6.45,13.52,0,22.45
+1604,1651,48,Relay,Echo the earpiece gesture from the first radio exchange.,He said yes.,1630,12621.13,24696.2,663.85,7.52,92.07,0,50.7,12621.13,24696.2,663.85,7.51,92.29,0,33.25
+1652,1721,70,Ridge,Show the waiting crowd across the snowy hillside in a single cut.,Bring the cheers in on 1652.,1691,13358.06,26980.26,602.71,-3.17,67.69,0,58,13525.41,27339.16,929.2,-17.2,68.47,0,46
+1722,1874,153,Second ham,Hold on Mac through the pause before his last request.,Teal on 1747. Thaw the other ham on 1806.,1807,12686.38,24605.67,667.2,-3.7,64.05,0,40,12686.38,24605.67,667.2,-3.7,64.05,0,23
+1875,1964,90,End card,Hold the holiday greeting for three seconds.,Bring the sleigh bells in at 1882.,,,,,,,,,,,,,,,
