@@ -2,7 +2,9 @@
 
 Mac can see every blade of grass at Red Base. Can he hit one? This Director breakdown follows a single Magnum shot from the flash at frame 360 to the snip at frame 528. That gives the audience 5.6 seconds to guess wrong.
 
-[Watch in 4K](https://www.youtube.com/watch?v=ogXF4wltZYQ) · [Watch the Short](https://www.youtube.com/shorts/xdLozzoRXbU) · [Compare cameras and get the shot list](/director#part-1)
+[Watch in 4K](https://www.youtube.com/watch?v=ogXF4wltZYQ) · [Watch the Short](https://www.youtube.com/shorts/xdLozzoRXbU) · [TikTok](https://www.tiktok.com/@devnull9090/video/7723115453995961614)
+
+[Compare the wide and portrait cameras](/director#part-1) · [Download the shot list](/director/grass-detail-1.csv)
 
 ![Frame 486. The camera slips behind the copper prop. Red Base is still out of focus.](images/director/chase.webp)
 

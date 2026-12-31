@@ -6,7 +6,7 @@ import { films } from "./films";
 import { ShotStudy } from "./ShotStudy";
 
 const title = "Director | MJOLNIR Core";
-const description = "Make a film in Halo Campaign Evolved. Compare the wide and portrait shots in Grass Detail and Overlook, try the cameras in Blood Gulch and edit a playable scene in Unreal.";
+const description = "Film in Halo Campaign Evolved. Compare wide and portrait shots from Blood Gulch and Snow Gulch, try the cameras in FlyCam and download the shot lists.";
 const image = {
   url: "/director/part-1-360-wide.webp",
   width: 1152,
@@ -28,7 +28,7 @@ export default function DirectorPage() {
       <PageHeader
         eyebrow="MJOLNIR Core"
         title="Director"
-        description="Film your own scene in Halo Campaign Evolved. Pick a shot from Grass Detail or Overlook, compare both cameras and try the move in Blood Gulch with FlyCam."
+        description="Film your own scene in Halo Campaign Evolved. From the first Magnum shot to midnight in Snow Gulch, compare wide and portrait frames and try the cameras in FlyCam."
         actions={
           <ButtonLink href="/docs/guides/director-first-film">
             <Clapperboard aria-hidden className="size-4" />Make your first film

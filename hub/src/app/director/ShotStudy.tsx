@@ -3,8 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowRight, Check, ChevronDown, Copy, Download, Play, Smartphone } from "lucide-react";
-import { cameraCommands, type Film, type Mark } from "./films";
+import { ArrowRight, Check, ChevronDown, Copy, Download, Music2, Play, Smartphone } from "lucide-react";
+import { cameraCommands, moveSet, type Film, type Mark } from "./films";
 
 function Command({ line }: { line: string }) {
   const [status, setStatus] = useState<"Copy" | "Copied" | "Select text">("Copy");
@@ -35,8 +35,10 @@ function Command({ line }: { line: string }) {
   );
 }
 
-function CameraSettings({ mark }: { mark: Mark }) {
+function CameraSettings({ film, mark }: { film: Film; mark: Mark }) {
   const [angle, setAngle] = useState<"wide" | "portrait">("wide");
+  const [origin, setOrigin] = useState(() => film.stageOrigin?.map(String));
+  const pose = film.stageOrigin && origin ? moveSet(mark[angle], film.stageOrigin, origin) : mark[angle];
 
   return (
     <details className="group/settings mt-5 border-y border-border">
@@ -45,11 +47,38 @@ function CameraSettings({ mark }: { mark: Mark }) {
         <ChevronDown aria-hidden className="size-4 group-open/settings:rotate-180" />
       </summary>
       <div className="grid gap-x-10 gap-y-3 pb-5 md:grid-cols-[2fr_3fr]">
-        <p className="text-sm leading-6 text-text-muted">
-          <Link href="/docs/guides/director-first-film" className="text-gold hover:underline">Set up FlyCam</Link> on
-          Blood Gulch. Enter one line at a time in the console. These place the camera only. Supply your own
-          subjects and match the viewport shape. Press <strong className="text-silver">F8</strong> to exit.
-        </p>
+        <div className="text-sm leading-6 text-text-muted">
+          <p>
+            <Link href="/docs/guides/director-first-film" className="text-gold hover:underline">Set up FlyCam</Link> on{" "}
+            {film.map === "Snow Gulch" ? <Link href="/mods/ce-snow-gulch" className="text-gold hover:underline">{film.map}</Link> : film.map}.
+            {" "}Match the viewport shape and enter one line at a time. These commands place just the camera.
+            Press <strong className="text-silver">F8</strong> to exit.
+          </p>
+          {origin && (
+            <fieldset className="mt-3 min-w-0">
+              <legend className="font-semibold text-silver">Move the kitchen cameras</legend>
+              <p>We built the galley above the map. To try these angles on your own set, enter the floor coordinates below the center of your counter in centimetres.</p>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {origin.map((value, i) => (
+                  <label key={i} className="font-mono text-xs text-silver">
+                    {"XYZ"[i]}
+                    <input
+                      className="mt-1 min-h-10 w-full rounded-md border border-border-bright bg-surface px-2 text-base"
+                      type="number"
+                      step="any"
+                      value={value}
+                      onChange={(e) => setOrigin(origin.map((v, j) => i === j ? e.target.value : v))}
+                    />
+                  </label>
+                ))}
+              </div>
+              <button type="button" className="min-h-11 cursor-pointer font-semibold text-gold hover:underline"
+                onClick={() => setOrigin(film.stageOrigin?.map(String))}>
+                Restore filming coordinates
+              </button>
+            </fieldset>
+          )}
+        </div>
         <div className="min-w-0">
           <div className="mb-2 flex gap-1" role="group" aria-label="Camera settings">
             {(["wide", "portrait"] as const).map((view) => (
@@ -64,7 +93,9 @@ function CameraSettings({ mark }: { mark: Mark }) {
               </button>
             ))}
           </div>
-          {cameraCommands(mark[angle]).map((line) => <Command key={line} line={line} />)}
+          {pose ? cameraCommands(pose).map((line) => <Command key={line} line={line} />) : (
+            <p role="status" className="text-sm text-silver">Enter a number for each of X, Y and Z to get the commands.</p>
+          )}
         </div>
       </div>
     </details>
@@ -105,6 +136,11 @@ export function ShotStudy({ film, eager }: { film: Film; eager: boolean }) {
             <a className={watchLink} href={film.youtube.short} target="_blank" rel="noreferrer">
               <Smartphone className="size-4" aria-hidden />Watch Short<span className="sr-only"> on YouTube, {film.title}</span>
             </a>
+            {film.tiktok && (
+              <a className={watchLink} href={film.tiktok} target="_blank" rel="noreferrer">
+                <Music2 className="size-4" aria-hidden />TikTok<span className="sr-only">, {film.title}</span>
+              </a>
+            )}
           </div>
         ) : (
           <p className="font-mono text-sm text-silver">{film.frames} frames · {(film.frames / 30).toFixed(2)} s</p>
@@ -171,7 +207,7 @@ export function ShotStudy({ film, eager }: { film: Film; eager: boolean }) {
           </div>
         </div>
       </div>
-      <CameraSettings mark={mark} />
+      <CameraSettings film={film} mark={mark} />
     </section>
   );
 }

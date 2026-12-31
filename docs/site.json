@@ -31,12 +31,16 @@
       "id": "director",
       "kind": "guide",
       "title": "Director",
-      "blurb": "Film your own scene in Blood Gulch, compare the cameras in Grass Detail and Overlook, and edit a playable cutscene in Unreal.",
+      "blurb": "Film your own scene in Blood Gulch or Snow Gulch, compare the wide and portrait cameras and edit a playable cutscene in Unreal.",
       "docs": [
         "director_first_film.md",
         "director_grass_detail.md",
         "director_warthog.md",
         "director_overlook.md",
+        "director_christmas.md",
+        "director_landing.md",
+        "director_chef.md",
+        "director_everybody_in.md",
         "signal_workshop.md"
       ]
     },
