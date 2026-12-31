@@ -38,6 +38,8 @@ where each shortcut sits on the D-pad.
 | Standings | Hold View | Hold Tab |
 | All chat | View + Left | T or Home |
 | Team chat in a team game | View + Right | Y |
+| Select a player for [voice chat](fireteam_voice.md#mute-someone) | Hold View and tap LB/RB | Hold Tab and press Up/Down |
+| Mute or unmute the selected player | Keep holding View and press Y | Keep holding Tab and press V |
 | Toggle the Warfare map | View + Up | M |
 | Change zoom with the map open | View + Down | N |
 | Sound mixer with the map closed | View + Down | `/sounds` or `/mixer` in chat |
@@ -86,6 +88,7 @@ movement keys and hold **LS** or **Shift** to brake under the canopy.
 | Select or go back | A or B | Enter or Esc, or click |
 | Jump between sections | LB or RB | Page Up or Page Down |
 | Open a lobby player card | Focus a player and press A or X | Enter, F1, click or right-click the player |
+| Mute or unmute on another player's card | Y or select the voice button | V or click the voice button |
 | Edit a search, join code or report | Y, or A on the field | Focus the field and type or paste |
 
 ### Set up a custom game

@@ -1,6 +1,6 @@
 {
-  "version": "0.59.0",
-  "summary": "Host custom games, set up split screen, watch saved films and open mod settings from the MJOLNIR panel.",
+  "version": "0.60.0",
+  "summary": "Host custom games, set up split screen, watch saved films and open mod settings. Talk in the lobby, hear nearby opponents in play and block voice on a player's card.",
   "category": "multiplayer",
   "settings": [
     {

@@ -95,9 +95,9 @@ static void roster_tick(void) {
     }
 }
 
-/* Marks the roster wanted and copies the latest snapshot out: NULL, or why
-   there is none. `age`, when asked, is the copy's age in seconds. */
-static const char *roster_take(roster_snapshot *out, double *age) {
+/* Arm the simulation reader on the game thread. Consumers on another
+   thread (Party) only copy a published snapshot. */
+static const char *roster_request(void) {
     InterlockedExchange64(&roster_wanted_at, (LONG64)GetTickCount64());
     if (!main_tick_trampoline) {
         if (roster_no_tick) return "no main tick hook on this build";
@@ -108,6 +108,14 @@ static const char *roster_take(roster_snapshot *out, double *age) {
             return "no main tick hook on this build";
         }
     }
+    return NULL;
+}
+
+/* Marks the roster wanted and copies the latest snapshot out: NULL, or why
+   there is none. `age`, when asked, is the copy's age in seconds. */
+static const char *roster_take(roster_snapshot *out, double *age) {
+    const char *why = roster_request();
+    if (why) return why;
     AcquireSRWLockShared(&roster_lock);
     unsigned long long at = roster_live_at;
     LONGLONG copied = roster_live_qpc;

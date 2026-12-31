@@ -122,7 +122,7 @@ __declspec(dllexport) int mjolnir_ui_input(void *L) {
     int keys = 0;
     static const int menu_keys[] = {
         VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 0, 0, 0, 0,
-        VK_PRIOR, VK_NEXT, 0, 0, VK_RETURN, VK_ESCAPE, VK_F1, VK_TAB, VK_F7
+        VK_PRIOR, VK_NEXT, 0, 0, VK_RETURN, VK_ESCAPE, VK_F1, VK_TAB, VK_F7, 'V'
     };
     if (!(GetKeyState(VK_MENU) & 0x8000) && !(GetKeyState(VK_CONTROL) & 0x8000)) {
         for (unsigned i = 0; i < sizeof menu_keys / sizeof *menu_keys; ++i)

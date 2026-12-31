@@ -22,6 +22,7 @@ import type {
   MatchChatLog,
   PlayerReportReason,
   ReportedPlayer,
+  VoiceBlockCount,
 } from "@mjolnir/hub-kit";
 
 const REASONS: Record<PlayerReportReason, string> = {
@@ -210,9 +211,22 @@ export function PlayerReports({
   const [status, setStatus] = useState<Status>("open");
   const [players, setPlayers] = useState<ReportedPlayer[] | null>(null);
   const [bans, setBans] = useState<BannedPlayer[] | null>(null);
+  const [blocks, setBlocks] = useState<VoiceBlockCount[] | "error" | null>(null);
+  const [voiceRefresh, setVoiceRefresh] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
 
   const fail = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
+
+  // Counts are independent of the selected report status.
+  useEffect(() => {
+    let active = true;
+    client.listVoiceBlockCounts().then((rows) => {
+      if (active) setBlocks(rows);
+    }).catch(() => {
+      if (active) setBlocks("error");
+    });
+    return () => { active = false; };
+  }, [client, voiceRefresh]);
 
   const load = useCallback(() => {
     client.listPlayerReports(status).then(setPlayers).catch(fail);
@@ -227,6 +241,7 @@ export function PlayerReports({
     try {
       await run();
       load();
+      setVoiceRefresh((value) => value + 1);
     } catch (e) {
       fail(e);
     } finally {
@@ -281,6 +296,7 @@ export function PlayerReports({
                     </Link>
                     <p className="text-xs text-text-dim">
                       @{p.player.username} · {p.open_reports} open · {p.counted_reports} public
+                      {p.voice_blocks > 0 && ` · ${p.voice_blocks} voice ${p.voice_blocks === 1 ? "block" : "blocks"}`}
                     </p>
                     {/* In the row, not only the chip's tooltip: a touch screen has no hover. */}
                     {p.ban?.reason && <p className="text-xs text-red-400 break-words">Banned for: {p.ban.reason}</p>}
@@ -381,6 +397,55 @@ export function PlayerReports({
                 )}
               </div>
             ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-sm font-bold uppercase text-text-dim mb-2">Voice blocks</h2>
+        <p className="text-sm text-text-dim mb-3">
+          Each count shows how many distinct accounts currently block this player’s voice.
+          Use it alongside reports when reviewing possible abuse. Blocks alone never trigger a ban.
+        </p>
+        {blocks === "error" ? (
+          <p role="alert" className="text-sm text-red-400">
+            Couldn’t load the voice block counts.{" "}
+            <button
+              type="button"
+              className="text-gold underline"
+              onClick={() => { setBlocks(null); setVoiceRefresh((value) => value + 1); }}
+            >
+              Retry
+            </button>
+          </p>
+        ) : blocks === null ? (
+          <p className="text-text-dim text-sm">Loading…</p>
+        ) : blocks.length === 0 ? (
+          <p className="text-text-dim text-sm">No active voice blocks.</p>
+        ) : (
+          <div className="max-h-96 overflow-auto rounded-lg border border-border">
+            <table className="w-full text-left text-sm">
+              <caption className="sr-only">Up to 100 players with the most active voice blocks</caption>
+              <thead className="text-xs uppercase text-text-dim">
+                <tr>
+                  <th scope="col" className="px-4 py-3">Player</th>
+                  <th scope="col" className="px-4 py-3 text-right">Voice blocks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {blocks.map(({ player, voice_blocks }) => (
+                  <tr key={player.id} className="border-t border-border">
+                    <td className="px-4 py-2">
+                      <Link href={`/users/${player.id}`} className="font-semibold text-gold hover:underline wrap-anywhere">
+                        {player.name}
+                      </Link>
+                      <span className="ml-2 text-xs text-text-dim break-all">@{player.username}</span>
+                    </td>
+                    <td className="px-4 py-2 text-right font-semibold tabular-nums">{voice_blocks}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </section>

@@ -65,6 +65,8 @@ button("PlayerCardProfile", "pcard_profile")
 button("PlayerCardReport", "pcard_report")
 button("PlayerCardClose", "pcard_close")
 group()
+button("PlayerCardVoice", "pcard_voice")
+group()
 button("PlayerCardKick", "pcard_kick", "PlayerCardHostActions")
 button("PlayerCardBan", "pcard_ban", "PlayerCardHostActions")
 

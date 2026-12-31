@@ -15,6 +15,7 @@ import { KeyRound, Pencil, RefreshCw, UserRound } from "lucide-react";
 
 import { useHub } from "../components/HubKit";
 import { PageShell } from "../components/ui";
+import { VoiceBlocks } from "./VoiceBlocks";
 
 const REFRESH_HREF = "/api/v1/auth/discord?next=/account";
 
@@ -82,6 +83,7 @@ export default function AccountPage() {
             <KeyRound className="w-4 h-4" />
             API keys and signing keys
           </Link>
+          <VoiceBlocks key={user.id} listener={user.id} />
         </>
       )}
     </PageShell>

@@ -47,6 +47,10 @@ local function loadCommands()
     LIST = {
         { name = "help", who = "all", help = L("chat.help.help", "List the commands"), here = true },
         { name = "players", who = "all", help = L("chat.help.players", "List the players in the match"), here = true },
+        { name = "mute", args = player, who = "all", here = true, player = true,
+            help = L("chat.help.mute", "Mute voice for this match, or across games for linked players") },
+        { name = "unmute", args = player, who = "all", here = true, player = true,
+            help = L("chat.help.unmute", "Remove your voice block or match mute") },
         { name = "pve", args = "[grouped|all|check|save|off]", who = "all", here = true,
             help = L("chat.help.pve", "Show, check or save local AI totals, or change the feed") },
         { name = "bench", who = "all", help = L("chat.help.bench", "Time this map with and without its foliage, and send it to the hub"), here = true },
@@ -137,16 +141,14 @@ function Commands.resolve(players, query)
     local function names(p)
         return L.lower(p.display or p.name or ""), L.lower(p.name or "")
     end
-    for _, p in ipairs(players) do
-        local d, n = names(p)
-        if d == query or n == query then return p end
-    end
-    for _, how in ipairs({ "start", "within" }) do
+    for _, how in ipairs({ "exact", "start", "within" }) do
         local hits = {}
         for _, p in ipairs(players) do
             local d, n = names(p)
             local hit
-            if how == "start" then
+            if how == "exact" then
+                hit = d == query or n == query
+            elseif how == "start" then
                 hit = d:sub(1, #query) == query or n:sub(1, #query) == query
             else
                 hit = d:find(query, 1, true) or n:find(query, 1, true)
@@ -202,6 +204,11 @@ function Commands.run(cx, who, text)
         -- they run here like any other.
         if c.name == "help" then return Commands.helpLines(cx.isHost) end
         if c.name == "pve" then return cx.pve and cx.pve(rest:lower()) or {} end
+        if c.name == "mute" or c.name == "unmute" then
+            local target, why = Commands.resolve(cx.players(), rest)
+            if not target then return { why } end
+            return cx.voice and { cx.voice(target.index, c.name == "mute") } or {}
+        end
         if c.name == "bench" then return cx.bench() end
         if c.name == "sounds" then return cx.sounds() end
         local out = {}

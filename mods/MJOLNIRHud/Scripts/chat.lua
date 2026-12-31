@@ -275,7 +275,11 @@ local function ensureWidget()
     setVisibility(W, PASS)
     lift.hidden = false
     local fonts = { NormativePro = ctx.font("NormativePro") or false, Oxanium = ctx.font("Oxanium") or false }
-    local function face(block, family, typeface, spacing)
+    local function face(block, family, typeface, spacing, role)
+        if ctx.fit and ctx.fit.type then
+            local ok, applied = pcall(ctx.fit.type.apply, block, role, spacing)
+            if ok and applied then return end
+        end
         local font = fonts[family]
         if not font then return end
         pcall(function()
@@ -285,12 +289,12 @@ local function ensureWidget()
         end)
     end
     for i = 0, Chat.ROWS - 1 do
-        face(W["ChatName" .. i], "NormativePro", "Bold")
-        face(W["ChatText" .. i], "NormativePro", "Medium")
-        face(W["ChatTag" .. i], "Oxanium", "Bold", 120)
+        face(W["ChatName" .. i], "NormativePro", "Bold", 36, "strong")
+        face(W["ChatText" .. i], "NormativePro", "Medium", 24, "body")
+        face(W["ChatTag" .. i], "Oxanium", "SemiBold", 120, "heading")
     end
-    face(W.ChatChannel, "Oxanium", "Bold", 160)
-    face(W.ChatHint, "Oxanium", "Bold", 160)
+    face(W.ChatChannel, "Oxanium", "SemiBold", 160, "heading")
+    face(W.ChatHint, "Oxanium", "Medium", 120, "help")
     rowState = {}
     dirty = true
     lift.now = 0
@@ -661,6 +665,7 @@ local function commandCx(isHost, remote)
         botCount = ctx.botCount,
         -- A local summary must never be changed or read by an RPC.
         pve = not remote and ctx.pve or nil,
+        voice = not remote and ctx.voice or nil,
         -- The result comes back a minute later, as system lines.
         bench = function() return ctx.bench(function(said) for _, l in ipairs(said) do systemLine(l) end end) end,
         -- The Level Loader opens it once the box has closed.

@@ -61,6 +61,11 @@ MJOLNIRHud reads that file; it never touches the hub itself.
   the join), then falls back to the in-game name. Since MJOLNIRHud 0.7.0
   (PR #189, mods-v0.25.0) each feed row also shows both players' avatars.
 - **Match chat** (PR #200, mods-v0.27.0): the sender's hub name and avatar.
+- **[Fireteam voice](fireteam_voice.md)** uses the same cached portrait
+  and name for a speaker. A saved voice block follows the linked account
+  even if its display name changes. Only the listener can see their list.
+  [Moderation counts](fireteam_voice.md#what-reaches-the-hub) are separate
+  from reports.
 - **The game's FIRETEAM panel** (top right of the main menu): each row's
   `NameText`. The game's view model rewrites its names every few seconds,
   and each row writes its text again in `OnBackingDataChanged`, so

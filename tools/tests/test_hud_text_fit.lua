@@ -89,7 +89,7 @@ local strip = {
 local feed = Fit.feed(strip, icons, roles("ScoreLeftLabel", "ScoreRightLabel"), 7)
 feed:score(strip, false, 25)
 eq(strip.ScoreLeftLabel.Font.Size, 17)
-eq(strip.ScoreLeftLabel.Font.OutlineSettings.OutlineSize, 1)
+eq(strip.ScoreLeftLabel.Font.OutlineSettings.OutlineSize, 0)
 local before = strip.ScoreRightLabel.Font.Size
 feed:score(strip, true, 25)
 eq(strip.ScoreRightLabel.Font.Size < before, true)

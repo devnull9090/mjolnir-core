@@ -103,6 +103,12 @@ function StaticConstructObject(class, _, _, _, _, _, _, template)
 end
 
 local SquadPanel = dofile("mods/MJOLNIRLobby/Scripts/squadpanel.lua")
+local voiceRows
+SquadPanel.voice = function(...)
+    local args = {...}
+    voiceRows = {}
+    for i = 1, #args, 2 do voiceRows[args[i]] = args[i + 1] end
+end
 
 --- The panel's own rebuild: the view model's four slots, players first.
 local function rebuild()
@@ -156,6 +162,9 @@ rebuild(); SquadPanel.refresh(16); list:build()
 eq(list:names(), "host:" .. PLAYER .. ", venus:" .. PLAYER .. ", g1:" .. PLAYER .. ", g2:" .. PLAYER
     .. ", g3:" .. PLAYER .. ", INVITE:" .. BLANK)
 eq(header.text, "Fireteam 5/16")
+for i = 1, 5 do
+    eq(voiceRows[players[i]:GetAddress()], list.items[i].PlayerViewModel:GetAddress(), "voice model " .. i)
+end
 
 -- Refreshing again changes nothing.
 SquadPanel.refresh(16); list:build()

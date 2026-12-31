@@ -154,6 +154,20 @@ local ScoreStrip = {
 
 local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
     package and package.loadlib, Log, { fit = ScoreStrip.fit, resident = Icons.resident })
+do
+    local mods = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR
+    local hasType, hudType = pcall(dofile, mods .. "\\MJOLNIRCore\\Scripts\\HudType.lua")
+    if hasType then ScoreStrip.fit.type = hudType end
+    local ok, blocks = pcall(dofile, mods .. "\\MJOLNIRCore\\Scripts\\VoiceBlocks.lua")
+    GameHud.mutes = dofile(MOD_DIR .. "\\Scripts\\voice_controls.lua").new(
+        ok and blocks.new(rawget(_G, "ModRef")) or nil, function() GameHud.voice.changed() end)
+end
+GameHud.voice = dofile(MOD_DIR .. "\\Scripts\\voice.lua").new({
+    dll = (MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
+    loadlib = package and package.loadlib, mutes = GameHud.mutes, now = os.clock, log = Log, hub = HubNames.of,
+    display = PlayerText.display, avatar = HubNames.avatar,
+    view = dofile(MOD_DIR .. "\\Scripts\\voice_view.lua").new(Icons, ScoreStrip.fit),
+})
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -624,6 +638,7 @@ local incidentHooked = false
 local lastWorld = nil
 local nextRunningCheck = 0
 local boardShown = false
+local HudHidden = false
 local boardDirty = true
 local nextRosterRefresh = 0
 
@@ -687,6 +702,7 @@ local function refreshNames()
                 addresses[index] = address
             end
         end)
+        GameHud.voice.bind(states)
         for index = 0, Roster.SEATS - 1 do
             local ps, p = states[index], Match.players[index]
             -- A state may have reported its previous index for a poll.
@@ -966,6 +982,7 @@ HANDLERS.death = function(inc)
     stats(victim).deaths = stats(victim).deaths + 1
     -- Dead on the scoreboard until the next spawn (#249).
     stats(victim).dead = true
+    GameHud.voice.changed()
     Match.deaths[#Match.deaths + 1] = { victim = victim, cause = inc.cause, at = inc.at, damage = inc.damage }
     local view = Split.view(Match, LOCAL_PLAYER, victim)
     if view then
@@ -1031,6 +1048,7 @@ HANDLERS.new_juggernaut = function(inc)
 end
 
 HANDLERS.player_spawn = function(inc)
+    Match.voiceStarted = true
     local view = Split.view(Match, LOCAL_PLAYER, inc.cause)
     if view then view.dead = false end
     -- A client can miss its own copy of a spawn. The host's brings no body, and
@@ -1243,6 +1261,7 @@ HANDLERS.player_quit = function(inc)
         announceLeaves()
     end
     stats(inc.cause).left = true
+    GameHud.voice.changed()
     stats(inc.cause).biped = nil
     boardDirty = true
 end
@@ -1251,6 +1270,7 @@ HANDLERS.player_booted_player = function(inc)
     if type(inc.effect) ~= "number" or inc.effect < 0 then return end
     eventLine(inc.effect, "Kicked", FEED.kicked, Leave.words("kicked"))
     stats(inc.effect).left = true
+    GameHud.voice.changed()
     stats(inc.effect).biped = nil
     boardDirty = true
 end
@@ -1822,6 +1842,14 @@ function BoardPin.sample(t, pc)
     local pad = Chat.controls.pad
     pc = pc or playerController()
     if pc then Chat.controls.frame(t, pc, Match, Tactical, BoardPin.reader(Match, pc)) end
+    if Chat.controls.voiceAvailable then
+        local shown = boardShown and not (Match.over or HudHidden or BoardPin.guest or Chat.controls.used
+            or Chat.inputActive() or (Tactical and Tactical.open))
+        local action = Chat.controls.voiceKey(t, Match, shown)
+        if action and GameHud.mutes.input(action, Match, presencePlayerKnown and LOCAL_PLAYER or nil) then
+            boardDirty = true
+        end
+    end
     if pad ~= Chat.controls.pad then boardDirty = true end
 end
 
@@ -1870,7 +1898,8 @@ end
 --- MJOLNIRHudColor preset. Copy only RGB, never change the shared style.
 --- The cooked cyan remains the fallback on builds without this class.
 function ScoreStrip.tint(view, widget)
-    local style = Icons.load("/Game/UI/Hud/Shared/BP_Cradle_MainNumber_TextStyle.Default__BP_Cradle_MainNumber_TextStyle_C")
+    local native = ScoreStrip.fit.type and ScoreStrip.fit.type.get("ammo")
+    local style = native and native.object or Icons.load("/Game/UI/Hud/Shared/BP_Cradle_MainNumber_TextStyle.Default__BP_Cradle_MainNumber_TextStyle_C", true)
     if not style then return end
     local c = style.Color
     if not c or type(c.R) ~= "number" then return end
@@ -2073,15 +2102,16 @@ function BoardPin.avatar(slot, i, id, pc)
     slot.picture = tex and id or false
 end
 
-function BoardPin.style(i, tint, heading, you, dead)
+function BoardPin.style(i, tint, heading, you, dead, selected)
     local row = Board["Row" .. i]
     local color = you and ROW_YOU or ((i % 2 == 0) and ROW_EVEN or ROW_ODD)
     if tint then color = { R = tint.R, G = tint.G, B = tint.B, A = heading and 0.24 or (you and 0.20 or 0.06) } end
+    if selected then color = ROW_YOU end
     row:SetBrushColor(color)
     row.Slot:SetPadding({ Left = 0, Top = heading and 12 or 2, Right = 0, Bottom = 0 })
     Board["Stripe" .. i]:SetBrushColor(tint or (you and YOU or ROW_EVEN))
-    local nameTint = heading and tint or WHITE
-    if dead then nameTint = { R = nameTint.R, G = nameTint.G, B = nameTint.B, A = 0.45 } end
+    local nameTint = selected and YOU or heading and tint or WHITE
+    if dead and not selected then nameTint = { R = nameTint.R, G = nameTint.G, B = nameTint.B, A = 0.45 } end
     Board["Name" .. i]:SetColorAndOpacity({ SpecifiedColor = nameTint, ColorUseRule = 0 })
 end
 
@@ -2106,13 +2136,21 @@ local function drawBoard(pc, refreshed)
         pcall(BoardPin.face, Match.over.userId)
     else
         BoardPin.label("Title", title)
-        if Chat.controls then BoardPin.label("BoardHint", Chat.controls.hint(Match, BoardPin.guest)) end
         BoardPin.label("Subtitle", map .. "   /   " .. Scoreboard.goal(mode))
     end
     BoardPin.label("ScoreH", Scoreboard.heading(mode))
     if not refreshed then refreshNames() end
     local totals = Scoreboard.totals(Match)
     local rows = Scoreboard.rows(Match.players, mode, totals)
+    local speakers = GameHud.voice.labels(Match.players)
+    if not Match.over and Chat.controls then
+        local hint = Chat.controls.hint(Match, BoardPin.guest)
+        if not BoardPin.guest and Chat.controls.voiceAvailable then
+            GameHud.mutes.roster(rows, Match, presencePlayerKnown and LOCAL_PLAYER or nil)
+            hint = GameHud.mutes.hint(Match, Chat.controls.pad, hint)
+        end
+        BoardPin.label("BoardHint", hint)
+    end
     -- Older UI packs have only two combat columns.
     local separate = painted.separate
     if not separate then BoardPin.label("KillsH", L("hud.kills_assists", "K / A")) end
@@ -2132,15 +2170,20 @@ local function drawBoard(pc, refreshed)
             local you = p and Split.view(Match, LOCAL_PLAYER, p.index)
             -- A team row says how many players it has in words: a bare
             -- number beside the scores read as one (#495).
-            local name = p and Scoreboard.playerName(p) or
-                (Scoreboard.teamHeading(team) .. "  /  " .. Scoreboard.players(entry.count))
-            BoardPin.label("Name" .. i, PlayerText.display(name))
+            local name = p and not p.guestNumber and speakers[p.index]
+            if not name then
+                name = PlayerText.display(p and Scoreboard.playerName(p) or
+                    (Scoreboard.teamHeading(team) .. "  /  " .. Scoreboard.players(entry.count)))
+            end
+            local selected = not (Match.over or BoardPin.guest) and GameHud.mutes.focused(p)
+            BoardPin.label("Name" .. i, (selected and "> " or "") .. name)
             pcall(BoardPin.avatar, slot, i, p and p.userId, pc)
             -- Dead until the next spawn (#249); a player nothing was heard of
             -- yet (joined mid-match) counts as alive.
             local dead = p and p.dead
             local marker = you and (Match.second and (you == Match and "P1" or "P2") or L("hud.you", "YOU")) or ""
-            BoardPin.label("Marker" .. i, dead and L("hud.dead", "DEAD") or marker)
+            local muted = p and not you and GameHud.mutes.blocked(p)
+            BoardPin.label("Marker" .. i, muted and L("hud.voice.muted", "MUTED") or dead and L("hud.dead", "DEAD") or marker)
             BoardPin.label("Score" .. i, p and (mode.teamOnlyScore and "-" or tostring(score(p))) or
                 (entry.total and tostring(entry.total) or ""), true)
             -- A team row: its players' totals, those who left included (#495).
@@ -2150,8 +2193,9 @@ local function drawBoard(pc, refreshed)
             if separate then BoardPin.label("Assists" .. i, assists, true) end
             BoardPin.label("Deaths" .. i, tallies.deaths and tostring(tallies.deaths) or "", true)
             local mine = you ~= nil
-            if slot.tint ~= tint or slot.heading ~= entry.team or slot.mine ~= mine or slot.dead ~= dead then
-                if pcall(BoardPin.style, i, tint, entry.team, mine, dead) then
+            if slot.tint ~= tint or slot.heading ~= entry.team or slot.mine ~= mine or slot.dead ~= dead or slot.selected ~= selected then
+                if pcall(BoardPin.style, i, tint, entry.team, mine, dead, selected) then
+                    slot.selected = selected
                     slot.tint, slot.heading, slot.mine, slot.dead = tint, entry.team, mine, dead
                 end
             end
@@ -2519,7 +2563,6 @@ end
 --- MJOLNIRFlyCam's F7 (and anything else that hides the HUD) turns off.
 --- Our widgets follow it, so a screenshot without the game's HUD has none of
 --- ours either.
-local HudHidden = false
 
 local function hudShown(pc)
     local ok, shown = pcall(function() return pc.MyHUD.bShowHUD end)
@@ -2654,39 +2697,44 @@ end
 local nextWidgetTry = 0
 local widgetTries = 0
 
---- The game's own faces on the feed's text, at the sizes the widget was
---- built with (build_mjolnir_ui.py): Oxanium, the menus' squared face, for
---- numbers and captions; Normative Pro for names. Without them (another
---- game build) the cooked Roboto stays.
+-- Widget, fallback face, maximum letter spacing, repeated rows, stock
+-- style, optional shadow and ink. Numbers keep their advance as they
+-- change. Use proportional names even when they share the same material.
 local FONT_ROLES = {
-    { "FeedLead", "NormativePro", "Bold", 0, true }, { "FeedTail", "NormativePro", "Bold", 0, true },
-    { "FeedNote", "NormativePro", "Medium", 0, true },
-    { "CalloutTitle", "Oxanium", "ExtraBold", 60 }, { "CalloutSub", "NormativePro", "Medium", 0 },
-    { "RespawnLabel", "Oxanium", "Bold", 220 }, { "Respawn", "Oxanium", "Bold", 0 },
-    -- Match CU5's ammo and grenade readouts, including their tracking.
-    { "ScoreLeftLabel", "Oxanium", "Medium", 67 }, { "ScoreRightLabel", "Oxanium", "Medium", 67 },
-    { "ScoreLeftValue", "Oxanium", "Medium", 67 }, { "ScoreRightValue", "Oxanium", "Medium", 67 },
-    { "MatchClock", "Oxanium", "Medium", 67 }, { "ScoreTargetLabel", "Oxanium", "Medium", 80 },
-    { "ScoreTarget", "Oxanium", "Medium", 67 },
+    { "FeedLead", "NormativePro", "Bold", 36, true, "prompt", "ammo" },
+    { "FeedTail", "NormativePro", "Bold", 36, true, "prompt", "ammo" },
+    { "FeedNote", "NormativePro", "Medium", 42, true, "body", "ammo" },
+    { "CalloutTitle", "Oxanium", "SemiBold", 133, false, "objective" },
+    { "CalloutSub", "NormativePro", "Medium", 67, false, "prompt" },
+    { "RespawnLabel", "Oxanium", "SemiBold", 133, false, "countdown" },
+    { "Respawn", "Oxanium", "SemiBold", 133, false, "timer" },
+    { "ScoreLeftLabel", "Oxanium", "Medium", 67, false, "location", "prompt" },
+    { "ScoreRightLabel", "Oxanium", "Medium", 67, false, "location", "prompt" },
+    { "ScoreLeftValue", "Oxanium", "Medium", 67, false, "ammo", "prompt" },
+    { "ScoreRightValue", "Oxanium", "Medium", 67, false, "ammo", "prompt" },
+    { "MatchClock", "Oxanium", "Medium", 67, false, "ammo", "prompt" },
+    { "ScoreTargetLabel", "Oxanium", "Medium", 67, false, "location", "prompt" },
+    { "ScoreTarget", "Oxanium", "Medium", 67, false, "ammo", "prompt" },
+    { "Watermark", "Oxanium", "Medium", 67, false, "location", "prompt" },
 }
 
 local BOARD_FONT_ROLES = {
-    { "BoardLabel", "Oxanium", "Bold", 140 },
-    { "Title", "Oxanium", "SemiBold", 60 },
-    { "Subtitle", "Oxanium", "Medium", 70 },
-    { "NameH", "Oxanium", "Bold", 110 },
-    { "ScoreH", "Oxanium", "Bold", 110 },
-    { "KillsH", "Oxanium", "Bold", 110 },
-    { "AssistsH", "Oxanium", "Bold", 110 },
-    { "DeathsH", "Oxanium", "Bold", 110 },
-    { "PlayerCount", "Oxanium", "Medium", 80 },
-    { "BoardHint", "Oxanium", "Medium", 80 },
-    { "Marker", "Oxanium", "Bold", 90, true },
-    { "Name", "NormativePro", "Medium", 0, true },
-    { "Score", "Oxanium", "SemiBold", 25, true },
-    { "Kills", "Oxanium", "Regular", 20, true },
-    { "Assists", "Oxanium", "Regular", 20, true },
-    { "Deaths", "Oxanium", "Regular", 20, true },
+    { "BoardLabel", "Oxanium", "SemiBold", 180, false, "heading" },
+    { "Title", "Oxanium", "Regular", 175, false, "title" },
+    { "Subtitle", "Oxanium", "Medium", 95, false, "help" },
+    { "NameH", "Oxanium", "SemiBold", 150, false, "heading" },
+    { "ScoreH", "Oxanium", "SemiBold", 150, false, "heading" },
+    { "KillsH", "Oxanium", "SemiBold", 150, false, "heading" },
+    { "AssistsH", "Oxanium", "SemiBold", 150, false, "heading" },
+    { "DeathsH", "Oxanium", "SemiBold", 150, false, "heading" },
+    { "PlayerCount", "Oxanium", "Medium", 100, false, "location", nil, "ammo" },
+    { "BoardHint", "Oxanium", "Medium", 100, false, "help", "ammo", "heading" },
+    { "Marker", "NormativePro", "Bold", 12, true, "strong" },
+    { "Name", "NormativePro", "Medium", 46, true, "body" },
+    { "Score", "Oxanium", "Medium", 67, true, "ammo", nil, "ammo" },
+    { "Kills", "Oxanium", "Medium", 67, true, "ammo" },
+    { "Assists", "Oxanium", "Medium", 67, true, "ammo" },
+    { "Deaths", "Oxanium", "Medium", 67, true, "ammo" },
 }
 
 function ScoreStrip.bind(widget)
@@ -3082,10 +3130,12 @@ local function tick()
     end
     Steps.mark("hitch log")
     if code ~= lastWorld then
+        local running = runningMatch()
+        local shared = code == "FRONTEND" or (running and code == running.code)
+        pcall(GameHud.voice.reset, not code and "loading" or shared and "waiting" or nil)
         lastWorld = code
         -- The last world's bipeds are gone; campaign missions make hundreds.
         pcall(Bipeds.prune)
-        local running = runningMatch()
         -- Again without a match: the podium has something to put back that
         -- takes a player, and there may have been none as its map went.
         if Match then endMatch() else Podium.forget() end
@@ -3104,6 +3154,7 @@ local function tick()
     Steps.mark("match start")
     if not Match then
         Queue = {}
+        if code then GameHud.voice.tick(pc, nil, code == "FRONTEND", false) end
         publishPresence(nil, LOCAL_PLAYER)
         Steps.mark("presence")
         preloadClasses(code, pc)
@@ -3239,6 +3290,8 @@ local function tick()
         if held then
             boardDirty = true
             Match.boardOpenAt = now()
+        else
+            GameHud.mutes.close()
         end
         setVisible(Board, held and (not HudHidden or Podium.up()))
     end
@@ -3256,6 +3309,7 @@ local function tick()
         Markers.follow(Match, now(), pc, hidden, LOCAL_PLAYER, code, guest)
     end
     MedalBook.native.tick(pc, presencePlayerKnown and not second and not Match.over and LOCAL_PLAYER or nil, hidden)
+    GameHud.voice.tick(pc, Match, false, hidden and not Match.over, boardShown)
     Chat.layout(MedalBook.native.room(), boardShown and Board and Board:IsValid())
     -- Each player's death panel, and their feed clear of it.
     local tall = Split.height(second and second.aspect or 16 / 9)
@@ -3301,6 +3355,13 @@ local function poll()
     end
     ExecuteInGameThreadWithDelay(POLL_MS, poll)
 end
+
+pcall(RegisterConsoleCommandHandler, "mjolnir_voice", function(_, args, ar)
+    local line = GameHud.voice.command(args and args[1])
+    Log(line)
+    pcall(function() ar:Log(line) end)
+    return true
+end)
 
 pcall(RegisterConsoleCommandHandler, "mjolnir_scoreboard", function(_, args, ar)
     local on = tostring(args and args[1] or ""):lower()
@@ -3547,6 +3608,10 @@ Chat.init({
     bench = Bench.chat,
     setBots = setBots,
     pve = function(arg) return Pve.command(Match, arg, LOCAL_PLAYER, presencePlayerKnown) end,
+    voice = function(index, on)
+        boardDirty = true
+        return GameHud.mutes.set(Match, index, presencePlayerKnown and LOCAL_PLAYER or nil, on)
+    end,
     botCount = function() return Bots.count() end,
 })
 logSafely("init", MatchLog.init, {

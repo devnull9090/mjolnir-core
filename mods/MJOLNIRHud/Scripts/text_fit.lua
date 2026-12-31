@@ -88,32 +88,40 @@ end
 
 -- Fixed columns need a change of font size, not a render transform:
 -- Slate ellipsizes a TextBlock against its layout *before* painting it.
-local function style(self, w, key, role, font)
+local function style(self, w, key, role, font, native, shadow)
     local block = w[key]
     if not valid(block) then return end
     local size = block.Font.Size
     if type(size) ~= "number" or size <= 0 then return end
-    local outline = { OutlineSize = 0 }
-    if self.strip and (key:match("^Score") or key == "MatchClock") then
-        -- SetFont replaces the cooked outline along with the face.
-        outline = { OutlineSize = 1, OutlineColor = { R = 0.003, G = 0.012, B = 0.026, A = 0.80 } }
-    end
-    local spec = { FontObject = font, TypefaceFontName = FName(role[3]), Size = size,
-        LetterSpacing = role[4], SkewAmount = 0, OutlineSettings = outline }
+    local spec = native and Fit.type.spec(native, size, role[4]) or
+        { FontObject = font, TypefaceFontName = FName(role[3]), Size = size,
+            LetterSpacing = role[4], SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } }
     block:SetFont(spec)
     if self.limits[key] then self.fields[key] = { base = size, spec = spec } end
+    if shadow then Fit.type.shadow(block, shadow, size) end
+    if native and role[8] then
+        local paint = Fit.type.get(role[8])
+        if paint then
+            -- SetColorAndOpacity takes an FSlateColor. Pass plain channels,
+            -- never a borrowed UScriptStruct as a nested Lua field.
+            local c = paint.object.Color
+            block:SetColorAndOpacity({ SpecifiedColor = { R = c.R, G = c.G, B = c.B, A = 1 }, ColorUseRule = 0 })
+        end
+    end
 end
 
-local function setup(w, icons, roles, count, limits, strip)
-    local self = setmetatable({ limits = limits, fields = {}, strip = strip }, Fit)
+local function setup(w, icons, roles, count, limits)
+    local self = setmetatable({ limits = limits, fields = {} }, Fit)
     local fonts = {}
     for _, role in ipairs(roles) do
         local name, family, rows = role[1], role[2], role[5]
-        if fonts[family] == nil then fonts[family] = icons.font(family) or false end
-        if fonts[family] then
+        local native = Fit.type and role[6] and Fit.type.get(role[6])
+        local shadow = Fit.type and role[7] and Fit.type.get(role[7]) or native
+        if not native and fonts[family] == nil then fonts[family] = icons.font(family) or false end
+        if native or fonts[family] then
             for i = 0, (rows and count or 1) - 1 do
                 local key = rows and name .. i or name
-                pcall(style, self, w, key, role, fonts[family])
+                pcall(style, self, w, key, role, fonts[family], native, shadow)
             end
         end
     end
@@ -203,7 +211,7 @@ function Fit.feed(w, icons, roles, rows)
         ScoreLeftLabel = widthOf(w, "ScoreLeftSize", 224),
         ScoreRightLabel = widthOf(w, "ScoreRightSize", 224),
     }
-    local self = setup(w, icons, roles, rows, limits, true)
+    local self = setup(w, icons, roles, rows, limits)
     self.mid = widthOf(w, "ScoreMidSize", 128)
     return self
 end

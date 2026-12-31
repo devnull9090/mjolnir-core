@@ -549,10 +549,17 @@ export interface PlayerReport {
 export interface ReportedPlayer {
   player: Player;
   open_reports: number;
+  voice_blocks: number;
   /** The public count: every report not dismissed. */
   counted_reports: number;
   ban: MatchmakingBan | null;
   reports: PlayerReport[];
+}
+
+/** Moderator-only aggregate. No list of listeners is exposed. */
+export interface VoiceBlockCount {
+  player: Player;
+  voice_blocks: number;
 }
 
 /** One chat line as the host's game recorded it. */

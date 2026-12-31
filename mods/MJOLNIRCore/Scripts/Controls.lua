@@ -7,6 +7,7 @@ Input.__index = Input
 local masks = {
     up = 1, down = 2, left = 4, right = 8, start = 16, view = 32, ls = 64, rs = 128,
     lb = 256, rb = 512, lt = 1024, rt = 2048, a = 4096, b = 8192, x = 16384, y = 32768, share = 65536,
+    voice = 131072, -- V, only on the keyboard
 }
 
 local function has(n, key)
@@ -181,6 +182,10 @@ end
 
 function Input:padPressed(key)
     return has(self.pad, key) and not has(self.oldPad, key)
+end
+
+function Input:voicePressed()
+    return self:pressed("voice") or self:padPressed("y")
 end
 
 function Input:padDown(key)

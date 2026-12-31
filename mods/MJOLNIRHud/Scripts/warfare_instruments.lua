@@ -76,11 +76,16 @@ local function label(root, name, x, y, scale, color, right)
     t:SetColorAndOpacity({SpecifiedColor=color,ColorUseRule=0})
     t:SetShadowOffset({X=1,Y=1})
     t:SetShadowColorAndOpacity({R=0,G=0,B=0,A=.68})
+    if root.type then
+        local numeric = name == "Speed" or name == "Sink"
+        root.type.prepare(t, numeric and "ammo" or "location")
+    end
     return t
 end
 
-local function panel(pc)
+local function panel(pc, fit)
     local p = canvasWidget(pc,"PWRFlightInstruments",430,262)
+    p.type = fit and fit.type
     p.widget:SetAnchorsInViewport({Minimum={X=.055,Y=.225},Maximum={X=.055,Y=.225}})
     p.widget:SetAlignmentInViewport({X=0,Y=0})
     p.canvas:SetRenderTransformPivot({X=0,Y=0})
@@ -134,7 +139,7 @@ function Flight.new(fit)
     function self.update(pc, stage, f, clearance, jump, brake, opens)
         if owner ~= pc:GetAddress() or not p or not valid(p.widget) then
             self.hide()
-            p, owner, marker = panel(pc), pc:GetAddress(), nil
+            p, owner, marker = panel(pc,fit), pc:GetAddress(), nil
             markerShown = nil
         end
         local speed, sink, track, height, vertical = Flight.readout(f,clearance)

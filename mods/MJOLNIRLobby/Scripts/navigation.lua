@@ -524,6 +524,10 @@ function Nav.new(ui, pages, input, keyboard, controls, owner)
             s:MJ_Event(over.back)
             return 30
         end
+        if page == "card" and input.voicePressed and input:voicePressed() then
+            s:MJ_Event("pcard_voice")
+            return 30
+        end
         if state.kind == "lobby" and not back then
             if press == "right_click" and (page == "lobby" or page == "card") and ui.rightClick then
                 if ui.rightClick(s) then input.accept = nil; return 30 end

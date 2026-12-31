@@ -137,6 +137,12 @@ micro-motion (screen entrance sweeps, button label glides, vote timer drain
 and preview crossfades) while degrading cleanly when paired with an older
 container.
 
+The lobby service record includes a native `PlayerCardVoice` button.
+Its `pcard_voice` event and the V and Y shortcuts share the
+[same voice action](fireteam_voice.md#mute-someone). On older containers
+the card instead shows that shortcut in its status line. The button is
+separate from host controls so guests can use it too.
+
 The Forge HUD (`WBP_MJOLNIRForge`, [forge.md](forge.md)) is built by the same
 script but lives in `/Game/MJOLNIR/ForgeUI` with its own glyphs
 (`Art/ForgeIcons`, `T_MJForge_*`) and its own label, `PAL_MJOLNIR_ForgeUI`,

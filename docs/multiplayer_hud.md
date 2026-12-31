@@ -79,6 +79,16 @@ screen both players can check scores. Player 1 controls the shared tools.
 See [Controller support and keyboard shortcuts](controller_support.md)
 for setup, text entry and a practice run in a private match.
 
+## Voice chat
+
+[Fireteam voice](fireteam_voice.md) shows active speakers beside the
+motion tracker with their name, avatar and channel. Everyone shares the
+lobby and waiting screens. In a match, teammates stay connected and
+nearby opponents fade out at 25 metres.
+
+To mute someone, hold **Tab** and use **Up/Down** then **V**, or
+hold **View** and use **LB/RB** then **Y**. Repeat to unmute.
+
 ## Slash commands
 
 `Scripts/commands.lua`. A chat line starting with `/` is a command: it is
@@ -90,6 +100,8 @@ again for the next match.
 |---|---|---|
 | `/help` | everyone | the list, here |
 | `/players` | everyone | who is in the match |
+| `/mute <player>` | everyone | [Block a linked player's voice](fireteam_voice.md#mute-someone) or mute an unlinked player for this match |
+| `/unmute <player>` | everyone | Remove your voice block or match mute |
 | `/pve` | everyone | [Personal AI summary](firefight_feed.md). Add `grouped`, `all` or `off` to change the feed. Use `check` to diagnose missing rows or `save` to [review a local snapshot](firefight_match_review.md). |
 | `/bench` | everyone | time this map with and without its foliage (about a minute, camera held) and send it to the hub for the MJOLNIR team ([performance.md](performance.md)); needs the launcher signed in; runs on the player's own machine |
 | `/sounds` (`/mixer`) | everyone | open the sound mixer over the match: a slider for each of the map's sounds, kept for that map on the player's own PC ([sound_mixer.md](sound_mixer.md)); runs on the player's own machine |
@@ -104,7 +116,8 @@ again for the next match.
 | `/tp <player>` | host | teleport to a player (experimental) |
 | `/bring <player>` | host | teleport a player to you (experimental) |
 
-- **The host runs every command.** A client sends `MJOLNIR|cmd|<line>` over
+- **Local controls** including `/mute` and `/unmute` run on the player's PC.
+  The host runs shared game commands. A client sends `MJOLNIR|cmd|<line>` over
   `ServerExecRPC`; the host takes the sender from the RPC's controller and
   answers them alone with a system line. Host commands run only from the
   host's own box: a client's `/kick` is refused whatever it says. A client's
@@ -131,8 +144,7 @@ again for the next match.
   `player_get <n>` is the player with absolute index `n` is proven only for
   the host's own seat; the two-PC test must check it before `/slay` or a
   teleport is trusted.
-- Six suggestions show at a time (the host has ten commands); typing more
-  narrows them.
+- Six suggestions show at a time. Typing more narrows them.
 
 ## Chat
 
@@ -165,9 +177,9 @@ for its first 15 seconds.
   `BlamInputProcessorLocalPlayerSubsystem:SetUIActive`, which the pause menu
   sets (the pause menu freezes the player by pausing the game), and emptying
   GameInput's keyboard readings, which the game never asks for.
-- **The game's own chat** (`WBP_HUD_Main.ChatWidget`, `IA_OpenChat` on Home)
-  is PlayFab party chat, which never connects in games joined by connection
-  string. It draws nothing.
+- **The game's text widget** (`WBP_HUD_Main.ChatWidget`, `IA_OpenChat` on Home)
+  draws nothing in games joined by connection string. The fireteam's
+  [Party voice call](fireteam_voice.md) operates independently.
 - **The wire.** A client sends `MJOLNIR|say|<a|t>|<text>` over
   `ServerExecRPC`. The host names the sender from the controller the RPC came
   in on, never from the text, and sends

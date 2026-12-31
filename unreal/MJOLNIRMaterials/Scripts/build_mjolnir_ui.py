@@ -1303,7 +1303,7 @@ def build_lobby():
 def player_card_panel(bp):
     """Lobby player service record & context action overlay (right-click or
     click any roster player): avatar, hub identity, live career stats from the
-    hub, VIEW PROFILE, REPORT PLAYER, and host KICK / BAN controls."""
+    hub, VIEW PROFILE, REPORT PLAYER, voice, and host KICK / BAN controls."""
     events = []
     backdrop = widget(bp, unreal.Button, "PlayerCardBackdrop", "Root")
     flat_style(backdrop, (0.0, 0.005, 0.014, 0.74), (0.0, 0.005, 0.014, 0.74), (0.0, 0.005, 0.014, 0.74))
@@ -1400,6 +1400,21 @@ def player_card_panel(bp):
             (key, "OnHovered", f"btn_hover:{key}"),
             (key, "OnUnhovered", f"btn_unhover:{key}"),
         ]
+
+    # A listener can mute without being host. Keep the action separate
+    # from both the service record links and the host-only controls.
+    voice = widget(bp, unreal.Button, "PlayerCardVoice", "PlayerCardStack")
+    row_button_style(voice, padding=(24, 12, 24, 12))
+    gap(voice, top=12)
+    voice.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    label = widget(bp, unreal.TextBlock, "PlayerCardVoiceLabel", voice.get_name())
+    text_style(label, "", 20, ACCENT, "Bold")
+    label.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_CENTER)
+    events += [
+        ("PlayerCardVoice", "OnClicked", "pcard_voice"),
+        ("PlayerCardVoice", "OnHovered", "btn_hover:PlayerCardVoice"),
+        ("PlayerCardVoice", "OnUnhovered", "btn_unhover:PlayerCardVoice"),
+    ]
 
     host_row = widget(bp, unreal.HorizontalBox, "PlayerCardHostActions", "PlayerCardStack")
     gap(host_row, top=12)

@@ -88,7 +88,13 @@ function Zones.new(deps)
         widget = deps.createWidget(CLASS, 42)
         if not widget then return false end
         L.bind(widget, "warfare")
-        for i = 0, 2 do self.bars[i] = { at = 0, from = 0, to = 0, t = 0 } end
+        for i = 0, 2 do
+            self.bars[i] = { at = 0, from = 0, to = 0, t = 0 }
+            if deps.fit and deps.fit.type then
+                pcall(deps.fit.type.apply, part("Zone" .. i .. "Letter"), "objective", 67, "ammo")
+                pcall(deps.fit.type.apply, part("Zone" .. i .. "State"), "location", 67, "ammo")
+            end
+        end
         return true
     end
 

@@ -235,6 +235,30 @@ function M.new(deps)
         setText(s.ReportStatus, report.status or (report.reason and "" or L("post.report.reason", "PICK A REASON.")))
     end
 
+    local function voiceAction(p)
+        local prefs = deps.voiceBlocks
+        if not prefs or p.isLocal or p.guest or not p.address or p.address == 0 then return end
+        -- Validate the open card against the latest roster. The same name
+        -- in two slots cannot identify a persistent Hub block.
+        local current, count = nil, 0
+        for _, other in pairs(slots) do
+            if other.name == p.name then
+                count = count + 1
+                if other.address == p.address and not (other.guest or other.isLocal)
+                    and (not p.userId or other.userId == p.userId) then current = other end
+            end
+        end
+        if not current then return end
+        prefs.refresh()
+        prefs.lobbyRefresh()
+        local id = count == 1 and prefs.available(current.userId) and current.userId or nil
+        local muted = prefs.lobbyMuted(p.address) or (id and prefs.blocked(id)) or false
+        local label = muted and L("profile.voice_unmute", "V / Y   UNMUTE VOICE")
+            or id and L("profile.voice_block", "V / Y   BLOCK VOICE ACROSS GAMES")
+            or L("profile.voice_mute", "V / Y   MUTE IN THIS LOBBY")
+        return label, id, muted
+    end
+
     local function drawCard()
         local s = lobby()
         if not valid(s) then return end
@@ -322,9 +346,20 @@ function M.new(deps)
             setText(s.PlayerCardBanLabel, active.banArmed and L("profile.confirm", "CONFIRM BAN?") or L("ui.ban", "BAN FROM MY GAMES"))
         end
 
-        local hasStatus = type(active.status) == "string" and active.status ~= ""
-        setShown(s.PlayerCardStatus, hasStatus)
-        if hasStatus then setText(s.PlayerCardStatus, active.status) end
+        active.voiceLabel, active.voiceId = voiceAction(p)
+        -- Older UI packs still have the status line and keyboard/pad
+        -- action. New cards expose the same choice as a real UMG button.
+        local found, button, label = pcall(function() return s.PlayerCardVoice, s.PlayerCardVoiceLabel end)
+        active.voiceButton = found and valid(button) and valid(label)
+        local message = active.status
+        if active.voiceButton then
+            setShown(button, active.voiceLabel and not active.banArmed)
+            if active.voiceLabel then setText(label, active.voiceLabel) end
+        elseif not message then
+            message = active.voiceLabel
+        end
+        setShown(s.PlayerCardStatus, message ~= nil and message ~= "")
+        if message then setText(s.PlayerCardStatus, message) end
     end
 
     local function fetchStats(entry)
@@ -372,6 +407,10 @@ function M.new(deps)
         slots = entries or {}
         local s = lobby()
         if not valid(s) then return end
+        if active and deps.voiceBlocks then
+            local label, id = voiceAction(active.player)
+            if label ~= active.voiceLabel or id ~= active.voiceId then drawCard() end
+        end
         if deps.progress and barScreen ~= s:GetAddress() then
             bars, barScreen = {}, s:GetAddress()
         end
@@ -544,6 +583,23 @@ function M.new(deps)
             return true
         end
 
+        if event == "pcard_voice" then
+            if not active or report or active.banArmed or not deps.voiceBlocks then return true end
+            local p, prefs = active.player, deps.voiceBlocks
+            local label, id, muted = voiceAction(p)
+            -- Linking, signing out, a second namesake or a Hub unblock
+            -- can change the scope while the card is open. Show it first.
+            if not label or label ~= active.voiceLabel or id ~= active.voiceId or (active.status and not active.voiceButton) then
+                active.status = nil
+                drawCard()
+                return true
+            end
+            if id then prefs.set(id, not muted) end
+            if not id or prefs.lobbyMuted(p.address) then prefs.lobbySet(p.address, not id and not muted) end
+            active.status = nil
+            drawCard()
+            return true
+        end
         if event == "pcard_close" or event == "pcard_activate_close" or event == "pcard_dismiss" then
             -- Back and backdrop clicks always dismiss. An explicit
             -- activation on the focused MOVE button works without a mouse.
