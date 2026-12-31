@@ -107,9 +107,9 @@ function View.new(icons, fit)
         initial:SetRenderScale({ X = 17 / unit, Y = 17 / unit })
         local bars = {}
         for j, h in ipairs({ 9, 19, 13, 6 }) do
-            local y = 19 - h / 2
-            child(strip, "Image", key .. "Shadow" .. j, 39 + j * 5, y + 1, 3, h):SetColorAndOpacity(SHADE)
-            bars[j] = child(strip, "Image", key .. "Bar" .. j, 38 + j * 5, y, 3, h)
+            local barY = 19 - h / 2
+            child(strip, "Image", key .. "Shadow" .. j, 39 + j * 5, barY + 1, 3, h):SetColorAndOpacity(SHADE)
+            bars[j] = child(strip, "Image", key .. "Bar" .. j, 38 + j * 5, barY, 3, h)
         end
         local row = { strip = strip, x = x, y = y, bars = bars, portrait = portrait, disc = disc, initial = initial,
             name = text(strip, key .. "Name", 71, 0, false), scope = text(strip, key .. "Scope", 366, 1, true) }
