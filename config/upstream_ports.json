@@ -17,8 +17,8 @@
       "ours": ["crates/ue-asset/src/nanite.rs"],
       "scope": "Unreal Engine 5.5 only (the engine Halo Campaign Evolved ships on): static and skeletal mesh cluster pages, positions, normals, UVs, strips and vertex references. Other engine versions' branches are not carried.",
       "ported": "2026-09-06",
-      "reviewed_commit": "2cfd957a4cc31733600fe0307bd337a36e0ea319",
-      "reviewed_note": "Reviewed 2026-11-16: 1 commit since the port (2cfd957a4, skip voxel clusters), 1 ported, 0 out of scope."
+      "reviewed_commit": "4e045a29a98c6bdcce9053e051e2b9f4cfbb829c",
+      "reviewed_note": "Reviewed 2026-12-28: 1 commit since 2cfd957a4 (4e045a29a, warnings as errors), 0 ported, 1 out of scope."
     }
   ]
 }
