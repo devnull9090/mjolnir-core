@@ -475,7 +475,7 @@ jobs:
 
             ${{ steps.changelog.outputs.body }}
 
-            [Full changelog](${{ steps.changelog.outputs.url }}) · [All releases](https://mjolnircore.com/changelog/mods)
+            [Full changelog](${{ steps.changelog.outputs.url }}) · [All releases](https://mjolnircore.com/changelog/mods) · [Code signing policy](https://mjolnircore.com/code-signing)
 
             ---
 

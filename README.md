@@ -702,6 +702,18 @@ phase. Texture replacement used to head this list and shipped in
 - 💬 **Discord**: [https://discord.gg/9gxYZsByW9](https://discord.gg/9gxYZsByW9)
 - 🐛 **Issues**: [GitHub Issues](https://github.com/devnull9090/mjolnir-core/issues)
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org). Signing is being set up: releases so far have no
+Windows code signature.
+
+- Committers and reviewers: [devnull9090](https://github.com/devnull9090)
+- Approvers: [devnull9090](https://github.com/devnull9090)
+
+The full [code signing policy](https://mjolnircore.com/code-signing) says what is signed and how to
+remove it, and the [privacy policy](https://mjolnircore.com/privacy) says what is sent and when.
+
 ## License
 
 Open Source under MIT License.
