@@ -487,19 +487,32 @@ deleted are skipped. VERIFIED. So:
 |---|---|---|---|
 | spawn loop | `0x185b80` | per player | VERIFIED |
 | search | `0x2f77a0` | collects candidates, scores them (`MP+0x24 + MP+0x28` plus influencers), treats MP type 15 with `MP+0x12` bit 2 as initial spawns, sorts, takes the first that fits the biped (`0x2f7290`) | VERIFIED |
-| candidates | `0x2f84e0` | scenery with a multiplayer block, in four passes on team (slot 53 against `MP+0x19`) and `MP+0x1a` against the player's fireteam `P+0x4a4`; neutral (8) points serve everyone | VERIFIED |
+| candidates | `0x2f84e0` | iterator mask in `r8d`, team pass in `r9d` (slot 53 against `MP+0x19`), fireteam `MP+0x1a` against `P+0x4a4`. Neutral (8) points serve everyone | VERIFIED |
 | influencers | `0x307d10` | respawn zones (MP type 16) for everyone and fireteam zones (21-24) for that fireteam, filtered by team, skipped when `MP+0x12` bit `0x4000` is set; enemies, allies and recent deaths; at most 16 zones | VERIFIED |
 | zone shape | `0x309a10` | team `MP+0x19`, weight `MP+0x24`, shape `MP+0x10`; no shape, no influence | VERIFIED |
 | random bias | slot 105 | re-rolls `MP+0x28` each tick from `multiplayer_globals` | VERIFIED |
 | respawn object | actions 60 and 61 → `0x1974d0` | a team's or player's primary respawn object | VERIFIED |
 
-A first spawn needs MP type 15 with the initial bit, but a respawn does not:
-`0x2f84e0` has no type test, so any scenery with a multiplayer block and a
-matching or neutral owner team is a candidate (read 2026-11-04, and seen on
-Prisoner: players spawn on neutral hill markers and health pack spots). The
-scenario's starting locations are not used
-([megalo_engine.md](megalo_engine.md)). Team spawns
-need each point's owner team to be the team's designator. Respawn zones work
+The scenery iterator does the type filtering before the team checks. The
+opening search asks for initial player starts (MP type 15 with the initial
+bit, mask 8) on team passes 0–2. It can then try ordinary respawn points
+(type 15 without the bit, mask 4) on pass 3. After death the search starts
+with that ordinary pass. It never reads campaign starting locations.
+
+If the candidate count is still zero, the stock search retries pass 3 with
+mask 0. That admits **any** scenery with a multiplayer block that passes the
+team checks. In CU5 free-for-all an unassigned player can use every owner
+team, including team 7. Parking markers on team 7 alone cannot keep players
+off pads, health pack spots or hills. In team games a team's own flag stands
+can also enter the list.
+
+CE uses the same [starts for both cases](../ce_map_conversion.md#spawn-sets).
+The registry's multiplayer switch changes only the empty-list retry to mask
+8 (CU4 `0x2f79cd`, CU5 `0x31e57e`, Steam 27436018 `0x31e50e`). Dedicated
+respawn points still take precedence. The team and fireteam checks, scoring
+and fit test are unchanged. Switching back to campaign restores the retry.
+
+Respawn zones work
 when a scenery object of MP type 16 with a shape exists (placed or created
 by a script). Danger zones (type 20) pass the type test but not the iterator
 filter, so they do nothing. VERIFIED.

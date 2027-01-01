@@ -177,7 +177,9 @@ it took, beyond the four launch patches above:
    whose `multiplayer object` type is *player spawn location* (15); a first
    spawn needs the *valid initial player spawn* flag (spawn loop `0x185b80`,
    location search `0x2f77a0` → `0x2f84e0`, scenery only). The scenario's
-   player starting locations are not consulted. None ships, so
+   player starting locations are not consulted. For the separate respawn
+   search and its empty-list retry, see [Spawning](reach_game_engine.md#spawning).
+   No spawn-point scenery ships, so
    `objects\multi\spawning\player_spawn` is built with
    `mjolnir new-tag --group scenery --from unsc_data_pad --graft "object.multiplayer object=weapon:assault_rifle-weapon:item.object.multiplayer object" --set "object.multiplayer object[0].type=player spawn location" --set "object.multiplayer object[0].flags=valid initial player spawn"`.
    The object needs a model: the variant's object creation (`0x32f450`) skips

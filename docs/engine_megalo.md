@@ -236,12 +236,14 @@ In UE5, these arrive at `BPC_MeteoriteIncidentHandlerComponent_C:OnIncident_Even
 
 ## What a writer must get right
 
-1. **Seven runtime patches required for Megalo matches under the shipping UE5
+1. **CU4 runtime patches for Megalo matches under the shipping UE5
    host** **[traced, live]**:
    - `dll+0xf6dd` (`03 → 02`): request Megalo engine (`2`) instead of Campaign (`3`) in `0xf650`.
    - `dll+0x55af5a`, `0x45b1a7` (`18 → 08`) and `0x55e8c7` (`74 31 → 74 34`): lift the missing map-variant gate when launching from the campaign UI flow.
    - `dll+0x2ad2e2` (`74 36 → EB 36`): skip the post-load zone-set map-variant reset so placed weapons/spawns persist.
    - `dll+0x3f8a8d` (15 B): bypass the closed-handle `0x74f410` size query so `.mglo` hot-reload succeeds under UE5's `Host[24]` filesystem.
+   - `dll+0x209b5e` lets a client run the round reset to decode the variant.
+   - `dll+0x2f79cd` restricts the [empty respawn search](re/reach_game_engine.md#spawning) to initial player starts.
    - `dll+0xef18` (`0f 85 0d 05 00 00 → 66 0f 1f 44 00 00`): allow shell command `0/7` quit-to-desktop when `game_options.mode == 2`.
 2. **Never emit opcodes `18`, `26`, `32`, `88`, `102`, or `103`** **[traced]**.
    Those six slots are compiled-out no-ops (`0x39bbe4`) in CU4.
@@ -252,7 +254,8 @@ In UE5, these arrive at `BPC_MeteoriteIncidentHandlerComponent_C:OnIncident_Even
 4. **Spawn points require `multiplayer object` type `15` and a non-null `model`**
    **[traced, live]**. Under Megalo, players never spawn at campaign
    `player starting locations`; they spawn only at map-variant palette scenery
-   with type `15` (*player spawn location*) and `valid initial player spawn`.
+   with type `15` (*player spawn location*). CE uses the same points for
+   openings and deaths, all with `valid initial player spawn`.
 5. **`.mglo` buffer ceiling is `0x5000` bytes (20,480 B)** **[traced, live]**.
    The hot-reload loader (`0x3f8a00`) allocates a fixed `0x5000`-byte read
    buffer.
@@ -270,7 +273,7 @@ In UE5, these arrive at `BPC_MeteoriteIncidentHandlerComponent_C:OnIncident_Even
   Infection/Territories integration tests `megalo_multi_round_gametype_scenarios`).
 - `crates/blam-megalo/`: full `.mglo` bitstream compiler/decompiler (`Variant::slayer`,
   CTF, Assault, Oddball, KOTH, Juggernaut, Race, Warfare, etc.).
-- `native/map_registry/`: applies the 7 runtime patches and stages `.mglo`
+- `native/map_registry/`: applies the build's runtime patches and stages `.mglo`
   files into `HotReload\`.
 
 Verify with:

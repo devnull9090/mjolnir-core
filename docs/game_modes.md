@@ -113,7 +113,7 @@ variant at `GG+0x15f0` and `o = v+4` (variant-format offsets are o-relative);
 | Menu | `mods/MJOLNIRLobby/Scripts/main.lua:61-67` (`MODES`), `118-128` (`modesFor`) | five names (slayer, team_slayer, koth, oddball, ctf); a mode is offered only if the map lists it and `variants/<id>.mglo` exists, so only Slayer and CTF appear | Verified |
 | Host's choice to its loader | Lobby `main.lua:181-186` writes `pending_variant.txt`; `mods/MJOLNIRLevelLoader/Scripts/main.lua:6031-6043` reads it once in the `SetAndBeginCampaign` hook | | Verified |
 | Host's choice to clients | the travel URL's insertion point index; loader `GAME_TYPE_SLOTS` (`main.lua:5919`: 0 slayer, 1 ctf, 2 team_slayer, 3 koth, 4 oddball, 5 forge); FIND GAMES joins through `mods/MJOLNIRLobby/Scripts/games.lua:169, 221` | an id missing from the table falls back to the level's own variant (slayer) on clients | Verified |
-| Stage | `native/map_registry/mjolnir_map_registry.c`: seven byte patches (table at `1197-1236`); `mjolnir_megalo_variant` (`1324`) copies `native\variant.mglo` to `HotReload\mjolnir.mglo` and writes `"mjolnir"` to the sim's name buffer (`RVA_MGLO_NAME` 0x152a7c0, line 1279) | | Verified |
+| Stage | `native/map_registry/mjolnir_map_registry.c` selects the build's multiplayer patches. `mjolnir_megalo_variant` copies `native\variant.mglo` to `HotReload\mjolnir.mglo` and writes `"mjolnir"` to the sim's name buffer | | Verified |
 | Load | sim round reset `0x2ad560` reads `<name>.mglo`, decodes it through variant vtable slot 5 (sim `0x392a40`), validates it (sim `0x40a310`) and clears the name; there is no simulation-type gate, so every machine loads its own file | | Verified |
 | Settings | `mods/MJOLNIRLevelLoader/Scripts/variant_settings.lua` patches base-option bits in the staged copy; `mods/MJOLNIRHud/Scripts/variant.lua` reads the score to win and time limit | both stop at user options, script traits or a compressed string table, so any Reach-authored variant breaks them | Verified |
 
@@ -234,12 +234,12 @@ bytes, 23 conditions, 67 actions, 22 triggers. Verified.
   only at scenery whose owner team matches their designator, or neutral
   (sim `0x2f84e0`, own team first, then neutral). Read live on Chill Out
   (`mjolnir live objects` now prints each object's multiplayer type, owner team
-  and label): 16 red starts on 0, 17 blue on 1, the 25 others on 2. Any other
-  scenery with a multiplayer block takes respawns too, and a teleporter end
-  placed with no owner team is on team 0, so red respawned on the pads, by the
-  blue base as well: half of red's respawns there (test copies, 2026-11-07,
-  #346). Owned by the eighth team the pads still send (sim `0x3e5820` lists
-  teleporters of any team) and take no respawns; `gen_ce_level.py` and
+  and label): 16 red starts on 0, 17 blue on 1, the 25 others on 2.
+  The stock [empty-list retry](re/reach_game_engine.md#spawning) admitted
+  scenery such as teleporter ends, which default to team 0. Half of red's
+  respawns landed on pads in a Chill Out test (2026-11-07, #346). The
+  registry now restricts the retry to initial starts. Pads on the eighth
+  team still send (sim `0x3e5820` lists teleporters of any team). `gen_ce_level.py` and
   `forge-maps/generate.py` place them so from then on. The 28 published maps
   that had team-0 ends get them moved by `tools/level/fix_teleporter_teams.py`,
   which sets the owner byte in each shipped scenario rather than rebaking it.
@@ -778,10 +778,10 @@ maps counted, 46 offer both, with 4 to 14 hills. Nightfall has one stray
   script reads its place in the rotation from `object.spawn_sequence` (Number
   kind 6, new in the typed builder), counting the hills as it walks the label.
   `--hills` is gone.
-- **Markers are owned by a team nobody plays.** The spawn search `0x2f84e0`
-  takes any scenery with a multiplayer block whose owner team is the player's
-  or neutral. It has no type test: MP type 15 only marks a valid first spawn in
-  `0x2f77a0`. Neutral markers took 5 of 13 respawns on Prisoner. With owner team
+- **Markers are owned by a team nobody plays.** Before the registry fixed
+  the [respawn retry](re/reach_game_engine.md#spawning), ownership kept
+  markers out of the search in CU4. CU5 free-for-all accepts any owner.
+  Neutral markers took 5 of 13 respawns on Prisoner. With owner team
   `eighth party` (7), 0 of 23 landed on one, and the label loop and the boundary
   test do not look at the team. **Health pack spots had the same bug** on every
   released map: 17 of 23 respawns cycled through three of them. They take the
