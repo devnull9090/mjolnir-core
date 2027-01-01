@@ -29,7 +29,7 @@ Spartans in front of it, and every copy's simulation had the same teams.
 ## The recipe
 
 ```
-node tools/remote/instances.mjs up 2                                    two copies, 1280x720
+node tools/remote/instances.mjs up 2                                    two offscreen copies
 node tools/remote/instances.mjs up 4 -windowed -ResX=960 -ResY=540      four copies
 node tools/remote/instances.mjs console 1 "mjolnir_auto host BGL slayer private"
 node tools/remote/instances.mjs players     each copy: world, UE players, Blam players and machines
@@ -40,9 +40,17 @@ node tools/remote/instances.mjs down        stop every copy (never the Steam gam
 host into its match, each playing alone (the state before the identity work
 below).
 
-Driving a copy's player: in-game input through that copy's bridge,
-`MJOLNIR_GAME_DIR="<copy's install>" node tools/mcp/game/cli.mjs input '[{"mouse":"left","hold":3000}]'`
-(no mouse or focus taken). Teleports are written in the copy that owns the
+Each copy has its own game input and UI channel. Use the instance number to select it.
+
+```powershell
+node tools/remote/instances.mjs input 2 '[{"key":"W","hold":500}]'
+node tools/remote/instances.mjs ui 2 scoreboard show
+node tools/remote/instances.mjs ui 2 scoreboard
+node tools/remote/instances.mjs ui 2 postgame scoreboard
+node tools/remote/instances.mjs ui 2 postgame
+```
+
+Teleports are written in the copy that owns the
 player (object `+0x44`, see [teleport notes](game_state_reader.md)).
 
 `up N` builds any missing mirror, puts this checkout's built
@@ -55,8 +63,8 @@ Measured: 2 copies in 70 s, 4 copies in 2 min 41 s.
 
 Other verbs: `mirror`, `deploy`, `launch`, `menu`, `lua`, `console`,
 `connection`, `join <n> <host>`, `log <n>`. Each copy has its own bridge, so
-`lua 3 ...` runs in copy 3. Screenshots of one copy:
-`tools/mcp/game/capture.ps1 -ProcessId <pid> -OutFile shot.png`. The Blam
+`lua 3 ...` runs in copy 3. For a visible copy use
+`tools/mcp/game/capture.ps1 -ProcessId <pid> -BackgroundOnly -OutFile shot.png`. The Blam
 players of one copy: `python tools/remote/blam-players.py --pid <pid>`.
 
 A release candidate's files can be tried in the copies only:
@@ -101,8 +109,9 @@ copies left 60 GB of RAM free on PC 1 (128 GB) and used 17 GB on its RTX 5090.
 - **Steam.** The copies start the exe directly with `SteamAppId` and
   `SteamGameId` set. Steam does not relaunch them, and all share the running
   Steam client and account.
-- **Display.** Each copy gets its own `GameUserSettings.ini`: windowed at the
-  asked size, every scalability group at its lowest. With the Steam game's
+- **Display.** Each copy renders offscreen by default. Pass `-windowed` for
+  a visible copy. Each gets its own `GameUserSettings.ini` with low settings.
+  With the Steam game's
   settings, a fourth copy died at startup in D3D12 (`D3D12Util.cpp` line
   1012). The tool also waits for one copy's bridge before starting the next.
 
@@ -274,8 +283,10 @@ players by slot (0, 1, 2), so every other player is on another team.
   bans, reports) sees one player.
 - Copies use this checkout's MJOLNIRLobby (`deploy`: the DLL, every script
   and `mod.json`), the MJOLNIRHud, MJOLNIRLevelLoader and MJOLNIRForge
-  scripts and `mod.json`, and a built map registry DLL, but the Steam
-  install's other mods and DLLs.
+  scripts and `mod.json`, and a built map registry DLL. Developer copies
+  with MJOLNIRBridge enabled also get the current Bridge scripts. A locally
+  built input worker updates an existing worker in those copies. This step
+  leaves the Bridge disabled on copies where it was disabled.
 - **A host's leave strands the joiners.** After the host's SAVE AND EXIT or
   `LeaveGame` mid-match, a joining copy lands in a frontend with no host's
   game state and waits out the 120 s connection timeout. Two PCs don't do

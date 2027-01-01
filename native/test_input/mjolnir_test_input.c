@@ -39,7 +39,7 @@
  * thread and returns at once: the worker finds the slot, swaps it, and writes
  * the result to input_status.txt in ue4ss\mjolnir-bridge:
  *
- *     ok slot <rva> method <rva>
+ *     ok slot <rva> method <rva> pid <pid>
  *     error <why>
  *
  * It then runs scripts from input_cmd.txt in the same folder. The writer renames
@@ -394,6 +394,20 @@ static int run_script(char *script, char *ack, size_t ack_size) {
     return off;
 }
 
+/* A rename can become visible before Windows allows us to open the file.
+ * Never discard an unread command or execute one we couldn't remove: the
+ * next poll would either acknowledge id -1 or deliver a second press. */
+static int take_command(const char *command, char *script, size_t capacity) {
+    FILE *f = fopen(command, "rb");
+    if (!f) return 0;
+    size_t size = fread(script, 1, capacity - 1, f);
+    int complete = size > 0 && !ferror(f);
+    fclose(f);
+    if (!complete || !DeleteFileA(command)) return 0;
+    script[size] = 0;
+    return 1;
+}
+
 static DWORD WINAPI worker(void *unused) {
     (void)unused;
     char command[MAX_PATH + 16], status[256], why[160] = "";
@@ -412,23 +426,16 @@ static DWORD WINAPI worker(void *unused) {
         InterlockedExchange(&running, 0);
         return 0;
     }
-    snprintf(status, sizeof status, "ok slot 0x%llx method 0x%llx\n",
+    snprintf(status, sizeof status, "ok slot 0x%llx method 0x%llx pid %lu\n",
              (unsigned long long)((const unsigned char *)slot - image),
-             (unsigned long long)((const unsigned char *)original - image));
+             (unsigned long long)((const unsigned char *)original - image), GetCurrentProcessId());
     publish("input_status.txt", status);
 
     for (int stop = 0; !stop;) {
         Sleep(2);
         if (GetFileAttributesA(command) == INVALID_FILE_ATTRIBUTES) continue;
         char script[8192];
-        size_t size = 0;
-        FILE *f = fopen(command, "rb");
-        if (f) {
-            size = fread(script, 1, sizeof script - 1, f);
-            fclose(f);
-        }
-        script[size] = 0;
-        DeleteFileA(command);
+        if (!take_command(command, script, sizeof script)) continue;
         char ack[192];
         stop = run_script(script, ack, sizeof ack);
         if (stop) {

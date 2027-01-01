@@ -1,7 +1,7 @@
 // node --test tools/mcp/game/test_in_game_input.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseAck, toScript } from "./in_game_input.mjs";
+import { parseAck, toScript, workerReady } from "./in_game_input.mjs";
 
 test("a held key goes down, waits and comes up", () => {
   const { lines, duration } = toScript([{ key: "W", hold: 800 }], 60);
@@ -39,10 +39,26 @@ test("keys are the virtual keys the simulation indexes by", () => {
 });
 
 test("click and unknown names are refused, never guessed", () => {
-  assert.throws(() => toScript([{ click: [1, 2] }]), /sendinput/);
+  assert.throws(() => toScript([{ click: [1, 2] }]), /game_ui/);
   assert.throws(() => toScript([{ key: "nope" }]), /unknown key/);
   assert.throws(() => toScript([{ mouse: "nope" }]), /unknown mouse button/);
   assert.throws(() => toScript([{ hold: 5 }]), /step has none/);
+});
+
+test("only reuse the worker for the selected process", () => {
+  const ready = "ok slot 0x20 method 0x40 pid 42\r\n";
+  assert.equal(workerReady(ready, 42), true);
+  for (const line of [null, "error pid 42", "ok slot 0x20 method 0x40", ready.replace("42", "142")]) {
+    assert.equal(workerReady(line, 42), false);
+  }
+});
+
+test("reject clicks, invalid timing and scripts too long for a single worker read", () => {
+  for (const step of [{ click: [0, 0], wait: 1 }, { wait: -1 }, { wait: Infinity }, { key: "A", hold: -3 }]) {
+    assert.throws(() => toScript([step]));
+  }
+  assert.throws(() => toScript([{ key: "W" }], NaN));
+  assert.throws(() => toScript(Array(500).fill({ key: "W" })), /too long/);
 });
 
 test("an ack answers only its own id", () => {

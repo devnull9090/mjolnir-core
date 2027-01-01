@@ -6,7 +6,7 @@
 //   node tools/remote/remote.mjs memory                    free memory, biggest processes, exhaustion events (agent 9)
 //   node tools/remote/remote.mjs lua 'print(1 + 1)'        (or lua @file.lua)
 //   node tools/remote/remote.mjs console 'stat fps'
-//   node tools/remote/remote.mjs launch | quit [--force]
+//   node tools/remote/remote.mjs launch [--visible] | quit [--force]
 //   node tools/remote/remote.mjs get <root> <path> [local file]
 //   node tools/remote/remote.mjs put <local file> <root> <path>
 //   node tools/remote/remote.mjs ls <root> [path]
@@ -20,7 +20,8 @@
 //   node tools/remote/remote.mjs deploy-lobby              the lobby's DLL and games.lua
 //   node tools/remote/remote.mjs log [lines]               the tail of MJOLNIRLobby's fireteam.log
 //   node tools/remote/remote.mjs crash                     the newest crash report's message and stack
-//   node tools/remote/remote.mjs input '[{"key":"Enter"}]'  keys and clicks for the game window (agent 2)
+//   node tools/remote/remote.mjs ui postgame scoreboard    use a named in-game control
+//   node tools/remote/remote.mjs input '[{"key":"W"}]'      in-game worker, no desktop fallback
 //   node tools/remote/remote.mjs game-input '[{"key":"W","hold":800}]'
 //                                                          the player's keys from inside the game, no focus
 //                                                          (native/test_input's DLL, which this puts on PC 2)
@@ -62,11 +63,13 @@
 // Setting up a new PC: tools/remote/README.md.
 
 import fs from "node:fs";
+import { uiRequest } from "../mcp/game/game_control.mjs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import process from "node:process";
 
-const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "..");
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 let target = process.env.MJOLNIR_PC || null;
 /** Point this module's commands at a named PC from .mjolnir-remote.json's targets. */
@@ -117,7 +120,6 @@ async function put(local, root, remote) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const AGENT_FILES = [
   [path.join(REPO, "tools", "remote", "mjolnir-agent.ps1"), "mjolnir-agent.ps1"],
-  [path.join(REPO, "tools", "mcp", "game", "input.ps1"), "input.ps1"],
   [path.join(REPO, "tools", "mcp", "game", "capture.ps1"), "capture.ps1"],
   [path.join(REPO, "tools", "remote", "launcher.ps1"), "launcher.ps1"],
   // A start-up stall's dump (hangwatch.ps1, started by POST /launch): hangs\ beside the agent.
@@ -126,6 +128,7 @@ const AGENT_FILES = [
   [path.join(REPO, "tools", "remote", "register-agent-task.ps1"), "register-agent-task.ps1"],
   // The bridge mod beside the agent, so `install-bridge` has something to install.
   [path.join(REPO, "mods", "MJOLNIRBridge", "Scripts", "main.lua"), "MJOLNIRBridge/Scripts/main.lua"],
+  [path.join(REPO, "mods", "MJOLNIRBridge", "Scripts", "game_ui.lua"), "MJOLNIRBridge/Scripts/game_ui.lua"],
   [path.join(REPO, "mods", "MJOLNIRBridge", "mod.json"), "MJOLNIRBridge/mod.json"],
   // Its named pipe (native/bridge/build.ps1), when built: without it the
   // bridge answers through files.
@@ -136,8 +139,8 @@ const AGENT_FILES = [
 // The MJOLNIR CLI beside the agent, for `objects` and `teleport` (agent 11).
 // Big, so deploy-agent sends it only when PC 2's copy differs in size.
 const AGENT_CLI = path.join(REPO, "target", "release", "mjolnir.exe");
-// The test input DLL (native/test_input/build.ps1 builds it into the bridge
-// mod; install-bridge copies it into the game). A test file: no release ships it.
+// Only the explicit game-input command can stage this developer DLL when
+// missing. Neither deploy-agent nor regular input installs a test worker.
 const TEST_INPUT_DLL = "Mods/MJOLNIRBridge/native/mjolnir_test_input.dll";
 const PROBE_LUA = path.join(REPO, "tools", "remote", "audio-probe.lua");
 /**
@@ -181,8 +184,14 @@ export const commands = {
   async console(command) {
     return bridge("console", command);
   },
-  async launch() {
-    return JSON.stringify(await json("POST", "/launch"));
+  async ui(screen, action, ...label) {
+    return bridge("ui", uiRequest({ screen, action, label: label.join(" ") || undefined }));
+  },
+  async launch(option) {
+    if (option && option !== "--visible" && option !== "--offscreen") throw new Error("Use --offscreen or --visible.");
+    // A separate route makes an older agent refuse, never launch visibly.
+    const route = option === "--visible" ? "/launch" : "/launch-offscreen";
+    return JSON.stringify(await json("POST", route));
   },
   async quit(flag) {
     return JSON.stringify(await json("POST", "/quit", flag === "--force" ? { force: "1" } : {}));
@@ -221,10 +230,8 @@ export const commands = {
     const text = (await call("GET", "/file", { root: "ue4ss", path: "Mods/MJOLNIRLobby/native/fireteam.log" })).toString("utf8");
     return text.split("\n").filter((l) => !/ (search |lobby |create (search |lobby ))?property /.test(l)).slice(-Number(lines)).join("\n");
   },
-  async input(steps) {
-    const result = await json("POST", "/input", {}, steps);
-    if (!result.ok) throw new Error(result.error ?? result.output ?? "input failed");
-    return result.output || "sent";
+  async input(steps, gap) {
+    return commands["game-input"](steps, gap, false);
   },
   /**
    * The player's keys, buttons and look from inside PC 2's game, as game_input's
@@ -233,28 +240,32 @@ export const commands = {
    * script is written and renamed into place by the bridge's Lua, so the DLL
    * never reads half a file.
    */
-  async "game-input"(stepsJson, gap = "60") {
-    const { toScript, parseAck } = await import("../mcp/game/in_game_input.mjs");
+  async "game-input"(stepsJson, gap = "60", allowInstall = true) {
+    const { toScript, parseAck, workerReady } = await import("../mcp/game/in_game_input.mjs");
     const script = toScript(JSON.parse(stepsJson), Number(gap));
+    const { install, pid } = await json("GET", "/status");
+    if (!pid) throw new Error("The selected game is not running.");
     const listed = (await json("GET", "/list", { root: "ue4ss", path: path.posix.dirname(TEST_INPUT_DLL) }).catch(() => ({ items: [] }))).items;
     if (!listed.some((item) => item.name === path.posix.basename(TEST_INPUT_DLL))) {
+      if (!allowInstall) throw new Error("Install the game input worker first, or use ui for menu buttons.");
       const local = path.join(REPO, "mods", "MJOLNIRBridge", "native", "mjolnir_test_input.dll");
       if (!fs.existsSync(local)) throw new Error(`${local} is missing: run native/test_input/build.ps1`);
       await put(local, "ue4ss", TEST_INPUT_DLL);
     }
-    const { install, pid } = await json("GET", "/status");
     const ue4ss = `${install}\\Meteorite\\Binaries\\Win64\\ue4ss`;
     const dll = `${ue4ss}\\${TEST_INPUT_DLL.replaceAll("/", "\\")}`;
     const dir = `${ue4ss}\\mjolnir-bridge\\`;
     const id = Date.now() % 1_000_000_000;
     const lua = (text) => `[==[${text}]==]`;
     // A new worker deletes any script waiting as it starts, so it has to say
-    // it is up (input_status.txt) before the first one goes. A status file
-    // outlives the game, so the worker is started once per game process (the
-    // pid it was started for is kept here, as game.mjs does for PC 1).
-    const enabledFor = path.join(os.tmpdir(), "mjolnir-pc2-test-input-pid.txt");
+    // it is up before the first one goes. Current workers publish the pid
+    // themselves. Keep a per-target hint for earlier workers.
+    const enabledFor = path.join(os.tmpdir(), `mjolnir-test-input-${(target ?? "default").replace(/[^a-z0-9_-]/gi, "_")}.txt`);
     const readStatus = () => call("GET", "/file", { root: "ue4ss", path: "mjolnir-bridge/input_status.txt" }).then((b) => b.toString("utf8").trim()).catch(() => null);
-    if ((fs.existsSync(enabledFor) ? fs.readFileSync(enabledFor, "utf8").trim() : "") !== String(pid)) {
+    const current = await readStatus();
+    const legacy = current?.startsWith("ok ") && !current.includes(" pid ") &&
+      fs.existsSync(enabledFor) && fs.readFileSync(enabledFor, "utf8").trim() === String(pid);
+    if (!workerReady(current, pid) && !legacy) {
       await bridge("lua",
         `os.remove(${lua(dir + "input_status.txt")})\n` +
         `local enable, err = package.loadlib(${lua(dll)}, "mjolnir_test_input_enable")\n` +
@@ -265,7 +276,7 @@ export const commands = {
         status = await readStatus();
       }
       if (!status?.startsWith("ok")) throw new Error(`the test input DLL did not start: ${status ?? "no input_status.txt"}`);
-      fs.writeFileSync(enabledFor, String(pid));
+      if (!workerReady(status, pid)) fs.writeFileSync(enabledFor, String(pid));
     }
     const enabled = await bridge("lua",
       `os.remove(${lua(dir + "input_ack.txt")})\n` +
@@ -390,7 +401,8 @@ export const commands = {
   },
   /** The game window as a PNG (agent 4). */
   async shot(local = "pc2.png", max = "1280") {
-    const bytes = await call("GET", "/screenshot", { max });
+    const bytes = await call("GET", "/screenshot-background", { max });
+    if (bytes[0] !== 0x89) throw new Error(bytes.toString("utf8"));
     fs.writeFileSync(local, bytes);
     return `${local}: ${bytes.length} bytes`;
   },
@@ -496,7 +508,7 @@ export const commands = {
 };
 
 // Run as a command unless imported (tools/remote/jip-test.mjs).
-if (path.resolve(process.argv[1] ?? "") === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"))) {
+if (path.resolve(process.argv[1] ?? "") === path.resolve(fileURLToPath(import.meta.url))) {
   const argv = process.argv.slice(2);
   const pcFlag = argv.indexOf("--pc");
   if (pcFlag >= 0) useTarget(argv.splice(pcFlag, 2)[1]);

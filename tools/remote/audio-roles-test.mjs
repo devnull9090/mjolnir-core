@@ -25,7 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { commands as pc2, autoState as pc2AutoFile, SIGN_IN_FALLBACK_MS } from "./remote.mjs";
+import { commands as pc2, autoState as pc2AutoFile, SIGN_IN_FALLBACK_MS, SIGN_IN_LUA } from "./remote.mjs";
 import { callTool, bridgeCall, bridgeStatus, paths } from "../mcp/game/game.mjs";
 
 const args = process.argv.slice(2);
@@ -96,7 +96,7 @@ const pc1 = {
     }, 60000, 250);
   },
   async input(steps) {
-    const r = await callTool("game_input", { steps, method: "sendinput" });
+    const r = await callTool("game_input", { steps });
     if (r.isError) throw new Error(r.content?.[0]?.text);
   },
   world() {
@@ -140,12 +140,10 @@ async function signIn(side) {
   return waitFor(`${side.name} to sign in`, async () => {
     const state = await side.auto("state");
     if (state.signed_in === "1") return state;
-    // MJOLNIRLobby presses start at the title screen itself: keys only if
-    // that never comes (keys on the main menu can start the campaign).
+    // Only the active title widget can start sign-in.
     if (Date.now() - started < SIGN_IN_FALLBACK_MS) return null;
-    // Enter alone at the title screen; a click or Space here can start the campaign.
-    say(`${side.name}: at the title screen; pressing Enter`);
-    await side.input([{ key: "Enter" }]);
+    say(`${side.name} is waiting for the title widget`);
+    await side.lua(SIGN_IN_LUA);
     await sleep(6000);
     return null;
   }, 120000, 2000);

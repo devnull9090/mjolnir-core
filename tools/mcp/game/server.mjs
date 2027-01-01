@@ -9,7 +9,7 @@
 import { TOOLS, callTool, INSTALL, log } from "./game.mjs";
 
 const SERVER_NAME = "mjolnir-game";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.2.0";
 const DEFAULT_PROTOCOL = "2025-06-18";
 
 function send(message) {

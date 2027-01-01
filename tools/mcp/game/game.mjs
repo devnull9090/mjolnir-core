@@ -15,7 +15,7 @@
 //   the test input   keys, buttons and look for the player, from inside the
 //   DLL              game: no OS input, no focus change (see
 //                    native/test_input and in_game_input.mjs)
-//   input.ps1        SendInput, for the screens that need the real cursor
+//   game_ui          named buttons and live scoreboard cells through the bridge
 //
 // Prefer the bridge. A value read by reflection is exact; a value read off a
 // screenshot is a guess about pixels.
@@ -29,8 +29,10 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { parseAck, toScript } from "./in_game_input.mjs";
+import { parseAck, toScript, workerReady } from "./in_game_input.mjs";
+import { checkBridgeTarget, launchMode, uiRequest, uiScreens, uiActions } from "./game_control.mjs";
 import { captureLiveSimSnapshot, pushSimSyncCommands } from "./sim_sync.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -41,9 +43,8 @@ const STEAM_APP_ID = "2806050";
 const EXE_NAME = "HaloCampaignEvolved.exe";
 const PROCESS_NAME = "HaloCampaignEvolved";
 
-const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CAPTURE_SCRIPT = path.join(HERE, "capture.ps1");
-const INPUT_SCRIPT = path.join(HERE, "input.ps1");
 const WINDOW_SCRIPT = path.join(HERE, "window.ps1");
 const BMP_TO_PNG_SCRIPT = path.join(HERE, "bmp_to_png.ps1");
 const SCRATCH = path.join(HERE, ".captures");
@@ -90,7 +91,7 @@ function steamLibraries() {
 function findInstall() {
   const candidates = [];
   if (process.env.MJOLNIR_GAME_DIR) candidates.push(process.env.MJOLNIR_GAME_DIR);
-  for (const library of steamLibraries()) {
+  for (const library of process.env.MJOLNIR_GAME_DIR ? [] : steamLibraries()) {
     candidates.push(path.join(library, "steamapps", "common", "Halo Campaign Evolved"));
   }
   for (const candidate of candidates) {
@@ -349,18 +350,18 @@ export function pipeCall(pipe, request, id, timeoutMs, { connect = net.connect }
   });
 }
 
-async function bridgeCall(op, body, timeoutMs = 15_000) {
+async function bridgeCall(op, body, timeoutMs = 15_000, pid) {
   const { bridge } = paths();
-  fs.mkdirSync(bridge, { recursive: true });
-
   // The pipe first, when the heartbeat names one: no files, no polls.
   const pipe = bridgeStatus()?.pipe;
+  if (process.platform === "win32") checkBridgeTarget(pipe, pid ?? (await gameProcess())?.pid);
   if (pipe && pipe !== "none") {
     const id = ++nextId;
     const answer = await pipeCall(pipe, encodeMessage({ id, op }, body), id, timeoutMs);
     if (answer) return answer;
   }
 
+  fs.mkdirSync(bridge, { recursive: true });
   const requestFile = path.join(bridge, "request.txt");
   const responseFile = path.join(bridge, "response.txt");
   const id = ++nextId;
@@ -441,15 +442,20 @@ function hungThreadError(what) {
 }
 
 async function gameProcess() {
-  try {
-    const { stdout } = await execFileAsync("tasklist", [
-      "/FI", `IMAGENAME eq ${EXE_NAME}`, "/NH", "/FO", "CSV",
-    ], { timeout: PROCESS_TIMEOUT_MS });
-    const match = stdout.match(/^"([^"]+)","(\d+)"/m);
-    return match ? { name: match[1], pid: Number(match[2]) } : null;
-  } catch {
-    return null;
-  }
+  // A running Steam copy and every test instance share the image name.
+  // Scope input, captures and quit to the selected install, even without a window.
+  if (!INSTALL) return null;
+  const { stdout } = await execFileAsync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "Get-Process -Name HaloCampaignEvolved -ErrorAction SilentlyContinue | " +
+      "Where-Object { $_.Path -eq $env:MJOLNIR_TARGET_EXE } | ForEach-Object { $_.Id }; exit 0",
+  ], {
+    timeout: PROCESS_TIMEOUT_MS, windowsHide: true,
+    env: { ...process.env, MJOLNIR_TARGET_EXE: path.resolve(paths().exe) },
+  });
+  if (!stdout.trim()) return null;
+  if (!/^\d+$/.test(stdout.trim())) throw new Error("Multiple processes for this install. Use separate game folders.");
+  return { name: EXE_NAME, pid: Number(stdout.trim()) };
 }
 
 async function powershell(script, args, timeoutMs = CAPTURE_TIMEOUT_MS) {
@@ -458,7 +464,7 @@ async function powershell(script, args, timeoutMs = CAPTURE_TIMEOUT_MS) {
     ({ stdout, stderr } = await execFileAsync(
       "powershell",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, ...args],
-      { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" }
+      { windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" }
     ));
   } catch (error) {
     if (error.killed || error.signal) {
@@ -534,7 +540,7 @@ define({
 
     if (running) {
       try {
-        const ping = await bridgeCall("ping", "", 5_000);
+        const ping = await bridgeCall("ping", "", 5_000, running.pid);
         lines.push("", "ping:", ping.body);
       } catch (error) {
         lines.push("", `ping failed: ${error.message}`);
@@ -603,13 +609,13 @@ async function positionWindow({
 
 /** Capture Campaign Evolved via the in-process bridge (`mjolnir_bridge_capture`),
  *  converting the written BMP to a scaled PNG without needing desktop window access. */
-async function inProcessCapture({ maxWidth = 800, backgroundOnly = false } = {}) {
+async function inProcessCapture({ maxWidth = 800 } = {}) {
   fs.mkdirSync(SCRATCH, { recursive: true });
   const stamp = Date.now();
   const bmpPath = path.join(SCRATCH, `bridge-${stamp}.bmp`);
   const pngPath = path.join(SCRATCH, `shot-${stamp}.png`);
   try {
-    const reply = await bridgeCall("capture", `${backgroundOnly ? 1 : 0} ${bmpPath}`, CAPTURE_TIMEOUT_MS);
+    const reply = await bridgeCall("capture", `1 ${bmpPath}`, CAPTURE_TIMEOUT_MS);
     if (!reply.ok) return null;
     const cap = JSON.parse(reply.body);
     if (!cap.ok || !fs.existsSync(bmpPath)) return null;
@@ -638,13 +644,13 @@ async function inProcessCapture({ maxWidth = 800, backgroundOnly = false } = {})
 define({
   name: "game_launch",
   description:
-    "Start the game and wait until the in-game bridge answers. Launches windowed by default, " +
-    "because exclusive fullscreen cannot be screenshotted, and automatically moves the window onto " +
-    "the secondary monitor (without stealing focus) when one is connected.",
+    "Start the game and wait for the bridge. Defaults to offscreen rendering for unattended tests. " +
+    "Use game_ui to inspect menus and standings. Request offscreen:false for a visible game.",
   inputSchema: {
     type: "object",
     properties: {
-      windowed: { type: "boolean", description: "Windowed mode (default true)." },
+      offscreen: { type: "boolean", description: "Run directly without a game window, sound, display edits or placement. Defaults to true unless Steam or window options are requested." },
+      windowed: { type: "boolean", description: "Windowed mode for a visible launch." },
       width: { type: "number", description: "Window width, default 1280 (or 1906 when placed on screen 2)." },
       height: { type: "number", description: "Window height, default 720 (or 1072 when placed on screen 2)." },
       screen: {
@@ -657,8 +663,9 @@ define({
         enum: ["right", "left", "center", "full"],
         description: "Horizontal placement slot on the chosen screen (default 'right', paired with MCC on 'left').",
       },
-      wait_seconds: { type: "number", description: "How long to wait for the bridge, default 240." },
-      via: { type: "string", enum: ["steam", "exe"], description: "Launch route, default steam." },
+      wait_seconds: { type: "number", description: "How long to wait for startup, default 240." },
+      wait_for_bridge: { type: "boolean", description: "Wait for the Bridge to answer (default). Set false for a test profile without the developer Bridge." },
+      via: { type: "string", enum: ["steam", "exe"], description: "Default exe offscreen, steam for visible launches." },
       noeac: { type: "boolean", description: "Pass -noeac on direct exe launch (disables EAC and protected matchmaking for offline mod testing)." },
       save_suffix: { type: "string", pattern: "^[A-Za-z0-9_-]{1,48}$",
         description: "Use a separate Unreal Saved directory for a rehearsal. Window settings then apply only to this launch." },
@@ -670,8 +677,7 @@ define({
     if (existing) return text(`already running, pid ${existing.pid}. Use game_quit first to restart it.`);
 
     const notes = [];
-    const windowed = args.windowed !== false;
-    const screen = args.screen ?? "secondary";
+    const { offscreen, via, windowed, screen, flags: launchArgs } = launchMode(args);
     const slot = args.slot ?? "right";
     const isolated = args.save_suffix !== undefined;
     if (isolated && (typeof args.save_suffix !== "string" || !/^[A-Za-z0-9_-]{1,48}$/.test(args.save_suffix))) {
@@ -679,7 +685,8 @@ define({
     }
     const width = args.width ?? 1280;
     const height = args.height ?? 720;
-    const launchArgs = isolated ? [`-saveddirsuffix=${args.save_suffix}`] : [];
+    if (isolated) launchArgs.push(`-saveddirsuffix=${args.save_suffix}`);
+    if (offscreen) notes.push("Offscreen rendering. Inspect the game with game_ui.");
     if (windowed && isolated) {
       if (![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 16384)) {
         return { ...text("Invalid window dimensions."), isError: true };
@@ -690,7 +697,6 @@ define({
       notes.push(`display: ${display.changed.join(" ")} (original saved to ${path.basename(display.backup)})`);
     }
 
-    const via = args.via ?? "steam";
     if (via === "exe" && args.noeac === true) {
       launchArgs.push("-noeac");
     }
@@ -707,6 +713,7 @@ define({
       spawn(p.exe, launchArgs, {
         cwd: p.win64,
         detached: true,
+        windowsHide: offscreen,
         stdio: "ignore",
         env: { ...process.env, SteamAppId: STEAM_APP_ID, SteamGameId: STEAM_APP_ID },
       }).unref();
@@ -726,7 +733,7 @@ define({
 
     while (Date.now() < deadline) {
       await sleep(1500);
-      seen ??= await gameProcess();
+      seen = await gameProcess();
       if (seen) {
         if (screen !== "none" && !movedOnce) {
           const moved = await positionWindow({ ...placeOpts, pid: seen.pid }).catch(() => null);
@@ -736,8 +743,13 @@ define({
             if (w) notes.push(`window: moved to ${w.monitor} at (${w.x}, ${w.y}), client ${w.clientWidth}x${w.clientHeight}`);
           }
         }
+        if (args.wait_for_bridge === false) {
+          notes.push(`launched via ${via}, pid ${seen.pid}. Skipped the Bridge check.`);
+          return text(notes.join("\n"));
+        }
         try {
-          const ping = await bridgeCall("ping", "", 3_000);
+          const ping = await bridgeCall("ping", "", 3_000, seen.pid);
+          if (!ping.ok) continue;
           if (screen !== "none") {
             const settled = await positionWindow({ ...placeOpts, pid: seen.pid }).catch(() => null);
             if (settled?.ok && !movedOnce) {
@@ -758,7 +770,7 @@ define({
         : `no ${EXE_NAME} process appeared within ${waitSeconds}s. Steam may be showing a prompt, ` +
             "or the app id may be wrong."
     );
-    return text(notes.join("\n"));
+    return { ...text(notes.join("\n")), isError: true };
   },
 });
 
@@ -780,6 +792,9 @@ define({
   },
   async run(args) {
     const running = await gameProcess();
+    if ((args.target ?? "game") !== "mcc" && !running) {
+      return { ...text("The selected game is not running."), isError: true };
+    }
     const res = await positionWindow({
       target: args.target ?? "game",
       screen: args.screen ?? "secondary",
@@ -811,6 +826,7 @@ define({
     },
   },
   async run(args) {
+    if (!(await gameProcess())) return { ...text("The selected game is not running."), isError: true };
     const logFile = paths().ue4ssLog;
     const readLog = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "");
     const ready = () => /MULTIPLAYER (is on|added to) the main menu/.test(readLog());
@@ -823,7 +839,11 @@ define({
     if (!ready()) {
       how = "title button clicked via Lua (no mouse/focus)";
       for (let i = 0; i < 12 && !ready(); i++) {
-        await bridgeCall("lua", SIGN_IN_LUA, 10_000).catch(() => null);
+        const title = await bridgeCall("ui", "title\tstart", 10_000).catch(() => null);
+        // Only older Bridges lack ui. A refused or timed-out press must not be replayed.
+        if (title && !title.ok && /unknown op: ui/.test(title.body)) {
+          await bridgeCall("lua", SIGN_IN_LUA, 10_000).catch(() => null);
+        }
         for (let j = 0; j < 8 && !ready(); j++) await sleep(1000);
       }
     }
@@ -1021,7 +1041,7 @@ define({
 
 define({
   name: "game_quit",
-  description: "Close the game.",
+  description: "Ask the selected game to close. A timeout leaves it running unless force is explicitly requested.",
   inputSchema: {
     type: "object",
     properties: { force: { type: "boolean", description: "Kill rather than asking it to close." } },
@@ -1029,25 +1049,33 @@ define({
   async run(args) {
     const running = await gameProcess();
     if (!running) return text("not running.");
+    const force = args.force === true;
     const flags = ["/PID", String(running.pid)];
-    if (args.force) flags.push("/F");
-    const kill = (f) => execFileAsync("taskkill", f, { timeout: PROCESS_TIMEOUT_MS });
-    await kill(flags).catch(() => kill([...flags, "/F"]));
-    // Wait until the process is actually gone so a following launch or pak copy
-    // does not race Unreal's teardown or hang on an unfocused WM_CLOSE prompt.
-    const deadline = Date.now() + 8_000;
-    while (Date.now() < deadline) {
+    if (force) flags.push("/F");
+    // An offscreen process has no top-level window to receive WM_CLOSE.
+    if (!force && bridgeStatus()) {
+      const { bridge } = paths();
+      const status = path.join(bridge, "input_status.txt");
+      if (fs.existsSync(status) && workerReady(fs.readFileSync(status, "utf8"), running.pid)) {
+        // Let go of held inputs before the game starts tearing down the simulation.
+        const ack = await sendInputScript(bridge, { lines: ["off"], duration: 0 });
+        if (!ack.ok) return { ...text(`Could not stop game input: ${ack.error}`), isError: true };
+        testInputPid = null;
+        fs.rmSync(status, { force: true });
+      }
+      await bridgeCall("console", "quit", 2_000, running.pid).catch(() => null);
+    } else {
+      await execFileAsync("taskkill", flags, { timeout: PROCESS_TIMEOUT_MS, windowsHide: true });
+    }
+    const deadline = Date.now() + 12_000;
+    do {
       const still = await gameProcess();
-      if (!still || still.pid !== running.pid) return text(`closed pid ${running.pid}.`);
+      if (!still || still.pid !== running.pid) {
+        return text(`closed pid ${running.pid}${force ? " (forced)" : ""}.`);
+      }
       await sleep(300);
-    }
-    await kill(["/PID", String(running.pid), "/F"]).catch(() => null);
-    for (let i = 0; i < 15; i++) {
-      const still = await gameProcess();
-      if (!still || still.pid !== running.pid) return text(`closed pid ${running.pid} (forced).`);
-      await sleep(200);
-    }
-    return { ...text(`pid ${running.pid} did not exit after force kill.`), isError: true };
+    } while (Date.now() < deadline);
+    return { ...text(`The selected game (pid ${running.pid}) did not exit within 12 seconds.`), isError: true };
   },
 });
 
@@ -1095,7 +1123,7 @@ define({
     "Load a level with `open`. Takes a short key (a30, b30, ...) or a full /Game/... package path. " +
     "WARNING: doing this from the frontend menu crashes the game — verified 2026-07-27, access violation " +
     "a couple of minutes into the load. `open` skips the mission setup the campaign flow performs, so use " +
-    "game_input method:'sendinput' to start a mission through the menus and keep this for level-to-level travel once in game.",
+    "game_ui to start a mission through an available menu button and keep this for level-to-level travel once in game.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1113,7 +1141,7 @@ define({
         content: [{
           type: "text",
           text: "refusing to `open` from the frontend menu: that crashed the game on 2026-07-27. " +
-            "Start a mission through the menus with game_input method:'sendinput' first. Pass force:true to try anyway.",
+            "Start a mission through the in-game menu first. Pass force:true to try anyway.",
         }],
         isError: true,
       };
@@ -1149,6 +1177,35 @@ define({
 });
 
 define({
+  name: "game_ui",
+  description:
+    "Read a live widget or activate a named control through MJOLNIRBridge, even when rendering offscreen. " +
+    "Read first to see the available actions or button labels. For menu and dialog, press requires an exact " +
+    "visible label. Use title start, menu back, or scoreboard show/hide. Read scoreboard for player markers, " +
+    "names, scores, kills, assists and deaths. Postgame standings also include medals. " +
+    "Open a postgame tab, then read postgame to inspect the displayed rows. No cursor or focus changes.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      screen: { type: "string", enum: uiScreens },
+      action: { type: "string", enum: uiActions, description: "Defaults to read." },
+      label: { type: "string", description: "Exact button text for press." },
+    },
+    required: ["screen"],
+    additionalProperties: false,
+  },
+  async run(args) {
+    const payload = uiRequest(args);
+    const running = await gameProcess();
+    if (!running) return { ...text("The selected game is not running."), isError: true };
+    const hung = hungThreadError("ui");
+    if (hung) return hung;
+    const result = await bridgeCall("ui", payload, 15_000, running.pid);
+    return { ...text(result.body), isError: !result.ok };
+  },
+});
+
+define({
   name: "game_screenshot",
   description:
     "Photograph the game window. Use it to see what is on screen — menus, HUD, whether a weapon looks right. " +
@@ -1162,9 +1219,8 @@ define({
           "Downscale to this width, default 800. Cost scales with area, so doubling the width " +
           "quadruples the tokens; raise it only when reading small text off the HUD.",
       },
-      foreground: { type: "boolean", description: "Force the focus-stealing capture path." },
-      background_only: { type: "boolean", description: "Capture via PrintWindow only without activating. Errors if PrintWindow returns blank." },
-      no_focus: { type: "boolean", description: "Never steal focus: tries PrintWindow, then CopyFromScreen without SetForegroundWindow (default true unless foreground:true)." },
+      background_only: { type: "boolean", const: true, description: "Only capture a readable game window. Offscreen games use game_ui." },
+      no_focus: { type: "boolean", const: true, description: "Always true. Kept for older clients." },
     },
   },
   async run(args) {
@@ -1174,24 +1230,19 @@ define({
     const hung = hungThreadError("capture");
     if (hung) return hung;
 
-    if (args.background_only && args.foreground) {
-      return { ...text("Choose either foreground or background_only."), isError: true };
+    if (args.foreground || args.background_only === false || args.no_focus === false) {
+      return { ...text("Desktop capture is disabled. Use game_ui to inspect an offscreen game."), isError: true };
     }
     const maxWidth = args.max_width ?? 800;
-    let result = null;
-    if (!args.foreground) {
-      result = await inProcessCapture({ maxWidth, backgroundOnly: Boolean(args.background_only) });
-    }
+    let result = await inProcessCapture({ maxWidth });
     if (!result) {
       fs.mkdirSync(SCRATCH, { recursive: true });
       const file = path.join(SCRATCH, `shot-${Date.now()}.png`);
-      const flags = ["-ProcessName", PROCESS_NAME, "-OutFile", file, "-MaxWidth", String(maxWidth)];
-      if (args.foreground) flags.push("-ForceForeground");
-      else if (args.background_only) flags.push("-BackgroundOnly");
-      else if (args.no_focus !== false) flags.push("-NoFocus");
-      result = await powershell(CAPTURE_SCRIPT, flags);
+      result = await powershell(CAPTURE_SCRIPT, [
+        "-ProcessId", String(running.pid), "-OutFile", file, "-MaxWidth", String(maxWidth), "-BackgroundOnly",
+      ]);
     }
-    if (!result.ok) return { content: [{ type: "text", text: `capture failed: ${result.error}` }], isError: true };
+    if (!result.ok) return { ...text(`capture failed: ${result.error}. For offscreen tests use game_ui.`), isError: true };
 
     const note = `${result.method}, ${result.source} -> ${result.width}x${result.height}` +
       (result.blank ? " — the frame came back blank, which usually means exclusive fullscreen; relaunch windowed" : "");
@@ -1215,9 +1266,14 @@ async function enableTestInput(pid) {
   const { bridge, testInputDll } = paths();
   if (!fs.existsSync(testInputDll)) {
     return `${testInputDll} is not installed. Run native/test_input/build.ps1, then scripts/install-bridge.ps1 ` +
-      "with the game closed. Or pass method:'sendinput', which takes the desktop's mouse, keyboard and focus.";
+      "with the game closed.";
   }
   const status = path.join(bridge, "input_status.txt");
+  if (fs.existsSync(status) && workerReady(fs.readFileSync(status, "utf8"), pid)) {
+    testInputPid = pid;
+    testInputCounts = { reads: 0, delivered: 0 };
+    return null;
+  }
   fs.rmSync(status, { force: true });
   const dll = testInputDll.replaceAll("\\", "/");
   const reply = await bridgeCall(
@@ -1238,9 +1294,9 @@ async function enableTestInput(pid) {
     }
     await sleep(20);
   }
-  // A worker from before this server started has no news: it is running, so
-  // later calls need not wait for a status line again.
-  testInputPid = pid;
+  // An older worker may already be running and only report on startup.
+  // Let its acknowledgment confirm delivery before caching this pid.
+  testInputCounts = { reads: 0, delivered: 0 };
   return null;
 }
 
@@ -1254,7 +1310,17 @@ async function inGameInput(steps, gapMs, pid) {
   const refused = await enableTestInput(pid);
   if (refused) return { content: [{ type: "text", text: `input failed: ${refused}` }], isError: true };
 
-  const { bridge } = paths();
+  const ack = await sendInputScript(paths().bridge, script);
+  if (!ack.ok) return { ...text(`input failed: ${ack.error}`), isError: true };
+  testInputPid = pid;
+  const reads = ack.reads - testInputCounts.reads;
+  const delivered = ack.delivered - testInputCounts.delivered;
+  testInputCounts = ack;
+  return text(`${script.done.join("\n")}\nsimulation reads since last report: ${reads}, carrying our input: ${delivered}`);
+}
+
+// Shared by the developer Bridge and isolated tests with an already started worker.
+export async function sendInputScript(bridge, script) {
   const ackFile = path.join(bridge, "input_ack.txt");
   const id = Date.now() % 1_000_000_000;
   fs.rmSync(ackFile, { force: true });
@@ -1265,19 +1331,10 @@ async function inGameInput(steps, gapMs, pid) {
   const deadline = Date.now() + script.duration + 5_000;
   while (Date.now() < deadline) {
     const ack = fs.existsSync(ackFile) ? parseAck(fs.readFileSync(ackFile, "utf8"), id) : null;
-    if (ack) {
-      if (!ack.ok) return { content: [{ type: "text", text: `input failed: ${ack.error}` }], isError: true };
-      const reads = ack.reads - testInputCounts.reads;
-      const delivered = ack.delivered - testInputCounts.delivered;
-      testInputCounts = ack;
-      return text(`${script.done.join("\n")}\nsimulation reads this call: ${reads}, carrying our input: ${delivered}`);
-    }
+    if (ack) return ack;
     await sleep(20);
   }
-  return {
-    content: [{ type: "text", text: "input failed: the test input worker did not answer. Is the game still running?" }],
-    isError: true,
-  };
+  return { ok: false, error: "the test input worker did not answer. Is the game still running?" };
 }
 
 define({
@@ -1289,9 +1346,7 @@ define({
     "Steps: {key:'E',hold:800}, {key:'Shift',down:true}, {key:'Shift',up:true}, {mouse:'left',hold:60}, " +
     "{mouse:'left',down:true}, {move:[dx,dy]} (mouse counts), {release:true} (everything up), {wait:500}. " +
     "The reply counts the simulation's reads during the call: zero means no simulation is running, or the " +
-    "hook is not on the object it reads. " +
-    "method:'sendinput' uses SendInput instead, for menus and other screens: it takes the desktop's mouse, " +
-    "keyboard and focus while it runs, and adds {click:[x,y]} (absolute, window client space).",
+    "hook is not on the object it reads. For menus and dialogs use game_ui.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1303,29 +1358,21 @@ define({
       gap_ms: { type: "number", description: "Pause between steps, default 60." },
       method: {
         type: "string",
-        enum: ["game", "sendinput"],
-        description: "'game' (default) from inside the game; 'sendinput' through the desktop, stealing focus.",
+        enum: ["game"],
+        description: "Only in-game input is supported.",
       },
     },
     required: ["steps"],
   },
   async run(args) {
+    if (args.method !== undefined && args.method !== "game") {
+      return { ...text("Desktop input is disabled. Use game_input for play or game_ui for menus."), isError: true };
+    }
     const running = await gameProcess();
-    if (!running) return { content: [{ type: "text", text: "the game is not running." }], isError: true };
+    if (!running) return { ...text("The selected game is not running."), isError: true };
     const hung = hungThreadError("input");
     if (hung) return hung;
-    if ((args.method ?? "game") === "game") return inGameInput(args.steps, args.gap_ms ?? 60, running.pid);
-    const flags = ["-ProcessName", PROCESS_NAME, "-Steps", JSON.stringify(args.steps)];
-    if (args.gap_ms !== undefined) flags.push("-GapMs", String(args.gap_ms));
-    // The steps' own waits and holds, plus the gaps, plus room to focus.
-    const scripted = args.steps.reduce((sum, step) => sum + (Number(step.wait) || 0) + (Number(step.hold) || 0), 0) +
-      args.steps.length * (args.gap_ms ?? 60);
-    const result = await powershell(INPUT_SCRIPT, flags, scripted + CAPTURE_TIMEOUT_MS);
-    if (!result.ok) return { content: [{ type: "text", text: `input failed: ${result.error}` }], isError: true };
-    return text(
-      (result.focused ? "" : "warning: the game window did not take focus, so the input may have gone elsewhere.\n") +
-        result.steps.join("\n")
-    );
+    return inGameInput(args.steps, args.gap_ms ?? 60, running.pid);
   },
 });
 
@@ -1377,15 +1424,19 @@ async function mccPose() {
 }
 
 async function capture(processName, maxWidth, tag) {
+  let target = ["-ProcessName", processName];
   if (processName === PROCESS_NAME) {
-    const inProc = await inProcessCapture({ maxWidth, backgroundOnly: false });
+    const game = await gameProcess();
+    if (!game) throw new Error("The selected game is not running.");
+    target = ["-ProcessId", String(game.pid)];
+    const inProc = await inProcessCapture({ maxWidth });
     if (inProc?.ok) {
       return { type: "image", data: fs.readFileSync(inProc.path).toString("base64"), mimeType: "image/png" };
     }
   }
   fs.mkdirSync(SCRATCH, { recursive: true });
   const file = path.join(SCRATCH, `${tag}-${Date.now()}.png`);
-  const result = await powershell(CAPTURE_SCRIPT, ["-ProcessName", processName, "-OutFile", file, "-MaxWidth", String(maxWidth), "-NoFocus"]);
+  const result = await powershell(CAPTURE_SCRIPT, [...target, "-OutFile", file, "-MaxWidth", String(maxWidth), "-BackgroundOnly"]);
   if (!result.ok) throw new Error(`${processName} capture failed: ${result.error}`);
   return { type: "image", data: fs.readFileSync(result.path).toString("base64"), mimeType: "image/png" };
 }

@@ -35,6 +35,7 @@
 -- Operations:
 --   ping      -> current state, and proof the game thread is answering
 --   console   -> run a UE console command through the local PlayerController
+--   ui        -> read live game widgets or invoke an enabled button by name
 --   lua       -> compile and run Lua on the game thread, return what it printed
 --
 -- `lua` is the one that matters. Tag values, ammo counts and pawn state are all
@@ -398,6 +399,7 @@ local function pipeResponder(serial)
     end
 end
 
+local gameUI
 local function serve(id, op, payload, respond)
     local ok, body
     if op == "ping" then
@@ -407,6 +409,12 @@ local function serve(id, op, payload, respond)
         ok, body = runConsole(payload)
     elseif op == "lua" then
         ok, body = runLua(payload)
+    elseif op == "ui" then
+        if not gameUI then
+            local root = DIR:gsub("mjolnir%-bridge\\$", "")
+            gameUI = dofile(root .. "Mods\\MJOLNIRBridge\\Scripts\\game_ui.lua")
+        end
+        ok, body = gameUI(payload, playerController(), runConsole)
     elseif op == "window" then
         if not (Pipe and Pipe.window_pos) then
             ok, body = false, "mjolnir_bridge.dll does not export mjolnir_bridge_window_pos"
@@ -419,9 +427,11 @@ local function serve(id, op, payload, respond)
         if not (Pipe and Pipe.capture) then
             ok, body = false, "mjolnir_bridge.dll does not export mjolnir_bridge_capture"
         else
-            local printOnly, outPath = (payload or ""):match("^(%d)%s+(.+)$")
+            local outPath = (payload or ""):match("^%d%s+(.+)$")
             outPath = outPath or (DIR .. "capture.bmp")
-            local res = Pipe.capture(outPath, tonumber(printOnly) or 0)
+            -- Older clients request a desktop fallback. Never capture anything
+            -- beyond the game's own window, even if the background frame is blank.
+            local res = Pipe.capture(outPath, 1)
             ok, body = (type(res) == "string" and res:find('"ok":true', 1, true) ~= nil), tostring(res or "")
         end
     else

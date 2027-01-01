@@ -10,11 +10,27 @@ before targets existed):
 
 ```
 node tools/remote/remote.mjs --pc pc3 status
-node tools/remote/remote.mjs --pc pc3 desktop pc3.png     # every monitor, game or not
-node tools/remote/remote.mjs --pc pc3 run 'Get-Process steam'
+node tools/remote/remote.mjs --pc pc3 launch
+node tools/remote/remote.mjs --pc pc3 ui menu
+node tools/remote/remote.mjs --pc pc3 input '[{"key":"W","hold":500}]'
+node tools/remote/remote.mjs --pc pc3 ui scoreboard show
+node tools/remote/remote.mjs --pc pc3 ui scoreboard
 ```
 
 Scripts that import `remote.mjs` call `useTarget(name)` first.
+
+Agent 17 launches offscreen by default. Use Bridge 0.4.0 for named controls
+and build the in-game test worker before driving a player. The `input` command
+requires the worker to be installed. It cannot send keys to the desktop.
+On a developer copy with the Bridge installed, build the worker locally with
+`native/test_input/build.ps1`. An explicit `game-input '[{"release":true}]'`
+copies the worker over if missing and checks that the game acknowledges it.
+Remove that test DLL after closing the test copy. For menus and standings
+`ui` only needs the Bridge scripts.
+The offscreen launch and background screenshot routes are separate from older
+agent routes. Update an older agent if it reports a missing route.
+Only request `launch --visible` when a window is wanted. An offscreen session
+uses [widget reads](../../docs/game_automation.md) instead of screenshots.
 
 `%USERPROFILE%\.mjolnir-remote.json` on the development PC holds the addresses
 and tokens, never the repository (a token runs Lua in that PC's game and
@@ -51,15 +67,15 @@ from the agent, not SSH: a process started over SSH has no desktop.
    (`HostName`, `User`, `IdentityFile`, `IdentitiesOnly yes`, `BatchMode yes`),
    then `ssh <pc> whoami`.
 4. **Over SSH**, the agent and its logon task. Copy `mjolnir-agent.ps1`,
-   `register-agent-task.ps1`, `tools/mcp/game/{input,capture}.ps1`,
-   `launcher.ps1` and `mods/MJOLNIRBridge/{mod.json,Scripts/main.lua}` into a
+   `register-agent-task.ps1`, `tools/mcp/game/capture.ps1`,
+   `launcher.ps1` and `mods/MJOLNIRBridge/{mod.json,Scripts/main.lua,Scripts/game_ui.lua}` into a
    folder in the user's profile (for example `~\mjolnir-agent`), then
    `powershell -ExecutionPolicy Bypass -File ~\mjolnir-agent\register-agent-task.ps1 -Restart`.
    The task starts the agent at every logon, in the desktop session; `-Restart`
    from SSH brings it back after a crash. The agent needs the game installed.
 5. **The token**: read `agent-token.txt` beside the agent over SSH straight into
    `.mjolnir-remote.json`'s `targets.<pc>`. Don't print it. Then
-   `remote.mjs --pc <pc> status` and `desktop`. Later agent updates go through
+   `remote.mjs --pc <pc> status`. Later agent updates go through
    `remote.mjs --pc <pc> deploy-agent`.
 
 **Left to the person at the PC** (passwords and accounts):

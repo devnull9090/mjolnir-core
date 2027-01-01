@@ -34,6 +34,23 @@ static void worker_round_trip(void) {
     path_of(temporary, sizeof temporary, "input_status.txt");
     DeleteFileA(temporary);
 
+    /* Windows may allow deletion but temporarily deny a reader, or allow
+     * reading but deny deletion. In either case a retry must get the script. */
+    char pending[64];
+    HANDLE held = CreateFileA(command, GENERIC_WRITE, FILE_SHARE_DELETE, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    DWORD written = 0;
+    CHECK(WriteFile(held, "id 40\nrelease\n", 14, &written, NULL) && written == 14);
+    CHECK(!take_command(command, pending, sizeof pending));
+    CloseHandle(held);
+    held = CreateFileA(command, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    CHECK(!take_command(command, pending, sizeof pending));
+    CloseHandle(held);
+    CHECK(take_command(command, pending, sizeof pending));
+    CHECK(strcmp(pending, "id 40\nrelease\n") == 0);
+    CHECK(!take_command(command, pending, sizeof pending));
+
     void *before = *slot;
     mjolnir_test_input_enable(NULL);
     mjolnir_test_input_enable(NULL); /* a second call leaves the worker alone */
@@ -46,6 +63,9 @@ static void worker_round_trip(void) {
         if (!status[0]) Sleep(10);
     }
     CHECK(strncmp(status, "ok slot 0x", 10) == 0);
+    char marker[32];
+    snprintf(marker, sizeof marker, " pid %lu\n", GetCurrentProcessId());
+    CHECK(strstr(status, marker) != NULL);
     CHECK(*slot == (void *)read_input_hook);
 
     path_of(temporary, sizeof temporary, "input_ack.txt");
