@@ -99,6 +99,10 @@ native `game_over`.
    `WBP_MJOLNIRPostGame`. It holds the
    standings and the vote on four options: the same game again, then other
    maps in a random order with the same game type where they have it.
+   Guests check the match ID on their local results against the one in
+   the host's vote. A guest who joins after the match can vote without
+   seeing a score, medals or a replay from a previous match. The host's
+   final standings still show the players who finished the game.
 4. **The vote** lasts 20 s. Everyone votes on their own copy of the screen.
    - When it ends, or the host presses START NOW, the most votes win; a tie
      goes to the earlier option. With no votes, the rotation moves on to the
@@ -356,7 +360,7 @@ A message is `MJOLNIR|<verb>|<field>...`:
 
 | Verb | From | Fields |
 |---|---|---|
-| `vote` | host, every second | id, seconds left, options (`CODE:mode:again;...`), counts, chosen option, the chosen map's campaign-list index, its hub release id and version, held (below) |
+| `vote` | host, every second | id, seconds left, options (`CODE:mode:again;...`), counts, chosen option, the chosen map's campaign-list index, its hub release id and version, held (below), finished match ID |
 | `ballot` | anyone, the host included | id, option |
 | `cancel` | host | id |
 | `lobby` | host, while its lobby is up | map code, game type, game settings line ([host_game_settings.md](host_game_settings.md)), campaign-list index, hub release id, version |
@@ -373,6 +377,11 @@ A message is `MJOLNIR|<verb>|<field>...`:
 | `podium` | a client, MJOLNIRHud | `here`: its podium is up; `skip`: its player wants to go on |
 
 The vote's ninth field is 1 while the countdown is held for a report.
+MJOLNIRLobby 0.60.2 appends the finished match ID in field ten. The vote
+ID stays separate for ballots and cancellation. If either side lacks a
+match ID, the guest requires the HUD's exact results header from this
+return to the frontend. The 180-second freshness check still applies.
+
 MJOLNIRHud's `feed`, `clock`, `match`, `matchid`, `say`, `chat` and `cmd`,
 and MJOLNIRLevelLoader's `event`, use the same two RPCs
 ([multiplayer_hud.md](multiplayer_hud.md)).

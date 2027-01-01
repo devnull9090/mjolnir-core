@@ -51,6 +51,7 @@ if (-not $GameDir -or -not (Test-Path (Join-Path $GameDir "Meteorite\Binaries\Wi
     exit 1
 }
 
+$GameDir = (Get-Item -LiteralPath $GameDir).FullName
 $Ue4ss = Join-Path $GameDir "Meteorite\Binaries\Win64\ue4ss"
 if (-not (Test-Path $Ue4ss)) {
     Write-Error "UE4SS is not installed at $Ue4ss. Install the modpack first."
@@ -61,8 +62,9 @@ $ModsDir = Join-Path $Ue4ss "Mods"
 
 # A mod's native DLL stays loaded for the life of the game (the bridge's pins
 # itself for its named pipe): replacing the folder under it fails part-way.
-if (Get-Process HaloCampaignEvolved -ErrorAction SilentlyContinue) {
-    Write-Error "Close the game first: its mods' DLLs are loaded while it runs."
+$gameExe = Join-Path $GameDir "Meteorite\Binaries\Win64\HaloCampaignEvolved.exe"
+if (Get-Process HaloCampaignEvolved -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq $gameExe }) {
+    Write-Error "Close the game in $GameDir first. Its mods' DLLs are loaded while it runs."
     exit 1
 }
 $ModsTxt = Join-Path $ModsDir "mods.txt"

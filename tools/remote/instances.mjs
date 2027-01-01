@@ -9,11 +9,13 @@
 //                                                    --separate: each copy its own)
 //   node tools/remote/instances.mjs players          each copy's world, UE players, Blam players
 //   node tools/remote/instances.mjs down             stop every copy (never the Steam game)
-//   node tools/remote/instances.mjs deploy <n>       this checkout's lobby, HUD, LevelLoader, Forge into copy n
+//   node tools/remote/instances.mjs deploy <n>       refresh the mods and any enabled developer Bridge in copy n
 //   node tools/remote/instances.mjs mirror <n>       build or refresh instance n's install (n >= 1);
 //                                                    with MJ_OVERLAY=<dir>, that folder's files (laid
 //                                                    out as the install) replace the copy's own
-//   node tools/remote/instances.mjs launch <n>       start instance n (0 = the Steam install itself)
+//   node tools/remote/instances.mjs launch <n>       start offscreen (0 = the Steam install itself)
+//   node tools/remote/instances.mjs ui <n> scoreboard
+//   node tools/remote/instances.mjs input <n> '[{"key":"W","hold":500}]'
 //   node tools/remote/instances.mjs menu <n>         wait for the MULTIPLAYER main menu (MJOLNIRLobby presses
 //                                                    start itself; this presses it only if that never comes)
 //   node tools/remote/instances.mjs lua <n> <code>   Lua in instance n (or lua <n> @file.lua)
@@ -31,9 +33,11 @@
 // (-saveddirsuffix), so settings and logs don't collide.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { spawn } from "node:child_process";
-import { paths, setInstall, bridgeCall } from "../mcp/game/game.mjs";
+import { paths, setInstall, bridgeCall, callTool } from "../mcp/game/game.mjs";
+import { offscreenFlags } from "../mcp/game/game_control.mjs";
 import { SIGN_IN_LUA, SIGN_IN_FALLBACK_MS, MOD_PRESSED } from "./remote.mjs";
 
 const STEAM_APP_ID = "2806050";
@@ -275,6 +279,15 @@ function seedUserSettings(n, extra) {
 
 function launch(n, extra = []) {
   const root = installRoot(n);
+  const visible = extra.some((arg) => /^-(windowed|fullscreen|Res[XY]=)/i.test(arg) || arg === "--visible");
+  if (visible && extra.some((arg) => /^(--offscreen|-RenderOffScreen)$/i.test(arg))) {
+    throw new Error("Choose an offscreen or a windowed game.");
+  }
+  extra = extra.filter((arg) => arg !== "--offscreen" && arg !== "--visible");
+  if (!visible) {
+    const flags = new Set(extra.map((arg) => arg.toLowerCase()));
+    extra.push(...offscreenFlags.filter((arg) => !flags.has(arg.toLowerCase())));
+  }
   if (n >= 1) {
     shareCloudSettings(n);
     seedUserSettings(n, extra);
@@ -303,18 +316,18 @@ function launch(n, extra = []) {
   const env = { ...process.env, SteamAppId: STEAM_APP_ID, SteamGameId: STEAM_APP_ID, MJOLNIR_INSTANCE: String(n) };
   if (separate) delete env.MJOLNIR_SIM_JOIN;
   else env.MJOLNIR_SIM_JOIN = "1";
-  const child = spawn(exe, args, { cwd: win64, detached: true, stdio: "ignore", env });
+  const child = spawn(exe, args, { cwd: win64, detached: true, windowsHide: !visible, stdio: "ignore", env });
   child.unref();
   return `instance ${n}: started pid ${child.pid} (${args.join(" ")})`;
 }
 
-const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "..");
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /**
  * This checkout's MJOLNIRLobby into copy n: its built DLL (the copies' join
  * code lives there) and its scripts and mod.json, so a lobby change can be
  * tried on the copies before it ships, and the MJOLNIRHud, MJOLNIRLevelLoader
- * and MJOLNIRForge scripts. The Steam install keeps its own.
+ * and MJOLNIRForge scripts. Refresh an enabled developer Bridge on copies only.
  */
 function deploy(n) {
   const from = path.join(REPO, "mods", "MJOLNIRLobby");
@@ -331,10 +344,15 @@ function deploy(n) {
   fs.copyFileSync(path.join(from, "mod.json"), path.join(to, "mod.json"));
   // The script mods a match runs on too: the HUD draws most of what a
   // multiplayer test looks at, LevelLoader dresses the level and its flags,
-  // and Forge places pack lights. Scripts and mod.json only; their DLLs stay
-  // the installed ones (the map registry follows).
+  // and Forge places pack lights. An existing developer Bridge also needs
+  // the widget reader. Never enable it or introduce a test DLL on deploy.
   const scriptMods = [];
-  for (const mod of ["MJOLNIRHud", "MJOLNIRLevelLoader", "MJOLNIRForge"]) {
+  const refresh = ["MJOLNIRHud", "MJOLNIRLevelLoader", "MJOLNIRForge"];
+  const manifest = path.join(path.dirname(to), "mods.txt");
+  if (n > 0 && fs.existsSync(manifest) && /^\s*MJOLNIRBridge\s*:\s*1\b/im.test(fs.readFileSync(manifest, "utf8"))) {
+    refresh.push("MJOLNIRBridge");
+  }
+  for (const mod of refresh) {
     const modFrom = path.join(REPO, "mods", mod);
     const modTo = path.join(path.dirname(to), mod);
     if (!fs.existsSync(path.join(modTo, "Scripts"))) continue;
@@ -345,7 +363,12 @@ function deploy(n) {
       count++;
     }
     fs.copyFileSync(path.join(modFrom, "mod.json"), path.join(modTo, "mod.json"));
-    scriptMods.push(`${mod} (${count} scripts)`);
+    const worker = "mjolnir_test_input.dll";
+    const built = path.join(modFrom, "native", worker);
+    const installed = path.join(modTo, "native", worker);
+    const updateWorker = mod === "MJOLNIRBridge" && fs.existsSync(built) && fs.existsSync(installed);
+    if (updateWorker) fs.copyFileSync(built, installed);
+    scriptMods.push(`${mod} (${count} scripts${updateWorker ? ", input worker" : ""})`);
   }
   // The map registry, when this checkout has built one (native/map_registry/
   // build.ps1): it stages each match's variant where the copy's simulation
@@ -436,8 +459,7 @@ async function up(count, ...extra) {
     // a release can be tried as players have it, with no build in this checkout.
     if (process.env.MJ_NO_DEPLOY) lines.push(`instance ${n}: the install's mods (no deploy)`);
     else lines.push(deploy(n));
-    const window = extra.some((a) => a.startsWith("-Res") || a === "-windowed") ? [] : ["-windowed", "-ResX=1280", "-ResY=720"];
-    lines.push(launch(n, [...window, ...extra]));
+    lines.push(launch(n, extra));
     // One copy's startup (asset load, shader cache) at a time: four at once
     // crashed one in D3D12.
     await waitForBridge(n);
@@ -493,6 +515,14 @@ async function players() {
   return lines.join("\n");
 }
 
+async function gameTool(n, tool, args) {
+  at(Number(n));
+  const result = await callTool(tool, args);
+  const reply = result.content.map((part) => part.text).join("\n");
+  if (result.isError) throw new Error(reply);
+  return reply;
+}
+
 const commands = {
   up: (count, ...extra) => up(count, ...extra),
   down: () => down(),
@@ -501,6 +531,8 @@ const commands = {
   mirror: (n) => mirror(Number(n)),
   launch: (n, ...extra) => launch(Number(n), extra),
   menu: (n) => menu(Number(n)),
+  ui: (n, screen, action, ...label) => gameTool(n, "game_ui", { screen, action, label: label.join(" ") || undefined }),
+  input: (n, steps, method) => gameTool(n, "game_input", { steps: JSON.parse(steps), method }),
   lua: (n, code, timeout) => lua(Number(n), code, Number(timeout ?? 30_000)),
   console: async (n, ...words) => {
     at(Number(n));

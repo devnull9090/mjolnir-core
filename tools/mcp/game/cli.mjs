@@ -16,7 +16,9 @@
 //   node tools/mcp/game/cli.mjs travel a30
 //   node tools/mcp/game/cli.mjs shot out.png
 //   node tools/mcp/game/cli.mjs input '[{"key":"W","hold":800}]'
-//   node tools/mcp/game/cli.mjs input '[{"key":"Enter"}]' sendinput
+//   node tools/mcp/game/cli.mjs ui menu
+//   node tools/mcp/game/cli.mjs ui postgame scoreboard
+//   node tools/mcp/game/cli.mjs ui postgame
 //   node tools/mcp/game/cli.mjs log 40
 //
 // Anything not listed is passed straight through: `cli.mjs game_lua '{"code":"..."}'`.
@@ -62,9 +64,10 @@ function resolve(name, args) {
     case "launch":  return ["game_launch", parseArgs(args)];
     case "window":  return ["game_window", parseArgs(args)];
     case "menu":    return ["game_menu", parseArgs(args)];
+    case "ui":      return ["game_ui", { screen: args[0], action: args[1], label: args.slice(2).join(" ") || undefined }];
     case "host":    return ["game_host", args[0]?.includes("=") || args[0]?.startsWith("{") ? parseArgs(args) : { map: args[0], mode: args[1] ?? "slayer", visibility: args[2] ?? "private" }];
     case "camera":  return ["game_camera", parseArgs(args)];
-    case "quit":    return ["game_quit", {}];
+    case "quit":    return ["game_quit", parseArgs(args)];
     case "lua":     return ["game_lua", { code: args.join(" ") || readStdin(), timeout_ms: timeout }];
     case "console": return ["game_console", { command: args.join(" ") }];
     case "travel":  return ["game_travel", { map: args[0] }];
@@ -80,7 +83,7 @@ function resolve(name, args) {
 
 if (!command || command === "--help" || command === "-h") {
   console.log("tools:\n" + TOOLS.map((tool) => `  ${tool.name}`).join("\n"));
-  console.log("\nshorthands: status launch window menu host camera quit lua console travel shot mcc-camera input log");
+  console.log("\nshorthands: status launch window menu ui host camera quit lua console travel shot mcc-camera input log");
   process.exit(0);
 }
 

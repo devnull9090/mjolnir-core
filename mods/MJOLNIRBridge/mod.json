@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
-  "summary": "Remote control: run Lua, console commands, secondary-screen placement, and no-focus captures in the game from outside it.",
+  "version": "0.4.0",
+  "summary": "Run Lua and console commands, read the scoreboard, and use game menus without taking desktop focus. Supports secondary-screen placement and background captures.",
   "category": "tools"
 }

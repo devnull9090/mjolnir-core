@@ -1,34 +1,19 @@
 # Driving the Game From Outside
 
-**Status:** Working on CU4 (`2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4`, Steam), which the tools have driven since 2026-08-18. First verified end to end on 2026-07-27 on CU2; the Hazards below say what changed. See [`build_lock.md`](build_lock.md).
+Use the [MCP server](../tools/mcp/game/server.mjs) or the [CLI](../tools/mcp/game/cli.mjs)
+to drive a developer copy of the game. Both call [the same tools](../tools/mcp/game/game.mjs).
+A default launch renders offscreen with sound, splash screens and desktop prompts disabled.
+It needs a GPU. The MCP does not reposition a window or write display settings for this launch.
 
-Every experiment in this repository used to end at the same place: build the thing, then sit in
-front of the game and type at it. Load a level, alt-tab, run a command, read a number off the
-screen, write it down. That is slow, it is easy to get wrong, and it means no experiment can be
-repeated cheaply enough to be worth repeating.
-
-This is the fix. The game becomes something a tool can drive: launch it, start a mission, run
-console commands, evaluate Lua inside the process, send keys and mouse, and take screenshots.
-
-## The shape of it
-
-Three transports, because no single one reaches everything.
-
-| | Reaches | Where |
+| Task | Tool | Implementation |
 |---|---|---|
-| **Bridge mod** | Lua and console commands inside the process | [`mods/MJOLNIRBridge`](../mods/MJOLNIRBridge/Scripts/main.lua) |
-| **capture.ps1** | What is on screen | [`tools/mcp/game/capture.ps1`](../tools/mcp/game/capture.ps1) |
-| **input.ps1** | Menus, anything needing real input (player movement unverified on CU4, see Hazards) | [`tools/mcp/game/input.ps1`](../tools/mcp/game/input.ps1) |
+| Read menus, select a button or check standings | `game_ui` | [MJOLNIRBridge widgets](../mods/MJOLNIRBridge/Scripts/game_ui.lua) |
+| Move the player, look or fire | `game_input` | [In-game test worker](../native/test_input/mjolnir_test_input.c) |
+| Inspect the world or issue a console command | `game_lua`, `game_console` | [Developer Bridge](../mods/MJOLNIRBridge/Scripts/main.lua) |
+| Read an explicitly windowed game image | `game_screenshot` | Background window capture only |
 
-[`tools/mcp/game/game.mjs`](../tools/mcp/game/game.mjs) is the tools themselves.
-[`server.mjs`](../tools/mcp/game/server.mjs) serves them over MCP and
-[`cli.mjs`](../tools/mcp/game/cli.mjs) runs them from a shell. Both are thin, so anything one
-can do the other can too — which matters when something breaks and you need to run a single
-step by hand.
-
-**Prefer the bridge over screenshots.** A value read by reflection is exact. A value read off
-pixels is a guess about pixels, and the guess is usually right, which is what makes it
-dangerous.
+These controls are for developer tests. Keep the developer Bridge separate from ordinary
+multiplayer installations. The launcher's online checks still apply. See [build versions](build_lock.md).
 
 ## Setup
 
@@ -49,26 +34,82 @@ Nothing shipped is modified; deleting the mod folder and its `mods.txt` line und
 Re-run it after editing the Lua — UE4SS reads mods from disk at startup, so copy and restart is
 the whole edit loop.
 
-The tools find a Steam install from Steam's own library index. Set `MJOLNIR_GAME_DIR` for any
-other; for the Xbox app (Game Pass) it is the install's `Content` folder, whose binaries are
-`WinGDK`. `install-bridge.ps1` handles Steam (`Win64`) installs only.
+Set `MJOLNIR_GAME_DIR` to the desired install root. Pass the same folder to the installer
+with `-GameDir`. The MCP matches the full executable path and rejects an invalid explicit
+folder or multiple processes from that folder. With no override it uses the Steam library
+index. Xbox app installs use the `Content` folder and `WinGDK` binaries. The installer
+script supports Steam (`Win64`) only.
 
 `.mcp.json` registers the MCP server. Claude Code loads it at session start, so a session
 already running will not see it until it restarts.
+
+## Offscreen playtest
+
+Use Bridge 0.4.0 or newer. The following examples show the CLI spelling of each step.
+Read the current screen before selecting an action. The title can be skipped by the lobby mod.
+
+```powershell
+node tools/mcp/game/cli.mjs launch save_suffix=_qa noeac=true
+node tools/mcp/game/cli.mjs ui title
+node tools/mcp/game/cli.mjs ui title start
+node tools/mcp/game/cli.mjs ui menu
+node tools/mcp/game/cli.mjs ui menu press "Campaign"
+node tools/mcp/game/cli.mjs ui menu back
+```
+
+Use `noeac=true` only for the game's supported offline mod testing setup. The default flags
+are `-RenderOffScreen -unattended -nosplash -nosound`. Steam and window placement options
+are explicit visible launch requests. They cannot be combined with `offscreen=true`.
+Use `wait_for_bridge=false` for an isolated profile without the developer Bridge.
+A process starting does not guarantee that the menu or simulation is ready.
+
+For a private developer match, verify the displayed rows as well as the saved match report.
+Allow the HUD to refresh after each action.
+
+```powershell
+node tools/mcp/game/cli.mjs ui scoreboard show
+node tools/mcp/game/cli.mjs ui scoreboard
+node tools/mcp/game/cli.mjs ui scoreboard hide
+node tools/mcp/game/cli.mjs input '[{"key":"W","hold":500},{"release":true}]'
+node tools/mcp/game/cli.mjs ui postgame
+node tools/mcp/game/cli.mjs ui postgame scoreboard
+node tools/mcp/game/cli.mjs ui postgame
+node tools/mcp/game/cli.mjs quit
+```
+
+`game_ui` takes `screen`, an optional `action` (default `read`), and a `label` only for
+`press`. Replies contain tab-separated text from the current controller's active widgets.
+The UI reader never fills in missing rows from disk. For a lobby-only visitor, expect
+the no-results message with no standings or result tabs. Wait for the new screen after
+sending a press. A sent event is not proof of a transition.
+
+| Screen | Available actions beyond `read` |
+|---|---|
+| `title` | `start` once interactive and signed out |
+| `menu` | `press` with the exact visible button label, `back` on the campaign submenu |
+| `dialog` | `press` with an exact label after inspecting the prompt |
+| `lobby` | `start`, `back` |
+| `chat` | `decline` when the rules prompt is visible |
+| `scoreboard` | `show`, `hide` through the HUD console command |
+| `postgame` | `overview`, `scoreboard`, `timeline`, `vote1` through `vote4`, `start`, `lobby` when available |
+
+If `shaders` has a positive count, wait for compilation before pressing a main menu button.
+Missing, locked and ambiguous controls fail without sending desktop input.
 
 ## The tools
 
 | Tool | Does |
 |---|---|
 | `game_status` | Install, process, bridge heartbeat, current world and pawn |
-| `game_launch` | Start it and wait until the bridge answers |
-| `game_quit` | Close it |
+| `game_launch` | Start offscreen by default and wait until the Bridge answers |
+| `game_quit` | Stop the input worker and request a normal exit. Force requires `force=true` |
 | `game_display` | Window mode, or restore the user's own settings |
 | `game_console` | A UE console command through the local `PlayerController` |
 | `game_lua` | Evaluate Lua on the game thread, return what it printed |
 | `game_travel` | `open` a level — see the hazard below |
-| `game_screenshot` | Photograph the window |
-| `game_input` | Drive the player from inside the game: key, hold, mouse button, `move` look, `release`, `wait` steps. `method: "sendinput"` goes through the desktop instead, for menus, and adds absolute `click` |
+| `game_screenshot` | Capture a readable game window in the background |
+| `game_ui` | Read live widgets and activate named controls |
+| `game_input` | Send key, hold, mouse button, look, release and wait steps directly to the player |
 | `game_log` | Tail `UE4SS.log` |
 | `mcc_pose` | MCC Halo 3's camera, read from MCC's memory (`mjolnir live mcc`), in Halo and Unreal units |
 | `mcc_screenshot` | Photograph MCC's window |
@@ -150,14 +191,11 @@ or fine. A caller that times out can tell the difference between "the mod is not
 
 ## What is verified
 
-Run on 2026-07-27, in this order, all of it without touching the keyboard:
-
-1. `game_launch` → Steam → title screen, bridge answering in about 90 seconds.
-2. `game_screenshot` → the title screen, captured by `PrintWindow` **without stealing focus**.
-3. `game_input` (`sendinput`) Enter, Enter → through login and into mission A30 from the resume slot.
-4. `game_lua` → 37,409 loaded objects enumerated, pawn and world named.
-5. `game_console` → `stat fps`, dispatched via the Kismet fallback, visible in the next capture.
-6. `game_input` → fire and reload, and the HUD reflected it.
+On CU5 the MCP started an offscreen game, activated the title screen, opened Campaign
+by label and returned to the main menu. A private two-PC Wizard test used the same
+widget reader in its test profile. After a player with eight kills left, the replacement
+showed zero on both live boards and both post-game screens. In another round, the
+replacement earned one kill, and each client showed exactly one.
 
 For automated multiplayer or Forge tests after a fresh launch, let sign-in
 finish before issuing `mjolnir_auto host`. MJOLNIRLobby presses start at the
@@ -170,26 +208,10 @@ the native simulation remains inactive, producing a black scene. This was
 reproduced with an unchanged Roadworks installation on 2026-11-02; signing
 in first restored normal play. See the [startup investigation](multiplayer_investigation_notes.md).
 
-The capture path is worth calling out, and the 2026-07-27 reading of it was too generous.
-
-**`PrintWindow` captures the UI layer only — the 3D scene comes back black.** Verified
-2026-08-03 in a live A30 mission: the default capture returned a correct HUD (objective text,
-reticle, radar, ammo) over a completely black frame, while `game_screenshot` with
-`foreground: true` — the `CopyFromScreen` path — showed the actual forest, cliffs and weapon
-model in the same instant. The D3D12 swapchain is not in what `PrintWindow` composites; Slate is.
-
-This matters more than it sounds, because a black frame with a working HUD reads exactly like a
-rendering failure in the game. It cost the custom-world investigation a documented "runtime-
-spawned geometry does not render" dead end that was never real. **When a capture is meant to
-show the world rather than the interface, pass `foreground: true`** and accept the focus steal.
-`CopyFromScreen` needs the window genuinely frontmost; if the frame comes back showing desktop
-or another window, send any `game_input` step with `method: "sendinput"` first to raise it, then capture.
-
-Screenshots are for looking at the world. For anything countable, `game_lua` is exact.
-
-Screenshots default to **800 px wide**, from a game launched at 1280x720. Cost scales with area,
-so the difference between 800 and 1600 is four times the tokens for the same frame; 800 is still
-comfortably enough to read HUD counters. Raise `max_width` for genuinely small text.
+For a visible game, `game_screenshot` uses background capture. `PrintWindow` can
+return a readable HUD over a black D3D12 scene. A blank background capture does not
+establish that the game failed to render. Offscreen runs have no game window to capture.
+Use the widget reader for the UI and reflection for numeric game state.
 
 ### Silent local video capture (experimental)
 
@@ -241,61 +263,26 @@ Verified: `EXCEPTION_ACCESS_VIOLATION` reading `0x1c`, a couple of minutes into 
 `open` skips the setup the campaign flow performs. `game_travel` refuses from the frontend
 unless forced, but the 2026-08-02 resize experiment hit the identical crash travelling
 `open a30` from *inside* mission A15, so treat solo-to-solo travel as unsafe too. Start
-missions through the menus with `game_input` (`sendinput`): the resume slot is two Enters from launch, and
-mission select is Campaign → New Game → difficulty → mission → two Enters through the skulls
-screen (Enter is "start" there — Space toggles the hovered skull, so keep the cursor off
-Bandana). That was CU2. **On CU4 the frontend menu's items ignore Enter and take only the
-mouse** (2026-08-18): use `{"click":[x,y]}` steps, which place the cursor absolutely in
-window-client pixels, so scale up from the 800 px screenshot. Relative `move` steps go through
-pointer acceleration and miss. The two-PC harness signs in with Enter, a click at the window
-centre, then Space (`SIGN_IN` in [`tools/remote/jip-test.mjs`](../tools/remote/jip-test.mjs)).
-
-The multiplayer notes had already flagged `mjolnir_travel` as unverified and recommended
-reusing the official campaign flow. This is that prediction coming true.
+missions from the game's own menus. The Bridge can activate the title, open Campaign
+and list its enabled entries. An unavailable action stops the test. Record the screen
+and add a typed widget action for it before continuing.
 
 **Long work on the game thread freezes the game.** Walking every property of all 37,000 loaded
 objects ran past three minutes and the game was unresponsive throughout. It recovers, and the
 heartbeat keeps ticking because the poll thread is separate, but scans should be narrowed to
 candidate classes first.
 
-**A hung game thread fails fast.** The game window belongs to the game thread, so
-`game_screenshot` and `game_input` refuse when the heartbeat shows that thread 15 s behind,
-rather than block on it. A capture script still running after 20 s is killed, and an input
-script 20 s past its own waits and holds. A bridge call returns as soon as the game process is
-gone, rather than waiting out its timeout.
+**A hung game thread fails fast.** Widget, capture and input requests refuse a game
+thread more than 15 seconds behind the Bridge heartbeat. A normal quit reports a timeout
+if the process remains alive. Confirm the target and any unsaved work before requesting
+a forced close.
 
-**`game_input` drives the player from inside the game by default.** The simulation reads each
-frame's keys, mouse look and buttons through one virtual method in the exe, and that method empties
-them unless the local player's viewport has focus. `native/test_input` hooks its vtable slot and adds
-test input after that check: no OS input, no focus change, and the game can sit in the background.
-It is for tests only. Nothing loads the DLL until `game_input` runs, and neither CI nor a release
-builds it. Run `native/test_input/build.ps1`, then `scripts/install-bridge.ps1` with the game closed.
-If the DLL is missing the tool fails; it never falls back to SendInput by itself. The reply counts
-the simulation's reads during the call: zero means no simulation is running, or the hook is not on
-the object it reads. This route reaches the player only: menus are Unreal widgets and never see it.
-It was built from reading the exe, with an offline test against the exe on disk. It has driven
-the player in real matches since the two-PC run of 2026-11-07, and `tools/bot` plays whole matches
-through it.
-
-**`method: "sendinput"` steals focus, and needs an unlocked machine.** It is for menus and other
-screens that need the real cursor. Posted messages do not work and the window has to be in front.
-Windows also refuses `SetForegroundWindow` to a process that does not already own the foreground, so
-the tool taps Alt and attaches to the foreground window's input queue to get around it, retrying as
-the window settles.
-
-None of that helps if the workstation is **locked, on a screensaver, or a disconnected Remote
-Desktop session**: the interactive desktop is switched away, `GetForegroundWindow` returns 0, and
-no synthetic input can reach the game. RDP is the one that bites in practice — the session locks
-on idle timeout, and since the automation is doing the work nobody is touching the machine to keep
-it alive. Expect to hit this on any run longer than the timeout.
-`game_input` reports this as a focus warning rather than pretending it worked. Screenshots keep
-working throughout, because `PrintWindow` does not need focus — so a locked machine looks like
-"I can see the game but cannot touch it".
-
-**Whether SendInput moves the player is disputed.** A CU4 session on 2026-09-11 recorded it as
-driving menus only. On 2026-11-04 real presses reached a player in a match
-(`docs/re/ce_map_scripts.md`). What feeds the game's keyboard handler is still open, so a player who
-does not move under `sendinput` says nothing about the map.
+**Gameplay input.** Build `native/test_input/build.ps1` and run
+`scripts/install-bridge.ps1` with that game closed. The test DLL is loaded on demand
+and stays out of releases. It sends player controls directly to the simulation.
+The reply reports simulation reads and how many carried test input. A positive count
+by itself cannot establish that a player moved. Menu actions go through `game_ui`.
+The MCP rejects `method=sendinput`, coordinate clicks and foreground captures.
 
 **Do not judge player movement by `mj.pawn()`.** That is the UE pawn, whose location stays constant,
 so it cannot show whether the player moved. Read the `BP_SpartansBipedActor_C` actor or the camera
@@ -314,7 +301,7 @@ game's own hidden debug menu (`WBP_MainMenu:OnToggleDebugMenu`) drives the same 
 accepted and the world loads, but the Blam session never comes up and the mission never starts
 ([`multiplayer_investigation_notes.md`](multiplayer_investigation_notes.md)); `mjolnir level
 bake` prints the same warning. So the frontend hazard stands for cold starts: start campaign
-missions through the game's own menu with `game_input` (`sendinput`) clicks. Multiplayer maps start from
+missions through the game's own menu with `game_ui`. Multiplayer maps start from
 MJOLNIRLobby (see "Matches and a second PC" below).
 
 **Ammo is not in UE reflection.** Neither the pawn, the first-person weapon actor, nor any HUD
@@ -353,8 +340,7 @@ post-game voting, and resets when the title screen becomes active again.
 `MULTIPLAYER is on the main menu`, and say whether MJOLNIRLobby pressed start.
 Only if the menu has not come after 45 s do they press start themselves, with
 the title screen's own click event, and only while the title takes input and
-no sign-in runs. The two-PC tests' `signIn()` steps wait the same way before
-they send keys.
+no sign-in runs. The two-PC tests use the same title event.
 
 [`tools/remote/remote.mjs`](../tools/remote/remote.mjs) drives a second PC's game through
 [`tools/remote/mjolnir-agent.ps1`](../tools/remote/mjolnir-agent.ps1) running there: status,

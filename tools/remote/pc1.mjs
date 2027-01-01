@@ -6,7 +6,8 @@
 //   node tools/remote/pc1.mjs launch | quit | status
 //   node tools/remote/pc1.mjs lua 'print(1)'      (or lua @file.lua)
 //   node tools/remote/pc1.mjs console 'mjolnir_auto state'
-//   node tools/remote/pc1.mjs input '[{"key":"Enter"}]'
+//   node tools/remote/pc1.mjs input '[{"key":"W","hold":500}]'
+//   node tools/remote/pc1.mjs ui postgame scoreboard
 //   node tools/remote/pc1.mjs menu                 wait for the MULTIPLAYER main menu (MJOLNIRLobby presses
 //                                                  start itself; this presses it only if that never comes)
 import fs from "node:fs";
@@ -22,7 +23,7 @@ const commands = {
   // the mod loader (0xc000007b). Modded runs start the exe with -noeac.
   launch() {
     const hasEac = fs.existsSync(path.join(paths().install, "start_protected_game.exe"));
-    return callTool("game_launch", { windowed: false, wait_seconds: 240, ...(hasEac ? { via: "exe", noeac: true } : {}) });
+    return callTool("game_launch", { offscreen: true, wait_seconds: 240, ...(hasEac ? { via: "exe", noeac: true } : {}) });
   },
   async quit() {
     const r = await callTool("game_quit", { force: true });
@@ -38,7 +39,8 @@ const commands = {
   lua: (code, timeout) =>
     callTool("game_lua", { code: code.startsWith("@") ? fs.readFileSync(code.slice(1), "utf8") : code, timeout_ms: Number(timeout ?? 30000) }),
   console: (command) => callTool("game_console", { command }),
-  input: (steps) => callTool("game_input", { steps: JSON.parse(steps) }),
+  input: (steps, method) => callTool("game_input", { steps: JSON.parse(steps), method }),
+  ui: (screen, action, ...label) => callTool("game_ui", { screen, action, label: label.join(" ") || undefined }),
   async menu() {
     const log = paths().ue4ssLog;
     const text = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");

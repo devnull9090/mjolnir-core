@@ -69,7 +69,46 @@ static void player(unsigned i, unsigned salt, uint32_t unit, int team, int user)
     put32(users + 0x34 + 4 * i, (uint32_t)user);
 }
 
+static void test_owners(size_t stride) {
+    unsigned char entries[ROSTER_SEATS * 0xc8] = {0};
+    unsigned char *entry = entries + 12 * stride;
+    roster_owners owners = {0};
+    roster_snapshot s = {0};
+    s.count = 2;
+    s.seats[0].index = 12;
+    s.seats[0].salt = 1234;
+    s.seats[1].index = 3;
+    entries[3 * stride] = entries[3 * stride + 0x12] = 1;
+    entry[0] = 1;
+    put32(entry + 0x12, 42);
+    roster_track_owners(&owners, &s, entries, stride);
+    CHECK(s.seats[0].owner_revision == 1 && s.seats[1].owner_revision == 1);
+    entry[0] = 0;
+    roster_track_owners(&owners, &s, entries, stride);
+    CHECK(s.seats[0].owner_revision == 0);
+    entry[0] = 1;
+    roster_track_owners(&owners, &s, entries, stride);
+    CHECK(s.seats[0].owner_revision == 1); /* same player returns */
+    entry[0x12 + 7] = 9; /* only the top byte of the identifier changes */
+    roster_track_owners(&owners, &s, entries, stride);
+    roster_track_owners(&owners, &s, entries, stride);
+    CHECK(s.seats[0].owner_revision == 2 && s.seats[1].owner_revision == 1);
+    unsigned char packed[ROSTER_PACKED_MAX];
+    CHECK(roster_pack(&s, packed, sizeof packed) == ROSTER_HEADER + 2 * ROSTER_RECORD);
+    CHECK(roster_u16(packed + ROSTER_HEADER + 4) == 1234);
+    CHECK(roster_u16(packed + ROSTER_HEADER + 6) == 2);
+    memset(entry + 0x12, 0, 8);
+    roster_track_owners(&owners, &s, entries, stride);
+    CHECK(s.seats[0].owner_revision == 0);
+    owners.revision[12] = UINT16_MAX;
+    put32(entry + 0x12, 43);
+    roster_track_owners(&owners, &s, entries, stride);
+    CHECK(s.seats[0].owner_revision == 1); /* zero is reserved */
+}
+
 int main(int argc, char **argv) {
+    test_owners(0xb0);
+    test_owners(0xc8);
     table_init(&players, 0x4b0, 16, 16);
     table_init(&objects, 0x18, 2048, 300);
     for (int i = 0; i < 16; i++) put32(users + 0x34 + 4 * i, UINT32_MAX);

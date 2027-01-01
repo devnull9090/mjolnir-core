@@ -542,11 +542,11 @@ end
 --- The heard teams onto the seats known now (a seat not known yet takes its
 --- team as it arrives, through setTeam). True when one changed.
 local function applyHeardTeams()
-    if not (Match and HeardTeams) or Match.host then return false end
+    if not (Match and HeardTeams) or Match.host or Match.over then return false end
     local changed = false
     for seat, side in pairs(HeardTeams) do
         local p = Match.players[seat]
-        if p and p.team ~= side then
+        if p and not p.left and p.team ~= side then
             p.team = side
             changed = true
         end
@@ -645,37 +645,36 @@ local nextRosterRefresh = 0
 local function stats(index)
     local p = Match.players[index]
     if not p then
-        p = { index = index, kills = 0, rawKills = 0, assists = 0, deaths = 0, suicides = 0, captures = 0, name = nil }
+        p = Standings.player(index)
         Match.players[index] = p
     end
     return p
 end
 
---- A join or a spawn can arrive first. The previous player still owns the
---- tallies until we learn who took this seat, but must not label its new row.
-local function arrive(p, moved)
-    if p.left or moved then
-        p.leftName = p.leftName or p.name
-        p.arriving, p.stateAddress = true, nil
-        p.name, p.display, p.userId, p.reports, p.guestNumber = nil, nil, nil, nil, nil
-        boardDirty = true
-    end
-    p.left = false
+local function arrive(index)
+    local p = stats(index)
+    if p.left then p = Standings.arrive(Match, p, now()) end
+    return p
 end
 
 --- The seat of player state `ps`: what its player and the host agreed on
 --- (Scripts/standings.lua), else what the state says.
 function Standings.stateSeat(ps)
     local index = ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
-    if not (Match and Match.seats) or next(Match.seats) == nil then return index end
     local ok, id = pcall(function() return ps:GetPlayerId() end)
-    return Standings.seatOf(Match.seats, ok and id or nil, index)
+    if not ok or type(id) ~= "number" or id < 0 then id = nil end
+    return Standings.seatOf(Match and Match.seats, id, index), id
+end
+
+local function departure(inc)
+    if inc.name == "player_quit" then return inc.cause end
+    if inc.name == "player_booted_player" then return inc.effect end
 end
 
 --- Player names, by absolute index, from the game state's player states
 --- (each BlamPlayerState's BlamPlayerStateComponent carries the index).
 local function refreshNames()
-    if not Match or Match.leaving then return end
+    if not Match or Match.leaving or Match.over then return end
     local pc = playerController()
     if not pc then return end
     if Match.second then pcall(Split.fit, Match.second, pc, Feed) end
@@ -689,52 +688,68 @@ local function refreshNames()
             local ok, address = pcall(Split.resolve, Match.second, Split.controller(Engine), PlayerRoster, LOCAL_PLAYER, Roster.SEATS)
             if ok then guest = address end
         end
-        local states, addresses, positions = {}, {}, {}
+        -- PlayerArray can be ahead of the incident queue. Keep the old
+        -- owner for their last kills and their leave, even in a batch
+        -- containing both the quit and the next player's spawn.
+        local pending, leaving = Match.draining or Queue, {}
+        for i = Match.cursor or 1, #pending do
+            local index = departure(pending[i])
+            if index then leaving[index] = true end
+        end
+        local roster, t = PlayerRoster.read(), now()
+        local states, addresses, positions, ids = {}, {}, {}, {}
         players:ForEach(function(_, element)
             local ps = element:get()
-            local okI, index, address = pcall(function()
-                return Standings.stateSeat(ps), ps:GetAddress()
+            local okI, address, index, id = pcall(function()
+                return ps:GetAddress(), Standings.stateSeat(ps)
             end)
             if okI and guest and guest == address then index = Match.second.index end
             if okI and type(index) == "number" and index >= 0 and index < Roster.SEATS and index % 1 == 0 then
                 if address and address ~= 0 then positions[address] = index end
                 states[index] = states[index] == nil and ps or false
-                addresses[index] = address
+                addresses[index], ids[index] = address, id
             end
         end)
-        GameHud.voice.bind(states)
+        local entities = GameHud.voice.bind(states)
         for index = 0, Roster.SEATS - 1 do
             local ps, p = states[index], Match.players[index]
+            if leaving[index] then goto nextSeat end
+            local seat = roster and roster.seats[index]
+            if p and not ps then
+                if ps == nil then -- a conflict is not a confirmed absence
+                    if p.left then p.gone = true end
+                    if p.previous then p.confirmAt = nil end
+                end
+                if not p.left and seat and seat.ownerRevision then
+                    local bound = Standings.bind(Match, p, { ownerRevision = seat.ownerRevision }, t)
+                    if bound ~= p then p, boardDirty = bound, true end
+                end
+            end
             -- A state may have reported its previous index for a poll.
             -- A move invalidates that binding even if its seat is now empty.
             -- Compare the state itself, since names can be shared.
             local movedTo = p and positions[p.stateAddress]
-            if movedTo and movedTo ~= index and not p.left then arrive(p, true) end
+            if movedTo and movedTo ~= index and not p.left and not p.arriving then
+                p = Standings.arrive(Match, p)
+                boardDirty = true
+            end
             -- A new PlayerState may be present before the rejoin incident.
             -- Until then keep the leaver's identity for the match record.
             if ps and not (p and p.left) then
                 local okN, name = pcall(function() return ps:GetPlayerName():ToString() end)
                 p = p or stats(index)
-                if okN and name and name ~= "" then
-                    -- A seat someone left, now taken: by them again, their
-                    -- tallies stand; by another player, the seat starts from
-                    -- nothing, as the game's own score does (#236).
-                    if p.arriving and p.leftName and name ~= p.leftName then
-                        Log(string.format("seat %d: %s took %s's seat; its tallies start again", index, name, p.leftName))
-                        p.kills, p.rawKills, p.assists, p.deaths, p.suicides, p.captures = 0, 0, 0, 0, 0, 0
-                        p.objectiveScore, p.medals = nil, nil
-                        p.display, p.userId, p.reports, p.team = nil, nil, nil, nil
-                        boardDirty = true
-                    end
-                    if p.arriving then p.arriving, p.leftName = nil, nil end
-                    if p.name ~= name then boardDirty = true end
-                    p.name, p.stateAddress = name, addresses[index]
-                end
+                if not okN or name == "" then name = nil end
+                local localGuest = guest and guest == addresses[index]
+                local hub = not localGuest and HubNames.of(name or p.name) or nil
+                local before, oldName = p, p.name
+                p = Standings.bind(Match, p, { name = name, playerId = ids[index], stateAddress = addresses[index],
+                    salt = seat and seat.salt, ownerRevision = seat and seat.ownerRevision,
+                    entity = entities[index], account = hub and hub.id }, t)
+                if before ~= p or oldName ~= p.name then boardDirty = true end
                 -- The hub account MJOLNIRLobby resolved for that name, shown
                 -- in its place (docs/player_identity.md). p.name stays the
                 -- in-game name: seats, claims and bans are keyed by it.
-                local localGuest = guest and guest == addresses[index]
-                local hub = not localGuest and HubNames.of(p.name) or nil
+                if not p.name then hub = nil end
                 p.display, p.userId, p.reports = hub and hub.name, hub and hub.id, hub and hub.reports
                 p.guestNumber = localGuest and (not p.name or p.name:match("^%d+$")) and 2 or nil
                 if p.guestNumber then p.display = "Player 2" end -- canonical for results and relays
@@ -749,6 +764,7 @@ local function refreshNames()
                 local own = p.biped and controllerOf(p.biped) == index and p.biped or nil
                 setTeam(p, bipedTeam(own) or (okP and bipedTeam(pawn)) or nil)
             end
+            ::nextSeat::
         end
     end)
 end
@@ -769,7 +785,7 @@ local function nameOf(index, canonical)
     if type(index) ~= "number" or index < 0 then return nil end
     local p = stats(index)
     if not p.name and Bots.isBot(index) then askBotNames() end
-    if not p.name then refreshNames() end
+    if not p.name then refreshNames(); p = stats(index) end
     if canonical then return p.display or p.name or ("Player " .. tostring(index + 1)) end
     return Scoreboard.playerName(p)
 end
@@ -844,7 +860,7 @@ HANDLERS.kill = function(inc)
     stats(killer).kills = stats(killer).kills + point
     stats(killer).rawKills = (stats(killer).rawKills or 0) + 1
     if Match.variant == "team_slayer" then
-        Match.teamKills[#Match.teamKills + 1] = { player = killer, team = teamOf, points = point }
+        Match.teamKills[#Match.teamKills + 1] = { earner = not teamOf and stats(killer) or nil, team = teamOf, points = point }
     end
     stats(victim).lastLine = inc.at
     local shown = Icons.forKill(inc.damage, inc.modifier)
@@ -882,7 +898,8 @@ HANDLERS.suicide = function(inc)
     if Match.mode.suicidePenalty and not Bots.isBot(victim) then
         stats(victim).kills = stats(victim).kills - 1
         if Match.mode.teams then
-            Match.teamKills[#Match.teamKills + 1] = { player = victim, team = stats(victim).team, points = -1 }
+            local team = stats(victim).team
+            Match.teamKills[#Match.teamKills + 1] = { earner = not team and stats(victim) or nil, team = team, points = -1 }
         end
     end
     eventLine(victim, "Skull", FEED.words, L("hud.feed.suicide", "committed suicide"))
@@ -983,7 +1000,7 @@ HANDLERS.death = function(inc)
     -- Dead on the scoreboard until the next spawn (#249).
     stats(victim).dead = true
     GameHud.voice.changed()
-    Match.deaths[#Match.deaths + 1] = { victim = victim, cause = inc.cause, at = inc.at, damage = inc.damage }
+    Match.deaths[#Match.deaths + 1] = { victim = victim, player = stats(victim), cause = inc.cause, at = inc.at, damage = inc.damage }
     local view = Split.view(Match, LOCAL_PLAYER, victim)
     if view then
         view.dead = true
@@ -1055,7 +1072,7 @@ HANDLERS.player_spawn = function(inc)
     -- the one from the last life may be somebody else's by now (KILLED BY).
     if view and inc.relayed then stats(inc.cause).biped = nil end
     if type(inc.cause) == "number" and inc.cause >= 0 then
-        local p = stats(inc.cause)
+        local p = arrive(inc.cause)
         p.dead, p.unseen = false, nil
     end
     if inc.cause == LOCAL_PLAYER and not Match.clockEnd then
@@ -1064,10 +1081,9 @@ HANDLERS.player_spawn = function(inc)
     -- The spawn names the player's new biped, which knows its team.
     if type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
         stats(inc.cause).biped = inc.biped
-        arrive(stats(inc.cause))
         setTeam(stats(inc.cause), bipedTeam(inc.biped))
     end
-    refreshNames()
+    if Match.players[inc.cause] and Match.players[inc.cause].arriving then refreshNames() end
     boardDirty = true
 end
 
@@ -1104,8 +1120,9 @@ local JOIN_WAIT = 8
 
 HANDLERS.player_joined = function(inc)
     if type(inc.cause) ~= "number" or inc.cause < 0 then return end
-    arrive(stats(inc.cause))
-    refreshNames()
+    local p = arrive(inc.cause)
+    setTeam(p, bipedTeam(inc.biped))
+    if p.arriving then refreshNames() end
     Match.joins = Match.joins or {}
     Match.joins[#Match.joins + 1] = { index = inc.cause, at = now() }
     boardDirty = true
@@ -1421,13 +1438,18 @@ local function drain()
         end
     end
     for i, inc in ipairs(queued) do
+        if Match then Match.draining, Match.cursor = queued, i end
         if inc.standings then
             if Match and not Match.host and not Match.over then
-                Standings.apply(Match, inc.standings, stats, now())
+                refreshNames()
+                if not Standings.apply(Match, inc.standings, stats, now()) then
+                    Match.standings.heard = false
+                    goto continue
+                end
                 Standings.forgetOwn(Match.recent)
                 MedalBook.reset()
                 held = {}
-                Match.standings.heard, Match.standings.seat = true, inc.standings.seat
+                Match.standings.heard, Match.standings.seat = not inc.standings.pending, inc.standings.seat
                 boardDirty = true
                 Log(string.format("standings: the match so far from the host (%d player(s), %.0f s in)",
                     inc.standings.count, inc.standings.elapsed))
@@ -1469,7 +1491,8 @@ local function drain()
                     Log("relay: " .. inc.name .. " came again from " .. from .. " (one incident, taken once)")
                 end
             end
-            if not skip and (inc.name == "round_over" or inc.name == "game_over") then
+            -- A queued award belongs to the player leaving this seat.
+            if not skip and (inc.name == "round_over" or inc.name == "game_over" or departure(inc)) then
                 MedalBook.settle(outgoing, true)
             end
             -- Tallies (including assists) cross as they come, other medals once settled.
@@ -1483,9 +1506,9 @@ local function drain()
         -- biped handle even when the duplicate incident itself is skipped.
         if not Match.over and not inc.relayed and inc.name == "player_spawn"
             and type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
-            stats(inc.cause).biped = inc.biped
-            arrive(stats(inc.cause))
-            setTeam(stats(inc.cause), bipedTeam(inc.biped))
+            local p = arrive(inc.cause)
+            p.biped = inc.biped
+            setTeam(p, bipedTeam(inc.biped))
         end
         if not skip and not Match.over then
             local taken = MedalBook.add(inc)
@@ -1503,7 +1526,10 @@ local function drain()
             for _, actor in ipairs({ { inc.cause, inc.biped }, { inc.effect, inc.victimBiped } }) do
                 local index, biped = actor[1], actor[2]
                 if type(index) == "number" and index >= 0 and biped then
-                    setTeam(stats(index), bipedTeam(biped))
+                    local p = stats(index)
+                    -- Join events can already carry the new player's side.
+                    -- Keep the leaver's team until their row is set aside.
+                    if not p.left and index ~= departure(inc) then setTeam(p, bipedTeam(biped)) end
                 end
             end
             local ok, err = pcall(handler, inc)
@@ -1522,6 +1548,7 @@ local function drain()
     end
     for _, inc in ipairs(held) do Queue[#Queue + 1] = inc end
     if not Match then return end
+    Match.draining, Match.cursor = nil, nil
     local won = botScoreReached()
     MedalBook.settle(outgoing, won)
     if personal and next(personal.candidates) and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
@@ -1550,7 +1577,7 @@ local function drain()
     for _, d in ipairs(Match.deaths) do
         local p = stats(d.victim)
         local explained = p.lastLine and p.lastLine >= d.at - grace
-        if not explained then
+        if p == d.player and not explained then
             if t - d.at >= grace then
                 local kind = Icons.damageType(d.damage)
                 local glyph, words = "Skull", L("hud.feed.died", "died")
@@ -1584,7 +1611,7 @@ local HeardBots, HeardSides = nil, nil
 local StandingsHeard = {}
 
 local function applyBotNames()
-    if not (HeardBots and Match) or Match.host then return end
+    if not (HeardBots and Match) or Match.host or Match.over then return end
     for seat, name in pairs(HeardBots) do
         local p = stats(seat)
         local side = HeardSides and HeardSides[seat]
@@ -2141,7 +2168,7 @@ local function drawBoard(pc, refreshed)
     BoardPin.label("ScoreH", Scoreboard.heading(mode))
     if not refreshed then refreshNames() end
     local totals = Scoreboard.totals(Match)
-    local rows = Scoreboard.rows(Match.players, mode, totals)
+    local rows = Scoreboard.rows(Match.players, mode, totals, Match.departed)
     local speakers = GameHud.voice.labels(Match.players)
     if not Match.over and Chat.controls then
         local hint = Chat.controls.hint(Match, BoardPin.guest)
@@ -2249,6 +2276,7 @@ function Standings.answer(pc, claimed)
     local ps = pc.PlayerState
     if not (ps and ps:IsValid()) then return end
     local id = ps:GetPlayerId()
+    local index = ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
     Match.answered = Match.answered or {}
     if now() - (Match.answered[id] or -math.huge) < Standings.ANSWER_SECONDS then return end
     Match.answered[id] = now()
@@ -2259,15 +2287,24 @@ function Standings.answer(pc, claimed)
             local other = element:get()
             states[#states + 1] = { id = other:GetPlayerId(), index = other.BlamPlayerStateComponent.BlamAbsolutePlayerIndex }
         end)
-        local index = ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
         local before = Match.seats[id]
         if Standings.claim(Match.seats, id, index, claimed, states, PlayerRoster.read(), Match.players) then
             seat = claimed
             if Match.seats[id] and Match.seats[id] ~= before then
                 Log(string.format("standings: a player state says seat %s, its player is in seat %d", tostring(index), claimed))
-                refreshNames()
             end
         end
+    end
+    -- Even a correctly indexed state can have replaced someone since the
+    -- last one-second roster poll. Never send that person's scores with it.
+    refreshNames()
+    local target = seat or Standings.seatOf(Match.seats, id, index)
+    local p = Match.players[target]
+    if p and (p.left or (p.playerId and p.playerId ~= id)) then return end
+    -- The ask can race the same tick's quit and join. A client (including
+    -- an older one) will ask again after the HUD has processed both.
+    for _, inc in ipairs(Queue) do
+        if departure(inc) == target then return end
     end
     local kind = FName("MJOLNIR")
     -- With every answer: Standings.sync's copy can come while the asker's map
@@ -3173,9 +3210,11 @@ local function tick()
     ensureFrameHook()
     if incidentHooked then GameHud.deaths.arm(SetupBudget.take) end
     Steps.mark("frame hook")
-    refreshLocalPlayer()
-    Match.host = isHostWorld(pc)
-    Standings.tick(pc)
+    if not Match.over then
+        refreshLocalPlayer()
+        Match.host = isHostWorld(pc)
+        Standings.tick(pc)
+    end
     Steps.mark("local player")
     pcall(findBipeds)
     Steps.mark("bipeds")
@@ -3214,6 +3253,19 @@ local function tick()
         Steps.mark("bot names and teams")
     end
     local refreshed = now() >= nextRosterRefresh
+    -- Check ownership before applying this batch's teams and points. A
+    -- missed quit can otherwise put the incoming biped's team on the old
+    -- row. A queued quit holds its seat back until the actual arrival.
+    if not refreshed then
+        for _, inc in ipairs(Queue) do
+            local name = inc.name
+            if name == "player_joined" or name == "player_rejoined" or name == "player_spawn"
+                or name == "round_over" or name == "game_over" then
+                refreshed = true
+                break
+            end
+        end
+    end
     if refreshed then
         nextRosterRefresh = now() + 1
         refreshNames()

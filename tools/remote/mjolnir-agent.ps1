@@ -11,7 +11,8 @@
         GET  /status                          game process, bridge heartbeat
         GET  /memory                          free memory, the biggest processes, kernel
                                               pools, boot time, recent exhaustion events
-        POST /bridge?op=lua|console|ping      a call through the MJOLNIR bridge
+        POST /bridge?op=lua|console|ping|ui   a call through the MJOLNIR bridge
+        POST /launch-offscreen                start the game without a desktop window or sound
         POST /launch                          start the game through Steam (closing a crash reporter left open)
         POST /quit[?force=1]                  close it
         GET  /file?root=R&path=P              read a file
@@ -27,9 +28,7 @@
                                               start compiles as a first run does
         POST /window?state=minimize|restore   minimize the game's window or bring it back
         POST /install-bridge                  install the bundled bridge mod
-        POST /input                          keyboard and mouse steps for the
-                                              game window (input.ps1 beside this
-                                              script; steals focus while it runs)
+        GET  /screenshot-background           only the selected game's window, no desktop fallback
         GET  /screenshot[?max=W][&desktop=1]  the game window as a PNG (capture.ps1);
                                               desktop=1: every monitor, no game needed
         POST /run[?wait=ms]                   a PowerShell command (the body) in this agent's
@@ -76,7 +75,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$AgentVersion = "16"
+$AgentVersion = "17"
 
 # --- Where things are --------------------------------------------------------
 
@@ -141,7 +140,12 @@ function Test-Private([System.Net.IPAddress]$address) {
         ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31)
 }
 
-function Get-Game { Get-Process HaloCampaignEvolved -ErrorAction SilentlyContinue | Select-Object -First 1 }
+function Get-Game {
+    $exe = Join-Path $GameDir "Meteorite\Binaries\Win64\HaloCampaignEvolved.exe"
+    $games = @(Get-Process HaloCampaignEvolved -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
+    if ($games.Count -gt 1) { throw "Multiple games in this install. Use separate game folders." }
+    if ($games.Count) { return $games[0] }
+}
 
 # The MJOLNIR bridge's wire format (mods/MJOLNIRBridge/Scripts/main.lua).
 function Read-BridgeMessage([string]$file) {
@@ -207,6 +211,8 @@ function Invoke-BridgePipe([string]$pipe, [byte[]]$request, [int]$id, [int]$time
 
 $script:NextId = [int]((Get-Date).Ticks % 1000000)
 function Invoke-Bridge([string]$op, [string]$body, [int]$timeoutMs) {
+    $game = Get-Game
+    if (-not $game) { return @{ ok = $false; body = "the selected game is not running" } }
     New-Item -ItemType Directory -Path $BridgeDir -Force | Out-Null
     $request = Join-Path $BridgeDir "request.txt"
     $response = Join-Path $BridgeDir "response.txt"
@@ -217,6 +223,9 @@ function Invoke-Bridge([string]$op, [string]$body, [int]$timeoutMs) {
     # The pipe first, when the heartbeat names one.
     $status = Get-BridgeStatus
     if ($status -and $status["pipe"] -and $status["pipe"] -ne "none") {
+        if ($status["pipe"] -ne "\\.\pipe\mjolnir-bridge-$($game.Id)") {
+            return @{ ok = $false; body = "waiting for this game's Bridge heartbeat" }
+        }
         $answer = Invoke-BridgePipe $status["pipe"] ($head + $payload) $id $timeoutMs
         if ($answer) { return $answer }
     }
@@ -532,7 +541,9 @@ function Move-ShaderCaches {
 
 function Handle($request, $stream) {
     $p = $request.params
-    switch ("$($request.method) $($request.path)") {
+    $backgroundShot = $request.path -eq "/screenshot-background"
+    $route = if ($backgroundShot) { "/screenshot" } else { $request.path }
+    switch ("$($request.method) $route") {
         "GET /status" {
             $game = Get-Game
             Send-Json $stream 200 @{
@@ -546,6 +557,22 @@ function Handle($request, $stream) {
             $timeout = if ($p["timeout"]) { [int]$p["timeout"] } else { 15000 }
             $op = if ($p["op"]) { $p["op"] } else { "lua" }
             Send-Json $stream 200 (Invoke-Bridge $op ($Utf8.GetString($request.body)) $timeout)
+        }
+        "POST /launch-offscreen" {
+            if (Get-Game) { Send-Json $stream 200 @{ ok = $false; note = "already running" }; return }
+            $win64 = Join-Path $GameDir "Meteorite\Binaries\Win64"
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = Join-Path $win64 "HaloCampaignEvolved.exe"
+            $psi.WorkingDirectory = $win64
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+            $psi.Arguments = "-RenderOffScreen -unattended -nosplash -nosound"
+            if (Test-Path -LiteralPath (Join-Path $GameDir "start_protected_game.exe")) { $psi.Arguments += " -noeac" }
+            $psi.EnvironmentVariables["SteamAppId"] = "2806050"
+            $psi.EnvironmentVariables["SteamGameId"] = "2806050"
+            $client = [System.Diagnostics.Process]::Start($psi)
+            Send-Json $stream 200 @{ ok = $true; note = "launched offscreen"; pid = $client.Id }
         }
         "POST /launch" {
             if (Get-Game) { Send-Json $stream 200 @{ ok = $false; note = "already running" }; return }
@@ -605,7 +632,11 @@ function Handle($request, $stream) {
         "POST /quit" {
             $game = Get-Game
             if (-not $game) { Send-Json $stream 200 @{ ok = $true; note = "not running" }; return }
-            if ($p["force"] -eq "1") { Stop-Process -Id $game.Id -Force } else { $game.CloseMainWindow() | Out-Null }
+            if ($p["force"] -eq "1") { Stop-Process -Id $game.Id -Force }
+            elseif ($game.MainWindowHandle -eq [IntPtr]::Zero) {
+                $reply = Invoke-Bridge "console" "quit" 2500
+                if (-not $reply.ok -and -not $game.HasExited) { Send-Json $stream 200 $reply; return }
+            } else { $game.CloseMainWindow() | Out-Null }
             Send-Json $stream 200 @{ ok = $true; note = "closing pid $($game.Id)" }
         }
         "GET /file" {
@@ -657,27 +688,20 @@ function Handle($request, $stream) {
         }
         "POST /install-bridge" { Send-Json $stream 200 @{ ok = $true; note = (Install-Bridge) } }
         "POST /input" {
-            $script = Join-Path $PSScriptRoot "input.ps1"
-            if (-not (Test-Path $script)) { Send-Json $stream 404 @{ error = "input.ps1 is not beside the agent (remote.mjs deploy-agent)" }; return }
-            if (-not (Get-Game)) { Send-Json $stream 200 @{ ok = $false; error = "the game is not running" }; return }
-            # The steps go in an encoded command: on a -File command line
-            # Windows PowerShell strips the JSON's quotes.
-            $steps = $Utf8.GetString($request.body).Replace("'", "''")
-            $command = "& '$($script.Replace("'", "''"))' -Steps '$steps'"
-            $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
-            $out = & powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1 | Out-String
-            Send-Json $stream 200 @{ ok = ($LASTEXITCODE -eq 0); output = $out.Trim() }
+            Send-Json $stream 410 @{ ok = $false; error = "Desktop input is disabled. Use remote.mjs input or ui." }
         }
         "GET /screenshot" {
             $script = Join-Path $PSScriptRoot "capture.ps1"
             if (-not (Test-Path $script)) { Send-Json $stream 404 @{ error = "capture.ps1 is not beside the agent (remote.mjs deploy-agent)" }; return }
-            $desktop = $p["desktop"] -eq "1"
-            if (-not $desktop -and -not (Get-Game)) { Send-Json $stream 200 @{ ok = $false; error = "the game is not running (desktop=1 for the whole screen)" }; return }
+            $desktop = -not $backgroundShot -and $p["desktop"] -eq "1"
+            $game = Get-Game
+            if (-not $desktop -and -not $game) { Send-Json $stream 200 @{ ok = $false; error = "the selected game is not running" }; return }
             $max = if ($p["max"]) { [int]$p["max"] } else { 1280 }
             $file = Join-Path ([System.IO.Path]::GetTempPath()) "mjolnir-agent-shot.png"
             Remove-Item $file -ErrorAction SilentlyContinue
             $captureArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $script, "-OutFile", $file, "-MaxWidth", $max)
             if ($desktop) { $captureArgs += "-Desktop" }
+            else { $captureArgs += @("-ProcessId", $game.Id, "-BackgroundOnly") }
             $out = & powershell @captureArgs 2>&1 | Out-String
             if (-not (Test-Path $file)) { Send-Json $stream 500 @{ error = "no capture: $($out.Trim())" }; return }
             Send-Response $stream 200 ([System.IO.File]::ReadAllBytes($file)) "image/png"

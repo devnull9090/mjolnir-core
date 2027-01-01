@@ -34,6 +34,7 @@ static LONGLONG roster_live_qpc;            /* and its QueryPerformanceCounter, 
 static LARGE_INTEGER roster_frequency;
 static volatile LONG64 roster_wanted_at;    /* the last call's GetTickCount64 */
 static unsigned long long roster_instance;
+static roster_owners roster_people;
 static int roster_faulted;                  /* off until the next game */
 static int roster_said;                     /* the first copy of a game is logged */
 /* The main tick could not be hooked on this build: asked once, as the
@@ -54,6 +55,7 @@ static void roster_run(void) {
     unsigned long long instance = *(unsigned long long *)(g + 0x18);
     if (instance != roster_instance) {
         roster_instance = instance;
+        memset(&roster_people, 0, sizeof roster_people);
         roster_faulted = roster_said = 0;
         roster_clear();
     }
@@ -63,6 +65,9 @@ static void roster_run(void) {
     if (!roster_read(*(unsigned char **)(tls + 0x30), *(unsigned char **)(tls + 0x118), *(unsigned char **)(tls + 0x20),
                      tick, &roster_scratch))
         return;
+    if (g[0x10] == 3) {
+        roster_track_owners(&roster_people, &roster_scratch, g + sim_g_players_off(), sim_member_stride());
+    }
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     AcquireSRWLockExclusive(&roster_lock);

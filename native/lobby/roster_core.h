@@ -29,7 +29,8 @@
  *     header  "<I2 I2 I2 I2 i4"  version, record size, count, 0, tick
  *     record  "<B B b b I2 I2 I4 f f f f f f I4" (40 bytes) each:
  *             index, flags (1 alive, 2 seated, 4 this machine's), local
- *             user, team, salt, 0, unit handle, x y z (cm), velocity x y z
+ *             user, team, salt, owner revision (0 if unknown), unit handle,
+ *             x y z (cm), velocity x y z
  *             (cm/s), the handle of the object the place is read from
  *
  * A record size above ROSTER_RECORD adds fields at the end: a reader takes
@@ -56,7 +57,7 @@ enum { ROSTER_ALIVE = 1, ROSTER_SEATED = 2, ROSTER_LOCAL = 4 };
 
 typedef struct {
     int index, flags, local_user, team;
-    unsigned short salt;
+    unsigned short salt, owner_revision;
     uint32_t unit, placed_by;
     float at[3], velocity[3];
 } roster_seat;
@@ -65,6 +66,34 @@ typedef struct {
     int count, tick;
     roster_seat seats[ROSTER_SEATS];
 } roster_snapshot;
+
+/* A simulation player can be handed to another person with the same
+ * index AND salt. Follow the same 8-byte options identifier as seats_tick.
+ * Only a per-seat change counter leaves the simulation thread. The two
+ * bytes were reserved in roster v1, so older readers just skip them. */
+typedef struct {
+    uint64_t id[ROSTER_SEATS];
+    uint16_t revision[ROSTER_SEATS];
+} roster_owners;
+
+static inline void roster_track_owners(roster_owners *owners, roster_snapshot *s,
+                                       const unsigned char *entries, size_t stride) {
+    for (int i = 0; i < s->count; i++) {
+        roster_seat *seat = &s->seats[i];
+        int index = seat->index;
+        const unsigned char *entry = entries + (size_t)index * stride;
+        seat->owner_revision = 0;
+        if (!entry[0]) continue;
+        uint64_t id;
+        memcpy(&id, entry + 0x12, sizeof id);
+        if (!id) continue;
+        if (owners->id[index] != id) {
+            owners->id[index] = id;
+            if (++owners->revision[index] == 0) owners->revision[index] = 1;
+        }
+        seat->owner_revision = owners->revision[index];
+    }
+}
 
 static inline uint16_t roster_u16(const unsigned char *p) {
     uint16_t v;
@@ -206,7 +235,7 @@ static inline size_t roster_pack(const roster_snapshot *s, unsigned char *out, s
         *p++ = (unsigned char)(signed char)e->local_user;
         *p++ = (unsigned char)(signed char)e->team;
         p = roster_put16(p, e->salt);
-        p = roster_put16(p, 0);
+        p = roster_put16(p, e->owner_revision);
         p = roster_put32(p, e->unit);
         for (int k = 0; k < 3; k++) p = roster_putf(p, e->at[k]);
         for (int k = 0; k < 3; k++) p = roster_putf(p, e->velocity[k]);

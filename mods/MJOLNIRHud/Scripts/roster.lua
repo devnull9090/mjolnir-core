@@ -18,7 +18,7 @@ Roster.HEADER = 12
 Roster.RECORD = 40
 Roster.SEATS = 16
 -- string.pack forms, little-endian: version, record size, count, 0, tick;
--- then each record: index, flags, local user, team, salt, 0, unit handle,
+-- then each record: index, flags, local user, team, salt, owner revision, unit handle,
 -- x y z (cm), velocity x y z (cm/s), the handle the place was read from.
 Roster.HEADER_FORM = "<I2I2I2I2i4"
 Roster.RECORD_FORM = "<BBbbI2I2I4ffffffI4"
@@ -34,7 +34,7 @@ local function bit(flags, value)
 end
 
 --- The packed roster as { tick, count, seats = { [index] = seat } }, each seat
---- { index, alive, seated, here (this machine's), user, team, salt, unit,
+--- { index, alive, seated, here (this machine's), user, team, salt, ownerRevision, unit,
 --- at = { X, Y, Z }, velocity = { X, Y, Z }, placedBy }; nil and why for a
 --- string that is not one.
 function Roster.decode(packed)
@@ -46,7 +46,7 @@ function Roster.decode(packed)
     end
     local seats = {}
     for i = 0, count - 1 do
-        local index, flags, user, team, salt, _, unit, x, y, z, vx, vy, vz, placedBy =
+        local index, flags, user, team, salt, revision, unit, x, y, z, vx, vy, vz, placedBy =
             unpack(Roster.RECORD_FORM, packed, Roster.HEADER + 1 + i * size)
         seats[index] = {
             index = index,
@@ -56,6 +56,7 @@ function Roster.decode(packed)
             user = user,
             team = team,
             salt = salt,
+            ownerRevision = revision ~= 0 and revision or nil, -- zero on older DLLs
             unit = unit,
             at = { X = x, Y = y, Z = z },
             velocity = { X = vx, Y = vy, Z = vz },

@@ -496,7 +496,7 @@ now asks its host for the match so far when its match starts
 
 ```text
 client -> host   MJOLNIR|standings?|<seat or ->
-host -> client   MJOLNIR|standings|begin|...  then p and h per seat, then end
+host -> client   MJOLNIR|standings|begin|...  then p and h per seat, optional t per team, then end
 ```
 
 The answer holds every seat's kills, assists, deaths, captures, objective
@@ -522,8 +522,23 @@ MJOLNIR|seats|<PlayerId>=<seat>;...
 It goes to everyone when it changes, and with every answer to an ask: a
 client whose map is still loading misses the first.
 
-A player who comes back into another player's old seat starts from zero there,
-as the game's own score does.
+A player who takes another player's seat starts at zero. If someone leaves
+with eight kills, the new player gets none of those kills or medals. Their
+post-game charts show only what they earned. The team keeps its points.
+A player who returns to their own seat keeps their earlier results.
+
+The simulation can raise `player_rejoined` for a different person using the
+same player record. The Lobby DLL follows the player identifier in the game
+options. The roster gives the HUD a local counter that changes when the
+owner does, keeping the identifier out of the standings messages. The HUD
+also checks the player state on each roster refresh, including when the
+quit notice was missed.
+
+While the old player state is still visible, the HUD counts new points
+separately. A confirmed return adds them to that player's earlier results.
+If an old standings reply disagrees with the current roster, the client
+asks again. The final board freezes with the round, so a later lobby join
+cannot rename a player in the results.
 
 ## Why a player left
 

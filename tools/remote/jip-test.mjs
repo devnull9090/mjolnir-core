@@ -3,7 +3,7 @@
 // The two-PC join-in-progress test, with nobody at either PC.
 //
 // PC 1 is this machine (driven through tools/mcp/game, the MCP server's own
-// code), PC 2 runs tools/remote/mjolnir-agent.ps1 (agent 2, for /input). Both
+// code), PC 2 runs tools/remote/mjolnir-agent.ps1 (agent 17 for offscreen restarts). Both
 // games need MJOLNIRLobby with `mjolnir_auto` and the MJOLNIR bridge, and PC 1
 // needs native\join_in_progress.txt = 1.
 //
@@ -12,10 +12,11 @@
 //   --restart   close and start both games first (sign-in included)
 //   --map/mode  what PC 1 hosts (an installed map's code and a game type)
 //   --wait      seconds of match before PC 2 joins
+//   --shots     also capture the joiner's window when the game is already windowed
 //   --leave     then PC 2 leaves: PC 1's match must go on (the host alone)
 //   --arena     with --leave: diff PC 1's game state around the leave
 //
-// Steps: sign both in (Enter / click / Space until the main menu shows),
+// Steps: sign both in with the title widget,
 // PC 1 lists the game publicly and starts it, PC 2 joins it from the hub list
 // once it is under way, then the test waits for PC 2 to fade in and for PC 1
 // to give the joiner a biped (tools/remote/blam-players.py). Exit code 0 when
@@ -26,7 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { execFileSync } from "node:child_process";
-import { commands as pc2, autoState as pc2AutoFile, SIGN_IN_FALLBACK_MS, useTarget } from "./remote.mjs";
+import { commands as pc2, autoState as pc2AutoFile, SIGN_IN_FALLBACK_MS, SIGN_IN_LUA, useTarget } from "./remote.mjs";
 import { callTool, bridgeCall, bridgeStatus, paths } from "../mcp/game/game.mjs";
 
 const args = process.argv.slice(2);
@@ -66,8 +67,6 @@ async function waitFor(what, test, timeoutMs, everyMs = 1000) {
   }
 }
 
-const SIGN_IN = [{ key: "Enter" }, { wait: 1200 }, { click: [640, 360] }, { wait: 1200 }, { key: "Space" }];
-
 // --- PC 1 (this machine) -----------------------------------------------------
 
 const pc1File = (rel) => path.join(paths().mods, "MJOLNIRLobby", "native", rel);
@@ -88,10 +87,7 @@ const pc1 = {
       return state && state.at !== before ? state : null;
     }, 10000, 250);
   },
-  async input(steps) {
-    const r = await callTool("game_input", { steps });
-    if (r.isError) throw new Error(r.content?.[0]?.text);
-  },
+  title: () => bridgeCall("lua", SIGN_IN_LUA),
   async restart() {
     await callTool("game_quit", { force: true });
     await sleep(6000);
@@ -112,9 +108,7 @@ const pc2Side = {
   async auto(...words) {
     return JSON.parse(await pc2.auto(...words));
   },
-  async input(steps) {
-    await pc2.input(JSON.stringify(steps));
-  },
+  title: () => pc2.lua(SIGN_IN_LUA),
   async restart() {
     await pc2.quit("--force");
     await sleep(6000);
@@ -145,11 +139,10 @@ async function signIn(side) {
   const state = await waitFor(`${side.name} to sign in`, async () => {
     const state = await side.auto("state");
     if (state.signed_in === "1") return state;
-    // MJOLNIRLobby presses start at the title screen itself: keys only if
-    // that never comes (keys on the main menu can start the campaign).
+    // Give MJOLNIRLobby time to sign in, then target only the live title widget.
     if (Date.now() - started < SIGN_IN_FALLBACK_MS) return null;
     say(`${side.name}: at the title screen; pressing start`);
-    await side.input(SIGN_IN);
+    await side.title();
     await sleep(4000);
     return null;
   }, 120000, 2000);
@@ -234,11 +227,23 @@ async function main() {
     throw new Error(`${e.message}; the players: ${seen}`);
   });
   say(`PC 1: joiner player ${spawned.index} has a biped (flags ${spawned.flags.toString(16)})`);
-  // What the joiner sees, a few seconds on (a fade flashed it once).
-  for (const wait of [2000, 4000]) {
-    await sleep(wait);
-    const file = path.join(os.tmpdir(), `jip-pc2-${Date.now()}.png`);
-    await pc2.shot(file).then(() => say(`PC 2: screenshot ${file}`), (e) => say(`PC 2: no screenshot (${e.message})`));
+  // A private developer copy can render without any desktop window.
+  if (args.includes("--shots")) {
+    for (const wait of [2000, 4000]) {
+      await sleep(wait);
+      const file = path.join(os.tmpdir(), `jip-pc2-${Date.now()}.png`);
+      await pc2.shot(file).then(() => say(`PC 2: screenshot ${file}`), (e) => say(`PC 2: no screenshot (${e.message})`));
+    }
+  } else {
+    await pc2.ui("scoreboard", "show");
+    try {
+      for (const delay of [2000, 4000]) {
+        await sleep(delay);
+        say(`Joiner's live scoreboard\n${await pc2.ui("scoreboard")}`);
+      }
+    } finally {
+      await pc2.ui("scoreboard", "hide");
+    }
   }
   const beat = JSON.parse(await pc2.status()).bridge ?? {};
   say(`PC 2: ${beat.world}, ${beat.pawn}`);

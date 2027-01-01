@@ -53,20 +53,25 @@ function pressLines(word, code, step, lines, done, label) {
 
 // The script for a step list, what it will do, and how long it takes to run.
 export function toScript(steps, gapMs = 60) {
+  if (!Array.isArray(steps) || !steps.length) throw new Error("expected at least one step");
+  if (!Number.isInteger(gapMs) || gapMs < 0) throw new Error("invalid step gap");
   const lines = [];
   const done = [];
   let duration = 0;
   for (const step of steps) {
-    if (step.wait) {
-      lines.push(`wait ${Number(step.wait)}`);
-      done.push(`wait ${step.wait}ms`);
-      duration += Number(step.wait);
-      continue;
-    }
-    if (step.click) {
+    if (step.click !== undefined) {
       throw new Error(
-        "click needs the desktop cursor, so it cannot run in the game; pass method:'sendinput' for screens that need it"
+        "Coordinate clicks are unsupported. Use game_ui to read and press a named control."
       );
+    }
+    for (const ms of [step.wait, step.hold]) {
+      if (ms !== undefined && (!Number.isInteger(ms) || ms < 0)) throw new Error("invalid wait or hold");
+    }
+    if (step.wait !== undefined) {
+      lines.push(`wait ${step.wait}`);
+      done.push(`wait ${step.wait}ms`);
+      duration += step.wait;
+      continue;
     }
     if (step.move) {
       const [dx, dy] = step.move.map((n) => Math.trunc(Number(n)));
@@ -86,7 +91,16 @@ export function toScript(steps, gapMs = 60) {
     lines.push(`wait ${gapMs}`);
     duration += gapMs;
   }
+  // The worker reads one 8192-byte buffer. Reserve the id line and terminator.
+  if (lines.join("\n").length + 15 >= 8192) throw new Error("input script too long. Split it into smaller calls.");
+  if (duration > 2_147_483_647) throw new Error("input duration too long");
   return { lines, done, duration };
+}
+
+// The worker can outlive a CLI call. Its status file can outlive the game.
+export function workerReady(status, pid) {
+  return Number.isInteger(pid) && pid > 0 && typeof status === "string" &&
+    status.startsWith("ok ") && status.trimEnd().endsWith(` pid ${pid}`);
 }
 
 // `id 12 ok reads 900 delivered 40`, or `id 12 error why`; null if not this id.

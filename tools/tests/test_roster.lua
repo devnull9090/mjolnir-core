@@ -17,7 +17,7 @@ end
 local Roster = dofile("mods/MJOLNIRHud/Scripts/roster.lua")
 
 local function record(t)
-    return string.pack(Roster.RECORD_FORM, t.index, t.flags or 0, t.user or -1, t.team or 0, t.salt or 0, 0,
+    return string.pack(Roster.RECORD_FORM, t.index, t.flags or 0, t.user or -1, t.team or 0, t.salt or 0, t.ownerRevision or 0,
         t.unit or 0xffffffff, t.x or 0, t.y or 0, t.z or 0, t.vx or 0, t.vy or 0, t.vz or 0, t.placedBy or 0xffffffff)
 end
 local function packed(records, tick, size, version)
@@ -34,7 +34,7 @@ local r = assert(Roster.decode(packed({
     record({ index = 0, flags = 5, user = 0, team = 0, salt = 0xe9a1, unit = 0xe2c3000a, x = 100, y = -200, z = 50,
         placedBy = 0xe2c3000a }),
     record({ index = 3, flags = 3, team = 1, x = 3048, y = -6096, z = 152.4, vx = 10, placedBy = 0xe3000014 }),
-    record({ index = 9 }),
+    record({ index = 9, ownerRevision = 2 }),
 }, 1234)))
 eq(r.tick, 1234, "tick")
 eq(r.count, 3, "count")
@@ -44,6 +44,8 @@ eq(me.here, true, "this machine's")
 eq(me.seated, false, "on foot")
 eq(me.user, 0, "local user")
 eq(me.salt, 0xe9a1, "salt")
+eq(me.ownerRevision, nil, "older DLLs have no ownership counter")
+eq(r.seats[9].ownerRevision, 2, "the same player datum can have a new owner")
 eq(me.unit, 0xe2c3000a, "unit")
 near(me.at.X, 100, "x")
 near(me.at.Y, -200, "y")
