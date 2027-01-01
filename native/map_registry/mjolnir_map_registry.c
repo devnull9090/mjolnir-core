@@ -24,28 +24,24 @@
 //   returned as an FName built the way the engine builds one. Shipped maps
 //   never reach the fallback, so nothing else changes.
 //
-// It also switches the simulation's game engine for converted multiplayer
-// maps (mjolnir_megalo_on / _off; docs/re/megalo_engine.md): six byte patches
-// in HaloSimulation_tag_release.dll that make the next map load start Reach's
-// Megalo engine instead of the campaign, drop the map-variant requirement the
-// campaign flow cannot meet, keep the map variant across the start-up zone
-// switch, and let the variant file loader read a file at all
-// (mjolnir_megalo_variant installs the game mode it reads). mjolnir_forge_on
-// makes the same switch start the sandbox engine instead, for a Forge game
-// (docs/re/forge_engine.md). A seventh, kept
-// even when the switch goes off, lets the game quit from inside a
-// multiplayer match. Each site is checked for the exact shipped or patched bytes first,
-// so a different build is refused rather than corrupted. In team games it
-// also makes the simulation give every Spartan Mk V Classic
+// For converted multiplayer maps, mjolnir_megalo_on / _off switch the next
+// map load to Reach's Megalo engine (docs/re/megalo_engine.md). The switch
+// relaxes the campaign flow's map-variant requirement, keeps the map variant
+// across the start-up zone switch, loads the game mode installed by
+// mjolnir_megalo_variant and keeps respawns on player starts. mjolnir_forge_on
+// uses the same changes with the sandbox engine (docs/re/forge_engine.md).
+// The CU4 exit fix stays in place even with the switch off so the game can
+// quit from inside a multiplayer match. Each site is checked for the exact
+// shipped or patched bytes first. In team games the registry also
+// makes the simulation give every Spartan Mk V Classic
 // (mjolnir_team_armor_on / _off), so team colours show on everyone.
 //
 // The mjolnir_helmet_* exports let a player wear the helmet of another armour
 // set, on every machine that has this DLL (helmet_exports.md).
 //
-// Everything here is CU4-specific: the exe's RVAs are per build (exe_profiles,
-// picked by the PE timestamp), the simulation's are guarded by the bytes
-// themselves. Steam and the Xbox app ship different exes of CU4 but the same
-// simulation DLL (docs/game_pass.md).
+// The exe and simulation have separate build profiles, selected by their
+// PE timestamps. Steam and the Xbox app ship different exes of CU4 but
+// share the same simulation patch sites (docs/game_pass.md).
 // Loaded by mods/MJOLNIRLevelLoader/Scripts/main.lua with package.loadlib.
 
 #define WIN32_LEAN_AND_MEAN
@@ -1327,6 +1323,27 @@ typedef struct {
     const char *what;
 } code_patch_t;
 
+// The spawn search asks for ordinary respawns (iterator mask 4) after
+// death. CE shares its starts between first spawns and respawns, so all
+// its points are initial (mask 8). With no ordinary points the last pass
+// asks for mask 0, admitting even pads and objective markers. In CU5
+// free-for-all that includes scenery on any team.
+//
+// Only change this empty-list retry. Keep team pass 3, the output buffer
+// and the engine's own placement, scoring and collision tests. R15D holds
+// the candidate count, necessarily zero here on both CU4 and CU5. Use it
+// to fit both full-width arguments in the original 13 bytes.
+//   mov r9d,3          -> lea r9d,[r15+3]
+//   lea rax,[rbp-50h] -> lea rax,[rbp-50h]
+//   xor r8d,r8d        -> lea r8d,[r15+8] / nop
+#define PLAYER_SPAWN_FALLBACK(address)                                                                             \
+    {                                                                                                              \
+        (address), 13,                                                                                             \
+        {0x41, 0xb9, 0x03, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x45, 0xb0, 0x45, 0x33, 0xc0},                            \
+        {0x45, 0x8d, 0x4f, 0x03, 0x48, 0x8d, 0x45, 0xb0, 0x45, 0x8d, 0x47, 0x08, 0x90},                            \
+        "spawn search: retry with initial player starts"                                                           \
+    }
+
 // HaloSimulation_tag_release.dll, CU4. Mirrors `mjolnir live engine
 // --launch-engine 2 --map-variant-gate skip --map-variant-reset skip`.
 static const code_patch_t MEGALO_CU4[] = {
@@ -1380,6 +1397,7 @@ static const code_patch_t MEGALO_CU4[] = {
     // mjolnir_megalo_off leaves it in place.
     {0xef18, 6, {0x0f, 0x85, 0x0d, 0x05, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00},
      "exit event: honoured in a multiplayer game"},
+    PLAYER_SPAWN_FALLBACK(0x2f79cd),
 };
 
 // HaloSimulation_tag_release.dll, CU5. Variant file reader (0x223f50) now
@@ -1411,9 +1429,10 @@ static const code_patch_t MEGALO_CU5[] = {
     {0x29c7d2, 2, {0x74, 0x36}, {0xeb, 0x36}, "zone-set switch: map variant kept"},
     // Game start: a distributed client runs the round reset 0x29ca50 (variant decode).
     {0x21216e, 2, {0x74, 0x33}, {0x74, 0x2e}, "game start: a client runs the round reset (variant decode)"},
+    PLAYER_SPAWN_FALLBACK(0x31e57e),
 };
 
-// Steam 27436018. The eight variant operations retain their original bytes
+// Steam 27436018. The variant operations retain their original bytes
 // and destinations within the same functions. Only their locations moved.
 static const code_patch_t MEGALO_CU5_27436018[] = {
     {0xfc5f, 5, {0xba, 0x03, 0x00, 0x00, 0x00}, {0xba, 0x02, 0x00, 0x00, 0x00},
@@ -1429,6 +1448,7 @@ static const code_patch_t MEGALO_CU5_27436018[] = {
      "pre-launch readiness: map variant not required"},
     {0x29c632, 2, {0x74, 0x36}, {0xeb, 0x36}, "zone-set switch: map variant kept"},
     {0x211e4e, 2, {0x74, 0x33}, {0x74, 0x2e}, "game start: a client runs the round reset (variant decode)"},
+    PLAYER_SPAWN_FALLBACK(0x31e50e),
 };
 
 typedef struct {
@@ -1436,7 +1456,7 @@ typedef struct {
     const char *name;
     const code_patch_t *megalo;
     size_t megalo_count;
-    size_t megalo_keep;
+    size_t megalo_keep; // single site to retain in campaign (CU4 exit at index 7), or megalo_count for none
     uint32_t engine_imm_off;
     uint32_t rva_mglo_name;
     uint32_t rva_mglo_paths;
@@ -1570,7 +1590,7 @@ static int set_engine(int engine) {
         const code_patch_t *p = &sp->megalo[i];
         uint8_t *at = sim + p->rva;
         uint8_t engine_site[16];
-        const uint8_t *want = (engine || i >= sp->megalo_keep) ? p->patched : p->shipped;
+        const uint8_t *want = (engine || i == sp->megalo_keep) ? p->patched : p->shipped;
         if (i == 0 && engine) {
             memcpy(engine_site, p->shipped, p->len);
             engine_site[sp->engine_imm_off] = (uint8_t)engine;
