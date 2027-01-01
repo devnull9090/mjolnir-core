@@ -204,6 +204,25 @@ eq(VehicleSets.spawnFamily("juggernaut", "halo2"), "juggernaut", "Halo 2's Jugge
 eq(VehicleSets.spawnFamily("juggernaut", nil), "oddball", "a level without a game is CE's")
 eq(VehicleSets.spawnFamily("something_new", "halo1"), "slayer", "an unknown game type spawns as Slayer")
 
+-- Danger Canyon separates King, Oddball and Slayer. Blood Gulch alone
+-- cannot catch a variant selecting the wrong one of those three families.
+local dcn = {
+    bgl[1], bgl[2],
+    { label = "spawn_set_2", families = { "oddball", "slayer" } },
+    { label = "spawn_set_3", families = { "slayer" } },
+}
+for expected, modes in pairs({
+    ["spawn_set_0,spawn_set_2,spawn_set_3"] = { "slayer", "team_slayer", "forge" },
+    ["spawn_set_0,spawn_set_2"] = { "oddball", "team_oddball", "juggernaut", "stalker", "reverse_tag" },
+    spawn_set_0 = { "king", "koth", "crazy_king", "team_koth" },
+    spawn_set_1 = { "race", "team_race", "rally", "team_rally" },
+    [""] = { "ctf", "assault", "neutral_flag", "neutral_bomb" },
+}) do
+    for _, mode in ipairs(modes) do
+        eq(labels(VehicleSets.spawnFilters(dcn, mode, "halo1")), expected, "CE spawn filters for " .. mode)
+    end
+end
+
 -- Spawn set filters go in before the vehicles', so a full variant drops
 -- vehicles, never spawns.
 do

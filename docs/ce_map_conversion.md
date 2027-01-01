@@ -948,7 +948,21 @@ explained.
 
 ### Spawn sets
 
-CE and Halo 2 decide a map's spawns per game type too (#360). Each player
+CE's scenario stores player starts at `scnr + 0x354` (0x34 bytes each).
+Teleporter flags live in the netgame flags block at `scnr + 0x378`.
+On Wizard, 16 starts specify *All except CTF* (13) and
+32 specify *CTF* (1), split evenly between red and blue. Some are close to
+teleporter exits. Keep their original position and facing. Only the CTF
+family uses the start's team. Team Slayer uses the same 16 as Slayer.
+
+These starts serve both the opening spawn and respawns. The converted
+`player_spawn` tag carries the initial bit. When the simulation finds no
+dedicated respawn points, MJOLNIRLevelLoader's native registry retries with
+those same initial points. Older builds could pick any multiplayer scenery,
+even a teleporter. The [retry](re/reach_game_engine.md#spawning) runs on the
+host and works with existing map bakes.
+
+CE and Halo 2 decide a map's spawns per game type (#360). Each player
 start lists up to four game types: CTF, Slayer, Oddball, King, Race, All
 games, All except CTF, All except CTF and Race, and on Halo 2 also
 Headhunter, Juggernaut and Territories. Before spawn sets, a converted map
@@ -979,7 +993,8 @@ The vehicle sets' mechanism does it, with no script change:
 - When a match starts, MJOLNIRLevelLoader (`vehicle_sets.lua`,
   `spawnFilters`) adds one filter per spawn set the game type's family is in,
   before the vehicle filters, so a full variant drops vehicles, not spawns.
-  Families: Slayer and Team Slayer `slayer`; CTF and Assault `ctf` (no
+  Families: Slayer and Team Slayer `slayer`; CTF, Assault, Neutral Flag
+  and Neutral Bomb `ctf` (no
   filters: the standing ones do it); King, Crazy King and Team King `king`;
   Oddball, Team Oddball, Stalker and Reverse Tag `oddball`; Race, Team Race,
   Rally and Team Rally `race`; Juggernaut `juggernaut` on Halo 2 maps and
@@ -1028,6 +1043,25 @@ only, 2 respawn only), staged as `spawn_types` and not used yet: the initial
 spawn flag the simulation needs for a first spawn is the scenery tag's
 (`player_spawn`), not the placement's, so a respawn-only start would need a
 second spawn tag in the runtime pack.
+
+#### Checking a live CE spawn
+
+On Steam CU5, Wizard loaded all 16 Slayer starts correctly even when 8 of
+37 respawns landed on teleporters. With the registry's retry, all 60
+respawns in two more Slayer matches landed on those starts.
+
+To check the player's actual position, stay still in a private match and
+run this on the host at the opening and after several deaths, passing the
+path to the original CE cache file.
+
+```powershell
+python tools/remote/blam-players.py --json | python tools/level/verify_ce_spawn.py wizard.map slayer
+```
+
+The check reads all four game type slots from the source player block.
+Use `ctf --team red` or `ctf --team blue` for CTF and Assault. For distinct
+non-CTF sets, compare Blood Gulch (`slayer` 17, `race` 16) and Danger
+Canyon (`slayer` 86, `oddball` 70, `king` 48).
 
 ### Pickups by game type
 
@@ -1287,7 +1321,7 @@ variant the loader ships carries CE's health packs as Megalo script
 
 - Each CE health pack becomes a spot, invisible scenery labelled
   `ce_health_pack` (`objects\multi\powerups\health_pack_spot`), owned by the
-  eighth team: neutral scenery with a multiplayer block takes respawns.
+  eighth team for compatibility with older hosts' respawn search.
 - Each tick, a spot with no pack whose countdown has run out creates one: the
   equipment `objects\multi\powerups\health_pack`, multiplayer object type list
   entry 19, which nobody can pick up.

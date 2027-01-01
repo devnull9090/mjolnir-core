@@ -47,10 +47,9 @@ H2_BALL_SECONDS = 40
 RACE_LABEL = "race_flag"
 HEALTH_LABEL = "ce_health_pack"
 LABEL = "multiplayer data.megalo label"
-# The spawn search takes any scenery with a multiplayer block whose owner team
-# is the player's, or neutral: it never asks for a spawn location (sim
-# 0x2f84e0). Neutral markers and health pack spots took most of Prisoner's
-# respawns. No game type plays an eighth team.
+# Keep markers off the playable teams for older hosts. CU5 free-for-all
+# accepts any owner, so the registry also limits the empty-list retry to
+# player starts (docs/re/reach_game_engine.md, "Spawning").
 MARKER_TEAM = "eighth party"
 TELEPORTERS = "objects\\multi\\teleporters\\"
 

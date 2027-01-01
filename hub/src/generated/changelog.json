@@ -41,6 +41,29 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.94.2",
+      "tag": "mods-v0.94.2",
+      "title": "Players no longer respawn inside teleporters",
+      "date": "2026-12-31",
+      "summary": "Wizard and other converted maps now use the original spawn points for your game type and team, both at the start of a match and after a death.",
+      "body": "### Fixed\n\n- On maps that share starting locations and respawn points, the game could place you inside a teleporter, on a health pack or on a flag stand after you died.\n- Slayer and Team Slayer use Wizard’s 16 general starts. Capture the Flag and Assault use the 16 starts for your team.\n- Hosts can apply the fix by updating **MJOLNIRLevelLoader to 0.36.1** through Code Mods 0.94.2. You can keep your installed maps.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "On maps that share starting locations and respawn points, the game could place you inside a teleporter, on a health pack or on a flag stand after you died.",
+            "Slayer and Team Slayer use Wizard’s 16 general starts. Capture the Flag and Assault use the 16 starts for your team.",
+            "Hosts can apply the fix by updating MJOLNIRLevelLoader to 0.36.1 through Code Mods 0.94.2. You can keep your installed maps."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.94.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.94.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.94.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.94.1",
       "tag": "mods-v0.94.1",
       "title": "See who’s talking and hear nearby opponents",

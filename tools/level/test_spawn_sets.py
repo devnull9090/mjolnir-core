@@ -99,6 +99,16 @@ class Halo2Zones(unittest.TestCase):
 
 
 class CeSpawnSets(unittest.TestCase):
+    def test_wizard(self):
+        # Thirteen general starts say team 3, the others say 0, 1, 2.
+        # Only the two groups of CTF-only starts are team-restricted.
+        starts = [start(i, ["AllGamesExceptCtf"], min(i, 3)) for i in range(16)]
+        starts += [start(16 + i, ["Ctf"], i // 16) for i in range(32)]
+        spawns, sets = g.spawn_plan(starts, halo2=False)
+        self.assertEqual(sets, [])
+        self.assertEqual(summary(spawns), collections.Counter({
+            ("ctf_spawn_none", False): 16, ("ctf_spawn_red", True): 16, ("ctf_spawn_blue", True): 16}))
+
     def test_blood_gulch(self):
         # CTF base starts, Slayer's (All except CTF and Race) and Race's.
         starts = [start(1, ["Ctf"], 0), start(2, ["Ctf"], 1),
@@ -154,6 +164,37 @@ class CeSpawnSets(unittest.TestCase):
 
     def test_ce_has_no_juggernaut_family(self):
         self.assertNotIn("juggernaut", g.start_families(start(1, ["AllGames"]), halo2=False))
+
+
+class LiveCeSpawnCheck(unittest.TestCase):
+    def test_raw_slots_team_and_teleporter(self):
+        import struct
+        import verify_ce_spawn as live
+
+        # Synthetic scnr with a start near an exit, an entry in slot four,
+        # a pair of CTF starts and a teleporter flag in its own block.
+        cache = live.Map.__new__(live.Map)
+        cache.scenario, cache.magic = 0, 0
+        cache.tags = {0: ("scnr", "test", 0)}
+        cache.d = bytearray(0x600)
+        rows = [(3, (13, 0, 0, 0)), (0, (14, 0, 0, 5)), (0, (1, 0, 0, 0)),
+                (1, (1, 0, 0, 0)), (0, (14, 0, 0, 0)), (1, (12, 0, 0, 0))]
+        struct.pack_into("<II", cache.d, 0x354, len(rows), 0x400)
+        for i, (team, slots) in enumerate(rows):
+            struct.pack_into("<4f6h", cache.d, 0x400 + i * 0x34, i, 0, 0, 0, team, -1, *slots)
+        struct.pack_into("<II", cache.d, 0x378, 1, 0x550)
+        struct.pack_into("<4f2h", cache.d, 0x550, 0, 0.45, 0, 0, 7, 0)
+
+        self.assertEqual(dict(live.starts(cache, "ctf", 0)), {2: (2, 0, 0)})
+        self.assertEqual(dict(live.starts(cache, "ctf", 1)), {3: (3, 0, 0), 5: (5, 0, 0)})
+        for mode in ("slayer", "oddball", "king", "race"):
+            points = list(live.starts(cache, mode, None))
+            self.assertEqual([i for i, _ in points], [0, 1, 5] if mode == "race" else [0, 1, 4, 5])
+            self.assertEqual(live.at_start((0, 0, 1), points), 0)
+            self.assertEqual(live.at_start((0.08, 0, -0.02), points), 0)
+            self.assertIsNone(live.at_start((0, 0.45, 0), points))  # exit
+            self.assertIsNone(live.at_start((0, 0, 2), points))  # different floor
+            self.assertIsNone(live.at_start((2, 0, 0), points))  # CTF only
 
 
 class H2SpawnSets(unittest.TestCase):
