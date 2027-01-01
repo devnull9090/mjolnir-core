@@ -36,6 +36,8 @@ const columns: { title: string; links: { href: string; label: string; external?:
       { href: "/multiplayer#faq", label: "Multiplayer FAQ" },
       { href: "/blog", label: "Blog" },
       { href: "/credits", label: "Credits" },
+      { href: "/code-signing", label: "Code Signing Policy" },
+      { href: "/privacy", label: "Privacy" },
       {
         href: "https://github.com/devnull9090/mjolnir-core/issues",
         label: "Issues",

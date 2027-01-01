@@ -46,7 +46,7 @@ export default function DownloadPage() {
         </h1>
         <p className="mj-rise mj-rise-d2 mx-auto mt-4 max-w-xl text-base leading-7 text-text-muted sm:text-lg">
           Your way into Campaign Evolved multiplayer. Install all 19 classic Halo CE maps, Halo 2
-          maps, community mods, and creator tools from one signed launcher.
+          maps, community mods, and creator tools from one launcher.
         </p>
       </header>
 
@@ -104,6 +104,33 @@ export default function DownloadPage() {
             <CheckCircle aria-hidden="true" className="size-3.5 text-accent-green" />
             Supports <code className="text-foreground">mjolnir://</code> one-click lobby joins
           </span>
+        </div>
+
+        <div className="mt-4 border-t border-border/80 pt-4 text-xs leading-5 text-text-muted">
+          <h3 className="mb-1 font-semibold text-foreground">
+            <Link href="/code-signing" className="hover:underline">
+              Code signing policy
+            </Link>
+          </h3>
+          <p>
+            Free code signing provided by{" "}
+            <Link href="https://about.signpath.io" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
+              SignPath.io
+            </Link>
+            , certificate by{" "}
+            <Link href="https://signpath.org" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
+              SignPath Foundation
+            </Link>
+            . Signing is being set up: current downloads have no Windows signature yet, so SmartScreen may warn about
+            them.{" "}
+            <Link href="/code-signing#changes" className="underline underline-offset-2 hover:text-foreground">
+              What it installs and how to remove it
+            </Link>
+            {" · "}
+            <Link href="/privacy" className="underline underline-offset-2 hover:text-foreground">
+              Privacy policy
+            </Link>
+          </p>
         </div>
       </div>
 

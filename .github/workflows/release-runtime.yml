@@ -209,7 +209,7 @@ jobs:
 
             ${{ steps.changelog.outputs.body }}
 
-            [Full changelog](${{ steps.changelog.outputs.url }}) · [All releases](https://mjolnircore.com/changelog/runtime)
+            [Full changelog](${{ steps.changelog.outputs.url }}) · [All releases](https://mjolnircore.com/changelog/runtime) · [Code signing policy](https://mjolnircore.com/code-signing)
 
             ---
 
