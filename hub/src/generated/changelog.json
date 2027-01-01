@@ -41,6 +41,29 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.94.3",
+      "tag": "mods-v0.94.3",
+      "title": "New players start with a clean scoreboard",
+      "date": "2026-12-31",
+      "summary": "Joining a match in progress now starts you at zero, even when you take the spot of someone who left with kills and medals.",
+      "body": "### Fixed\n\n- The live scoreboard, post-game summary and match charts show only the points, kills and medals you earned. Your team keeps its points.\n- If you reconnect to your own spot, you keep your earlier results.\n- If you join during the post-game vote, you can vote without seeing someone else’s score or a result from your previous match.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "The live scoreboard, post-game summary and match charts show only the points, kills and medals you earned. Your team keeps its points.",
+            "If you reconnect to your own spot, you keep your earlier results.",
+            "If you join during the post-game vote, you can vote without seeing someone else’s score or a result from your previous match."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.94.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.94.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.94.3"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.94.2",
       "tag": "mods-v0.94.2",
       "title": "Players no longer respawn inside teleporters",
