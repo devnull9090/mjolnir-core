@@ -255,8 +255,8 @@ local LEAVE_HOOK = "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame"
 eq(type(hooks[QUIT_HOOK]), "function", "SAVE AND EXIT (EndCampaign) is hooked")
 eq(type(hooks[LEAVE_HOOK]), "function", "LeaveGame is hooked")
 local resultsAt = os.time() - 20   -- later fixtures advance by one second per match
-local function standings(code, variant, endedAt)
-    results = table.concat({ "match", code, variant, "Blood Gulch", "Slayer", "devnull", tostring(endedAt), "-" }, "\t")
+local function standings(code, variant, endedAt, matchId)
+    results = table.concat({ "match", code, variant, "Blood Gulch", "Slayer", "devnull", tostring(endedAt), matchId or "-" }, "\t")
         .. "\nplayer\tdevnull\t3\t3\t0\t-\t1\n"
 end
 local function reset()
@@ -349,6 +349,7 @@ do
     eq(cleared, 1, "later stock result left alone")
     host = false
     mark()
+    eq(Report.forVote(nil).header, marker, "an older vote can arrive before the guest menu")
     -- During seamless travel the client's poll may already be in
     -- Frontend while its HUD is still building the initial menu.
     hostPostGame()
@@ -360,6 +361,8 @@ do
     table.remove(queued)()
     eq(base.opacity, 1, "do not override a newer opacity")
     eq(postScreens, 0, "the guest still waits for the host")
+    eq(Report.forVote("").header, readResults().header, "the HUD handoff also works after the menu consumes it")
+    eq(Report.forVote(nil), nil, "another vote cannot reuse the same handoff")
     host = true
     setUpvalue(hostPostGame, "seenResults", nil)
     -- No flag during layout. The later automatic push temporarily covers
@@ -414,8 +417,55 @@ do
     activate(widgetCtx); menu(ctx)
     eq(closed, 1, "manual report stays open")
     eq(cleared, 2, "late arrival did not clear another result")
+    worldAddress = worldAddress + 1
+    eq(Report.forVote(nil), nil, "another frontend cannot show a previous lobby's results")
+    standings("BGL", "slayer", resultsAt, string.rep("a", 32))
+    marker = results:match("^[^\n]+")
+    eq(Report.forVote(string.rep("b", 32)), nil, "an ID mismatch overrides even a valid HUD marker")
     env.ModRef, env.StaticFindObject, UI.liveWidget = nil, originalFind, originalWidget
     UI.worldAddress = nil
+    setUpvalue(hostPostGame, "seenResults", nil)
+    reset()
+end
+-- A fireteam join during voting can bring a fresh file from a completely
+-- different match, even with the same map, winner and end time.
+do
+    local current, previous = string.rep("a", 32), string.rep("b", 32)
+    standings("BGL", "slayer", resultsAt, previous)
+    host = false
+    local pkt = { "late", "19", "BGL:slayer:1", "0", "", "", "", "", "0", current }
+    handlers.vote(pkt)
+    eq(post().results, nil, "a late arrival never sees the previous match under the new vote")
+    eq(postScreens, 1, "a late arrival can still vote")
+    eq(post().vote.options[1].code, "BGL")
+    handlers.vote(pkt)
+    eq(post().results, nil, "repeat broadcasts keep the vote free of stale results")
+    reset()
+    pkt[10] = nil
+    handlers.vote(pkt)
+    eq(post().results, nil, "an older host cannot revive a file from a previous process")
+    reset()
+    host = true
+    standings("BGL", "slayer", resultsAt, current)
+    hostPostGame()
+    local broadcast = sent[#sent]
+    eq(broadcast[1], "vote")
+    eq(broadcast[10], 0, "report hold flag stays in place")
+    eq(broadcast[11], current, "the vote carries the finished match ID")
+    table.remove(broadcast, 1)
+    reset()
+    host = false
+    standings("BGL", "slayer", resultsAt + 2, current)
+    handlers.vote(broadcast)
+    eq(post().results.matchId, current, "a participant sees the match despite a small clock difference")
+    eq(post().results.players[1].kills, "3")
+    for _, t in ipairs({os.time() + 60, os.time() - 181}) do
+        reset()
+        standings("BGL", "slayer", t, current)
+        handlers.vote(broadcast)
+        eq(post().results, nil, "future and expired reports stay off the vote")
+    end
+    host = true
     setUpvalue(hostPostGame, "seenResults", nil)
     reset()
 end
@@ -592,6 +642,22 @@ do
     drawPostGame()
     eq(labels.Name0, "Player 2", "preserve a real name, even on seat P2")
     eq(labels.Winner, "GANA PLAYER 2")
+    local hidden = {}
+    for _, k in ipairs({ "ResultsHint", "Row0", "Tabs", "PageOverview", "PageBoard", "PageTimeline", "ReplayBar" }) do
+        screen[k] = { IsValid = function() return true end, SetVisibility = function(_, v) hidden[k] = v end }
+    end
+    local saved = Report.readTheaterStatus
+    Report.readTheaterStatus = function() error("the previous game's replay is unrelated") end
+    post().results = nil
+    drawPostGame()
+    eq(labels.Winner, "FIN DE LA PARTIDA")
+    eq(labels.Summary, "No tienes resultados en esta partida.")
+    eq(post().rowPlayers, nil, "no report targets for an unrelated game")
+    for _, k in ipairs({ "ResultsHint", "Row0", "Tabs", "PageOverview", "PageBoard", "PageTimeline", "ReplayBar" }) do
+        eq(hidden[k], 1, k .. " stays hidden for a spectator who joined during voting")
+    end
+    eq(labels.VoteTimer, "LA VOTACIÓN TERMINA EN 5")
+    Report.readTheaterStatus = saved
     reset()
     selected = "en"
     eq(locale.refresh(), true)

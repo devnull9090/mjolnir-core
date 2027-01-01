@@ -4241,9 +4241,10 @@ local function broadcastVote()
     -- The seventh and eighth: its hub release and version (Live.offerHostMap).
     local release = chosen and MapLive.release(chosen.code) or {}
     -- The ninth: whether the countdown is held for a report being filed.
+    -- The tenth identifies the finished game independently of this vote.
     Net.toClients("vote", v.id, math.max(0, math.ceil(v.left or 0)), encodeOptions(v.options),
         table.concat(counts(v), ","), v.chosen or "", index or "", release.id or "", release.version or "",
-        v.held and 1 or 0)
+        v.held and 1 or 0, Post.results and Post.results.matchId or "")
 end
 
 --- An avatar Image: the account's cached picture, hidden (keeping its
@@ -4285,9 +4286,15 @@ local function drawResults()
     if Post.resultsDrawn == r and Post.resultsOn == s and os.clock() < (Post.resultsRetry or math.huge) then return end
     Post.resultsDrawn, Post.resultsOn, Post.resultsRetry = r, s, nil
     UI.polish.reflow(s, "postgame")
+    setShown(s.ResultsHint, r ~= nil)
     if not r then
+        Post.rowPlayers = nil
         setText(s.Winner, L("post.over", "MATCH OVER"))
-        setText(s.Summary, "")
+        setText(s.Summary, L("post.no_results", "No results for you in this match."))
+        setShown(s.Tabs, false)
+        setShown(s.PageOverview, false)
+        setShown(s.PageBoard, false)
+        setShown(s.PageTimeline, false)
         for i = 0, RESULT_ROWS - 1 do setShown(s["Row" .. i], false) end
         return
     end
@@ -4706,7 +4713,7 @@ end
 function Report.drawReplayBar()
     local s = Post and Post.screen
     if not (s and UI.valid(s.ReplayBar)) then return end
-    local st = Report.readTheaterStatus()
+    local st = Post.results and Report.readTheaterStatus()
     if not st or ((tonumber(st.compressed_bytes) or 0) == 0 and (st.upload_state or "idle") == "idle") then
         setShown(s.ReplayBar, false)
         if Post.replayCaption then
@@ -4750,6 +4757,7 @@ function Report.drawReplayBar()
 end
 
 function Report.triggerReplayShare()
+    if not (Post and Post.results) then return end
     local modsRoot = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR
     local req = io.open(modsRoot .. "\\MJOLNIRTheater\\native\\share_request.txt", "wb")
     if req then
@@ -4794,7 +4802,7 @@ local function hookPostGame()
                     elseif event == "lobby" and Net.isHost() then
                         Post.cancel = true
                     elseif event:match("^tab:%d+$") then
-                        if Post and alive(Post.screen) then
+                        if Post and Post.results and alive(Post.screen) then
                             Report.view.choose(Post.screen, tonumber(event:match("%d+")))
                             UI.polish.reflow(Post.screen, "postgame")
                         end
@@ -5001,6 +5009,7 @@ do
     local KEY = "MJOLNIR.postgame"
     local CLIENT_MENU = "/Game/UI/Frontend/ClientLobby/WBP_ClientLobby.WBP_ClientLobby_C"
     local pending, late, incoming, bound = nil, nil, nil, {}
+    local returned
 
     local function bind(path, fn)
         if UI.valid(bound[path]) then return end
@@ -5019,10 +5028,30 @@ do
         if ok and type(value) == "string" and value ~= "" then return value, mod end
     end
 
+    -- A player who joined during voting may have a perfectly fresh file
+    -- from a different game. Prefer the ID the host shared during play.
+    -- With an older peer or a missing ID, only accept this frontend's own
+    -- HUD handoff. The vote can arrive on either side of claim().
+    function Report.forVote(matchId)
+        local handoff = returned
+        returned = nil
+        local r = readResults()
+        if not r or not r.endedAt then return end
+        local age = os.time() - r.endedAt
+        if age < 0 or age > RESULTS_FRESH then return end
+        if matchId and matchId ~= "" and r.matchId then
+            if matchId == r.matchId then return r end
+            return
+        end
+        if r.header == savedHeader() or
+            (handoff and handoff.header == r.header and handoff.world == UI.worldAddress()) then return r end
+    end
+
     local function claim(hud)
         local world = hud:GetWorld()
         if world:GetFName():ToString() ~= "Frontend" then return end
         local address = world:GetAddress()
+        if returned and returned.world ~= address then returned = nil end
         if pending and pending.world == address and os.clock() < pending.untilAt then return pending end
         pending = nil
         local marker, mod = savedHeader()
@@ -5036,6 +5065,7 @@ do
         local age = os.time() - r.endedAt
         if not postHooked or age < 0 or age > RESULTS_FRESH then return end
         pending = { world = address, untilAt = os.clock() + 5 }
+        if not (Post and Post.vote) then returned = { world = address, header = r.header } end
         incoming = pending
         return pending
     end
@@ -5203,8 +5233,8 @@ Net.on("vote", function(f)
     if Post and Post.dismissed == id then return end
     Post = Post or {}
     if not (Post.vote and Post.vote.id == id) then
-        local r = readResults()
-        Post.results = r and os.time() - (r.endedAt or 0) <= RESULTS_FRESH and r or nil
+        Post.results = Report.forVote(f[10])
+        Post.report, Post.rowPlayers = nil, nil
         Post.vote = { id = id }
     end
     local v = Post.vote

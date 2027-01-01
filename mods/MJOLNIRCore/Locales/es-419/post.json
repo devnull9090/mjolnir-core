@@ -26,6 +26,7 @@
   "post.medals.split": "MEDALLAS   /   P1   {p1}     P2   {p2}",
   "post.medals.summary": "TUS MEDALLAS   {medals}",
   "post.medals.yours": "TUS MEDALLAS",
+  "post.no_results": "No tienes resultados en esta partida.",
   "post.over": "FIN DE LA PARTIDA",
   "post.podium.first": "1.º",
   "post.podium.line": "{kills} / {deaths} / {ratio} B/M",
